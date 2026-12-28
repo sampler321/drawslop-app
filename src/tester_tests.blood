@@ -1,0 +1,110 @@
+/// What testers met on 28 December.
+namespace drawslop
+
+priv fn desk2() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.w = 1200.0
+    a.h = 800.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.build_ui()
+    a
+}
+priv fn at2(mut a: App, kind: u32, dev: u32, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.press = false
+    a.rel = false
+    let _ = a.event(Ev { kind: kind, dev: dev, id: dev + 3, x: x, y: y, p: 0.5 })
+    a.build_ui()
+    if a.rel { a.hot = 0 }
+}
+/// A tap of `dev`; `near`: the pen hovers somewhere else all the time.
+priv fn tap2(mut a: App, dev: u32, near: bool, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if near { at2(mut a, 10, 1, 600.0, 500.0) }
+    a.now += 10.0
+    at2(mut a, 1, dev, x, y)
+    a.now += 20.0
+    if near { at2(mut a, 10, 1, 601.0, 500.0) }
+    a.now += 20.0
+    at2(mut a, 3, dev, x, y)
+    a.now += 20.0
+}
+priv fn cancels(dev: u32, near: bool, open: bool) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = desk2()
+    a.studio = open
+    a.presets.push(Preset { name: "Art 1", group: 5, b: Brush { size: 9.0 } })
+    a.preset = a.presets.len() - 1
+    a.held = a.key_of(a.preset)
+    a.build_ui()
+    a.name_it(2, a.preset)
+    a.build_ui()
+    let w = fmin(420.0 * a.dpi, a.w - 24.0 * a.dpi)
+    let x = std.f32.round((a.w - w) * 0.5) + 60.0 * a.dpi
+    tap2(mut a, dev, near, x, (64.0 + 52.0 + 44.0 + 14.0 + 22.0) * a.dpi)
+    a.naming.what == 0
+}
+test "cancel with a finger" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert cancels(2, false, false) } }
+test "cancel with a finger, studio open" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert cancels(2, false, true) } }
+test "cancel with the pen" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert cancels(1, false, true) } }
+test "cancel with a finger while the pen hovers" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert cancels(2, true, true) } }
+test "a slider follows a finger while the pen hovers, and the hand stays off the page" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk2()
+        at2(mut a, 10, 1, 600.0, 500.0)
+        a.now += 10.0
+        // The tool at the left: whatever is there takes the finger, and the pen in the air does not pull it along.
+        let z = a.zones[0].clone()
+        let q = pt(z.x + z.w * 0.5, z.y + z.h * 0.5)
+        at2(mut a, 1, 2, q.x, q.y)
+        assert a.drag == .Ui && a.own_dev == 2 && a.mouse.dist(q) < 0.1
+        a.now += 10.0
+        at2(mut a, 10, 1, 610.0, 505.0)
+        assert a.mouse.dist(q) < 0.1
+        at2(mut a, 2, 2, q.x, q.y + 9.0)
+        assert a.mouse.dist(pt(q.x, q.y + 9.0)) < 0.1
+        at2(mut a, 3, 2, q.x, q.y + 9.0)
+        // On the page a hand beside a hovering pen still does nothing.
+        a.now += 100.0
+        at2(mut a, 10, 1, 600.0, 500.0)
+        let was = a.pan
+        at2(mut a, 1, 2, 650.0, 450.0)
+        a.now += 20.0
+        at2(mut a, 2, 2, 700.0, 480.0)
+        assert a.drag == .None && a.pan.dist(was) < 0.01 && a.touches.len() == 0
+        at2(mut a, 3, 2, 700.0, 480.0)
+        // Nor on a button right after the pen drew.
+        a.now += 1000.0
+        at2(mut a, 1, 1, 600.0, 500.0)
+        at2(mut a, 2, 1, 640.0, 520.0)
+        at2(mut a, 3, 1, 640.0, 520.0)
+        a.now += 100.0
+        at2(mut a, 1, 2, q.x, q.y)
+        assert a.drag != .Ui
+    }
+}
+priv fn ngon(ps: Vec<P>) -> Path {
+    let v: Vec<Anchor> = []
+    for p in ps { v.push(corner_at(p)) }
+    Path { a: move v, closed: true }
+}
+test "a brush made of a textured shape keeps the texture" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for m in [2u64, 3, 5, 9, 10] {
+            let a = desk2()
+            let s = Shape { paths: [ngon([pt(300.0, 100.0), pt(500.0, 250.0), pt(320.0, 380.0)])], fill: true, fc: rgb(0xee3322), flook: Look { mat: m, amount: 0.7 }, stroke: false, seed: 3.0 }
+            assert a.texture_brush([s.clone()], "Art")
+            assert a.brush.look.mat == m && a.brush.mode == MODE_STAMP
+            let _ = a.add(s)
+            let l = Shape { paths: [Path { a: [corner_at(pt(150.0, 620.0)), corner_at(pt(1000.0, 520.0))] }], sc: rgb(0xee3322), brush: a.brush, seed: 5.0 }
+            let _ = a.add(l)
+        }
+        let a = desk2()
+        let plain_ = Shape { paths: [ngon([pt(300.0, 100.0), pt(500.0, 250.0), pt(320.0, 380.0)])], fill: true, stroke: false }
+        assert !a.texture_brush([plain_], "Art")
+    }
+}

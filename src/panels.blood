@@ -1167,7 +1167,7 @@ priv fn context(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.page = 4
             a.keep_brushes()
             a.say("Brush in its own colours: draw with it")
-        } else { if a.brush_from(v, if long { MODE_ART } else { MODE_STAMP }, "Art ${a.art.len() + 1}") {
+        } else { if a.texture_brush(v, "Art ${a.art.len() + 1}") || a.brush_from(v, if long { MODE_ART } else { MODE_STAMP }, "Art ${a.art.len() + 1}") {
             a.sel.clear()
             a.studio = true
             a.page = 3

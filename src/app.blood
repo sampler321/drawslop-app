@@ -127,7 +127,7 @@ pub struct App {
     // Corners that go anywhere, see distort.blood
     bend: Bend = Bend {}
     // Input
-    mouse: P = P {}, hover: bool = false, pen_t: f32 = -9999.0, pen_seen: bool = false, finger: bool = true, touches: Vec<Touch> = [], gest: u64 = 0, gest_t: f32 = 0.0, gest_moved: bool = false
+    mouse: P = P {}, hover: bool = false, pen_t: f32 = -9999.0, pen_down_t: f32 = -9999.0, pen_seen: bool = false, finger: bool = true, touches: Vec<Touch> = [], gest: u64 = 0, gest_t: f32 = 0.0, gest_moved: bool = false
     space: bool = false, shift: bool = false, alt: bool = false, ctrl: bool = false
     // Corner circle: `circle` is what tools read; it is held by its own pointer, or locked on by a tap. With `circ_trim`, after a double tap, the brush slices.
     inp: InPrefs = InPrefs {}, fence: Fence = Fence {}, pour: Pour = Pour {}, masks: Vec<Mask> = [], mask_at: Map<u64, u64> = Map.new(), circle: bool = false, circ_on: bool = false, circ_lock: bool = false, circ_trim: bool = false, circ_twice: f32 = -9999.0, circ_off: f32 = -9999.0, circ_used: bool = false, circ_t: f32 = 0.0, circ_dev: u32 = 0, circ_id: u32 = 0, circ_tool: Tool = .Brush

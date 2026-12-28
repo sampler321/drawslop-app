@@ -1561,14 +1561,18 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
     let owner = e.dev == a.own_dev && e.id == a.own_id
     // A palm that lands while the pen is busy must not take over or cancel its stroke.
     if e.kind == 1 && e.dev == 2 && a.drag != .None && a.own_dev == 1 { return false }
+    // A finger works a button or a slider: where the pen hangs in the air is not where that finger is.
+    if e.kind == 10 && pen && a.drag == .Ui && a.own_dev == 2 { return false }
     if e.kind == 1 || e.kind == 2 || e.kind == 3 || e.kind == 10 {
         if pen {
             a.pen_t = a.now
+            // In the air it only keeps the hand off the page: a finger may use the buttons meanwhile.
+            if e.kind != 10 { a.pen_down_t = a.now }
             if !a.pen_seen {
                 a.pen_seen = true
                 a.finger = false
             }
-        } else { if e.dev == 2 && a.now - a.pen_t < 450.0 && a.touches.len() == 0 {
+        } else { if e.dev == 2 && a.touches.len() == 0 && (a.now - a.pen_down_t < 450.0 || a.now - a.pen_t < 450.0 && !(e.kind == 1 && (a.naming.what > 0 || over_ui(a, p)))) {
             if e.kind == 1 { a.early = .Some(Touch { id: e.id, from: p, at: p, first: p, t: e.t, seen: a.now }) }
             return false
         } }
