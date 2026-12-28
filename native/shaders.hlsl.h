@@ -126,6 +126,9 @@ Q vsq(uint i:SV_VertexID){Q o;o.uv=float2((i<<1)&2,i&2);o.sv=float4(o.uv*float2(
 float4 old(Texture2D t,float2 q){float2 z;t.GetDimensions(z.x,z.y);float2 u=float2(dot(k2.xyz,float3(q,1)),dot(k3.xyz,float3(q,1)))/z;return any(u<0)||any(u>1)?0:t.SampleLevel(clampS,u,max(0,.5*log2(abs(k2.x*k3.y-k2.y*k3.x))));}
 float4 pswarp(Q i):SV_Target{return old(src,i.sv.xy);}
 float4 psload(Q i):SV_Target{return src.Load(int3(i.sv.xy,0));}
+// A finished picture of the page as it lies now, see android/glide.h. The edge of the page is that of now, and what lay beside the page in the old picture does not come along.
+float4 psstill(Q i):SV_Target{float det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z),w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,hs=art.zw*.5,d=abs(w-art.xy-hs)-hs;float px=1/sqrt(abs(det)),e=px/sqrt(max(abs(k2.x*k3.y-k2.y*k3.x),1e-9));
+ float2 q=clamp(w,art.xy+e,art.xy+art.zw-e)-w;return old(src,i.sv.xy+float2(m0.x*q.x+m0.y*q.y,m1.x*q.x+m1.y*q.y))*saturate(.5-max(d.x,d.y)/px);}
 float3 ink24(float v){return float3(floor(fmod(v,256)),floor(fmod(v/256,256)),floor(v/65536))/255;}
 // A layer as a print plate: how strong its paint is becomes how much of the paper specks of solid ink cover, and a mixture of two of its colours becomes specks of both.
 // q: this pixel on the canvas, qx and qy one pixel further; edge: how fast paint starts here, crisp borders stay smooth; code: see grain_code() in src/layer_grain.blood; pal: the layer's colours.
@@ -148,6 +151,8 @@ float4 pscomp(Q i):SV_Target{int3 p=int3(i.sv.xy,0);float4 s=k.w>.5&&k.w<2.5?old
   if(k2.w>.5)s=grained(water,s,ea,w,wx,wy,k2.w,k4);if(k3.w>.5)b=grained(water,b,eb,w,wx,wy,k3.w,-1);}
  s*=k.x;if(k.z>.5)s*=b.a;
  float3 sc=s.a>0?s.rgb/s.a:0;float3 dc=d.a>0?d.rgb/d.a:0;float3 r=lerp(sc,blendf(dc,sc,(int)(k.y+.5)),d.a);return float4(r*s.a+d.rgb*(1-s.a),s.a+d.a*(1-s.a));}
+// An ordinary layer without grain: what pscomp works out for it is the same as laying it on top, and that a chip does without reading what lies below.
+float4 pslay(Q i):SV_Target{int3 p=int3(i.sv.xy,0);float4 s=k.w>.5&&k.w<2.5?old(src,i.sv.xy):src.Load(p);s*=k.x;if(k.z>.5)s*=((k.w>.5&&k.w<1.5)||k.w>2.5?old(basE,i.sv.xy):basE.Load(p)).a;return s;}
 float4 psburn(Q i):SV_Target{float4 s=src.Load(int3(i.sv.xy,0));float ea=fwidth(s.a),det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z),w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,x=float2(m1.y,-m1.x)/det,y=float2(-m0.y,m0.x)/det;return grained(water,s,ea,float2(dot(k.xy,w)+k.z,dot(k2.xy,w)+k2.z),float2(dot(k.xy,x),dot(k2.xy,x)),float2(dot(k.xy,y),dot(k2.xy,y)),k.w,k4);} // the layer so far as grain: k k2 from the canvas to where the grain was made, k.w its code, k4 the colours
 float4 psart(Q i):SV_Target{float2 q=i.sv.xy; // paper: screen -> world through inverse stored in m2-like misc
  float det=m0.x*m1.y-m0.y*m1.x;float2 z=q-float2(m0.z,m1.z);float2 w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det;

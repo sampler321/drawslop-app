@@ -233,7 +233,7 @@ pub fn App.tie_step(mut a: App) needs { Host, std.tasks.Tasks } {
         a.tie_for.clear()
         a.tie_to(v)
     }
-    if a.lift.on || a.drag == .Erase || a.drag == .Ink { return }
+    if a.lift.on || a.drag == .Erase || a.drag == .Ink || a.none_tied() { return }
     // Which masks hold something, and the two ends of each, in one look along everything there is. Mask numbers are small.
     let ids: Vec<u64> = []
     let place: Vec<u32> = []

@@ -63,7 +63,7 @@ pub struct App {
     pool: Vec<Ent> = [], doc: Doc = Doc {}, undo: Vec<Doc> = [], redo: Vec<Doc> = [], cur: u64 = 0, end: u64 = 0
     // Entries of the pool to use again, how many came since the last tidying, and how many sleep; see asleep.blood
     drowsy: Vec<u64> = [], drowsy_at: u64 = 0, frees: Vec<u64> = [], fresh_ents: u64 = 0, naps: u64 = 0
-    dirty: Vec<bool> = [], table: Vec<GShape> = [], changed: bool = false, path: str = "", data: str = "", saved_at: f32 = 0.0, busy_at: f32 = 0.0, save_ms: f32 = 0.0, saving: Save = Save {}, scribe: Scribe = Scribe {}, look: LastLook = LastLook {}, arrive: Arrive = Arrive {}
+    dirty: Vec<bool> = [], table: Vec<GShape> = [], changed: bool = false, path: str = "", data: str = "", saved_at: f32 = 0.0, busy_at: f32 = 0.0, save_ms: f32 = 0.0, saving: Save = Save {}, scribe: Scribe = Scribe {}, look: LastLook = LastLook {}, arrive: Arrive = Arrive {}, calms: Vec<Calm> = []
     // View: screen = turn(world * zoom) + pan
     zoom: f32 = 1.0, rot: f32 = 0.0, pan: P = P {}, w: f32 = 1280.0, h: f32 = 800.0, dpi: f32 = 1.0, now: f32 = 0.0, view_new: bool = true, cpu: f32 = 0.0
     // Tools
@@ -78,7 +78,7 @@ pub struct App {
     col: Col = Col { r: 0.09, g: 0.1, b: 0.13 }, col2: Col = Col { r: 0.95, g: 0.38, b: 0.25 }, hue: f32 = 0.6, sat: f32 = 0.3, val: f32 = 0.13, second: bool = false, pal: PaintBox = PaintBox {}
     shape_kind: u64 = 0, sides: f32 = 5.0, shape_fill: bool = true, shape_stroke: bool = false, fill_off: bool = false, fill_look: Look = Look {}
     // Something is drawn in print ink; its tile is made the first time that happens
-    inks: bool = false, ink_there: bool = false
+    inks: bool = false, ink_there: bool = false, ink_asked: bool = false
     sym: u64 = 0, sym_n: f32 = 6.0, grid: bool = false, snap: bool = false
     // Turning the page stops at every so many degrees (0: anywhere), and where the fingers have really turned it to
     turn_snap: u64 = 0, rot_free: f32 = 0.0
@@ -349,7 +349,10 @@ pub fn App.hand_tiles(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.bake_all(v)
 }
 /// Notes in `lacks` that a tile asked for just now is not there yet.
-fn App.awaits(mut a: App, kind: u64, k: u64) { for w in a.want { if w.kind == kind && w.key == k { a.lacks = true } } }
+fn App.awaits(mut a: App, kind: u64, k: u64) {
+    for w in a.want { if w.kind == kind && w.key == k { a.lacks = true } }
+    for w in a.arrive.small { if w.kind == kind && w.key == k { a.lacks = true } }
+}
 /// Makes the tiles that were asked for, a few per frame, and hands them to the graphics card. What a drawing that opens needs is made all at once, on every core.
 pub fn App.make_tiles(mut a: App, most: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let n: u64 = 0
@@ -409,6 +412,11 @@ pub fn App.make_tiles(mut a: App, most: u64) needs { Host, std.sys.Fs, std.tasks
         if at >= a.want.len() { break }
         // While the pen is down only what it needs itself is made.
         if a.drag == .Ink { break }
+        // The other thread makes them, some at a time, so a list that opens or scrolls never stops for one. Not behind a drawing that is being written.
+        if a.away_free() && travels(a.want[at]) {
+            if a.arrive.small.len() == 0 { a.send_small(racing) }
+            break
+        }
         let w = a.want.remove(at) ?? Want {}
         n += 1
         a.bake_all([w])
@@ -624,7 +632,18 @@ pub fn App.mark(mut a: App) {
     a.redo.clear()
     a.changed = true
 }
-priv fn settle(mut a: App, was: Doc) {
+/// Which layers of `to` have just the strokes that are on the page now: a step back is mostly about one of them, and the others need not be painted again.
+/// Not with groups, which may hide some or have a ground of their own.
+fn same_layers(from: Doc, to: Doc) -> Vec<bool> {
+    let v: Vec<bool> = []
+    for l in to.layers {
+        let same = false
+        for o in from.layers { if o.tex % 64 == l.tex % 64 { same = o.visible && l.visible && o.groups.len() == 0 && l.groups.len() == 0 && o.grain == l.grain && o.items == l.items } }
+        v.push(same)
+    }
+    v
+}
+priv fn settle(mut a: App, was: Doc, same: Vec<bool>) {
     a.wake()
     let rubbing = (a.tool == .Eraser || a.tool == .Brush) && a.picky()
     let had = if a.sel.len() > 0 { a.sel.clone() } else { a.only.clone() }
@@ -642,7 +661,8 @@ priv fn settle(mut a: App, was: Doc) {
     a.nodes.clear()
     if a.inside_of().is_none() { a.within = .None }
     a.sync_dirty()
-    a.touch()
+    for k in 0..a.doc.layers.len() { if k >= same.len() || !same[k] { a.soil(k) } }
+    a.nav_new = true
 }
 pub fn App.sync_dirty(mut a: App) { while a.dirty.len() < 64 { a.dirty.push(true) } }
 pub fn App.do_undo(mut a: App) {
@@ -655,12 +675,13 @@ pub fn App.do_undo(mut a: App) {
         let ph = a.doc.photo.clone()
         let sk = a.doc.skin.clone()
         let st = a.doc.sheet
+        let same = same_layers(a.doc, d)
         a.redo.push(std.mem.replace(mut a.doc, move d))
         let was = Doc { w: a.redo[a.redo.len() - 1].w, h: a.redo[a.redo.len() - 1].h, x: a.redo[a.redo.len() - 1].x, y: a.redo[a.redo.len() - 1].y }
         a.doc.photo = move ph
         a.doc.skin = move sk
         a.doc.sheet = st
-        settle(mut a, was)
+        settle(mut a, was, same)
     }
 }
 pub fn App.do_redo(mut a: App) {
@@ -671,12 +692,13 @@ pub fn App.do_redo(mut a: App) {
         let ph = a.doc.photo.clone()
         let sk = a.doc.skin.clone()
         let st = a.doc.sheet
+        let same = same_layers(a.doc, d)
         a.undo.push(std.mem.replace(mut a.doc, move d))
         let was = Doc { w: a.undo[a.undo.len() - 1].w, h: a.undo[a.undo.len() - 1].h, x: a.undo[a.undo.len() - 1].x, y: a.undo[a.undo.len() - 1].y }
         a.doc.photo = move ph
         a.doc.skin = move sk
         a.doc.sheet = st
-        settle(mut a, was)
+        settle(mut a, was, same)
     }
 }
 /// The layer a shape is on. A copy of a layer shares its shapes until they change: then the layer in use counts.

@@ -44,7 +44,7 @@ echo '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
 if [ -n "$BRUSHES" ]; then mkdir -p $W/apk/assets/Brushes/pics; cp "$BRUSHES"/*.slopbrush $W/apk/assets/Brushes/; if [ -d "$BRUSHES/pics" ]; then cp -R "$BRUSHES/pics/." $W/apk/assets/Brushes/pics/; fi; fi
 "$BT/aapt2" compile --dir $W/res -o $W/res.zip
 cp native/android/AndroidManifest.xml $W/; [ -n "$RELEASE" ] && sed -i.was 's/ android:debuggable="true"//' $W/AndroidManifest.xml
-"$BT/aapt2" link -o $W/base.apk --manifest $W/AndroidManifest.xml -I "$JAR" ${VERSION:+--version-name $VERSION --version-code $CODE --replace-version} $([ -d $W/apk/assets ] && echo "-A $W/apk/assets") $W/res.zip
+"$BT/aapt2" link -o $W/base.apk ${ID:+--rename-manifest-package $ID} --manifest $W/AndroidManifest.xml -I "$JAR" ${VERSION:+--version-name $VERSION --version-code $CODE --replace-version} $([ -d $W/apk/assets ] && echo "-A $W/apk/assets") $W/res.zip
 (cd $W/apk && zip -q -0 -r ../base.apk lib && zip -q ../base.apk classes.dex)
 # Not zipalign: before build tools 35 it can not lay code on 16 KB, and tablets with pages of that size then do not start the app.
 python3 native/android/align.py $W/base.apk $W/aligned.apk

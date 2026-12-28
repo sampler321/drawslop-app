@@ -4,7 +4,11 @@
 #pragma once
 /// n: how many draws are in it; key: which ones; full: all there are now, as far as the last frame looked; show: it is to lie under the picture of the layer now; laid: it does.
 struct Wide{ID3D11Texture2D*t=0;ID3D11ShaderResourceView*v=0;UINT w=0,h=0,n=0;float m[6]={};uint64_t key=0,used=0;bool ok=false,due=false,full=false,show=false,laid=false;void drop(){SAFE(v);SAFE(t);ok=full=show=laid=false;}};static Wide wide_[MAXL];
-static void widesGone(){for(auto&w:wide_)w.drop();}
+static void widesGone(){for(auto&w:wide_)w.drop();
+#ifdef __ANDROID__
+ glideGone();
+#endif
+}
 static void wideGone(int t){wide_[t].drop();}
 static float zoomOf(const float*m){return sqrtf(fabsf(m[0]*m[4]-m[1]*m[3]));}
 static uint64_t wideKey(const DsDraw*d,size_t a,size_t n){uint64_t h=1469598103934665603ull;for(size_t q=a;q<a+n;q++){float b[6]={d[q].x0,d[q].y0,d[q].x1,d[q].y1,(float)d[q].more,(float)(d[q].row>>30)};h=hash(b,24,(h^idAt(d,q))*1099511628211ull);}return h;}

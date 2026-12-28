@@ -95,6 +95,7 @@ fn draw(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     // A drawing that was just opened first gets all its tips, papers and water. Until then the page stays empty and the interface works;
     // painting it again after each of them took longer than painting it.
     if a.opening {
+        a.ink_step()
         let wait = a.wet_busy || a.arrive.on || a.arrive.oven > 0 || a.arrive.trays.len() > 0
         for w in a.want { if (if w.kind == 0 { a.tip_at[w.slot].pin } else { a.grain_at[w.slot].pin }) { wait = true } }
         a.frames = 3
@@ -115,13 +116,14 @@ fn draw(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
 /// The picture itself: what is painted, and the interface over it.
 fn show(mut a: App) needs { Host } {
     let up = a.lifted()
+    let plain = up.is_none() && !a.lift.on && a.grounds().len() == 0
     let ls: Vec<GLayer> = []
     let ds: Vec<GDraw> = []
     for k in 0..(if a.opening { 0 } else { a.doc.layers.len() }) {
         let first = ds.len()
         let need = a.dirty[a.doc.layers[k].tex % 64]
         let pour = k == a.cur && a.wet_now()
-        a.item_draws(k, a.doc.layers[k].items, pour, up, mut ds)
+        if plain && !pour { a.calm_draws(k, mut ds) } else { a.item_draws(k, a.doc.layers[k].items, pour, up, mut ds) }
         if k == a.cur && !pour { for g in a.live_runs {
             if a.area_now() { a.mask_draw(a.fence.mask, 1, pt(g.x0, g.y0), pt(g.x1, g.y1), mut ds) }
             ds.push(GDraw { more: (if a.inside_now() { 1u32 } else { 0u32 }) | (if a.area_now() { 2u32 } else { 0u32 }), ..g })
@@ -157,10 +159,8 @@ fn show(mut a: App) needs { Host } {
         a.nav_t = a.now
     }
     Host.shapes(a.table)
-    if a.inks && !a.ink_there {
-        a.ink_there = true
-        let _ = Host.tile(1, INK_SLOT, INK_SIDE.to_u32(), INK_SIDE.to_u32(), ink_tile())
-    }
+    // Rows of the lists come with the interface, before this; those of the drawing with the drawing.
+    a.ink_step()
     a.mishap_tell()
     a.doing_tell()
     Host.frame(f, ls, ds, a.live, a.ui, a.cmds)

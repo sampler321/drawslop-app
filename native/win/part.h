@@ -15,11 +15,52 @@ static bool differs(const std::vector<Item>&was,const std::vector<Item>&now,cons
 static float partCost(const DsDraw&x,const float*m){D3D11_RECT r;if(!x.count||x.kind==8||!screenBox(m,x.x0,x.y0,x.x1,x.y1,r)||!inPart(r))return 0;if(x.kind!=4&&x.kind!=5)return drawCost(x,m);const float z=fabsf(m[0]*m[4]-m[1]*m[3]),all=std::max(1.f,(x.x1-x.x0)*(x.y1-x.y0)*z);
  if(x.kind==4)partOf(x.row,m,r);const float in=(float)std::max<LONG>(0,r.right-r.left)*std::max<LONG>(0,r.bottom-r.top);return x.cost*256.f*z*std::min(1.f,in/all)+x.count*40.f+in*2+60000;}
 /// Brings the picture of layer `t` up to date, draws a to c of `d`, when only a part of it changed and that is no more than `left`. False: paint it whole.
+#ifdef __ANDROID__
+static const float MEND=3e7f;
+/// A box `r` of layer `t` that is painted anew in a picture of its own, hardly larger, some of it every frame; the layer shows what it was until that is done. Every stroke that is
+/// kept within an outline goes over all of its picture several times: over the whole screen a small cut through a hundred of them took 0.8 s. Moved by whole dots, so it comes out
+/// the same. `was`: what lies on the layer until then.
+static struct Mini{TS set={};int t=-1;UINT at=0,n=0;LONG X=0,Y=0;D3D11_RECT r={};float m[6];ID3D11Texture2D*on=0;std::vector<Item>was;}mini;
+/// Goes on with it for about `left` pixels.
+static void miniStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left,bool&changed){Mini&w=mini;const auto oj=job;swapset(w.set);
+ DsFrame g=*f;g.m[2]-=(float)w.X;g.m[5]-=(float)w.Y;g.w=(float)tw;g.h=(float)th;part={w.r.left-w.X,w.r.top-w.Y,w.r.right-w.X,w.r.bottom-w.Y};partly=true;again(&g);if(w.at)onward();else begin(0,0,0);bool on=false;
+ while(a+w.at<c&&(left>0||(on&&holdOn(d,a+w.at,c)))){const UINT q=a+w.at,e=(UINT)portion(d,q,c,g.m,left);drawRun(&g,d,q,e);w.at=e-a;on=true;}
+ const bool done=a+w.at>=c;if(done){finish(ex.backT);D3D11_BOX b={(UINT)part.left,(UINT)part.top,0,(UINT)part.right,(UINT)part.bottom,1};C->CopySubresourceRegion(w.on,0,w.r.left,w.r.top,0,ex.backT,0,&b);}
+ partly=false;swapset(w.set);job=oj;again(f);if(done){ls[w.t].due=changed=true;w.t=-1;w.was.clear();}else pending=true;}
+/// Begins with it. False: not possible, or it would not be less than all of the layer.
+static bool miniBegin(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,const D3D11_RECT&r){if(mini.t>=0&&mini.t!=t)return false;
+ LONG p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==7||x.kind==9||x.kind==GROUND)return false;
+  if(x.kind==4){if(x.row>>31)return false;p=std::max(p,16+(LONG)ceilf(std::max(0.f,shp[(x.row&RM)+2].c1[3])*sqrtf(fabsf(f->m[0]*f->m[4]-f->m[1]*f->m[3]))*.2f));}}
+ p+=2;const LONG X=std::max<LONG>(0,r.left-p),Y=std::max<LONG>(0,r.top-p);const UINT w=std::min<UINT>(tw,(UINT)(std::min<LONG>(tw,r.right+p)-X+255)&~255u),h=std::min<UINT>(th,(UINT)(std::min<LONG>(th,r.bottom+p)-Y+255)&~255u);if((float)w*h>tw*(float)th*.5f)return false;
+ const auto oj=job;swapset(mini.set);if(tw!=w||th!=h||!msR||!dsV){tw=w;th=h;drop();texs(false);}resolved(ex.backT,ex.backV);const bool ok=msR&&dsV&&ex.backT&&ex.backV;swapset(mini.set);job=oj;if(!ok)return false;
+ mini.t=t;mini.at=0;mini.n=c-a;mini.X=X;mini.Y=Y;mini.r=r;memcpy(mini.m,f->m,24);mini.on=lyT[t];mini.was=items[t];return true;}
+/// Every frame, before anything else is done to layer `t`. True: its picture has to be looked at again, as when the app says that it changed.
+static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dirty,bool all,float&left,bool&changed){Mini&w=mini;if(w.t!=t)return false;LState&z=ls[t];
+ if(all||!z.ok||w.on!=lyT[t]||items[t].size()!=w.n){w.t=-1;items[t].clear();z.ok=false;return false;}
+ if(memcmp(w.m,f->m,24)){w.t=-1;items[t].clear();z.n=0;z.m[2]+=1e-3f;return dirty;}/* the view moved on: what is there goes along until all is painted, and is not kept for later */
+ if(dirty||c-a!=w.n){w.t=-1;z.n=(UINT)w.was.size();items[t]=std::move(w.was);return true;}
+ if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return false;}
+#define CUT ((float)(r.right-r.left)*(r.bottom-r.top)*2+2e5f)
+#else
+static const float MEND=0;
+static bool miniGoes(const DsFrame*,const DsDraw*,UINT,UINT,int,bool,bool,float&,bool&){return false;}
+#define CUT (tw*(float)th)
+#endif
 static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,bool&changed){LState&z=ls[t];if(!z.ok||memcmp(z.m,f->m,24)||items[t].size()!=z.n)return false;
- float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}if(est<=left&&!unknownMix(d,a,c))return false;
- std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r;if(!differs(items[t],now,f->m,r))return false;
- if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=tw*(float)th;}if(est>left)return false;
-  resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=changed=true;}
+ float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}const bool light=est<=left&&!unknownMix(d,a,c);
+#ifndef __ANDROID__
+ if(light)return false;
+#endif
+ float all=est;for(UINT q=a;q<c;q++)if(d[q].kind==8)all+=cutCost();
+ std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r;if(!differs(items[t],now,f->m,r))return false;if(light&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
+ if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}
+  // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
+#ifdef __ANDROID__
+  // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
+  if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}
+#endif
+  {if(est>std::max(left,MEND))return false;
+  resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=changed=true;}}
  z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;return true;}
 /// Keeps what is on a layer that is up to date. Draws that were there already stay as they are until the app says that it changed.
 static void noteItems(const DsDraw*d,UINT a,UINT c,int t){auto&v=items[t];v.resize(std::min<size_t>(v.size(),c-a));for(UINT q=a+(UINT)v.size();q<c;q++)v.push_back(itemOf(d,q));}

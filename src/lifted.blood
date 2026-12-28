@@ -178,4 +178,5 @@ pub fn App.fill_bare(mut a: App) needs { Host, std.tasks.Tasks } {
     ids.clear()
     for l in a.doc.layers { for i in l.items { if a.pool[i].bare { ids.push(i) } } }
     a.rebuild_all(ids)
+    a.soil_all(ids)
 }

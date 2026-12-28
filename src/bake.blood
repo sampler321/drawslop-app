@@ -1,7 +1,7 @@
 /// Tips and papers as the graphics card wants them. Working one out needs nothing of the app, so it can be done on any core.
 namespace drawslop
 
-/// A tile to be made. how: 0 one that is made in the old way, on the spot; 1 a paper of the app's own, 2 a paper from a picture, 3 a tip pixel for pixel, 4 a round one of a hardness, 5 any other tip.
+/// A tile to be made. how: 0 one that is made in the old way, on the spot; 1 a paper of the app's own, 2 a paper from a picture, 3 a tip pixel for pixel, 4 a round one of a hardness, 5 any other tip, 6 and 7 the small ones, 10 the tile of print ink.
 pub struct Batter { how: u64 = 0, w: Want = Want {}, q: Drawn = Drawn {}, raw: Vec<u8> = [] }
 pub struct Baked { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
 
@@ -26,6 +26,7 @@ pub fn cook(t: Batter) -> Baked {
         // The small ones for the brush lists.
         6 => Baked { w: 128, h: 128, px: tip_tile(Tone { n: 128, v: tip_draw_at(t.w.key - LITTLE, 128) }) }
         7 => Baked { w: 256, h: 256, px: grain_draw_at(t.w.key - LITTLE, 2) }
+        10 => Baked { w: INK_SIDE, h: INK_SIDE, px: ink_tile() }
         _ => Baked {}
     }
 }
@@ -57,8 +58,66 @@ fn App.to_oven(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.tasks.T
     a.arrive.oven += 1
     a.arrive.jobs.push(.Bake { v: move v })
 }
+/// Whether the other thread is free to make a tile for the lists.
+fn App.away_free(a: App) -> bool { a.scribe.there && !a.opening && !a.job.on && a.drag == .None && a.scribe.n == 0 && !a.saving.on && !a.arrive.on && !a.arrive.keeping }
+/// Those from a picture are quick, and made on the spot.
+fn travels(w: Want) -> bool { w.key >= LITTLE && w.key - LITTLE < (if w.kind == 1 { USER_GRAIN } else { USER_TIP }) }
+/// Has the small tiles that were asked for last made there, eight at a time: by then the list may show others.
+fn App.send_small(mut a: App, racing: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let mine: Vec<Want> = []
+    while mine.len() < 8 {
+        let at = a.want.len()
+        let best: u64 = 0
+        for i in 0..a.want.len() {
+            let w = a.want[i]
+            if !travels(w) || racing && a.weighs(w) { continue }
+            let used = if w.kind == 0 { a.tip_at[w.slot].used } else { a.grain_at[w.slot].used }
+            if used >= best {
+                best = used
+                at = i
+            }
+        }
+        if at >= a.want.len() { break }
+        mine.push(a.want.remove(at) ?? Want {})
+    }
+    a.frames = 3
+    if mine.len() == 0 { return }
+    let was = a.arrive.oven
+    a.to_oven(mine)
+    if a.arrive.oven > was { a.arrive.small = move mine }
+}
+/// The tile of print ink, the first time something is drawn in it. It takes a tenth of a second on a tablet, so the other thread makes it;
+/// on the spot only when the pen is waiting for it, or a file.
+fn App.ink_step(mut a: App) needs { Host } {
+    if !a.inks || a.ink_there { return }
+    if a.scribe.there && a.drag == .None && !a.job.on && a.out_go == 0 {
+        if a.ink_asked { return }
+        a.ink_asked = true
+        a.arrive.oven += 1
+        a.arrive.jobs.push(.Bake { v: [Batter { how: 10, w: Want { kind: 1, slot: INK_SLOT.to_u64() } }] })
+        return
+    }
+    a.ink_there = true
+    let _ = Host.tile(1, INK_SLOT, INK_SIDE.to_u32(), INK_SIDE.to_u32(), ink_tile())
+}
+/// Whether the drawing itself has print ink in it, not just a list of brushes.
+fn App.has_ink(a: App) -> bool {
+    for l in a.doc.layers {
+        if l.grain > 0 { return true }
+        for i in l.items { for k in 0..ROWS { let r = SLOTS + i * ROWS + k; if r < a.table.len() && a.table[r].mat > 17.5 { return true } } }
+    }
+    false
+}
 /// Hands a finished tile to the graphics card, unless its place has gone to another one meanwhile.
 fn App.serve(mut a: App, t: Batter, q: Baked) needs { Host } {
+    if t.how == 10 {
+        a.ink_asked = false
+        if a.ink_there { return }
+        a.ink_there = true
+        let _ = Host.tile(1, INK_SLOT, q.w.to_u32(), q.h.to_u32(), q.px)
+        if !a.opening && a.has_ink() { a.touch() }
+        return
+    }
     if q.px.len() == 0 || (if t.w.kind == 0 { a.tip_at[t.w.slot].key } else { a.grain_at[t.w.slot].key }) != t.w.key { return }
     let _ = Host.tile(t.w.kind.to_u32(), t.w.slot.to_u32(), q.w.to_u32(), q.h.to_u32(), q.px)
     // The drawing itself never shows the small ones.

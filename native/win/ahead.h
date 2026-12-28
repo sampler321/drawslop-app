@@ -42,11 +42,26 @@ static bool lines(const DsDraw&x){return x.kind<4||x.kind==6;}
 static size_t shapeEnd(const DsDraw*d,size_t q,size_t end){size_t e=q;while(e<end&&(d[e].kind==6||d[e].kind==1))e++;if(e==q)return std::min(end,e+1);while(e<end&&d[e].kind==2)e++;return e;}
 /// Where a portion ends that begins at `q`: as many strokes as fit in `left`, one at least; lines next to each other stay together while they fit in twice that, as
 /// they are painted with four samples a dot and laid down as one; so do strokes with one mask. What smudges comes first in a portion of its own.
-static size_t portion(const DsDraw*d,size_t q,size_t end,const float*m,float&left){size_t e=q;const float most=left*2;float sum=0;while(e<end){size_t x=e;bool line=lines(d[e]);while(x<end&&d[x].kind==8)x++;if(x<end&&x>e&&(d[x].more&2)){while(x<end&&d[x].kind!=8&&d[x].kind!=10&&(d[x].more&2))x++;}else if(x<end&&d[x].kind==10){if(e>q)break;x=pastGround(d,x,end); /* a group on its own ground is laid down in one go, and by itself: see groupAhead() */}else if(x<end&&(x>e||!line)){x=shapeEnd(d,x,end);if(x<end&&d[x].kind==5)x++;}
+/// Which of the lines that follow each other are painted without being settled in between, as in plain(). 0: not a line.
+static int howOf(const DsDraw*d,size_t q,size_t b){const DsDraw&x=d[q];const uint32_t top=x.kind==6&&q+1<b&&d[q+1].kind==2?d[q+1].row:x.row;return lines(x)?1+(x.more&3)+(int)(top>>30&1)*4:0;}
+#ifdef __ANDROID__
+/// The picture that is painted in only keeps finished dots when a frame ends (see `soft` in android/d3d.h). Lines that belong together are not torn apart by that: their rims would
+/// be laid twice, and get harder.
+static bool holdOn(const DsDraw*d,size_t q,size_t end){while(q<end&&(!d[q].count||d[q].kind==5))q++;return msT&&msT->soft&&loose&&q<end&&d[q].kind!=8&&lines(d[q])&&howOf(d,q,end)==looseHow;}
+#else
+static bool holdOn(const DsDraw*,size_t,size_t){return false;}
+#endif
+#ifdef __ANDROID__
+static float cutCost(){return tw*(float)th*.15f;} // measured: a stroke in an outline takes some milliseconds for the cut alone
+#else
+static float cutCost(){return 0;}
+#endif
+static float costHere(const DsDraw*d,size_t i,const float*m); // see win/within.h
+static size_t portion(const DsDraw*d,size_t q,size_t end,const float*m,float&left){size_t e=q;const float most=std::max(left*2,1.f)/* at least one line: whoever has to go on with nothing left (holdOn) asked for ever, and the app stood still */;float sum=0;while(e<end){size_t x=e;bool line=lines(d[e]);while(x<end&&d[x].kind==8)x++;if(x<end&&x>e&&(d[x].more&2)){while(x<end&&d[x].kind!=8&&d[x].kind!=10&&(d[x].more&2))x++;}else if(x<end&&d[x].kind==10){if(e>q)break;x=pastGround(d,x,end); /* a group on its own ground is laid down in one go, and by itself: see groupAhead() */}else if(x<end&&(x>e||!line)){x=shapeEnd(d,x,end);if(x<end&&d[x].kind==5)x++;}
    else while(x<end&&lines(d[x])&&sum<most)for(const size_t z=shapeEnd(d,x,end);x<z;x++)sum+=drawCost(d[x],m);
   if(e>q){size_t y=e;while(y<end&&d[y].kind==8)y++;if(y<end&&d[y].kind==7)break;}
   // A heavy one does not come along at the end of others: it comes first in a portion of its own, where it is painted a few dabs a frame.
-  float c=0;for(size_t i=e;i<x;i++)c+=drawCost(d[i],m);if(e>q&&c>left*.3f)break;left-=c;e=x;if(left<=0)break;}
+  float c=0;for(size_t i=e;i<x;i++)c+=costHere(d,i,m);if(e>q&&c>left*.3f)break;left-=c;e=x;if(left<=0)break;}
  return e;}
 /// A heavy stroke of dabs that is painted a few dabs a frame, in paint buffers of its own: the stroke under the pen needs the others meanwhile.
 struct Filling{Paint p={};UINT w=0,h=0,at=0,at2=0;uint64_t key=0;void drop(){for(int i=0;i<4;i++){SAFE(p.v[i]);SAFE(p.r[i]);SAFE(p.t[i]);}key=0;w=h=0;}};static Filling filling;
