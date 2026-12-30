@@ -67,6 +67,12 @@ static void pictures() {
   IS(linuxWriteImage("t.jpg", px.data(), 40, 20, 160, 300, .95f)); v = linuxDecode("t.jpg", 4096, 0, w, h); IS(w == 40 && h == 20 && v.size() == px.size() && v[4 * 5] > 240 && v[4 * 5 + 1] < 20 && v[4 * 35 + 1] > 240);
   IS(!linuxWriteImage("no/such/folder/t.png", px.data(), 40, 20, 160, 300, 0));
   // A photo that says which side is up: 6 is a quarter turn. And one whose number points outside the file: that read 4 GB further on.
+  // In the inks of a press: orange, dark grey and paper, as Adobe writes it (turned round) and as others do.
+  for (int adobe = 0; adobe < 2; adobe++) for (int ycck = 0; ycck < 2; ycck++) {
+    const uint8_t ink[3][4] = {{0, 128, 255, 0}, {0, 0, 0, 204}, {0, 0, 0, 0}}; jpeg_compress_struct c = {}; jpeg_error_mgr e; c.err = jpeg_std_error(&e); jpeg_create_compress(&c); unsigned char *to = nullptr; unsigned long size = 0; jpeg_mem_dest(&c, &to, &size);
+    c.image_width = 48; c.image_height = 16; c.input_components = 4; c.in_color_space = JCS_CMYK; jpeg_set_defaults(&c); if (ycck) jpeg_set_colorspace(&c, JCS_YCCK); jpeg_set_quality(&c, 98, TRUE); c.write_Adobe_marker = adobe ? TRUE : FALSE; if (ycck && !adobe) { jpeg_destroy_compress(&c); free(to); continue; } // without the marker nobody can tell
+    jpeg_start_compress(&c, TRUE); std::vector<uint8_t> row(48 * 4); for (int x = 0; x < 48; x++) for (int k = 0; k < 4; k++) row[x * 4 + k] = adobe ? 255 - ink[x / 16][k] : ink[x / 16][k]; JSAMPROW q = row.data(); while (c.next_scanline < 16) jpeg_write_scanlines(&c, &q, 1); jpeg_finish_compress(&c); jpeg_destroy_compress(&c);
+    IS(linuxDecodeJpeg(to, size, v, w, h) && w == 48 && h == 16); auto by = [&](int x, int r, int g, int b) { const uint8_t *z = &v[(48 * 8 + x) * 4]; return abs(z[0] - r) < 6 && abs(z[1] - g) < 6 && abs(z[2] - b) < 6 && z[3] == 255; }; IS(by(8, 255, 127, 0)); IS(by(24, 51, 51, 51)); IS(by(40, 255, 255, 255)); free(to); }
   FILE *f = fopen("t.jpg", "rb"); std::string j(1 << 16, 0); j.resize(fread(&j[0], 1, j.size(), f)); fclose(f);
   auto turned = [&](uint32_t at) { std::string e = std::string("Exif\0\0II*\0", 10) + low(at, 4) + low(1, 2) + low(0x112, 2) + low(3, 2) + low(1, 4) + low(6, 4) + low(0, 4); return j.substr(0, 2) + "\xff\xe1" + (char)((e.size() + 2) >> 8) + (char)((e.size() + 2) & 255) + e + j.substr(2); };
   v = read(turned(8), w, h); IS(w == 20 && h == 40);

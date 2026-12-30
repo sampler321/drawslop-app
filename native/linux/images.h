@@ -227,7 +227,9 @@ static bool linuxDecodeJpegImpl(
     jpeg_destroy_decompress(&cinfo);
     return false;
   }
-  cinfo.out_color_space = JCS_RGB;
+  // Colours for a press: made red, green and blue the plain way, as on Android, without the profile of the press. Adobe writes the ink turned round.
+  const bool inks = cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK, turned = cinfo.saw_Adobe_marker;
+  cinfo.out_color_space = inks ? JCS_CMYK : JCS_RGB;
   jpeg_start_decompress(&cinfo);
 
   const uint32_t w = cinfo.output_width;
@@ -238,12 +240,21 @@ static bool linuxDecodeJpegImpl(
   }
 
   out.resize((size_t)w * h * 4);
-  rowBuf.resize((size_t)w * 3);
+  rowBuf.resize((size_t)w * (inks ? 4 : 3));
   while (cinfo.output_scanline < h) {
     const uint32_t y = cinfo.output_scanline;
     JSAMPROW rowPtr = rowBuf.data();
     jpeg_read_scanlines(&cinfo, &rowPtr, 1);
     uint8_t *dst = out.data() + (size_t)y * w * 4;
+    if (inks) {
+      for (uint32_t x = 0; x < w; x++) {
+        const uint8_t *q = &rowBuf[x * 4];
+        const int k = turned ? q[3] : 255 - q[3];
+        for (int c = 0; c < 3; c++) dst[x * 4 + c] = (uint8_t)(((turned ? q[c] : 255 - q[c]) * k + 127) / 255);
+        dst[x * 4 + 3] = 255;
+      }
+      continue;
+    }
     for (uint32_t x = 0; x < w; x++) {
       dst[x * 4 + 0] = rowBuf[x * 3 + 0];
       dst[x * 4 + 1] = rowBuf[x * 3 + 1];

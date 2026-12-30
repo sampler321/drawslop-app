@@ -40,6 +40,7 @@ jobs:
         run: |
           /opt/blood/blood test
           g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests
+          clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -o target/linux/hands && target/linux/hands
       - name: Package
         run: |
           desktop-file-validate native/linux/drawslop.desktop

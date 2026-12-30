@@ -64,6 +64,42 @@ int main(void) {
         IS(!next());
     }
 
+    /* Words from the keyboard on the screen: letter by letter, also those of more than one byte, and only while a field is open. */
+    words_commit(0, 0, "x"); words_done(0, 0, 1);
+    IS(!next());
+    dslx_wl_typing(2);
+    words_commit(0, 0, "a\xC3\xA9\xE6\xBC\xA2\xF0\x9F\x8E\xA8\n"); words_delete(0, 0, 1, 0); words_done(0, 0, 1);
+    const uint32_t say[6] = {8, 'a', 0xE9, 0x6F22, 0x1F3A8, 13};
+    for (int i = 0; i < 6; i++) IS(next() && e.kind == 13 && e.key == say[i]);
+    IS(!next());
+    words_commit(0, 0, 0); words_done(0, 0, 2); IS(!next());
+    { char many[1200]; memset(many, 0, sizeof many); for (int i = 0; i < 1000; i += 2) memcpy(many + i, "\xC3\xA9", 2); words_commit(0, 0, many); words_done(0, 0, 3); int n = 0; while (next()) { IS(e.key == 0xE9); n++; } IS(n > 100 && n <= 255); }
+    dslx_wl_typing(0);
+
+    /* A click of the wheel is one step; two fingers on a touchpad move the page, with Ctrl they zoom, and pinching zooms and turns by what is new. */
+    g_wl.mods = 0;
+    g_wl.ptr_x = 40; g_wl.ptr_y = 60;
+    ptr_axis_source(0, 0, WL_POINTER_AXIS_SOURCE_WHEEL); ptr_axis_discrete(0, 0, 0, 1); ptr_axis(0, 0, 9, 0, F(10)); ptr_frame(0, 0);
+    IS(next() && e.kind == 4 && e.p == -1 && e.x == 40 && !next());
+    ptr_axis_source(0, 0, WL_POINTER_AXIS_SOURCE_FINGER); ptr_axis(0, 0, 9, 0, F(3)); ptr_axis(0, 0, 9, 1, F(-2)); ptr_frame(0, 0);
+    IS(next() && e.kind == 15 && e.flags == 64 && e.tx == 4 && e.ty == -6 && e.p == 0 && e.y == 60 && !next());
+    ptr_axis_source(0, 0, WL_POINTER_AXIS_SOURCE_FINGER); ptr_axis(0, 0, 9, 0, F(3)); ptr_frame(0, 0);
+    IS(next() && e.kind == 15 && e.flags == 0 && !next());
+    ptr_axis_source(0, 0, WL_POINTER_AXIS_SOURCE_FINGER); ptr_axis_stop(0, 0, 9, 0); ptr_frame(0, 0);
+    IS(!next());
+    g_wl.mods = 8;
+    ptr_axis_source(0, 0, WL_POINTER_AXIS_SOURCE_FINGER); ptr_axis(0, 0, 9, 0, F(-50)); ptr_frame(0, 0);
+    IS(next() && e.kind == 15 && e.flags == 72 && e.tx == 0 && e.ty == 0 && fabsf(e.p - .5f) < 1e-6f && !next());
+    g_wl.mods = 0;
+    pinch_begin(0, 0, 1, 9, 0, 2);
+    pinch_update(0, 0, 9, F(1), F(0), F(2), F(90));
+    IS(next() && e.kind == 15 && e.flags == 64 && e.tx == 2 && fabsf(e.p - logf(2)) < 1e-6f && fabsf(e.tw - 1.5707963f) < 1e-5f && !next());
+    pinch_update(0, 0, 9, F(0), F(0), F(1), F(0));
+    IS(next() && e.flags == 0 && fabsf(e.p + logf(2)) < 1e-6f && e.tw == 0 && !next());
+    ptr_button(0, 0, 1, 9, BTN_LEFT, 1); IS(next() && e.kind == 1);
+    pinch_update(0, 0, 9, F(0), F(0), F(2), F(0)); IS(!next()); /* not under a line that is being drawn */
+    ptr_button(0, 0, 1, 9, BTN_LEFT, 0); IS(next() && e.kind == 3 && !next());
+
     /* A held key says itself again after a while; Ctrl+D held is still one copy; a key that is up says nothing. */
     if (g_wl.xkb_state) {
         kb_repeat_info(0, 0, 50, 30);

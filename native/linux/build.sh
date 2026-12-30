@@ -90,6 +90,8 @@ gen_wl() {
 }
 gen_wl "stable/xdg-shell/xdg-shell.xml" "xdg-shell"
 gen_wl "unstable/tablet/tablet-unstable-v2.xml" "tablet-v2"
+gen_wl "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml" "pointer-gestures"
+gen_wl "unstable/text-input/text-input-unstable-v3.xml" "text-input"
 gen_wl "stable/viewporter/viewporter.xml" "viewporter"
 gen_wl "staging/fractional-scale/fractional-scale-v1.xml" "fractional-scale-v1"
 

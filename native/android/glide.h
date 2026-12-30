@@ -23,7 +23,7 @@ static void glideShow(const DsFrame*f,ID3D11RenderTargetView*to){ID3D11ShaderRes
  if(psr){C->PSSetShader(psr,0,0);around(page,[&]{C->Draw(3,0);});}
  C->PSSetShaderResources(0,4,nul);if(to!=msR)C->OMSetRenderTargets(0,0,0);}
 /// Someone wants to look at the page as it is shown now: a colour is picked from it.
-static void glideLook(){if(glide.on&&acR[accI]){glideShow(&lf,acR[accI]);ex.stackK=0;}}
+static bool glideLook(){if(!glide.on||!acR[accI])return false;glideShow(&lf,acR[accI]);ex.stackK=0;return true;}
 /// Before the view moves away from the picture of the last frame.
 static bool glideTake(const DsLayer*l,size_t nl){if(near_.ok&&near_.key==glide.key&&(!far_.ok||far_.key!=glide.key||zoomOf(near_.m)<=zoomOf(far_.m)||zoomOf(far_.m)>=zoomOf(lf.m)))std::swap(near_,far_);
  if(!near_.room())return false;Still&s=near_;

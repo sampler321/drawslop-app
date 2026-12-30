@@ -21,6 +21,8 @@ int32_t dslx_wl_is_open(void);
 int32_t dslx_wl_is_closing(void);
 void    dslx_wl_set_title(const uint8_t *title, size_t len);
 void    dslx_wl_set_cursor(uint32_t kind);
+/* A field for words is open (1, 2) or not (0): the desktop shows its keyboard on the screen, if it has one. */
+void    dslx_wl_typing(uint32_t on);
 int32_t dslx_wl_toggle_fullscreen(void);
 int32_t dslx_wl_pump(uint32_t wait_ms);
 int32_t dslx_wl_peek(void);

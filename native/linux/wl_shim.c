@@ -18,6 +18,8 @@
 
 #include "xdg-shell-client-protocol.h"
 #include "tablet-v2-client-protocol.h"
+#include "pointer-gestures-client-protocol.h"
+#include "text-input-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 
@@ -57,6 +59,16 @@ static struct {
     struct wp_fractional_scale_manager_v1 *frac_mgr;
     struct wp_fractional_scale_v1 *frac_scale;
     struct zwp_tablet_manager_v2 *tablet_mgr;
+    struct zwp_text_input_manager_v3 *words_mgr;
+    struct zwp_text_input_v3 *words;
+    int words_here, words_want; /* the desktop lets this window have words; the app has a field open: 1 a search, 2 a name */
+    char words_new[512]; /* what comes with the next done */
+    uint32_t words_back;
+    struct zwp_pointer_gestures_v1 *gestures;
+    struct zwp_pointer_gesture_pinch_v1 *pinch;
+    struct { double x, y; int32_t clicks; uint32_t source, time; int any, on; } roll; /* what a wheel or two fingers did in this frame; on: the fingers are still down */
+    float pinch_was; /* how far apart the fingers were at the last step, 1 where they came down */
+    int pinch_new;
     struct zwp_tablet_seat_v2 *tablet_seat;
     struct pen_tool tools[MAX_TABLET_TOOLS];
 
@@ -443,9 +455,38 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32
         q_push(ev);
     }
 }
-static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+/* Two fingers on a touchpad move, zoom and turn the page, see App.trackpad; as on the Mac. */
+static void pad_moved(uint32_t time, float dx, float dy, float zoom, float turn, int fresh) {
+    if (g_wl.ptr_buttons) return;
+    DsEv ev = {0};
+    ev.kind = 15;
+    ev.id = 1;
+    ev.flags = g_wl.mods | (fresh ? 64 : 0);
+    ev.t = time;
+    ev.x = g_wl.ptr_x;
+    ev.y = g_wl.ptr_y;
+    ev.tx = dx * g_wl.scale;
+    ev.ty = dy * g_wl.scale;
+    ev.p = zoom;
+    ev.tw = turn;
+    q_push(ev);
+}
+static void ptr_frame(void *data, struct wl_pointer *p) {
     (void)data; (void)p;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+    if (!g_wl.roll.any) return;
+    const double x = g_wl.roll.x, y = g_wl.roll.y;
+    const int32_t clicks = g_wl.roll.clicks;
+    const uint32_t from = g_wl.roll.source, time = g_wl.roll.time;
+    const int fresh = !g_wl.roll.on;
+    memset(&g_wl.roll, 0, sizeof g_wl.roll);
+    g_wl.roll.source = from; /* said once by some, and it stays true */
+    if (from == WL_POINTER_AXIS_SOURCE_FINGER || from == WL_POINTER_AXIS_SOURCE_CONTINUOUS) {
+        g_wl.roll.on = 1;
+        if (g_wl.mods & 8) pad_moved(time, 0, 0, (float)(-y * .01), 0, fresh);
+        else pad_moved(time, (float)-x, (float)-y, 0, 0, fresh);
+        return;
+    }
+    if (y == 0 && !clicks) return;
     DsEv ev = {0};
     ev.kind = 4;
     ev.dev = 0;
@@ -454,13 +495,19 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t a
     ev.t = time;
     ev.x = g_wl.ptr_x;
     ev.y = g_wl.ptr_y;
-    ev.p = (float)(-wl_fixed_to_double(value) / 15.0);
+    ev.p = clicks ? (float)-clicks : (float)(-y / 15.0); /* a click of the wheel is one step, however far a desktop scrolls for it */
     q_push(ev);
 }
-static void ptr_frame(void *data, struct wl_pointer *p) { (void)data; (void)p; }
-static void ptr_axis_source(void *data, struct wl_pointer *p, uint32_t s) { (void)data; (void)p; (void)s; }
-static void ptr_axis_stop(void *data, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)data; (void)p; (void)t; (void)a; }
-static void ptr_axis_discrete(void *data, struct wl_pointer *p, uint32_t a, int32_t d) { (void)data; (void)p; (void)a; (void)d; }
+static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) g_wl.roll.y += wl_fixed_to_double(value);
+    else g_wl.roll.x += wl_fixed_to_double(value);
+    g_wl.roll.time = time;
+    g_wl.roll.any = 1;
+    if (p && wl_pointer_get_version(p) < WL_POINTER_FRAME_SINCE_VERSION) ptr_frame(data, p); /* an old desktop never says that this was all */
+}
+static void ptr_axis_source(void *data, struct wl_pointer *p, uint32_t s) { (void)data; (void)p; g_wl.roll.source = s; }
+static void ptr_axis_stop(void *data, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)data; (void)p; (void)t; (void)a; g_wl.roll.on = 0; }
+static void ptr_axis_discrete(void *data, struct wl_pointer *p, uint32_t a, int32_t d) { (void)data; (void)p; if (a == WL_POINTER_AXIS_VERTICAL_SCROLL) g_wl.roll.clicks += d; }
 #ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
 static void ptr_axis_value120(void *data, struct wl_pointer *p, uint32_t a, int32_t v) { (void)data; (void)p; (void)a; (void)v; }
 #endif
@@ -485,6 +532,32 @@ static const struct wl_pointer_listener ptr_l = {
     .axis_relative_direction = ptr_axis_rel_dir,
 #endif
 };
+
+/* ---- pinching on a touchpad ---- */
+static void pinch_begin(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t serial, uint32_t time, struct wl_surface *s, uint32_t fingers) {
+    (void)d; (void)g; (void)serial; (void)time; (void)s; (void)fingers;
+    g_wl.pinch_was = 1;
+    g_wl.pinch_new = 1;
+}
+static void pinch_update(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t time, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t scale, wl_fixed_t turn) {
+    (void)d; (void)g;
+    const float now = fmaxf((float)wl_fixed_to_double(scale), .01f);
+    pad_moved(time, (float)wl_fixed_to_double(dx), (float)wl_fixed_to_double(dy), logf(now / fmaxf(g_wl.pinch_was, .01f)), (float)(wl_fixed_to_double(turn) * 3.14159265358979 / 180), g_wl.pinch_new);
+    g_wl.pinch_was = now;
+    g_wl.pinch_new = 0;
+}
+static void pinch_end(void *d, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t serial, uint32_t time, int32_t cancelled) { (void)d; (void)g; (void)serial; (void)time; (void)cancelled; }
+static const struct zwp_pointer_gesture_pinch_v1_listener pinch_l = {
+    .begin = pinch_begin,
+    .update = pinch_update,
+    .end = pinch_end,
+};
+/* The seat and the gestures come in any order. */
+static void pinch_ask(void) {
+    if (g_wl.pinch || !g_wl.gestures || !g_wl.pointer) return;
+    g_wl.pinch = zwp_pointer_gestures_v1_get_pinch_gesture(g_wl.gestures, g_wl.pointer);
+    zwp_pointer_gesture_pinch_v1_add_listener(g_wl.pinch, &pinch_l, NULL);
+}
 
 /* ---- wl_keyboard listener (xkbcommon) ---- */
 /* The key as a shortcut. On a keyboard without Latin letters Ctrl+Z is still the key that has Z in one of its other layouts, or where Z is on an American one. */
@@ -621,6 +694,72 @@ static const struct wl_keyboard_listener kb_l = {
     .modifiers = kb_modifiers,
     .repeat_info = kb_repeat_info,
 };
+
+/* ---- the desktop's own keyboard on the screen, and what puts words together: accents, Chinese, Japanese ---- */
+static void words_say(void) {
+    if (!g_wl.words || !g_wl.words_here) return;
+    if (g_wl.words_want) {
+        zwp_text_input_v3_enable(g_wl.words);
+        zwp_text_input_v3_set_content_type(g_wl.words, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
+    } else zwp_text_input_v3_disable(g_wl.words);
+    zwp_text_input_v3_commit(g_wl.words);
+}
+static void words_enter(void *d, struct zwp_text_input_v3 *w, struct wl_surface *s) {
+    (void)d; (void)w; (void)s;
+    g_wl.words_here = 1;
+    if (g_wl.words_want) words_say();
+}
+static void words_leave(void *d, struct zwp_text_input_v3 *w, struct wl_surface *s) {
+    (void)d; (void)w; (void)s;
+    g_wl.words_here = 0;
+}
+static void words_part(void *d, struct zwp_text_input_v3 *w, const char *t, int32_t a, int32_t b) { (void)d; (void)w; (void)t; (void)a; (void)b; }
+static void words_commit(void *d, struct zwp_text_input_v3 *w, const char *t) {
+    (void)d; (void)w;
+    size_t n = t ? strlen(t) : 0;
+    if (n >= sizeof g_wl.words_new) { /* never half a letter */
+        n = sizeof g_wl.words_new - 1;
+        while (n && ((unsigned char)t[n] & 0xC0) == 0x80) n--;
+    }
+    if (n) memcpy(g_wl.words_new, t, n);
+    g_wl.words_new[n] = 0;
+}
+static void words_delete(void *d, struct zwp_text_input_v3 *w, uint32_t before, uint32_t after) { (void)d; (void)w; (void)after; g_wl.words_back = before < 256 ? before : 256; }
+static void words_letter(uint32_t c) {
+    DsEv ev = {0};
+    ev.kind = 13;
+    ev.key = c;
+    q_push(ev);
+}
+static void words_done(void *d, struct zwp_text_input_v3 *w, uint32_t serial) {
+    (void)d; (void)w; (void)serial;
+    if (g_wl.words_want) {
+        for (uint32_t i = 0; i < g_wl.words_back; i++) words_letter(8);
+        for (const unsigned char *q = (const unsigned char *)g_wl.words_new; *q;) {
+            uint32_t c = *q++;
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            if (more) c &= 0x3Fu >> more;
+            while (more-- && (*q & 0xC0) == 0x80) c = c << 6 | (*q++ & 0x3F);
+            if (c == 10) c = 13;
+            if (c == 13 || (c >= 32 && c != 127)) words_letter(c);
+        }
+    }
+    g_wl.words_back = 0;
+    g_wl.words_new[0] = 0;
+}
+static const struct zwp_text_input_v3_listener words_l = {
+    .enter = words_enter,
+    .leave = words_leave,
+    .preedit_string = words_part,
+    .commit_string = words_commit,
+    .delete_surrounding_text = words_delete,
+    .done = words_done,
+};
+void dslx_wl_typing(uint32_t on) {
+    if (g_wl.words_want == (int)on) return;
+    g_wl.words_want = (int)on;
+    words_say();
+}
 
 /* ---- wl_touch listener ---- */
 static void touch_set(int32_t id, float x, float y) {
@@ -872,7 +1011,10 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !g_wl.pointer) {
         g_wl.pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(g_wl.pointer, &ptr_l, NULL);
+        pinch_ask();
     } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && g_wl.pointer) {
+        if (g_wl.pinch) zwp_pointer_gesture_pinch_v1_destroy(g_wl.pinch);
+        g_wl.pinch = NULL;
         wl_pointer_destroy(g_wl.pointer);
         g_wl.pointer = NULL;
     }
@@ -918,6 +1060,11 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         g_wl.frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
     } else if (strcmp(iface, zwp_tablet_manager_v2_interface.name) == 0) {
         g_wl.tablet_mgr = wl_registry_bind(reg, name, &zwp_tablet_manager_v2_interface, 1);
+    } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0) {
+        g_wl.words_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
+    } else if (strcmp(iface, zwp_pointer_gestures_v1_interface.name) == 0) {
+        g_wl.gestures = wl_registry_bind(reg, name, &zwp_pointer_gestures_v1_interface, 1);
+        pinch_ask();
     }
 }
 static void reg_global_remove(void *data, struct wl_registry *reg, uint32_t name) { (void)data; (void)reg; (void)name; }
@@ -964,6 +1111,11 @@ int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h) {
         zwp_tablet_seat_v2_add_listener(g_wl.tablet_seat, &tablet_seat_l, NULL);
     }
 
+    if (g_wl.words_mgr && g_wl.seat) {
+        g_wl.words = zwp_text_input_manager_v3_get_text_input(g_wl.words_mgr, g_wl.seat);
+        zwp_text_input_v3_add_listener(g_wl.words, &words_l, NULL);
+    }
+
     g_wl.xdg_surface = xdg_wm_base_get_xdg_surface(g_wl.xdg_wm_base, g_wl.surface);
     xdg_surface_add_listener(g_wl.xdg_surface, &xdg_surface_l, NULL);
     g_wl.xdg_toplevel = xdg_surface_get_toplevel(g_wl.xdg_surface);
@@ -1000,6 +1152,10 @@ void dslx_wl_close(void) {
     }
     if (g_wl.tablet_seat) zwp_tablet_seat_v2_destroy(g_wl.tablet_seat);
     if (g_wl.tablet_mgr) zwp_tablet_manager_v2_destroy(g_wl.tablet_mgr);
+    if (g_wl.words) zwp_text_input_v3_destroy(g_wl.words);
+    if (g_wl.words_mgr) zwp_text_input_manager_v3_destroy(g_wl.words_mgr);
+    if (g_wl.pinch) zwp_pointer_gesture_pinch_v1_destroy(g_wl.pinch);
+    if (g_wl.gestures) zwp_pointer_gestures_v1_destroy(g_wl.gestures);
     if (g_wl.pointer) wl_pointer_destroy(g_wl.pointer);
     if (g_wl.keyboard) wl_keyboard_destroy(g_wl.keyboard);
     if (g_wl.touch) wl_touch_destroy(g_wl.touch);

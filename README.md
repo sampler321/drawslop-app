@@ -24,6 +24,7 @@ Downloads: <https://drawslop.pages.dev>. What does not work yet: [docs/KNOWN-PRO
 | Two fingers | Pan, zoom, rotate |
 | Two-, three-, four-finger tap | Undo, redo, hide the interface |
 | Wheel, Space + drag | Zoom, pan |
+| Two fingers on a touchpad (Mac, Linux) | Pan; pinch to zoom, turn to rotate |
 
 Drawings save themselves to `Documents/Drawslop`. The app exports PNG, JPG, SVG, PDF and Illustrator files. It imports Illustrator and Photoshop brush files; no brush files of others come with it.
 

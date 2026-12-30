@@ -358,7 +358,7 @@ static void drainWayland() {
  if (headless) return;
  DsEv ev;
  while (dslx_wl_pop_event(&ev)) {
-  if (ev.kind == 1 || ev.kind == 2 || ev.kind == 3 || ev.kind == 4 || ev.kind == 5 || ev.kind == 13) {
+  if (ev.kind == 1 || ev.kind == 2 || ev.kind == 3 || ev.kind == 4 || ev.kind == 5 || ev.kind == 13 || ev.kind == 15) {
    touched = nowms();
   }
   if (ev.kind == 8 && !fixed) {
@@ -422,7 +422,7 @@ API float ds_painted(void) { return partPainted; }
 API void ds_cursor(uint32_t k) { if (!headless) dslx_wl_set_cursor(k); }
 API int32_t ds_fullscreen(void) { return headless ? 0 : dslx_wl_toggle_fullscreen(); }
 API void ds_title(const uint8_t* p, size_t n) { if (!headless) dslx_wl_set_title(p, n); }
-API void ds_typing(uint32_t on) { (void)on; }
+API void ds_typing(uint32_t on) { if (!headless) dslx_wl_typing(on); }
 API void ds_doing(const uint8_t* p, size_t n) { (void)p; (void)n; }
 
 API int64_t ds_shader(const uint8_t* s, size_t n, uint8_t* e, size_t m) {
