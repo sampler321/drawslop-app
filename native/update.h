@@ -11,7 +11,9 @@
 #include <cstdlib>
 #include <cstring>
 #define UPD_LIST "https://drawslop.pages.dev/latest.txt"
+#ifndef UPD_PAGE
 #define UPD_PAGE "https://drawslop.pages.dev"
+#endif
 // 0 nothing yet, 1 asking, 2 known, 3 coming in, 4 it is there, 5 no answer, 6 it did not come in
 static std::atomic<int> updState{0};
 static std::mutex updLock;

@@ -2,6 +2,7 @@
 #pragma once
 #include <atomic>
 static std::atomic<int>updPart{0};
+#define UPD_PAGE "https://drawslop.pages.dev"
 #import <CommonCrypto/CommonDigest.h>
 static bool updTest(){return getenv("DS_SCRIPT")!=nullptr;}
 static std::string updOwn(){static std::string s=[]{NSString*v=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];return std::string(v?v.UTF8String:"");}();return s;}
