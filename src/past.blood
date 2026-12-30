@@ -257,8 +257,8 @@ pub fn App.open_sent(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let n = Host.opened(mut b)
     if n <= 0 { return }
     b.truncate(n.to_u64())
-    // A tablet hands over a copy: that one has no place of its own to be saved back to.
-    if (try std.text.from_utf8(b)).ok() is .Some(p) { a.take_file(p, Host.share("") != 0 && !p.starts_with(a.data)) }
+    // A tablet hands over a copy: that one has no place of its own to be saved back to, unless it was picked to work on (reach() in Files.java).
+    if (try std.text.from_utf8(b)).ok() is .Some(p) { a.take_file(p, Host.share("") != 0 && !p.starts_with(a.data) && !p.contains("/files/Elsewhere/")) }
 }
 /// Does with a file from outside what somebody most likely means by it: a drawing is opened, an SVG is placed, brushes are brought in, a picture is laid under.
 pub fn App.take_file(mut a: App, p: str, copy: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {

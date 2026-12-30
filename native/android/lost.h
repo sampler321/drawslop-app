@@ -6,7 +6,7 @@ static const EGLint GONE=0x300E; // EGL_CONTEXT_LOST
 /// Pens and fingers that are down as far as the app knows. When everything stops they are taken away first: a line then stays as far as it came.
 static std::vector<DsEv>downs;static int64_t told(const DsEv*o,int64_t k){for(int64_t i=0;i<k;i++){const DsEv&e=o[i];if(e.kind!=1&&e.kind!=2&&e.kind!=3&&e.kind!=11)continue;auto d=std::find_if(downs.begin(),downs.end(),[&](const DsEv&x){return x.id==e.id&&x.dev==e.dev;});if(e.kind==1&&d==downs.end())downs.push_back(e);else if(e.kind==2&&d!=downs.end())*d=e;else if((e.kind==3||e.kind==11)&&d!=downs.end())downs.erase(d);}return k;}
 static void lost(const char*why){if(glGone)return;glGone=true;char b[200];snprintf(b,200,"the graphics were lost (%s); saved and started again",why);logf("%s",b);boxNote(b);lostN=nowms()<20000?lostN+1:1;lostAgain=lostN<4;if(!lostAgain)logf("four times in a row: not started again");
- {std::lock_guard<std::mutex>g(mu);asleep=false;}for(DsEv e:downs){e.kind=11;e.t=nowms();post(e);}push(9,0,0,0,0,0,0);if(script){fclose(script);script=0;}}
+ {std::lock_guard<std::mutex>g(mu);asleep=false;}for(DsEv e:downs){e.kind=11;e.flags|=256;/* not the hand: the line stays */e.t=nowms();post(e);}push(9,0,0,0,0,0,0);if(script){fclose(script);script=0;}}
 /// After showing a picture or taking a window: is the chip still ours? A window that is gone is something else, a new one comes by itself.
 static void lostCheck(bool ok){if(ok)return;EGLint e=eglGetError();if(e==GONE)lost("taken away");else if(e==EGL_BAD_CONTEXT||e==EGL_BAD_DISPLAY||e==EGL_NOT_INITIALIZED)lost("its driver failed");else{static int n;if(++n<20)logf("picture not shown: %x",e);}}
 /// Before the app does anything: are they still there?

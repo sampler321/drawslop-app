@@ -1783,6 +1783,7 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
             a.touches.retain { t => t.id != e.id }
             if a.touches.len() == 0 { a.gest = 0 }
             // The system took the pointer away and it will never lift. A pen line stays as far as it came; a touch taken back was a palm and leaves nothing.
+            // 256: it was not the hand, the app itself has to stop; then a finger's line stays too.
             if owner && a.drag != .None {
                 if a.pad_on { pad_done(mut a) }
                 if a.drag == .Ui {
@@ -1791,7 +1792,7 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                     a.hot = 0
                     return true
                 }
-                if a.own_dev == 2 { cancel(mut a) }
+                if a.own_dev == 2 && !((e.flags & 256) != 0 && a.drag == .Ink) { cancel(mut a) }
                 let at = a.screen(if a.drag == .Ink { a.ink.last.p } else { a.last })
                 if a.drag != .None { a.release_canvas(Ev { x: at.x, y: at.y, ..e }, a.own_dev == 1) }
             }

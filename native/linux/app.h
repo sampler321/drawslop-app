@@ -59,7 +59,7 @@ static void lost(const char* why) {
  glGone = true;
  closing = true;
  logf("graphics lost (%s); closing", why);
- for (DsEv e : downs) { e.kind = 11; e.t = nowms(); post(e); }
+ for (DsEv e : downs) { e.kind = 11; e.flags |= 256; e.t = nowms(); post(e); }
  push(9, 0, 0, 0, 0, 0, 0);
  if (script) { fclose(script); script = 0; }
 }

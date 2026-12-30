@@ -300,14 +300,15 @@ test "a line the system cuts off is kept, a touch it takes back is not" {
         a.build_ui()
         a.finger = true
         let at = a.screen(pt(400.0, 400.0))
-        for dev in [2u32, 1u32] {
+        for w in [(2u32, 0u32, 0u64), (2u32, 256u32, 1u64), (1u32, 0u32, 2u64)] {
+            let dev = w.0
             a.now += 2000.0
             let e = Ev { dev: dev, id: 30 + dev, x: at.x, y: at.y, p: 0.5 }
             let _ = a.event(Ev { kind: 1, ..e })
             for i in 1..10u64 { let _ = a.event(Ev { kind: 2, x: at.x + i.to_f32() * 9.0, t: i.to_u32() * 8, ..e }) }
             assert a.drag == .Ink
-            let _ = a.event(Ev { kind: 11, x: at.x + 90.0, t: 80, ..e })
-            assert a.drag == .None && a.touches.len() == 0 && a.doc.layers[0].items.len() == (if dev == 1 { 1 } else { 0 })
+            let _ = a.event(Ev { kind: 11, x: at.x + 90.0, t: 80, flags: w.1, ..e })
+            assert a.drag == .None && a.touches.len() == 0 && a.doc.layers[0].items.len() == w.2
         }
     }
 }

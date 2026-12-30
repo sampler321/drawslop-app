@@ -265,9 +265,7 @@ API int32_t ds_open(void){
  shade(mn,"vsfan","vs_5_0",true,[](ID3DBlob*b){D3D11_INPUT_ELEMENT_DESC q[]={{"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_INSTANCE_DATA,1},{"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,8,D3D11_INPUT_PER_INSTANCE_DATA,1},{"TEXCOORD",2,DXGI_FORMAT_R32_FLOAT,0,20,D3D11_INPUT_PER_INSTANCE_DATA,1},{"TEXCOORD",5,DXGI_FORMAT_R32G32_FLOAT,1,0,D3D11_INPUT_PER_INSTANCE_DATA,1}};D->CreateVertexShader(b->GetBufferPointer(),b->GetBufferSize(),0,&vsf);D->CreateInputLayout(q,4,b->GetBufferPointer(),b->GetBufferSize(),&ilf);});
  auto P=[&](const std::string&s,const char*n,ID3D11PixelShader**o){shade(s,n,"ps_5_0",true,[o](ID3DBlob*q){D->CreatePixelShader(q->GetBufferPointer(),q->GetBufferSize(),0,o);});};
  P(mn,"ps",&ps);P(mn,"psnull",&psn);P(cp,"pscomp",&psc);
-#ifndef _WIN32
  P(cp,"pslay",&psly);
-#endif
  P(cp,"psart",&psa);P(cp,"psrim",&psr);P(cp,"pscopy",&pscp);P(cp,"psui",&psu);P(cp,"psthumb",&pst);shade(cp,"vsq","vs_5_0",true,[](ID3DBlob*b){D->CreateVertexShader(b->GetBufferPointer(),b->GetBufferSize(),0,&vsq);});
  shade(cp,"vsui","vs_5_0",true,[](ID3DBlob*b){D->CreateVertexShader(b->GetBufferPointer(),b->GetBufferSize(),0,&vsui);D->CreateInputLayout(e,6,b->GetBufferPointer(),b->GetBufferSize(),&ilui);});
  cbF=mkbuf(sizeof(float)*28,D3D11_BIND_CONSTANT_BUFFER,true);cbI=mkbuf(sizeof(float)*28,D3D11_BIND_CONSTANT_BUFFER,true);cbC=mkbuf(64,D3D11_BIND_CONSTANT_BUFFER,true);
@@ -823,7 +821,6 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  if(changed&&ex.artK!=artK)ex.artK=0;if(keep&&ex.artT&&ex.artK==underK)from=keep;
  // While an ordinary stroke is drawn, all that is new on the page lies in the box around it, now and one picture ago: the rest is still there from last time. As stack.h of the iPad.
  const D3D11_RECT whole_={0,0,(LONG)tw,(LONG)th};D3D11_RECT dmg=whole_;
-#ifndef _WIN32
  static struct{uint64_t k=0;int t=-1;D3D11_RECT r={};ID3D11Texture2D*in=0;}lastLive;
  if(force&&!inNav)lastLive.k=0;
  if(!inNav&&!force){D3D11_RECT nb={(LONG)tw,(LONG)th,0,0},v;bool plain_=psly&&(from>0?from==keep:!keep&&!changed&&ex.artK==artK&&(int)(l[0].tex%MAXL)==liveAt/* it is the lowest: only the paper lies under it */)&&liveAt>=0&&ex.artT;for(size_t q=0;q<nd&&plain_;q++)if(d[q].src==1&&d[q].count){const DsDraw&x=d[q];if(x.kind==3||(x.kind>6&&(x.kind!=7||liveNew.n!=1)))plain_=false;else if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)){nb.left=std::min(nb.left,v.left-3);nb.top=std::min(nb.top,v.top-3);nb.right=std::max(nb.right,v.right+3);nb.bottom=std::max(nb.bottom,v.bottom+3);}}
@@ -834,7 +831,6 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   bool held_=psly&&liveAt<0&&handShown&&ex.artT&&ex.artK==artK;bg=0;for(size_t i=0;i<nl&&held_;i++){if(!l[i].clip)bg=l[i].grain;if(l[i].visible&&l[i].visible!=2&&(l[i].blend||l[i].grain||(l[i].clip&&bg)||(wide_[l[i].tex%MAXL].ok&&wide_[l[i].tex%MAXL].show)))held_=false;}
   if(held_&&handOnly&&lastLive.k==stackK&&lastLive.t==-2&&lastLive.in==acT[0])dmg=handNew;
   if(paintAll||dmg.right<=dmg.left||dmg.bottom<=dmg.top)dmg=whole_;lastLive={plain_||held_?stackK:0,held_?-2:liveAt,nb,acT[0]};}
-#endif
  auto within=[&](D3D11_RECT q){return D3D11_RECT{std::max(q.left,dmg.left),std::max(q.top,dmg.top),std::min(q.right,dmg.right),std::min(q.bottom,dmg.bottom)};};
  if(ex.artT&&(from||ex.artK==artK)){if(!memcmp(&dmg,&whole_,sizeof dmg))C->CopyResource(acT[0],ex.artT);else{const D3D11_BOX x={(UINT)dmg.left,(UINT)dmg.top,0,(UINT)dmg.right,(UINT)dmg.bottom,1};C->CopySubresourceRegion(acT[0],0,(UINT)dmg.left,(UINT)dmg.top,0,ex.artT,0,&x);}}else{quad(psa,acR[0]);if(ak[24]>0){float k[8]={};memcpy(k,f->photo,16);k[4]=f->photo_a;comC(k,8);C->PSSetShaderResources(0,1,&phV);C->OMSetBlendState(bOver,0,~0u);C->PSSetShader(psph,0,0);C->Draw(3,0);C->PSSetShaderResources(0,1,nul);}
 #ifndef _WIN32
@@ -851,22 +847,18 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   if(!l[i].visible||l[i].visible==2||!lyV[t]||(l[i].clip&&base<0))continue;bool lv=t==liveAt,old=!lv&&memcmp(ls[t].m,f->m,24);float k[16]={l[i].opacity,(float)l[i].blend,(float)(l[i].clip?1:0),old?1.f:0.f};if(old){sharp(t);warp(ls[t].m,f->m,k+4);}
   if(l[i].clip){const bool was=base!=liveAt&&memcmp(ls[base].m,f->m,24);if(was)sharp(base);if(old&&!was)k[3]=2;else if(was&&!old){k[3]=3;warp(ls[base].m,f->m,k+4);}} // after a zoom one of the two may be painted anew before the other
   k[7]=(float)l[i].grain;k[11]=(float)(l[i].clip?baseG:0);for(int j=0;j<4;j++)k[12+j]=l[i].ink[j]>0xffffff?-1.f:(float)l[i].ink[j];comC(k,16);if((k[7]>0||k[11]>0)&&grV.size()>255&&grV[255])C->PSSetShaderResources(8,1,&grV[255]);C->OMSetRenderTargets(0,0,0);
-#ifndef _WIN32
   // One after the other onto the same picture, without a pass of its own for each: on a tablet every pass over the whole screen costs some milliseconds.
   // Only where it has paint: most layers of a drawing cover a small part of the page.
   D3D11_RECT has={0,0,(LONG)tw,(LONG)th};if(psly&&l[i].blend==0&&!lv){D3D11_RECT v;has={(LONG)tw,(LONG)th,0,0};for(size_t q=l[i].first,z=std::min<size_t>(q+l[i].count,nd);q<z;q++){const DsDraw&x=d[q];if(!x.count||x.kind==8)continue;if(x.kind>7){has={0,0,(LONG)tw,(LONG)th};break;}if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)){has.left=std::min(has.left,v.left);has.top=std::min(has.top,v.top);has.right=std::max(has.right,v.right);has.bottom=std::max(has.bottom,v.bottom);}}
    for(auto&h:heldV)if(h.swapped&&h.of==t){if(h.how!=0||h.laidR.right>h.laidR.left){has.left=std::min(has.left,h.laidR.left);has.top=std::min(has.top,h.laidR.top);has.right=std::max(has.right,h.laidR.right);has.bottom=std::max(has.bottom,h.laidR.bottom);}}
    if(old&&has.right>has.left){has.left=std::max(has.left-4,(LONG)0);has.top=std::max(has.top-4,(LONG)0);has.right=std::min(has.right+4,(LONG)tw);has.bottom=std::min(has.bottom+4,(LONG)th);}}
   if(psly&&l[i].blend==0&&k[7]<=0&&k[11]<=0&&(inNav||!old||!(wide_[t].ok&&wide_[t].show))){if(!inNav)wide_[t].laid=false;ID3D11ShaderResourceView*sv[3]={lv?ex.liveV:lyV[t],0,base<0?0:base==liveAt?ex.liveV:lyV[base]};C->PSSetShaderResources(0,3,sv);C->OMSetRenderTargets(1,&acR[a],0);C->OMSetBlendState(bOver,0,~0u);C->VSSetShader(vsq,0,0);C->PSSetShader(psly,0,0);has=within(has);if(has.right>has.left&&has.bottom>has.top){const D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&has);C->Draw(3,0);C->RSSetScissorRects(1,&all);}C->OMSetRenderTargets(0,0,0);C->PSSetShaderResources(0,4,nul);continue;}
-#endif
   const bool below=l[i].clip&&(base==liveAt||!memcmp(ls[base].m,f->m,24));if(!inNav)wide_[t].laid=old&&layWide(f,t,l[i].clip?base:-1,below?base==liveAt?ex.liveV:lyV[base]:0,k,acV[a],acR[1-a]);
   ID3D11ShaderResourceView*sv[3]={lv?ex.liveV:lyV[t],acV[a],base<0?0:base==liveAt?ex.liveV:lyV[base]};C->PSSetShaderResources(0,3,sv);quad(psc,acR[1-a]);viewport(tw,th);C->PSSetShaderResources(0,4,nul);a=1-a;}
  if(!inNav&&!toFile&&psr){C->OMSetRenderTargets(1,&acR[a],0);C->OMSetBlendState(bOver,0,~0u);C->VSSetShader(vsq,0,0);C->PSSetShader(psr,0,0);
-#ifndef _WIN32
   // On the page itself it lays nothing: where that lies straight only what is around it is gone over.
   const D3D11_RECT all={0,0,(LONG)tw,(LONG)th};if(f->m[1]==0&&f->m[3]==0&&f->m[0]>0&&f->m[4]>0){auto at=[](float v,UINT most){return(LONG)std::clamp(v,0.f,(float)most);};const LONG x0=at(ceilf(f->art[0]*f->m[0]+f->m[2])+2,tw),y0=at(ceilf(f->art[1]*f->m[4]+f->m[5])+2,th),x1=std::max(x0,at(floorf((f->art[0]+f->art[2])*f->m[0]+f->m[2])-2,tw)),y1=std::max(y0,at(floorf((f->art[1]+f->art[3])*f->m[4]+f->m[5])-2,th));
    const D3D11_RECT v[4]={{0,0,(LONG)tw,y0},{0,y1,(LONG)tw,(LONG)th},{0,y0,x0,y1},{x1,y0,(LONG)tw,y1}};for(D3D11_RECT q:v){q=within(q);if(q.right>q.left&&q.bottom>q.top){C->RSSetScissorRects(1,&q);C->Draw(3,0);}}C->RSSetScissorRects(1,&all);}else
-#endif
   {C->RSSetScissorRects(1,&dmg);C->Draw(3,0);C->RSSetScissorRects(1,&whole_);}C->OMSetRenderTargets(0,0,0);C->OMSetBlendState(bNone,0,~0u);} // paint stays on the page, on the screen
  if(paper){comC(sk,4);C->OMSetRenderTargets(1,&acR[a],0);C->PSSetShaderResources(0,1,&sheetV);C->OMSetBlendState(bMul,0,~0u);C->VSSetShader(vsq,0,0);C->PSSetShader(pssh,0,0);C->RSSetScissorRects(1,&dmg);C->Draw(3,0);C->RSSetScissorRects(1,&whole_);C->PSSetShaderResources(0,1,nul);C->OMSetRenderTargets(0,0,0);C->OMSetBlendState(bNone,0,~0u);}
  if(liveAt<0){ex.stackK=stackK;ex.stackA=a;}return a;}
@@ -922,7 +914,7 @@ API int32_t ds_tile(uint32_t kind,uint32_t sl,uint32_t w,uint32_t h,const uint8_
  D3D11_TEXTURE2D_DESC d={w,h,0,1,bpp==1?DXGI_FORMAT_R8_UNORM:bpp==2?DXGI_FORMAT_R8G8_UNORM:DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS};ID3D11Texture2D*t=0;ID3D11ShaderResourceView*v=0;if(FAILED(D->CreateTexture2D(&d,0,&t))){logf("tile %ux%u failed",w,h);return 0;}C->UpdateSubresource(t,0,0,px,w*bpp,0);D->CreateShaderResourceView(t,0,&v);SAFE(t);if(!v)return 0;C->GenerateMips(v);if(const uint8_t sp=kind&&bpp==2?spreadOf(px,(int)w,(int)h,2):0){double m=0;for(size_t i=0;i<(size_t)w*h;i++)m+=px[i*2];const uint8_t last[2]={(uint8_t)(m/w/h+.5),sp};D3D11_TEXTURE2D_DESC e;ID3D11Resource*x=0;v->GetResource(&x);((ID3D11Texture2D*)x)->GetDesc(&e);C->UpdateSubresource(x,e.MipLevels-1,0,last,2,0);SAFE(x);}SAFE(V[sl]);V[sl]=v;G[sl]=++tileGen;return 1;}
 #ifdef _WIN32
 /// The graphics card went away (driver update, crash, unplugged). Everything drawn is safe in the app: it closes as usual, which saves, and starts again with the drawing open.
-static void lost(){static bool once=false;if(once)return;once=true;const bool ends=closing||leaving;/* closed by hand or shutting down already: then it stays closed */logf("graphics card lost, %s",ends?"closing already":"starting again");closing=true;lostHands();push(9,0,0,0,0,0,0);
+static void lost(){static bool once=false;if(once)return;once=true;const bool ends=closing||leaving;/* closed by hand or shutting down already: then it stays closed */logf("graphics card lost, %s",ends?"closing already":"starting again");closing=true;lostHands(256);push(9,0,0,0,0,0,0);
  if(script||ends||!lostAgain())return;
  atexit([]{wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);STARTUPINFOW s={sizeof s};PROCESS_INFORMATION p={};if(CreateProcessW(me,0,0,0,FALSE,0,0,0,&s,&p)){CloseHandle(p.hThread);CloseHandle(p.hProcess);}});}
 #else
@@ -1128,9 +1120,16 @@ API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 0;std::wstring a=wid
 API int64_t ds_opened(uint8_t*o,size_t n){while(!asked.empty()){std::wstring a=asked.front();asked.erase(asked.begin());if(int64_t r=narrow(spelled(a).c_str(),o,n)){if(!script)push(14,0,0,0,0,0,0);return r;}}return 0;}
 #include "win/crash.h"
 #include "win/left.h"
-API int64_t ds_datadir(uint8_t*o,size_t n){PWSTR p;if(FAILED(SHGetKnownFolderPath(FOLDERID_Documents,0,0,&p)))return 0;std::wstring s=std::wstring(p)+(testCopy()?L"\\Drawslop-test":L"\\Drawslop");CoTaskMemFree(p);if(testCopy()){wchar_t e[MAX_PATH];if(GetEnvironmentVariableW(L"DS_DATA",e,MAX_PATH))s=e;}
+/// The folder of the app, asked for more than once and decided once: it must not become another one while the app runs.
+static std::wstring ownFolder(){auto in=[](const KNOWNFOLDERID&k){PWSTR p=0;std::wstring s;if(SUCCEEDED(SHGetKnownFolderPath(k,KF_FLAG_DONT_VERIFY,0,&p))&&p)s=std::wstring(p)+(testCopy()?L"\\Drawslop-test":L"\\Drawslop");CoTaskMemFree(p);return s;};std::wstring s=in(FOLDERID_Documents);if(testCopy()){wchar_t e[MAX_PATH];if(GetEnvironmentVariableW(L"DS_DATA",e,MAX_PATH))s=e;}
  else{wchar_t me[MAX_PATH]=L"";GetModuleFileNameW(0,me,MAX_PATH);auto is=[](const std::wstring&d){return GetFileAttributesW(d.c_str())!=INVALID_FILE_ATTRIBUTES;};if(wcsstr(me,L"-test")&&!is(s)&&is(s+L"-test"))s+=L"-test";} // "jan-test" drew with an older version, which put everything there: it stays in use, or the drawings would seem gone
- CreateDirectoryW(s.c_str(),0);for(auto&c:s)if(c=='\\')c='/';home=s;boxStart(s);return narrow(s.c_str(),o,n);}
+ auto place=[](const std::wstring&d){if(d.empty())return false;CreateDirectoryW(d.c_str(),0);DWORD a=GetFileAttributesW(d.c_str());return a!=INVALID_FILE_ATTRIBUTES&&(a&FILE_ATTRIBUTE_DIRECTORY);};
+ // Documents on a drive that is not connected: without a folder nothing could be saved, and nobody would know. On this computer itself there always is one.
+ if(!place(s)){std::wstring l=in(FOLDERID_LocalAppData);if(!l.empty())CreateDirectoryW(l.c_str(),0);l+=L"\\Drawings";const bool ok=l.size()>9&&place(l);logf("no way to %ls, now %ls",s.c_str(),ok?l.c_str():L"nowhere");
+  if(!script)MessageBoxW(0,((ok?L"Drawslop can't reach your Documents folder. Is a drive or network not connected?\n\nUntil it is back, your drawings are kept here:\n"+l:L"Drawslop can't reach a folder to keep your drawings in. What you draw now can only be kept with Save as.")+(s.empty()?L"":L"\n\nIt could not reach:\n"+s)).c_str(),L"Drawslop",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
+  if(!ok)return L"";s=l;}
+ for(auto&c:s)if(c=='\\')c='/';return s;}
+API int64_t ds_datadir(uint8_t*o,size_t n){static const std::wstring s=ownFolder();if(s.empty())return 0;home=s;boxStart(s);return narrow(s.c_str(),o,n);}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){WIN32_FIND_DATAW f;HANDLE h=FindFirstFileW((wide(p,n)+L"\\*").c_str(),&f);if(h==INVALID_HANDLE_VALUE)return 0;std::vector<std::wstring>v;do{if(!(f.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))v.push_back(f.cFileName);}while(FindNextFileW(h,&f));FindClose(h);std::sort(v.begin(),v.end());std::wstring s;for(auto&q:v){s+=q;s+=L"\n";}return narrow(s.c_str(),o,m);}
 API uint64_t ds_mtime(const uint8_t*p,size_t n){WIN32_FILE_ATTRIBUTE_DATA a;if(!GetFileAttributesExW(wide(p,n).c_str(),GetFileExInfoStandard,&a))return 0;return((uint64_t)a.ftLastWriteTime.dwHighDateTime<<32)|a.ftLastWriteTime.dwLowDateTime;}
 API void ds_cursor(uint32_t k){static uint32_t l=99;if(k==l)return;l=k;cur=k==1?0:LoadCursor(0,k==2?IDC_SIZEALL:k==3?IDC_HAND:k==4?IDC_CROSS:IDC_ARROW);SetCursor(cur);}

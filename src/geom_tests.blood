@@ -209,6 +209,23 @@ test "ink keeps up with the pen, rounds a corner little even at full speed, and 
     for s in k.pts { near = fmin(near, s.p.dist(pt(199.5, 0.0))) }
     assert near < 7.0 && k.pts[k.pts.len() - 1].p.dist(elbow(254.0)) < 0.5 && k.pts[k.pts.len() - 1].w > 0.3
 }
+test "ink ends where the pen lifted, also when samples come in bunches with one time stamp" {
+    for bunch in [1u64, 2, 3, 4] {
+        let k = Ink {}
+        let b = presets()[0].b
+        k.begin(Raw { p: elbow(0.0), w: 0.2, t: 0.0 }, b, true)
+        for i in 1..=24u64 { k.add(Raw { p: elbow(i.to_f32() * 5.0), w: 0.6, t: (i / bunch * bunch).to_f32() * 5.0 }, b, true, 0.0, 1.0) }
+        k.lift(Raw { p: elbow(125.0), w: 0.0, t: if bunch == 1 { 125.0 } else { 120.0 } }, b, 1.0)
+        assert k.pts[k.pts.len() - 1].p.dist(elbow(125.0)) < 1.0 && k.pts[k.pts.len() - 1].w > 0.3
+    }
+    // The last bunch is cut short by the lift.
+    let k = Ink {}
+    let b = presets()[0].b
+    k.begin(Raw { p: elbow(0.0), w: 0.2, t: 0.0 }, b, true)
+    for i in 1..=23u64 { k.add(Raw { p: elbow(i.to_f32() * 5.0), w: 0.6, t: (i / 4 * 4).to_f32() * 5.0 }, b, true, 0.0, 1.0) }
+    k.lift(Raw { p: elbow(118.0), w: 0.0, t: 100.0 }, b, 1.0)
+    assert k.pts[k.pts.len() - 1].p.dist(elbow(118.0)) < 1.0
+}
 test "resting without a word in the middle of a stroke moves no ink" {
     for soft in [0.0f32, 0.45, 1.0] { for rest in [30.0f32, 100.0, 400.0, 2000.0] {
         // Full smoothing is asked for: it reaches over a short gap.

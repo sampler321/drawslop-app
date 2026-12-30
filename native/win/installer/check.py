@@ -23,7 +23,8 @@ def words():
     for s in os.environ.get('SECRET', '').split(','): put('a word from SECRET', s)
     return v
 
-PATTERNS = [('a home path', rb'(?i)[/\\]users[/\\](?!public)[a-z0-9]'), ('a path of a build', rb'(?i)\.pdb\b|build ?tools[/\\]'),
+# A name before .pdb: those four signs alone turn up by chance in the packed installer, once in some 50 builds.
+PATTERNS = [('a home path', rb'(?i)[/\\]users[/\\](?!public)[a-z0-9]'), ('a path of a build', rb'(?i)[\w /\\:-]{4}\.pdb\b|build ?tools[/\\]'),
     ('an e-mail address', rb'(?i)\b[a-z0-9._+-]{2,}@[a-z0-9-]{2,}\.(com|nl|net|org|pl|eu|io|agency)\b'), ('an IP address', rb'(?<![\d.])(?!127\.0\.0\.1|0\.0\.0\.0|255\.)(?:10|100|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])')]
 
 def pieces(folder):

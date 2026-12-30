@@ -66,7 +66,8 @@ static void glassKeys(bool on){typedef HRESULT(WINAPI*Make)(PCWSTR,UINT32,void*,
 
 /// Pens, fingers and buttons that are down. When the graphics card goes away they are taken away first: a line then stays as far as it came.
 static std::vector<std::pair<uint32_t,uint32_t>>downs;static void lifted(uint32_t id){downs.erase(std::remove_if(downs.begin(),downs.end(),[&](auto&d){return d.second==id;}),downs.end());}
-static void lostHands(){auto v=downs;downs.clear();for(auto&d:v)push(11,d.first,d.second,0,0,0,0);}
+/// how 256: the app itself has to stop, a line of a finger stays too.
+static void lostHands(uint32_t how=0){auto v=downs;downs.clear();for(auto&d:v)push(11,d.first,d.second,how,0,0,0);}
 // ---- keys
 /// The number the app knows a key by, 0 for one it has no use for: that is left to Windows. The same keys as on the iPad, with Home and End for names.
 /// The two that make a brush smaller and larger are [ and ]. Where a keyboard has other letters there, it is still the two keys right of P: by their names they would be apart, or the wrong way round.

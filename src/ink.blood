@@ -249,8 +249,9 @@ priv fn Ink.ahead(k: Ink, b: Brush, now: f32, move out: Vec<S>, way: P) -> Vec<S
 }
 /// The pen left the surface at `r`: often a good way past its last sample.
 pub fn Ink.lift(mut k: Ink, r: Raw, b: Brush, px: f32) {
-    let dt = r.t - k.last.t
     let d = r.p.dist(k.last.p)
+    // Samples that come in bunches with one time stamp: the way to here took as long as the pen needed for it.
+    let dt = if r.t > k.last.t || d < 0.01 * px { r.t - k.last.t } else { clampf(d / fmax(k.pace, 0.0001), 1.0, 12.0) }
     if !k.snapped && dt > 0.0 && dt < 40.0 && d > 0.7 * px && d < k.pace * dt * 3.0 + 4.0 * px {
         // The pressure of a lifted pen says nothing: carry on as it was going.
         let n = k.nibs.len()
@@ -259,7 +260,7 @@ pub fn Ink.lift(mut k: Ink, r: Raw, b: Brush, px: f32) {
         let rope = b.stab * 60.0 * px
         let off = r.p.sub(k.anchor)
         if off.len() > rope { k.anchor = r.p.sub(off.unit().mul(rope)) }
-        k.nibs.push(Nib { p: k.anchor, w: w, t: r.t, ..e })
+        k.nibs.push(Nib { p: k.anchor, w: w, t: k.last.t + dt, ..e })
     }
     k.finish(b)
 }

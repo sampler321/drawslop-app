@@ -308,7 +308,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             String s = f.getText().toString().replace('/', '-').trim(); while (s.startsWith(".")) s = s.substring(1); if (s.isEmpty()) s = "Untitled";
             if (ext.equals("slop") && (s.equals("autosave") || s.equals("autosave.slop"))) s = "autosave 1"; // that file is the app's own: the next drawing would be written over this one
             String n = s; File p = new File(docs, s.endsWith("." + ext) ? s : s + "." + ext);
-            if (!p.exists()) { chose(p); return; }
+            if (!p.exists() && copy(p.getName(), Environment.DIRECTORY_DOWNLOADS + "/Drawslop/") == null) { chose(p); return; }
             new AlertDialog.Builder(this).setTitle("Replace “" + p.getName() + "”?").setCancelable(false).setNegativeButton("Rename", (e, j) -> save(ext, n)).setPositiveButton("Replace", (e, j) -> chose(p)).show();
         }).create();
         // The keyboard comes with it, as on the iPad.
@@ -346,7 +346,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         new Thread(() -> {
             String n = files.name(u).toLowerCase(Locale.ROOT);
             boolean sure = kind == 1 || kind == 4 && n.endsWith(".svg") || kind == 7 && (n.endsWith(".slopbrush") || n.endsWith(".abr") || n.endsWith(".ai"));
-            String p = sure ? files.fetch(u) : null; if (p != null) { hand(p); return; }
+            String p = !sure ? null : kind == 1 ? files.reach(u) : files.fetch(u); if (p != null) { hand(p); return; } // a drawing is saved back to where it was picked
             runOnUiThread(() -> Toast.makeText(this, sure ? "Could not read that file" : "Android closed Drawslop while you were choosing. Your drawing is still here; please choose the file again.", Toast.LENGTH_LONG).show());
         }).start();
     }
@@ -376,6 +376,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         // Remembered are where it is, the name it got there and what was written, or nothing for that while it is being written.
         boolean shared = "Shared".equals(f.getParentFile().getName()); String key = (shared ? "Shared/" : "") + f.getName(), place = Environment.DIRECTORY_DOWNLOADS + "/Drawslop/" + (shared ? "Shared/" : "");
         ContentResolver r = getContentResolver(); SharedPreferences had = getSharedPreferences("copies", 0); String[] was = had.getString(key, "").split("\n", -1);
+        // Exported before, and only in Download now: that one is what is meant.
+        if (!f.exists()) { Uri u = copy(key, place); if (u != null) return u; }
         if (!f.canRead()) throw new FileNotFoundException(f.getPath());
         if (!was[0].isEmpty() && there(Uri.parse(was[0]), was.length > 1 ? was[1] : f.getName(), place)) {
             if (docs.getUsableSpace() < f.length()) throw new IOException("no room"); // the copy that is there stays whole
@@ -393,6 +395,18 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         String m; try { m = fill(u, f); v.clear(); v.put(MediaStore.MediaColumns.IS_PENDING, 0); r.update(u, v, null, null); } catch (IOException | RuntimeException e) { drop(u); throw e; }
         had.edit().putString(key, u + "\n" + files.name(u) + "\n" + m).commit(); return u;
     }
+    /** The copy in Download that was made before, null when it is not there under its name any more. */
+    Uri copy(String key, String place) {
+        String[] was = getSharedPreferences("copies", 0).getString(key, "").split("\n", -1); if (was[0].isEmpty()) return null;
+        Uri u = Uri.parse(was[0]); return there(u, was.length > 1 ? was[1] : key.substring(key.lastIndexOf('/') + 1), place) ? u : null;
+    }
+    /** A finished picture or page is only needed once: when the copy in Download is whole, the one in the app's own folder goes. Drawings stay, those are worked on. */
+    synchronized void once(String n) {
+        String[] was = getSharedPreferences("copies", 0).getString(n, "").split("\n", -1); File f = new File(docs, n);
+        if (!n.matches(".*\\.(png|jpg|pdf|svg|ai)") || was.length < 3 || was[2].isEmpty() || !f.exists() || copy(n, Environment.DIRECTORY_DOWNLOADS + "/Drawslop/") == null || !was[2].equals(mark(Uri.parse(was[0])))) return;
+        try (InputStream i = new FileInputStream(f)) { if (!was[2].equals(hex(sum(i)))) return; } catch (IOException e) { Log.w("drawslop", e); return; }
+        if (f.delete()) Log.i("drawslop", n + " is in Download only now");
+    }
     boolean there(Uri u, String name, String place) {
         try (android.database.Cursor q = getContentResolver().query(u, new String[]{MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_TRASHED}, null, null, null)) {
             return q != null && q.moveToFirst() && name.equals(q.getString(0)) && place.equalsIgnoreCase(q.getString(1)) && q.getInt(2) == 0;
@@ -406,8 +420,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
     /** What is there now, null when it can not be read. */
     String mark(Uri u) {
-        try (InputStream i = getContentResolver().openInputStream(u)) { MessageDigest d = digest(); byte[] b = new byte[1 << 16]; for (int n; (n = i.read(b)) > 0; ) d.update(b, 0, n); return hex(d); } catch (IOException | RuntimeException e) { Log.w("drawslop", e); return null; }
+        try (InputStream i = getContentResolver().openInputStream(u)) { return hex(sum(i)); } catch (IOException | RuntimeException e) { Log.w("drawslop", e); return null; }
     }
+    static MessageDigest sum(InputStream i) throws IOException { MessageDigest d = digest(); byte[] b = new byte[1 << 16]; for (int n; (n = i.read(b)) > 0; ) d.update(b, 0, n); return d; }
     static MessageDigest digest() { try { return MessageDigest.getInstance("SHA-256"); } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); } }
     static String hex(MessageDigest d) { StringBuilder h = new StringBuilder(); for (byte b : d.digest()) h.append(String.format("%02x", b)); return h.toString(); }
     void drop(Uri u) { try { getContentResolver().delete(u, null, null); } catch (RuntimeException e) { Log.w("drawslop", e); } }
@@ -419,14 +434,14 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     void watch() {
         if (watch != null) return;
         // Every file is written under another name first and gets its own when it is whole: only that counts.
-        watch = new FileObserver(docs, FileObserver.MOVED_TO) { @Override public void onEvent(int e, String n) { if (n != null && chosen.contains(n)) try { String s = files.name(publish(new File(docs, n))); runOnUiThread(() -> Toast.makeText(Main.this, "Also in Download, Drawslop: " + s, Toast.LENGTH_LONG).show()); } catch (Exception x) { failed(n + " could not be put in Download. Is the tablet full?", x); } } };
+        watch = new FileObserver(docs, FileObserver.MOVED_TO) { @Override public void onEvent(int e, String n) { if (n != null && chosen.contains(n)) try { String s = files.name(publish(new File(docs, n))); once(n); boolean also = new File(docs, n).exists(); runOnUiThread(() -> Toast.makeText(Main.this, (also ? "Also in" : "In") + " Download, Drawslop: " + s, Toast.LENGTH_LONG).show()); } catch (Exception x) { failed(n + " could not be put in Download. Is the tablet full?", x); } } };
         watch.startWatching();
     }
     /** Drawings that have a copy in Download keep it up to date after a restart too. A copy that was being written when the app was closed may be half: that one is made again. */
     void watchAgain() {
-        List<File> half = new ArrayList<>();
-        getSharedPreferences("copies", 0).getAll().forEach((n, was) -> { File f = new File(docs, n); if (n.contains("/") || n.equals("autosave.slop") || !f.exists()) return; if (n.endsWith(".slop")) { chosen.add(n); watch(); } if (was.toString().endsWith("\n")) half.add(f); });
-        if (!half.isEmpty()) new Thread(() -> { for (File f : half) try { publish(f); } catch (Exception e) { Log.w("drawslop", e); } }).start();
+        List<File> half = new ArrayList<>(); List<String> done = new ArrayList<>();
+        getSharedPreferences("copies", 0).getAll().forEach((n, was) -> { File f = new File(docs, n); if (n.contains("/") || n.equals("autosave.slop") || !f.exists()) return; if (n.endsWith(".slop")) { chosen.add(n); watch(); } if (was.toString().endsWith("\n")) half.add(f); else if (!n.endsWith(".slop")) done.add(n); });
+        if (half.size() + done.size() > 0) new Thread(() -> { for (File f : half) try { publish(f); } catch (Exception e) { Log.w("drawslop", e); } for (String n : done) once(n); }).start();
     }
     static byte[] decode(String path, int most, int how, int[] size) throws IOException {
         Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(new File(path)), (d, info, s) -> {
