@@ -546,6 +546,7 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     a.load_kept()
     if brush_sheet(mut a) { return }
     a.load_shelf()
+    a.keys_read()
     // Once more: only now is the brush in hand known by its place in the library.
     a.load_kit()
     a.wall = std.time.wall_ns()
@@ -701,6 +702,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         }
         a.open_sent()
         a.newer_step()
+        a.brush_back()
         if count > 0 || live_now { a.calm = a.now } else { if a.now - a.calm > 700.0 { a.warm_up() } }
         if a.drag == .None { a.watch_shader() }
         if count > 0 { a.frames = 3 }

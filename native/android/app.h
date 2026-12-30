@@ -104,7 +104,7 @@ API float ds_painted(void){return partPainted;}
 /// The other hosts open the file of the brush shader here. It can not be compiled on a tablet (see ds_shader), so the button says so instead of doing nothing.
 API void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;tell("say","Brush shaders of your own don't work on Android yet");}
 /// Android lets only its own installer put in apps, and this one asks for no internet: the way is the website or F-Droid. State 7: only that can be offered.
-API int64_t ds_update(uint32_t what,uint8_t*o,size_t n){if(what==2)tell("page","https://drawslop.pages.dev");const std::string s="||7|0";if(s.size()>n)return 0;memcpy(o,s.data(),s.size());return(int64_t)s.size();}
+API int64_t ds_update(uint32_t what,uint8_t*o,size_t n){if(what==2)tell("page","https://drawslop.pages.dev");const std::string s=std::string(box?box->ver:"")+"||7|0";if(s.size()>n)return 0;memcpy(o,s.data(),s.size());return(int64_t)s.size();}
 API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 1;tell("share",wide(p,n));return 1;} // an exported file may be in Download only by now: Java knows, and says so when it is nowhere
 /// Writes a drawing back to where it was picked, see Files.java. -1: a file of the app itself. Without data the copy here becomes what the file is now.
 API int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){std::string f=wide(p,n);if(!f.compare(0,docs.size()+1,docs+"/"))return -1;static jmethodID j=E->GetMethodID(Me,"put","(Ljava/lang/String;Ljava/nio/ByteBuffer;)I");jstring s=E->NewStringUTF(f.c_str());jobject b=m?E->NewDirectByteBuffer((void*)d,(jlong)m):0;jint r=E->CallIntMethod(me,j,s,b);if(threw())r=0;E->DeleteLocalRef(s);if(b)E->DeleteLocalRef(b);return r;}

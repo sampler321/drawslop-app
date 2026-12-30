@@ -1825,7 +1825,22 @@ pub fn App.trackpad(mut a: App, e: Ev) -> bool {
     if e.tw != 0.0 { a.turn_by(p, e.tw) }
     false
 }
+/// A key went down. It may be one that somebody chose for something else than it does by itself.
 priv fn App.key(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.naming.what > 0 || a.typing { return a.key_does(e) }
+    let was = (a.ctrl, a.shift)
+    if a.key_taken(e.key, was.0, was.1) {
+        a.frames = 3
+        return
+    }
+    let q = a.keys.meant(e.key, was.0, was.1) ?? return
+    a.ctrl = q.ctrl
+    a.shift = q.shift
+    a.key_does(Ev { key: q.key, ..e })
+    a.ctrl = was.0
+    a.shift = was.1
+}
+priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let k = e.key
     let held = (e.flags & 64) != 0
     // Letters go to the search field; see type_in.
@@ -1863,6 +1878,7 @@ priv fn App.key(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             88 => a.cut_sel()
             86 => a.paste_sel()
             48 => a.fit_view()
+            75 => a.pop = if a.pop == .Keys { .None } else { .Keys }
             219 => if a.sel.len() > 0 { a.order_sel(false) }
             221 => if a.sel.len() > 0 { a.order_sel(true) }
             _ => {}

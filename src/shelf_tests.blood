@@ -151,5 +151,28 @@ test "a brush of your own goes from the list, one that comes with the app does n
         assert a.presets.len() == 2 && a.preset == 0
         a.drop_brush(9)
         assert a.presets.len() == 2
+        // Undo brings the last one back, in its place and in the hand; it is not about the drawing then.
+        assert a.gone_first()
+        a.do_undo()
+        a.brush_back()
+        assert a.presets.len() == 3 && a.preset == 2 && a.presets[2].name == "B 3" && !a.gone_first()
+        a.drop_brush(1)
+        a.new_layer("One")
+        a.mark()
+        assert !a.gone_first()
+        a.do_undo()
+        a.brush_back()
+        assert a.presets.len() == 2
+    }
+}
+test "a copy of a brush is one of your own, with a name of its own, and the first stays as it is" {
+    provide { Host, std.sys.Host } {
+        let a = App { data: "/nowhere/at/all" }
+        a.presets.push(Preset { name: "Fern", group: 4, b: Brush { size: 70.0 } })
+        a.twin_brush(0)
+        a.twin_brush(0)
+        assert a.presets.len() == 3 && a.preset == 2 && a.group == 5
+        assert a.presets[0].group == 4 && a.presets[1].group == 5 && a.presets[1].name == "Fern copy" && a.presets[2].name == "Fern copy 2"
+        assert a.presets[2].b.size == 70.0
     }
 }

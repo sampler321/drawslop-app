@@ -31,7 +31,7 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     if a.icon_btn(4, I_FULL, a.w - 26.0 * d, y, b, false, true) { a.full_screen() }
     if a.icon_btn(5, I_SHARE, a.w - 72.0 * d, y, b, a.pop == .File, true) { toggle_pop(mut a, .File) }
     if a.icon_btn(1, I_HOME, 30.0 * d, y, b, false, true) { a.go_home() }
-    let cu = a.undo.len() > 0 || a.pen_live
+    let cu = a.undo.len() > 0 || a.pen_live || a.gone_first()
     let cr = a.redo.len() > 0
     if a.icon_btn(2, I_UNDO, 84.0 * d, y, b, false, cu) { a.do_undo() }
     if a.icon_btn(3, I_REDO, 128.0 * d, y, b, false, cr) { a.do_redo() }
@@ -610,17 +610,17 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
     let w = 270.0 * d
     let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
     let top = a.top() + 8.0 * d
-    let y = a.tall_panel(x, top, w, (if a.mishap.notes { 434.0 } else { 386.0 }) * d)
+    let y = a.tall_panel(x, top, w, (if a.mishap.notes { 470.0 } else { 422.0 }) * d)
     let ix = x + 8.0 * d
     let iw = w - 16.0 * d
     let k = 36.0 * d
     let q = y + 8.0 * d
     let hit = false
-    if row_btn(mut a, 602, ix, q, iw, "Save", "Ctrl S") {
+    if row_btn(mut a, 602, ix, q, iw, "Save", a.key_text(31)) {
         a.save(false)
         hit = true
     }
-    if row_btn(mut a, 603, ix, q + k, iw, "Save as...", "Ctrl Shift S") {
+    if row_btn(mut a, 603, ix, q + k, iw, "Save as...", a.key_text(32)) {
         a.save(true)
         hit = true
     }
@@ -638,7 +638,7 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
     let s = z + k * 2.0 + 12.0 * d
     if a.switch(607, ix + 12.0 * d, s, iw - 24.0 * d, "Light interface", a.light) { a.light = !a.light }
     if a.switch(608, ix + 12.0 * d, s + 36.0 * d, iw - 24.0 * d, "Draw with finger", a.finger) { a.finger = !a.finger }
-    a.text(3, ix + 12.0 * d, s + 88.0 * d, "Tab hides the interface", t.dim)
+    a.text(3, ix + 12.0 * d, s + 88.0 * d, "${key_name(a.keys.now(16).key)} hides the interface", t.dim)
     if a.mishap.notes {
         a.box(ix + 12.0 * d, s + 105.0 * d, iw - 24.0 * d, 1.0, 0.0, t.line)
         if row_btn(mut a, 616, ix, s + 111.0 * d, iw, if Host.share("") != 0 { "Send crash notes..." } else { "Show crash notes" }, "") {
@@ -648,8 +648,12 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
     }
     let u = s + (if a.mishap.notes { 153.0 } else { 105.0 }) * d
     a.box(ix + 12.0 * d, u, iw - 24.0 * d, 1.0, 0.0, t.line)
-    if row_btn(mut a, 617, ix, u + 6.0 * d, iw, a.newer.says(), a.newer.own.clone()) { a.newer_tap() }
-    if a.newer.state != 7 { if a.switch(618, ix + 12.0 * d, u + 48.0 * d, iw - 24.0 * d, "Look for updates by itself", !a.newer.quiet) { a.newer_quiet() } }
+    if row_btn(mut a, 619, ix, u + 6.0 * d, iw, "Keyboard shortcuts", a.key_text(36)) {
+        a.pop = .Keys
+        return
+    }
+    if row_btn(mut a, 617, ix, u + 42.0 * d, iw, a.newer.says(), a.newer.own.clone()) { a.newer_tap() }
+    if a.newer.state != 7 { if a.switch(618, ix + 12.0 * d, u + 84.0 * d, iw - 24.0 * d, "Look for updates by itself", !a.newer.quiet) { a.newer_quiet() } }
     if hit { a.pop = .None }
 }
 /// The reference photo beside the drawing: drag it anywhere, pull its corner to resize.
@@ -1482,6 +1486,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             .Fill => a.fill_menu()
             .Scan => a.scan_window()
             .Export => a.export_sheet()
+            .Keys => a.keys_window()
             .Simplify => a.simplify_window()
             .None => {}
         }
@@ -1489,6 +1494,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     } else { if !a.home.on { a.back_button() } }
     a.level = 0
     if (a.pop != .Brushes && a.pop != .Size && !a.pal.naming || a.zen) && !a.home.on && a.naming.what == 0 { a.typing = false }
+    if a.pop != .Keys || a.zen { a.keys.wait = .None }
     if a.pop != .Simplify || a.zen { a.end_tune(true) }
     if a.pop != .Scan && a.scan.w > 0 { a.scan = Take {} }
     a.sync_circle()

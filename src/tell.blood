@@ -166,6 +166,7 @@ fn App.help_card(mut a: App) {
     if a.scrolling { a.tell.ask = T_CLOSE }
     let id = if a.tell.ask == 0 { T_HELP } else { a.tell.ask }
     let q = explain_on(system_of(a.data), id, a.tell.about, a.tool)
+    if id == T_HELP && !a.newer.own.is_empty() { q.1 = "${q.1} This is Drawslop ${a.newer.own}." }
     let w = fmin(310.0 * d, a.w - 16.0 * d)
     let lines = a.lines_of(0, q.1, w - 36.0 * d)
     let more = opens(id)

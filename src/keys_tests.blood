@@ -1,0 +1,44 @@
+namespace drawslop
+
+test "every shortcut in the list has a name, a group and a key, and no two have the same key" {
+    for i in 0..KEY_LIST.len() {
+        let q = key_of(i)
+        assert !q.0.is_empty() && q.1.group < KEY_GROUPS.len() && q.1.key > 0
+        for j in 0..i {
+            let p = key_of(j).1
+            assert p.key != q.1.key || p.ctrl != q.1.ctrl || p.shift != q.1.shift
+        }
+    }
+    assert key_of(0).0 == "Brush" && key_of(19).0 == "Undo" && key_of(31).0 == "Save" && key_of(32).0 == "Save as" && key_of(36).0 == "Keyboard shortcuts" && key_of(16).0 == "Hide the buttons"
+}
+test "a key somebody chose stands for the one it replaces, and that one does nothing any more" {
+    let k = Keys {}
+    // The brush on Q, and undo on U with Ctrl.
+    k.put(OwnKey { act: 0, key: 81 })
+    k.put(OwnKey { act: 19, key: 85, ctrl: true })
+    let q = k.meant(81, false, false) ?? KeyOf {}
+    assert q.key == 66 && !q.ctrl
+    assert k.meant(66, false, false).is_none() && k.meant(90, true, false).is_none()
+    q = k.meant(85, true, false) ?? KeyOf {}
+    assert q.key == 90 && q.ctrl
+    // What nobody touched stays: the eraser, redo with Shift, and the space bar.
+    assert (k.meant(69, false, false) ?? KeyOf {}).key == 69 && (k.meant(90, true, true) ?? KeyOf {}).key == 90 && (k.meant(32, false, false) ?? KeyOf {}).key == 32
+    // Back to its own key: then there is nothing to keep.
+    k.put(OwnKey { act: 0, key: 66 })
+    assert k.own.len() == 1
+}
+test "the next key goes to what waits for it, and takes itself away from what had it" {
+    provide { Host, std.sys.Host } {
+        let a = App { data: "/nowhere/at/all" }
+        assert !a.key_taken(81, false, false)
+        a.keys.wait = .Some(0)
+        // Shift by itself is not a key yet.
+        assert a.key_taken(16, false, true) && a.keys.wait == .Some(0)
+        assert a.key_taken(69, false, false) && a.keys.wait.is_none()
+        assert a.keys.now(0).key == 69 && a.keys.now(1).key == 0
+        a.keys.wait = .Some(0)
+        assert a.key_taken(27, false, false) && a.keys.now(0).key == 69
+        a.keys.wait = .Some(0)
+        assert a.key_taken(8, false, false) && a.keys.now(0).key == 0 && a.key_text(0) == ""
+    }
+}

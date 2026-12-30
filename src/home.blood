@@ -327,8 +327,15 @@ pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         // A newer version, when there is room for it beside the title.
         let after = (78.0 + a.text_w(2, title) / d) * d
         let there = a.newer.state == 3 || a.newer.state == 4 || (a.newer.state == 2 || a.newer.state == 6) && a.newer.is_newer()
-        if there && after + 200.0 * d < x { if a.btn(1806, after, y - bh * 0.5, 184.0 * d, bh, a.newer.says(), true) { a.newer_tap() } }
+        if there && after + 200.0 * d < x { if a.btn(1809, after, y - bh * 0.5, 184.0 * d, bh, a.newer.says(), true) { a.newer_tap() } }
         if a.btn(1804, x, y - bh * 0.5, bar[2] * d, bh, if small { "Deleted" } else { "Recently deleted" }, false) { return a.show_bin(true) }
+    }
+    // Which version this is, in the corner.
+    if !a.newer.own.is_empty() {
+        let v = "Drawslop ${a.newer.own}"
+        let vw = a.text_w(3, v) + 20.0 * d
+        a.box(10.0 * d, a.h - 36.0 * d, vw, 26.0 * d, 8.0 * d, t.desk)
+        a.text(3, 20.0 * d, a.h - 23.0 * d, v, t.dim)
     }
     if !a.home.menu.is_empty() { a.card_menu() }
     if a.home.asks > 0 {

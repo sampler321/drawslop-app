@@ -476,6 +476,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let from = clampf(std.f32.floor((off - hh) / rh), 0.0, a.rows.len().to_f32()).to_u64()
     let picked: Option<u64> = .None
     let gone: Option<u64> = .None
+    let twin: Option<u64> = .None
     a.little = true
     for r in from..a.rows.len() {
         let ry = std.f32.round(ly + hh) + r.to_f32() * rh - off
@@ -486,18 +487,33 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let bh = rh - 6.0 * d
         if on { a.box(lx, ry, lw - 6.0 * d, bh, 10.0 * d, t.on) } else { if a.over(lx, ry, lw - 6.0 * d, bh) && !a.scrolling { a.box(lx, ry, lw - 6.0 * d, bh, 10.0 * d, t.field) } }
         let ink = if on { rgb(0xffffff) } else { t.ink }
-        let name = a.fitted(1, shown_name(a.presets[i]), lw - (if on { if a.presets[i].group >= 5 { 150.0 } else { 110.0 } } else { 66.0 }) * d)
+        // The trash can was tapped: the right side of the row asks.
+        let asks = on && a.sure == 900000 + i && a.presets[i].group >= 5
+        let marks: f32 = if asks { 220.0 } else { if !on { 66.0 } else { if a.presets[i].group >= 5 { 190.0 } else { 150.0 } } }
+        let name = a.fitted(1, shown_name(a.presets[i]), lw - marks * d)
         let nw = a.text_w(1, name)
         a.text(1, lx + 12.0 * d, ry + 16.0 * d, name, ink)
         if mixed {
             // Where it lives, when there is room for it.
             let g = a.presets[i].group
             let s = if g < 6 { a.group_name(g) } else { plain(last_part(parts_of(a.group_name(g)).2)) }
-            let room = lw - (if on { if a.presets[i].group >= 5 { 162.0 } else { 122.0 } } else { 78.0 }) * d - nw
+            let room = lw - (marks + 12.0) * d - nw
             if room > 60.0 * d { a.text(3, lx + 22.0 * d + nw, ry + 16.5 * d, a.fitted(3, s, room), if on { ink.fade(0.75) } else { t.dim }) }
         }
         let b2 = a.presets[i].b
-        a.preview(b2, lx + 12.0 * d, ry + 26.0 * d, lw - 30.0 * d, bh - 30.0 * d, ink, true)
+        a.preview(b2, lx + 12.0 * d, ry + 26.0 * d, lw - (if asks { 220.0 } else { 30.0 }) * d, bh - 30.0 * d, ink, true)
+        if asks {
+            let bx = lx + lw - 16.0 * d
+            let bt = bh - 16.0 * d
+            if a.over(bx - 96.0 * d, ry + 8.0 * d, 96.0 * d, bt) { a.box(bx - 97.5 * d, ry + 6.5 * d, 99.0 * d, bt + 3.0 * d, 11.0 * d, rgb(0xffffff).fade(0.4)) }
+            a.box(bx - 96.0 * d, ry + 8.0 * d, 96.0 * d, bt, 10.0 * d, rgb(0xd9372a))
+            a.text_mid(1, bx - 48.0 * d, ry + bh * 0.5, "Delete", rgb(0xffffff))
+            a.box(bx - 192.0 * d, ry + 8.0 * d, 88.0 * d, bt, 10.0 * d, rgb(0xffffff).fade(0.22))
+            a.text_mid(1, bx - 148.0 * d, ry + bh * 0.5, "Cancel", rgb(0xffffff))
+            if a.tap(900000 + i, bx - 96.0 * d, ry, 100.0 * d, bh) { gone = .Some(i) }
+            if a.tap(950000 + i, bx - 196.0 * d, ry, 96.0 * d, bh) { a.sure = 0 }
+            continue
+        }
         let key = a.key_of(i)
         let fav = a.shelf.fav.contains(key)
         let sx = lx + lw - 28.0 * d
@@ -511,18 +527,15 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.icon(I_NAME, sx - 40.0 * d, ry + 17.0 * d, 17.0 * d, ink)
             if a.tap(30000 + i, sx - 66.0 * d, ry, b, b) { a.name_it(2, i) }
             a.bare(30000 + i)
+            // A copy to change goes for all of them.
+            let px = sx - (if a.presets[i].group >= 5 { 120.0 } else { 80.0 }) * d
+            a.icon(I_COPY, px, ry + 17.0 * d, 17.0 * d, ink)
+            if a.tap(960000 + i, px - 22.0 * d, ry, 42.0 * d, b) { twin = .Some(i) }
+            a.bare(960000 + i)
             // Of the brushes that come with the app none goes: there would be no way back.
             if a.presets[i].group >= 5 {
-                let sure = a.sure == 900000 + i && a.now - a.sure_at < 3000.0
-                if sure { a.dot(pt(sx - 80.0 * d, ry + 17.0 * d), 14.0 * d, rgb(0xd9372a)) }
                 a.icon(I_TRASH, sx - 80.0 * d, ry + 17.0 * d, 17.0 * d, ink)
-                if a.tap(900000 + i, sx - 104.0 * d, ry, 42.0 * d, b) {
-                    if sure { gone = .Some(i) } else {
-                        a.sure = 900000 + i
-                        a.sure_at = a.now
-                        a.say("Tap again to delete ${plain(name)}")
-                    }
-                }
+                if a.tap(900000 + i, sx - 104.0 * d, ry, 42.0 * d, b) { a.sure = 900000 + i }
                 a.bare(900000 + i)
             }
         }
@@ -541,20 +554,63 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.drop_brush(i)
         return
     }
+    if twin is .Some(i) {
+        a.twin_brush(i)
+        return
+    }
     if picked is .Some(i) {
         a.pick_brush(i)
         a.keep_shelf()
     }
 }
+/// A copy of a brush among those of your own, picked, with a name nobody has yet.
+pub fn App.twin_brush(mut a: App, i: u64) needs { std.sys.Fs } {
+    if i >= a.presets.len() { return }
+    let from = shown_name(a.presets[i])
+    let name = "$from copy"
+    let n: u64 = 2
+    while a.has_own(name) {
+        name = "$from copy $n"
+        n += 1
+    }
+    let b = a.presets[i].b
+    a.query = ""
+    a.typing = false
+    a.new_preset(name, b)
+    a.keep_brushes()
+    a.keep_shelf()
+    a.say("Copied to Made by me")
+}
+fn App.has_own(a: App, name: str) -> bool {
+    for p in a.presets { if p.group == 5 && p.name == name { return true } }
+    false
+}
+/// The brush that was deleted last, as long as undo can bring it back.
+pub struct GoneBrush { on: bool = false, p: Preset = Preset {}, at: u64 = 0, held: bool = false, steps: u64 = 0, back: bool = false }
 /// Takes a brush of your own, or one that was brought in, off the list. The brush in hand stays what it is.
 pub fn App.drop_brush(mut a: App, i: u64) needs { std.sys.Fs } {
     if i >= a.presets.len() || a.presets[i].group < 5 { return }
     let g = a.presets[i].group
     let it = a.preset
-    let _ = a.presets.remove(i) ?? Preset {}
+    let p = a.presets.remove(i) ?? return
+    a.gone = GoneBrush { on: true, p: move p, at: i, held: it == i, steps: a.undo.len() + a.marks }
     if it == i { a.preset = 0 } else { if it > i && it <= a.presets.len() { a.preset = it - 1 } }
     a.keep_group(g)
-    a.say(if it == i { "Brush deleted. You can still draw with it until you pick another." } else { "Brush deleted" })
+    a.say("Brush deleted. Undo brings it back.")
+}
+/// Whether undo is about the brush that just went, and not about the drawing: nothing was done to that since.
+pub fn App.gone_first(a: App) -> bool { a.gone.on && a.gone.steps == a.undo.len() + a.marks }
+/// Puts it back where it was.
+fn App.brush_back(mut a: App) needs { std.sys.Fs } {
+    if !a.gone.back { return }
+    let q = std.mem.replace(mut a.gone, GoneBrush {})
+    let at = if q.at < a.presets.len() { q.at } else { a.presets.len() }
+    let g = q.p.group
+    let _ = try a.presets.insert(at, q.p)
+    if q.held { a.preset = at } else { if a.preset >= at { a.preset += 1 } }
+    a.keep_group(g)
+    a.say("Brush is back")
+    a.frames = 3
 }
 priv fn own_brushes(mut a: App, x: f32, y: f32, w: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi

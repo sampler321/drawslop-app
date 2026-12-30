@@ -161,10 +161,10 @@ float4 psart(Q i):SV_Target{float2 q=i.sv.xy; // paper: screen -> world through 
  // No paper at all: squares, as every drawing app shows it. They keep their size on the screen.
  if(bg.a>1.5){float2 q=floor(w/px/18);p=fmod(abs(q.x+q.y),2)<.5?.93:.80;}
  if(misc.z>0){float2 g=abs(frac(w/misc.z+.5)-.5)*misc.z/px;float l=1-saturate(min(g.x,g.y));p=lerp(p,float3(.35,.55,.9),l*.28);}
- float sh=exp(-max(max(d.x,d.y),0)/px*.045)*.32;float a=lerp(1,min(bg.a,1),inside);return float4(lerp(desk.rgb*(1-sh),p,inside)*a,a);}
+ float sh=exp(-max(max(d.x,d.y),0)/px*.045)*(desk.g>.5?0:.32);float a=lerp(1,min(bg.a,1),inside);return float4(lerp(desk.rgb*(1-sh),p,inside)*a,a);}
 // What lies around the page, laid over paint that sticks out of it.
 float4 psrim(Q i):SV_Target{float det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z),w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,hs=art.zw*.5,d=abs(w-art.xy-hs)-hs;float px=1/sqrt(abs(det)),out_=1-saturate(.5-max(d.x,d.y)/px);
- return float4(desk.rgb*(1-exp(-max(max(d.x,d.y),0)/px*.045)*.32),1)*out_;}
+ return float4(desk.rgb*(1-exp(-max(max(d.x,d.y),0)/px*.045)*(desk.g>.5?0:.32)),1)*out_;}
 float4 psphoto(Q i):SV_Target{float det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z),w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,u=(w-k.xy)/k.zw,n;src.GetDimensions(n.x,n.y);if(any(u<0)||any(u>1)||any(w<art.xy)||any(w>art.xy+art.zw))return 0;return src.SampleLevel(clampS,u,max(0,log2(n.x/max(k.z*sqrt(abs(det)),1e-3))))*k2.x;} // k where it lies, k2.x how strong
 // Paper over everything, to be multiplied with what is there. k.x size of a sheet on the canvas, k.y how strong, k.z without its colour.
 float4 pssheet(Q i):SV_Target{float det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z),w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,n;src.GetDimensions(n.x,n.y);float s=sqrt(abs(det));float2 hs=art.zw*.5,d=abs(w-art.xy-hs)-hs;float3 c=src.SampleLevel(wrapS,w/k.x,max(0,log2(n.x/max(k.x*s,1e-3)))).rgb;if(k.z>.5)c=min(1,lum(c)*1.03);return float4(lerp(1,c,saturate(.5-max(d.x,d.y)*s)*k.y),1);}
