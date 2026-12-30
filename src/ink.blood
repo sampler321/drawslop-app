@@ -34,6 +34,7 @@ pub struct Ink {
     bunch_n: u64 = 0
     bunch_was: u64 = 0
     bunch_ms: f32 = 0.0
+    bunch_at: u64 = 0      // and the first sample of the last bunch in `nibs`
 }
 pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.on = true
@@ -56,8 +57,7 @@ pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.snapped = false
     k.bunch_t = r.t
     k.bunch_n = 1
-    k.bunch_was = 1
-    k.bunch_ms = 0.0
+    k.bunch_at = 0
     k.nibs.push(Nib { p: r.p, w: k.pr, t: r.t, lean: r.lean, s: smooth_ms(b, 0.0) })
     k.pts.push(S { p: r.p, w: b.width_at(k.pr), f: k.pr, t: r.lean })
 }
@@ -71,6 +71,8 @@ pub fn smooth_ms(b: Brush, fast: f32) -> f32 {
 /// `px` is the size of one screen pixel in canvas units; `lean` is 0 upright .. 1 flat.
 pub fn Ink.add(mut k: Ink, got: Raw, b: Brush, real: bool, lean: f32, px: f32) {
     k.px = px
+    // Told twice.
+    if got.t <= k.bunch_t && got.p.dist(k.tip) < 0.01 * px { return }
     let r = Raw { t: k.spread(got.t), ..got }
     let dt = fmax(r.t - k.last.t, 0.0)
     if dt <= 0.0 {
@@ -109,8 +111,13 @@ pub fn Ink.add(mut k: Ink, got: Raw, b: Brush, real: bool, lean: f32, px: f32) {
 /// too flat: the others are spread over the time until the next bunch, as many as the last one had.
 priv fn Ink.spread(mut k: Ink, t: f32) -> f32 {
     if t > k.bunch_t {
-        if t - k.bunch_t < 60.0 { k.bunch_ms = t - k.bunch_t }
-        k.bunch_was = k.bunch_n
+        k.settle(t)
+        k.bunch_at = k.nibs.len()
+        // The first touch comes alone: what the line before taught still holds.
+        if k.nibs.len() > 1 {
+            if t - k.bunch_t < 60.0 { k.bunch_ms = t - k.bunch_t }
+            k.bunch_was = k.bunch_n
+        }
         k.bunch_n = 1
         k.bunch_t = t
         return t
@@ -118,6 +125,15 @@ priv fn Ink.spread(mut k: Ink, t: f32) -> f32 {
     k.bunch_n += 1
     if t < k.bunch_t || k.bunch_n > k.bunch_was || k.bunch_ms < 4.0 { return t }
     t + k.bunch_ms * (k.bunch_n - 1).to_f32() / k.bunch_was.to_f32()
+}
+/// Now it is known how long the last bunch had: its samples share that time, and none lies later than what comes after it.
+priv fn Ink.settle(mut k: Ink, t: f32) {
+    let n = k.nibs.len() - k.bunch_at
+    let ms = t - k.bunch_t
+    if n < 2 || ms <= 0.0 || ms > 60.0 && k.last.t < t { return }
+    for j in 1..n { k.nibs[k.bunch_at + j].t = k.bunch_t + ms * j.to_f32() / n.to_f32() }
+    k.last.t = k.nibs[k.nibs.len() - 1].t
+    if k.done > 0 { k.way_t = fmin(k.way_t, k.nibs[k.done - 1].t) }
 }
 /// The first answers about the lean are guesses, and a stroke must not swing round at its start: what is known after this long holds from the beginning.
 const LEARN_MS: f32 = 45.0
@@ -273,10 +289,13 @@ priv fn Ink.ahead(k: Ink, b: Brush, now: f32, move out: Vec<S>, way: P) -> Vec<S
 }
 /// The pen left the surface at `r`: often a good way past its last sample.
 pub fn Ink.lift(mut k: Ink, r: Raw, b: Brush, px: f32) {
+    k.settle(r.t)
     let d = r.p.dist(k.last.p)
     // Time stamps are not always right, those of samples that come in bunches least of all: the way to here took at least as long as the pen needed for it.
-    let dt = if d < 0.01 * px { r.t - k.last.t } else { fmax(r.t - k.last.t, clampf(d / fmax(k.pace, 0.0001), 1.0, 8.0)) }
-    if !k.snapped && dt > 0.0 && dt < 40.0 && d > 0.7 * px && d < k.pace * dt * 3.0 + 4.0 * px {
+    let dt = if d < 0.01 * px { r.t - k.last.t } else { fmax(r.t - k.last.t, clampf(d / fmax(k.pace, 0.0001), 1.0, if k.tip.dist(k.last.p) > px { 24.0 } else { 8.0 })) }
+    // The last sample may have been left out, being one too many of its bunch: near that one is near enough.
+    // After a rest it says nothing, unless it went on at about the same pace: then only the word of it was late.
+    if !k.snapped && dt > 0.0 && (dt < 40.0 || dt < 150.0 && d > 8.0 * px && d > k.pace * dt * 0.25) && d > 0.7 * px && fmin(d, r.p.dist(k.tip)) < k.pace * dt * 3.0 + 4.0 * px {
         // The pressure of a lifted pen says nothing: carry on as it was going.
         let n = k.nibs.len()
         let e = k.nibs[n - 1]
@@ -292,8 +311,30 @@ pub fn Ink.lift(mut k: Ink, r: Raw, b: Brush, px: f32) {
 pub fn Ink.finish(mut k: Ink, b: Brush) {
     k.on = false
     if k.snapped { return }
-    k.pts = k.tail(b).0
+    let r = k.tail(b)
+    k.pts = move r.0
     k.done = k.nibs.len()
+    k.end_there(r.1)
+}
+/// A pen that suddenly slows down before it lifts: smoothing would have it go on at its pace and run past the end, or stay behind it. The last stretch is
+/// drawn in or out along the line until it ends where the pen did. What lies beside the line is tremor and stays smoothed.
+priv fn Ink.end_there(mut k: Ink, way: P) {
+    let n = k.pts.len()
+    if n < 3 || way.len() < 0.0001 { return }
+    let u = way.unit()
+    let e = k.nibs[k.nibs.len() - 1].p.sub(k.pts[n - 1].p)
+    let off = e.x * u.x + e.y * u.y
+    if std.f32.abs(off) < 0.7 * k.px { return }
+    let far = std.f32.abs(off) * 4.0
+    let s: f32 = 0.0
+    let i = n
+    while i > 1 && s < far {
+        i -= 1
+        let q = k.pts[i].p
+        let c = 1.0 - s / far
+        k.pts[i].p = q.add(u.mul(off * c * c))
+        s += q.dist(k.pts[i - 1].p)
+    }
 }
 /// Hold still at the end of a stroke to snap it: line, ellipse, triangle, rectangle or a clean curve.
 pub fn quick_shape(s: [S], px: f32) -> Option<Path> {
