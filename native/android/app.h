@@ -103,7 +103,7 @@ static void tell(const char*what,const std::string&s){jmethodID m=E->GetMethodID
 API float ds_painted(void){return partPainted;}
 /// The other hosts open the file of the brush shader here. It can not be compiled on a tablet (see ds_shader), so the button says so instead of doing nothing.
 API void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;tell("say","Brush shaders of your own don't work on Android yet");}
-API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 1;std::string s=wide(p,n);if(access(s.c_str(),R_OK))return 0;tell("share",s);return 1;}
+API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 1;tell("share",wide(p,n));return 1;} // an exported file may be in Download only by now: Java knows, and says so when it is nowhere
 /// Writes a drawing back to where it was picked, see Files.java. -1: a file of the app itself. Without data the copy here becomes what the file is now.
 API int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){std::string f=wide(p,n);if(!f.compare(0,docs.size()+1,docs+"/"))return -1;static jmethodID j=E->GetMethodID(Me,"put","(Ljava/lang/String;Ljava/nio/ByteBuffer;)I");jstring s=E->NewStringUTF(f.c_str());jobject b=m?E->NewDirectByteBuffer((void*)d,(jlong)m):0;jint r=E->CallIntMethod(me,j,s,b);if(threw())r=0;E->DeleteLocalRef(s);if(b)E->DeleteLocalRef(b);return r;}
 API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(mu);std::string s=handedIn;handedIn="";return out(s,o,n);}
