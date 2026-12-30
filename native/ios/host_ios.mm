@@ -942,11 +942,11 @@ API int32_t ds_image(uint32_t kind,const uint8_t*p,size_t n,uint8_t*o,size_t m){
  CGFloat w=CGImageGetWidth(i),h=CGImageGetHeight(i),k=kind?z/std::min(w,h):z/std::max(w,h);CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();CGContextRef c=CGBitmapContextCreate(o,z,z,8,z,cs,kCGImageAlphaNone);CGColorSpaceRelease(cs);CGContextSetGrayFillColor(c,1,1);CGContextFillRect(c,CGRectMake(0,0,z,z));CGContextSetInterpolationQuality(c,kCGInterpolationHigh);CGContextDrawImage(c,CGRectMake((z-w*k)/2,(z-h*k)/2,w*k,h*k),i);CGContextRelease(c);CGImageRelease(i);return 1;}}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){@autoreleasepool{NSString*d=str(p,n);NSMutableString*r=[NSMutableString string];for(NSString*f in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:d error:nil]sortedArrayUsingSelector:@selector(compare:)]){BOOL dir=NO;if([NSFileManager.defaultManager fileExistsAtPath:[d stringByAppendingPathComponent:f]isDirectory:&dir]&&!dir)[r appendFormat:@"%@\n",f];}return out(r,o,m);}}
 static std::atomic<bool>typing_{false};
+API void ds_leave(void){} // only a tablet with a back button has that
 #ifdef DRAWSLOP_MAC
 static void titled(NSString*s);
 #else
 API void ds_cursor(uint32_t k){(void)k;}
-API void ds_leave(void){} // only a tablet with a back button has that
 API int32_t ds_fullscreen(void){return 0;} // an app always has the whole screen here: the button hides the interface instead
 #endif
 static void memStat(const char*n);static void partSays(const std::string&s);

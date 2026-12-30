@@ -379,12 +379,12 @@ static void begin(ID3D11ShaderResourceView*from,const float*was,const float*now)
 static void onward(){if(!msR||!dsV)return;ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&msR,dsV);C->ClearDepthStencilView(dsV,D3D11_CLEAR_STENCIL,0,0);C->OMSetDepthStencilState(dOff,0);}
 static const size_t CELLS=3u<<20;static const int BASES=3;static uint64_t stampB;
 /// How much of what smudges carry is kept to be used again, see carrySteps().
-#ifndef _WIN32
-static bool exporting; // see ds_exporting()
-API uint32_t ds_left(void);
 #ifndef __ANDROID__
 API void ds_leave(void){} // only a tablet with a back button has that
 #endif
+#ifndef _WIN32
+static bool exporting; // see ds_exporting()
+API uint32_t ds_left(void);
 /// As carryMax() of the iPad: it goes with the room there is, and an export, which goes over the same smudges again and again, may keep more when that is little.
 static size_t carryMax(){const size_t most=(size_t)512<<20,l=ds_left();return !l?most:exporting&&l>350?(size_t)320<<20:std::clamp<size_t>(l<<18,(size_t)144<<20,exporting?(size_t)320<<20:most);}
 /// What one picture needs may be more than that. Not for a file: all its smudges are in one picture, and twice as much could be too much for the tablet.
