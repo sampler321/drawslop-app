@@ -1,0 +1,25 @@
+namespace drawslop
+
+test "a hidden layer is painted once for its little picture while the list is open, and what is clipped to it stays out of sight" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        a.reset()
+        a.dirty = Vec.filled(64, false)
+        a.doc.layers = [
+            Layer { name: "a", tex: 3, visible: false, items: [0] }
+            Layer { name: "b", tex: 4, clip: true, items: [0] }
+            Layer { name: "c", tex: 5, items: [0] }
+            Layer { name: "d", tex: 6, visible: false }
+        ]
+        assert a.glimpse().is_none()
+        a.pop = .Layers
+        assert a.glimpse() == .Some(0)
+        assert a.seen_as(0, .Some(0)) == 2 && a.seen_as(1, .Some(0)) == 0 && a.seen_as(2, .Some(0)) == 1 && a.seen_as(3, .Some(0)) == 0
+        assert a.seen_as(0, .None) == 0 && a.seen_as(1, .None) == 1
+        a.peeked.had[3] = true
+        assert a.glimpse().is_none()
+        // What changed is painted again.
+        a.dirty[3] = true
+        assert a.glimpse() == .Some(0)
+    }
+}

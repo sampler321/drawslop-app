@@ -227,7 +227,7 @@ fn panel_words(id: u64, label: str) -> (str, str) {
         640 => return said("3:2", "Makes the canvas 2400 x 1600, wide. Your drawing itself is not stretched.")
         641 => return said("Square", "Makes the canvas 2000 x 2000. Your drawing itself is not stretched.")
         642 => return said("A4", "Makes the canvas 2480 x 3508, tall. Your drawing itself is not stretched.")
-        645 => return said("Paper on top", "Lays a sheet of paper over the whole drawing. It is in the PNG, not in the PDF or SVG.")
+        645 => return said("Paper on top", "Lays a sheet of paper over the whole drawing. It goes along in what you export.")
         646 => return said("Back", "Goes back to the Canvas panel.")
         647 => return said("Off", "The page turns freely.")
         648 => return said("45", "When you turn the page with two fingers, it holds still at every 45 degrees. Turn on to leave it.")

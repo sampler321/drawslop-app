@@ -33,6 +33,7 @@ static bool glideTake(const DsLayer*l,size_t nl){if(near_.ok&&near_.key==glide.k
 /// Once a frame, before scene(). 0: that paints this one, as always. 1: only the stills are shown. 2: they are, and it paints behind them.
 static int glideStep(const DsFrame*f,const DsLayer*l,size_t nl,bool can){can=can&&psst&&whole.still&&!opening&&heldV.empty()&&canPaint()&&f->art[2]>0&&f->art[3]>0&&f->bg[3]<=1.5f;/* without paper: its squares keep their size */for(size_t i=0;i<nl&&can;i++)can=!l[i].part;
  const uint64_t key=can?hash(f->bg,32,whole.now)|1:0;if(!can||key!=glide.key){glide.on=false;glide.key=key;glide.good=false;near_.ok=far_.ok=false;return 0;}
+ if(glide.on&&(lf.w!=f->w||lf.h!=f->h))glide.on=false; // turned while fingers move the page: the stills have the size it had
  const bool moved=memcmp(lf.m,f->m,24)!=0;if(moved)glide.at=nowms();
  if(!glide.on){if(!moved||lf.w!=f->w||lf.h!=f->h||!glideTake(l,nl))return 0;glide.on=true;glide.ui=0;}
  const uint32_t t=nowms()-glide.at;if(t<REST_MS)return 1;if(t>=REST_MS+WAIT_MS){glide.on=false;return 0;}return 2;}

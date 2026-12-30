@@ -119,6 +119,8 @@ fn show(mut a: App) needs { Host } {
     let plain = up.is_none() && !a.lift.on && a.grounds().len() == 0
     let ls: Vec<GLayer> = []
     let ds: Vec<GDraw> = []
+    let peek = a.glimpse()
+    if peek.is_some() { a.frames = if a.frames > 3 { a.frames } else { 3 } }
     for k in 0..(if a.opening { 0 } else { a.doc.layers.len() }) {
         let first = ds.len()
         let need = a.dirty[a.doc.layers[k].tex % 64]
@@ -136,7 +138,7 @@ fn show(mut a: App) needs { Host } {
         if a.doc.layers[k].grain > 0 { a.inks = true }
         ls.push(a.grainy(k, GLayer {
             first: first.to_u32(), count: (ds.len() - first).to_u32(), opacity: a.doc.layers[k].opacity, blend: a.doc.layers[k].blend.to_u32()
-            clip: if a.doc.layers[k].clip && k > 0 { 1 } else { 0 }, dirty: if need { 1 } else { 0 }, visible: if a.doc.layers[k].visible { if a.doc.layers[k].ghost { 2 } else { 1 } } else { 0 }, tex: (a.doc.layers[k].tex % 64).to_u32()
+            clip: if a.doc.layers[k].clip && k > 0 { 1 } else { 0 }, dirty: if need { 1 } else { 0 }, visible: a.seen_as(k, peek), tex: (a.doc.layers[k].tex % 64).to_u32()
         }))
     }
     if !a.opening { a.hand_parts(mut ls, mut ds) }

@@ -1,6 +1,10 @@
 // The interface as a finished picture, see-through where there is nothing. It is only painted again in the squares where its draws changed, and the page and it are only laid
 // together where one of them did: while the pen draws that is the box around the line, and it used to be all of the screen with four samples a dot. Included by host_win.cpp.
 #pragma once
+#include <cstdarg>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 /// Squares of the screen.
 struct Squares{static const int S=64;int w=0,h=0;std::vector<uint8_t>on;
  void fit(UINT W,UINT H){w=(int)(W+S-1)/S;h=(int)(H+S-1)/S;on.assign((size_t)w*h,0);}
@@ -25,6 +29,7 @@ static ID3D11Texture2D*faceOn(){return S?S->t:shotT;}
 static bool faceCan(){const ID3D11Texture2D*o=faceOn();if(!o||!msT||!dsV||!psld||!pscp||o->d.Width!=tw||o->d.Height!=th)return false;static UINT no;if(face.w==tw&&face.h==th)return face.v&&(face.t->soft?face.t->d.SampleDesc.Count==msT->d.SampleDesc.Count:!msT->soft);if(no==tw*th)return false;faceGone();
  const bool l=lacking;D3D11_TEXTURE2D_DESC d={tw,th,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{msT->soft?msT->d.SampleDesc.Count:1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE};if(SUCCEEDED(D->CreateTexture2D(&d,0,&face.t))&&(face.t->soft||!msT->soft)){D->CreateRenderTargetView(face.t,0,&face.r);D->CreateShaderResourceView(face.t,0,&face.v);face.w=tw;face.h=th;}else{SAFE(face.t);no=tw*th;}lacking=l;return face.v!=0;}
 /// Paints what changed. `paint(target, box)`: all of the interface within the box; `bare(layer)`: it shows no thumbnail; `lay(target)`: the small page where layers do not reach, over the page. glides: the page is a finished picture that fingers move, see glide.h.
+static void faceNote(const char*f,...);
 template<class P,class B,class L>static void faceShow(const DsFrame*f,ID3D11Texture2D*page,ID3D11ShaderResourceView*pageV,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc,bool under,bool glides,P paint,B bare,L lay){auto&w=face;const D3D11_RECT all={0,0,(LONG)tw,(LONG)th};
  static std::vector<Drawn>now;now.clear();D3D11_RECT c=all;uint64_t edge=0;
  for(size_t i=0;i<nuc;i++){const DsUi&x=uc[i];if(x.kind==3){c={(LONG)x.x,(LONG)x.y,(LONG)(x.x+x.w),(LONG)(x.y+x.h)};if(x.w<=0)c=all;continue;}if(!x.count||x.kind==7||(size_t)x.start+x.count>nu)continue;const DsVtx*v=u+x.start;if(x.kind==8){edge=hash(v,x.count*sizeof*v,edge|1);continue;}
@@ -40,7 +45,7 @@ template<class P,class B,class L>static void faceShow(const DsFrame*f,ID3D11Text
     size_t q=0,r=0;while(q<z&&!memcmp(x+q*3,y+q*3,T))q++;while(r<z-q&&!memcmp(x+(n-1-r)*3,y+(k-1-r)*3,T))r++;faceMark(s,*a,w.u.data(),q*3,(n-r)*3);faceMark(s,*b,u,q*3,(k-r)*3);continue;}
    if(a)faceMark(s,*a,w.u.data(),0,a->x.count);if(b)faceMark(s,*b,u,0,b->x.count);}}
  const bool new_=!w.ok||s.any();w.ok=false;
- if(new_){const float zero[4]={};const auto v=s.boxes(6);C->PSSetShaderResources(0,1,&atlasV);ID3D11RenderTargetView*to=w.t->soft?w.r:msR;C->OMSetRenderTargets(1,&to,dsV);if(v.size()==1&&v[0].left<=0&&v[0].top<=0&&v[0].right>=(LONG)tw&&v[0].bottom>=(LONG)th)C->ClearRenderTargetView(to,zero);else for(auto&q:v)C->ClearView(to,zero,&q,1);for(auto&q:v)paint(to,&q);C->calm(to->t,dsT);
+ if(new_){const float zero[4]={};const auto v=s.boxes(6);if(!v.empty())faceNote("new %zu boxes, first %d,%d %d,%d last %d,%d %d,%d draws %zu of %zu glides %d under %d %ux%u",v.size(),(int)v[0].left,(int)v[0].top,(int)v[0].right,(int)v[0].bottom,(int)v.back().left,(int)v.back().top,(int)v.back().right,(int)v.back().bottom,now.size(),w.d.size(),glides,under,tw,th);C->PSSetShaderResources(0,1,&atlasV);ID3D11RenderTargetView*to=w.t->soft?w.r:msR;C->OMSetRenderTargets(1,&to,dsV);if(v.size()==1&&v[0].left<=0&&v[0].top<=0&&v[0].right>=(LONG)tw&&v[0].bottom>=(LONG)th)C->ClearRenderTargetView(to,zero);else for(auto&q:v)C->ClearView(to,zero,&q,1);for(auto&q:v)paint(to,&q);C->calm(to->t,dsT);
   if(to!=w.r){C->OMSetRenderTargets(0,0,0);for(auto&q:v){const D3D11_BOX b={(UINT)q.left,(UINT)q.top,0,(UINT)q.right,(UINT)q.bottom,1};C->CopySubresourceRegion(w.t,0,b.left,b.top,0,msT,0,&b);}}
   w.has.fit(tw,th);for(auto&d:now)faceMark(w.has,d,u,0,d.x.count);w.u.assign(u,u+nu);w.d=now;}
  // The window's picture: what it was, but where the page or the interface is another.
@@ -50,3 +55,15 @@ template<class P,class B,class L>static void faceShow(const DsFrame*f,ID3D11Text
  if(s.any()){ID3D11RenderTargetView*r=0;D->CreateRenderTargetView(o,0,&r);if(!r)return;ID3D11ShaderResourceView*nul[4]={};C->OMSetRenderTargets(0,0,0);C->PSSetShaderResources(0,4,nul);if(glides){C->RSSetScissorRects(1,&all);glideShow(f,r);}else{C->PSSetShaderResources(0,1,&pageV);C->OMSetDepthStencilState(dOff,0);for(auto&q:s.boxes(12)){C->RSSetScissorRects(1,&q);quad(pscp,r);}}C->PSSetShaderResources(0,1,nul);C->RSSetScissorRects(1,&all);if(under)lay(r);
   for(size_t i=0;i<s.on.size();i++)s.on[i]&=w.has.on[i];C->OMSetRenderTargets(1,&r,0);C->OMSetDepthStencilState(dOff,0);C->OMSetBlendState(bOver,0,~0u);C->PSSetShaderResources(0,1,&w.v);C->VSSetShader(vsq,0,0);C->PSSetShader(psld,0,0);for(auto&q:s.boxes()){C->RSSetScissorRects(1,&q);C->Draw(3,0);}C->PSSetShaderResources(0,1,nul);C->OMSetRenderTargets(0,0,0);SAFE(r);}
  C->RSSetScissorRects(1,&all);static uint64_t n;if(glides)w.page=0;else{page->since=Same{};page->since.id=w.page=++n;}o->since=Same{};o->since.id=++n;laidAt[o->t]=turn;w.under=under;w.ok=true;}
+/// For tests (DS_CHECK=1; on Android "setprop debug.drawslop.check 1"; 10: every tenth): after a picture made of what changed, all of it is made anew, and where the two are not the same the log says so.
+static int faceTold(){static const int on=[]{const char*e=getenv("DS_CHECK");if(e)return atoi(e);
+#ifdef __ANDROID__
+ char v[92]={};__system_property_get("debug.drawslop.check",v);return atoi(v);
+#else
+ return 0;
+#endif
+ }();return on;}
+static std::string faceDid[8];static int faceAt;static void faceNote(const char*f,...){if(!faceTold())return;char b[200];va_list a;va_start(a,f);vsnprintf(b,200,f,a);va_end(a);faceDid[faceAt++%8]=b;}
+template<class F>static void faceCheck(F again){static int turn;if(++turn%std::max(1,faceTold()))return;static std::vector<uint8_t>a,b;static int told;static uint64_t n,wrong;auto get=[&](std::vector<uint8_t>&v){ID3D11Texture2D*o=faceOn();v.resize((size_t)tw*th*4);C->Flush();glBindFramebuffer(GL_FRAMEBUFFER,fbo(o,0,0));glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,(GLsizei)tw,(GLsizei)th,GL_RGBA,GL_UNSIGNED_BYTE,v.data());};
+ get(a);face.ok=false;face.page=0;again();get(b);n++;int l=(int)tw,t=(int)th,r=0,q=0;size_t k=0;for(int y=0;y<(int)th;y++)for(int x=0;x<(int)tw;x++){const uint8_t*c=&a[((size_t)y*tw+x)*4],*d=&b[((size_t)y*tw+x)*4];if(abs(c[0]-d[0])+abs(c[1]-d[1])+abs(c[2]-d[2])<=24)continue;k++;l=std::min(l,x);r=std::max(r,x+1);t=std::min(t,y);q=std::max(q,y+1);}
+ if(k>20){wrong++;if(told++<40)logf("CHECK picture %llu: %zu dots are not what they should be, within %d,%d to %d,%d",(unsigned long long)n,k,l,t,r,q);if(told<=40)for(int i=std::max(0,faceAt-9);i<faceAt-1;i++)logf("CHECK   %s",faceDid[i%8].c_str());}else if(n%200==0)logf("CHECK %llu pictures, %llu wrong",(unsigned long long)n,(unsigned long long)wrong);}

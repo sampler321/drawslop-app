@@ -128,6 +128,7 @@ pub struct App {
     snap_base: Vec<S> = [], snap_from: P = P {}
     // One colour changed everywhere, see same_colour.blood
     same: Same = Same {}
+    peeked: Peeked = Peeked {}
     // Corners that go anywhere, see distort.blood
     bend: Bend = Bend {}
     // Input

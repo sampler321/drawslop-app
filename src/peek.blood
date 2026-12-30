@@ -1,0 +1,55 @@
+namespace drawslop
+
+/// The little pictures of hidden layers in the list. A layer that is hidden from the start has never been painted, so there is nothing to make one of. While the list is
+/// open they are painted once each, one after another, and not shown: as a layer that is hidden but still clips. had: which there are, by the picture of the layer.
+pub struct Peeked { had: Vec<bool> = [], at: Option<u64> = .None, seen: u64 = 0 }
+/// What a phone or tablet must have left, in MB: every layer that is painted takes a picture as large as the screen.
+const PEEK_LEFT: u32 = 500
+/// The layer to paint now for its little picture, if any.
+fn App.glimpse(mut a: App) -> Option<u64> needs { Host } {
+    if a.peeked.had.len() < 64 { a.peeked.had = Vec.filled(64, false) }
+    let whole = Host.painted() >= 1.0
+    if a.peeked.at is .Some(t) {
+        a.peeked.seen += 1
+        // The part that is painted is told after a frame, so the first one says nothing about this layer.
+        if whole && a.peeked.seen > 2 {
+            a.peeked.had[t] = true
+            a.peeked.at = .None
+        }
+    }
+    for k in 0..a.doc.layers.len() {
+        let t = a.doc.layers[k].tex % 64
+        if a.dirty[t] { a.peeked.had[t] = false }
+        if a.doc.layers[k].visible && whole && !a.dirty[t] { a.peeked.had[t] = true }
+    }
+    if a.opening || a.job.on || a.drag != .None || !(a.pop == .Layers || a.pop == .Blend || a.pop == .Grain) {
+        a.peeked.at = .None
+        return .None
+    }
+    let next: Option<u64> = .None
+    for k in 0..a.doc.layers.len() {
+        let t = a.doc.layers[k].tex % 64
+        if a.doc.layers[k].visible || a.doc.layers[k].items.len() == 0 || a.peeked.had[t] { continue }
+        if a.peeked.at is .Some(q) { if q == t { return .Some(k) } }
+        if next.is_none() { next = .Some(k) }
+    }
+    a.peeked.at = .None
+    let .Some(k) = next else { return .None }
+    let left = Host.left()
+    if left > 0 && left < PEEK_LEFT { return .None }
+    a.peeked.at = .Some(a.doc.layers[k].tex % 64)
+    a.peeked.seen = 0
+    .Some(k)
+}
+/// How layer `k` goes to the painter: 0 hidden, 1 shown, 2 painted but not shown. What is clipped to a hidden layer stays out of sight while that one is painted.
+fn App.seen_as(a: App, k: u64, peek: Option<u64>) -> u32 {
+    let own: u32 = if a.doc.layers[k].visible { if a.doc.layers[k].ghost { 2 } else { 1 } } else { 0 }
+    let .Some(p) = peek else { return own }
+    if p == k { return 2 }
+    if a.doc.layers[k].clip && !a.doc.layers[p].clip && k > p {
+        let base = k
+        while base > p && a.doc.layers[base].clip { base -= 1 }
+        if base == p { return 0 }
+    }
+    own
+}

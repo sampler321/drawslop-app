@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 #include <atomic>
 #include <condition_variable>

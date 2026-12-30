@@ -964,7 +964,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
  Quick quick_(S!=0);ID3D11ShaderResourceView*nul[4]={};
 #ifndef _WIN32
  const bool kept_=!paintAll&&canPaint()&&faceCan()&&(!shows||!msT->soft); // the interface is a picture of its own. A tablet lays both in one go while the page moves
- if(!kept_)face.page=0; // the window's picture is made without it: all of it is another then
+ if(!kept_){face.page=0;faceNote("all in one, shows %d still %d",shows,still);} // the window's picture is made without it: all of it is another then
 #else
  const bool kept_=false;
 #endif
@@ -975,6 +975,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
  if(!kept_){C->PSSetShaderResources(0,1,&acV[a]);quad(pscp,msR);}C->PSSetShaderResources(0,4,nul);
  if(!canPaint()){widesGone();static int told;if(told++<20)logf("no memory for the window, %ux%u",tw,th);torn=false;unseen(f,l,every,d,nd);sized=pending=shown=true;/* shown: the pump waits a moment first */if(FAILED(D->GetDeviceRemovedReason()))lost();if(probe){C->End(q1);C->End(qd);qs=2;}return;} // tried again with the next frame
  if(!kept_&&!shows)wholeUnder(f,l,nl);
+ again(f); // while a still is shown nothing was painted since the last frame, and what that left has its size: after the screen was turned all beyond that stayed empty
  cbuf(cbI,f,true);
 #ifdef _WIN32
  // The window's own pictures did not get its new size, for want of memory: ours does not fit in them, and nothing more would ever be shown. Asked for again with the next frame.
@@ -995,7 +996,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
   C->Draw(x.count,x.start);}};
 #ifndef _WIN32
  if(kept_){bool under_=false;if(!shows&&whole.still&&whole.key==whole.now)for(size_t i=0;i<nl;i++)under_|=l[i].visible&&l[i].count&&memcmp(ls[l[i].tex%MAXL].m,f->m,24);
-  faceShow(f,acT[a],acV[a],u,nu,uc,nuc,under_,shows,paintUi,bare,[&](ID3D11RenderTargetView*r){std::swap(r,msR);wholeUnder(f,l,nl);std::swap(r,msR);});if(torn)face.ok=false;}else
+  auto show=[&]{faceShow(f,acT[a],acV[a],u,nu,uc,nuc,under_,shows,paintUi,bare,[&](ID3D11RenderTargetView*r){std::swap(r,msR);wholeUnder(f,l,nl);std::swap(r,msR);});};show();if(faceTold()&&!torn&&!shows)faceCheck(show);if(torn)face.ok=false;}else
 #endif
  paintUi(msR,0);
  C->OMSetRenderTargets(0,0,0);ID3D11Texture2D*bb=0;if(S)S->GetBuffer(0,IID_PPV_ARGS(&bb));else if((bb=shotT))bb->AddRef();bool full=bb&&msT&&msR&&acV[a]&&!torn;if(torn){/* what was painted in it may miss something */for(int t=0;t<MAXL;t++){ls[t].ok=false;items[t].clear();dirt[t]=true;}widesGone();job.t=-1;ex.stackK=whole.key=whole.tried=0;navOwes=navOwes||navWide>=1;}torn=false;if(full){if(!kept_){CALM LAST C->ResolveSubresource(bb,0,msT,0,DXGI_FORMAT_R8G8B8A8_UNORM);TOSS}}else{logf("a frame was not finished and is not shown");pending=true;if(!bb||!msT||!msR||!acV[a])sized=true;}SAFE(bb);if(probe){C->End(q1);C->End(qd);qs=2;}QueryPerformanceCounter(&t1);{static LARGE_INTEGER lp;static double sc,si,mx;static int nf;double c=(t1.QuadPart-woke.QuadPart)*1000./qf.QuadPart,v=(t1.QuadPart-lp.QuadPart)*1000./qf.QuadPart;lp=t1;static double slowI,slowW,slowC,slowP;static int slowN;if(v>=60&&v<1000){slowI+=v;slowW+=screenWait;slowC+=c;slowP+=handed;if(++slowN==20){logf("20 slow frames: %.0f ms apart, of these %.0f waiting for the screen, %.0f handing the picture over, %.1f work",slowI/20,slowW/20,slowP/20,slowC/20);slowN=0;slowI=slowW=slowC=slowP=0;}}screenWait=0;if(v<60){sc+=c;si+=v;mx=std::max(mx,v);if(++nf==120){logf("120 frames: work %.2f ms, interval %.2f ms, worst %.2f ms",sc/nf,si/nf,mx);nf=0;sc=si=mx=0;}}}QueryPerformanceCounter(&t1);HRESULT pr=S&&full&&!(dark_&&backTest)?S->Present(1,0):D->GetDeviceRemovedReason();{LARGE_INTEGER t2;QueryPerformanceCounter(&t2);handed=(t2.QuadPart-t1.QuadPart)*1000./qf.QuadPart;}{static int told=0;if(told<2&&(told?paints&&!pending&&nd>0:true)){logf(told?"the drawing itself painted after %.0f ms":"first picture after %.0f ms",sinceStart());if(!told)logf("start, ms: %s",startNote.c_str());told++;}}if(!S)C->Flush();shown=true;{static bool was=false;bool now=pr==DXGI_STATUS_OCCLUDED;if(now!=was)logf(now?"nobody sees the window: covered, or the screen is off":"the window is seen again");was=now;}if(FAILED(pr)){logf("present %08x reason %08x",pr,D->GetDeviceRemovedReason());if(pr==DXGI_ERROR_DEVICE_REMOVED||pr==DXGI_ERROR_DEVICE_RESET||pr==DXGI_ERROR_DEVICE_HUNG)lost();}QueryPerformanceCounter(&t1);cpums=(float)((t1.QuadPart-t0.QuadPart)*1000./qf.QuadPart);}
