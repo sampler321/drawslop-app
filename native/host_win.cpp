@@ -158,7 +158,9 @@ static ID3D11Texture2D*udT;static ID3D11ShaderResourceView*udV;struct Fine{ID3D1
 static bool fineTex(Fine&f){if(f.t)return f.r&&f.v;D3D11_TEXTURE2D_DESC d={tw,th,1,1,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE};if(FAILED(D->CreateTexture2D(&d,0,&f.t))){scant=true;return false;}D->CreateRenderTargetView(f.t,0,&f.r);D->CreateShaderResourceView(f.t,0,&f.v);return f.r&&f.v;}
 static bool under(){if(!msT)return false;if(!udT){D3D11_TEXTURE2D_DESC d={tw,th,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};if(FAILED(D->CreateTexture2D(&d,0,&udT))){scant=true;return false;}D->CreateShaderResourceView(udT,0,&udV);}ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(0,0,0);C->ResolveSubresource(udT,0,msT,0,DXGI_FORMAT_R8G8B8A8_UNORM);return udV!=0;}
 // What a layer texture currently shows: how many draws, in which view.
-struct LState{UINT n;float m[6];bool ok,due;};static LState ls[MAXL]; // due: the smaller copies are out of date
+/// Whether something is out of date; `n` is another one whenever it became so.
+struct Due{bool on=false;uint32_t n=0;Due&operator=(bool b){static uint32_t all;on=b;if(b)n=++all;return*this;}operator bool()const{return on;}};
+struct LState{UINT n;float m[6];bool ok;Due due;};static LState ls[MAXL]; // due: the smaller copies are out of date
 static bool handHas[MAXL];static float handSheet; // see win/hand.h
 /// What a frame painted, for the log when it was slow: lines, strokes of dabs, dabs laid ahead, strokes that smudge, cuts, settled, layers done, smaller copies.
 struct Did{UINT line=0,stroke=0,dab=0,mix=0,cut=0,settled=0,layer=0,mip=0,wide=0;};static Did did,didProbed;
@@ -188,7 +190,8 @@ static void texs(bool all=true){if(toFile&&!filePaints)return;if(all)drop();else
  d.MipLevels=0;d.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS; // it becomes a still that is made smaller, see android/glide.h
 #endif
  if(all)for(int i=0;i<2;i++)if(SUCCEEDED(D->CreateTexture2D(&d,0,&acT[i]))){D->CreateRenderTargetView(acT[i],0,&acR[i]);D->CreateShaderResourceView(acT[i],0,&acV[i]);}if(!msR||!dsV||(all&&!canPaint()))scant=true;}
-static bool resolved(ID3D11Texture2D*&o,ID3D11ShaderResourceView*&v){if(o)return false;D3D11_TEXTURE2D_DESC d={tw,th,0,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS};if(FAILED(D->CreateTexture2D(&d,0,&o))){o=0;static int told;if(told++<20)logf("no memory for a layer of %ux%u",tw,th);}else D->CreateShaderResourceView(o,0,&v);if(!v)scant=true;return true;}
+static uint32_t madeT; // how many were made: a new one may lie where an old one was
+static bool resolved(ID3D11Texture2D*&o,ID3D11ShaderResourceView*&v){if(o)return false;madeT++;D3D11_TEXTURE2D_DESC d={tw,th,0,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS};if(FAILED(D->CreateTexture2D(&d,0,&o))){o=0;static int told;if(told++<20)logf("no memory for a layer of %ux%u",tw,th);}else D->CreateShaderResourceView(o,0,&v);if(!v)scant=true;return true;}
 static bool layerTex(int i){return resolved(lyT[i],lyV[i]);}
 /// The window has another size. What the layers show goes along, as far as it fits, and is looked at while they are painted again a bit every frame: all of a heavy
 /// drawing in one frame held everything up. False when there was nothing to take along.
@@ -690,17 +693,31 @@ struct Quick{bool on=false;static void turn(){std::swap(quick.t,msT);std::swap(q
 #else
 struct Quick{Quick(bool){}};
 #endif
-#ifndef _WIN32
 /// The last picture of a layer with the line under the pen on it: outside of `box` it is the layer as it is, so the next one only has to be made anew there and where the line is now.
-/// For chips that do not have to put a picture away and fetch it again for that; a tablet's are better off with all of it.
 static const bool paintAll=getenv("DS_PAINTALL"); // every frame paints all of the window, to compare with
 static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D3D11_RECT box;}liveLast;static struct{int n=0;D3D11_RECT r;}liveNew;/* how many lines under the pen were only painted where they changed in this picture, and where that was */
-#include "android/tip.h"
+#include "win/tip.h"
+#ifdef _WIN32
+#define SOFT false
+#else
+#define SOFT msT->soft
+#endif
+/// Which picture `t` is, and which contents: another number when something was painted in it.
+#ifdef _WIN32
+static uint64_t liveNo(){return madeT;}static uint64_t layerNo(int t){return ls[t].due.n;}
+#else
+static uint64_t liveNo(){return ex.liveT->no;}static uint64_t layerNo(int t){return lyT[t]->no;}
+#endif
 static bool liveBox(const DsFrame*f,const DsDraw*d,size_t a,size_t b,D3D11_RECT&o){o={(LONG)tw,(LONG)th,0,0};for(size_t q=a;q<b;q++){const DsDraw&x=d[q];if(!x.count)continue;D3D11_RECT v;if(x.kind==3||x.kind>6)return false;if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v))o={std::min(o.left,v.left-3),std::min(o.top,v.top-3),std::max(o.right,v.right+3),std::max(o.bottom,v.bottom+3)};}
  o={std::max(o.left,(LONG)0),std::max(o.top,(LONG)0),std::min(o.right,(LONG)tw),std::min(o.bottom,(LONG)th)};return o.right>o.left&&o.bottom>o.top;}
-static void liveWas(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){liveLast.t=-1;if(!ex.liveT||!ex.liveV||!lyT[t]||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,liveLast.box))return;liveLast.t=t;tip.keep(d,a,b);memcpy(liveLast.m,f->m,24);liveLast.at=ex.liveT;liveLast.live=ex.liveT->no;liveLast.layer=lyT[t]->no;}
-static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){auto&w=liveLast;D3D11_RECT now;if(paintAll||w.t!=t||!msT||msT->soft||!msR||!dsV||!ex.liveV||w.at!=ex.liveT||w.live!=ex.liveT->no||!lyT[t]||w.layer!=lyT[t]->no||memcmp(w.m,f->m,24)||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,now))return false;
+static void liveWas(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){liveLast.t=-1;if(!ex.liveT||!ex.liveV||!lyT[t]||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,liveLast.box))return;liveLast.t=t;tip.keep(d,a,b);memcpy(liveLast.m,f->m,24);liveLast.at=ex.liveT;liveLast.live=liveNo();liveLast.layer=layerNo(t);}
+static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){auto&w=liveLast;D3D11_RECT now;if(paintAll||w.t!=t||!msT||SOFT||!msR||!dsV||!ex.liveV||w.at!=ex.liveT||w.live!=liveNo()||!lyT[t]||w.layer!=layerNo(t)||memcmp(w.m,f->m,24)||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,now))return false;
  D3D11_RECT r={std::min(now.left,w.box.left),std::min(now.top,w.box.top),std::max(now.right,w.box.right),std::max(now.bottom,w.box.bottom)},end;const bool few=tip.differs(f->m,d,a,b,end);if(few){r={std::max(r.left,end.left),std::max(r.top,end.top),std::min(r.right,end.right),std::min(r.bottom,end.bottom)};if(r.right<=r.left||r.bottom<=r.top)r={0,0,0,0};liveNew.n++;liveNew.r=r;if(!r.right){w.box=now;tip.keep(d,a,b);return true;}}else liveNew.n=2;
+#ifdef _WIN32
+ // The card can only bring all of the picture together at once: that goes by way of the spare one, and just the box is taken from it.
+ resolved(ex.backT,ex.backV);if(!ex.backT)return false;const D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&r);begin(lyV[t],f->m,f->m);C->RSSetScissorRects(1,&all);partly=true;part=r;drawRun(f,d,a,b);partly=false;finish(ex.backT);tip.keep(d,a,b);
+ const D3D11_BOX x={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(ex.liveT,0,x.left,x.top,0,ex.backT,0,&x);w.box=now;w.live=liveNo();return true;}
+#else
  const D3D11_RECT was=C->sc;C->RSSetScissorRects(1,&r);begin(lyV[t],f->m,f->m);C->RSSetScissorRects(1,&was);
  if(few){C->fence.on=msT;C->fence.r=C->fence.from=r;grow(C->fence.from,4);partly=true;part=r;}drawRun(f,d,a,b);if(few){C->fence.on=0;partly=false;}tip.keep(d,a,b);
  C->OMSetRenderTargets(0,0,0);CALM const D3D11_BOX x={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(ex.liveT,0,x.left,x.top,0,msT,0,&x);w.box=now;w.live=ex.liveT->no;return true;}
@@ -711,8 +728,8 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  ID3D11ShaderResourceView*nul[8]={};C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->RSSetState(rs);ID3D11SamplerState*ss[2]={sW,sC};C->PSSetSamplers(0,2,ss);viewport(tw,th);cbuf(cbF,f,false);ID3D11Buffer*cb[2]={cbF,cbC};C->VSSetConstantBuffers(0,2,cb);C->PSSetConstantBuffers(0,2,cb);C->OMSetDepthStencilState(dOff,0);C->PSSetShaderResources(0,8,nul);
  if(toFile||(force&&!inNav))widesGone(); // a file needs the room; and what changed is not looked at below when all is painted anew
  bool moving=!inNav&&!force&&movingOn(f->m);
-#ifndef _WIN32
  if(!inNav)liveNew.n=0;
+#ifndef _WIN32
  if(behind)moving=false;
 #endif
  HandIn hand(f,l,nl,d,nd,inNav||force||toFile);const float FIRST=hand.most(BUDGET);float left=FIRST;int liveAt=-1;bool liveMixing=false,changed=force;static int livedAt=-1;static float livedM[6];static UINT had[MAXL];int lifted=inNav?-1:livedAt;if(!inNav)livedAt=-1;if(!force)pending=false;
@@ -779,12 +796,10 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
    const bool spot=false;
 #endif
    if(!spot)begin(0,0,0);if(liveMixes(f,d,c,b,z.m,lyV[t],z.n,spot)){liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}if(o){D3D11_RECT w={0,0,(LONG)tw,(LONG)th};outside(*o,d[maskAt(d,b-1)],w);}}else{
-#ifndef _WIN32
    if(!inNav&&!cut&&liveSpot(f,d,c,b,t)){liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}
-#endif
    begin(lyV[t],z.m,f->m);drawRun(f,d,c,b);}finish(ex.liveT);
+   if(!inNav){if(!mixing&&!cut)liveWas(f,d,c,b,t);else liveLast.t=-1;}
 #ifndef _WIN32
-   if(!inNav&&!mixing&&!cut)liveWas(f,d,c,b,t);
    lmWas.at=0;if(mixing&&!cut&&!inNav&&ex.liveT){lmWas.at=ex.liveT;lmWas.live=ex.liveT->no;}
 #endif
    if(ex.liveV){liveAt=t;if(!inNav){livedAt=t;memcpy(livedM,f->m,24);}}}}
@@ -1002,10 +1017,15 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
  C->OMSetRenderTargets(0,0,0);ID3D11Texture2D*bb=0;if(S)S->GetBuffer(0,IID_PPV_ARGS(&bb));else if((bb=shotT))bb->AddRef();bool full=bb&&msT&&msR&&acV[a]&&!torn;if(torn){/* what was painted in it may miss something */for(int t=0;t<MAXL;t++){ls[t].ok=false;items[t].clear();dirt[t]=true;}widesGone();job.t=-1;ex.stackK=whole.key=whole.tried=0;navOwes=navOwes||navWide>=1;}torn=false;if(full){if(!kept_){CALM LAST C->ResolveSubresource(bb,0,msT,0,DXGI_FORMAT_R8G8B8A8_UNORM);TOSS}}else{logf("a frame was not finished and is not shown");pending=true;if(!bb||!msT||!msR||!acV[a])sized=true;}SAFE(bb);if(probe){C->End(q1);C->End(qd);qs=2;}QueryPerformanceCounter(&t1);{static LARGE_INTEGER lp;static double sc,si,mx;static int nf;double c=(t1.QuadPart-woke.QuadPart)*1000./qf.QuadPart,v=(t1.QuadPart-lp.QuadPart)*1000./qf.QuadPart;lp=t1;static double slowI,slowW,slowC,slowP;static int slowN;if(v>=60&&v<1000){slowI+=v;slowW+=screenWait;slowC+=c;slowP+=handed;if(++slowN==20){logf("20 slow frames: %.0f ms apart, of these %.0f waiting for the screen, %.0f handing the picture over, %.1f work",slowI/20,slowW/20,slowP/20,slowC/20);slowN=0;slowI=slowW=slowC=slowP=0;}}screenWait=0;if(v<60){sc+=c;si+=v;mx=std::max(mx,v);if(++nf==120){logf("120 frames: work %.2f ms, interval %.2f ms, worst %.2f ms",sc/nf,si/nf,mx);nf=0;sc=si=mx=0;}}}QueryPerformanceCounter(&t1);HRESULT pr=S&&full&&!(dark_&&backTest)?S->Present(1,0):D->GetDeviceRemovedReason();{LARGE_INTEGER t2;QueryPerformanceCounter(&t2);handed=(t2.QuadPart-t1.QuadPart)*1000./qf.QuadPart;}{static int told=0;if(told<2&&(told?paints&&!pending&&nd>0:true)){logf(told?"the drawing itself painted after %.0f ms":"first picture after %.0f ms",sinceStart());if(!told)logf("start, ms: %s",startNote.c_str());told++;}}if(!S)C->Flush();shown=true;{static bool was=false;bool now=pr==DXGI_STATUS_OCCLUDED;if(now!=was)logf(now?"nobody sees the window: covered, or the screen is off":"the window is seen again");was=now;}if(FAILED(pr)){logf("present %08x reason %08x",pr,D->GetDeviceRemovedReason());if(pr==DXGI_ERROR_DEVICE_REMOVED||pr==DXGI_ERROR_DEVICE_RESET||pr==DXGI_ERROR_DEVICE_HUNG)lost();}QueryPerformanceCounter(&t1);cpums=(float)((t1.QuadPart-t0.QuadPart)*1000./qf.QuadPart);}
 #ifdef _WIN32
 static IWICImagingFactory*wic(){static IWICImagingFactory*f=0;if(!f)CoCreateInstance(CLSID_WICImagingFactory,0,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&f));return f;}
+#include "win/colours.h"
 /// The colours of a picture as sRGB, when it carries a colour profile of its own: a photo of an iPhone or iPad does (Display P3), and is paler than it was without this. 0: nothing to do, `from` is right as it is. Android's own reader does the same by itself.
-static IWICBitmapSource*trueColour(IWICBitmapFrameDecode*fr,IWICBitmapSource*from){UINT n=0;if(FAILED(fr->GetColorContexts(0,0,&n))||!n||n>16)return 0;std::vector<IWICColorContext*>v(n,(IWICColorContext*)0);bool ok=true;for(auto&c:v)ok=SUCCEEDED(wic()->CreateColorContext(&c))&&ok;
+static IWICBitmapSource*trueColour(IWICBitmapFrameDecode*fr,IWICBitmapSource*from){UINT n=0;if(FAILED(fr->GetColorContexts(0,0,&n))||!n||n>16)return 0;std::vector<IWICColorContext*>v(n,(IWICColorContext*)0);bool ok=true;Colours o;for(auto&c:v)ok=SUCCEEDED(wic()->CreateColorContext(&c))&&ok;
  IWICColorContext*its=0,*srgb=0;UINT got=0;if(ok&&SUCCEEDED(fr->GetColorContexts(n,v.data(),&got)))for(UINT i=0;i<got&&i<n&&!its;i++){WICColorContextType t;UINT k=0;if(FAILED(v[i]->GetType(&t))||t!=WICColorContextProfile||FAILED(v[i]->GetProfileBytes(0,0,&k))||k<128||k>1u<<24)continue;
-  std::vector<uint8_t>b(k);if(SUCCEEDED(v[i]->GetProfileBytes(k,b.data(),&k))&&!memcmp(&b[16],"RGB ",4))its=v[i];} // not one for grey or for ink: the pixels are red, green and blue by then
+  std::vector<uint8_t>b(k);if(SUCCEEDED(v[i]->GetProfileBytes(k,b.data(),&k))&&!memcmp(&b[16],"RGB ",4)){its=v[i];readProfile(o,b.data(),std::min((size_t)k,b.size()));}} // not one for grey or for ink: the pixels are red, green and blue by then
+ // The usual kind is worked out here: Windows' own colour engine leaves some of them as they are. That one is for profiles with tables.
+ if(its&&o.known){for(auto&c:v)SAFE(c);if(!o.on)return 0;IWICFormatConverter*c=0;IWICBitmap*q=0;IWICBitmapLock*l=0;UINT w=0,h=0,s=0,m=0;BYTE*p=0;bool did=SUCCEEDED(wic()->CreateFormatConverter(&c))&&SUCCEEDED(c->Initialize(from,GUID_WICPixelFormat32bppPRGBA,WICBitmapDitherTypeNone,0,0,WICBitmapPaletteTypeCustom))&&SUCCEEDED(wic()->CreateBitmapFromSource(c,WICBitmapCacheOnLoad,&q))&&SUCCEEDED(q->GetSize(&w,&h));
+  if(did){WICRect r={0,0,(INT)w,(INT)h};did=SUCCEEDED(q->Lock(&r,WICBitmapLockRead|WICBitmapLockWrite,&l))&&SUCCEEDED(l->GetStride(&s))&&SUCCEEDED(l->GetDataPointer(&m,&p));if(did)for(UINT y=0;y<h&&(size_t)y*s+w*4<=m;y++)toSrgb(o,p+(size_t)y*s,w*4);SAFE(l);}
+  SAFE(c);if(!did)SAFE(q);return q;}
  IWICFormatConverter*cv=0;IWICColorTransform*tr=0;IWICBitmap*was=0,*now=0;const WICPixelFormatGUID F=GUID_WICPixelFormat32bppBGRA;
  ok=its&&SUCCEEDED(wic()->CreateColorContext(&srgb))&&SUCCEEDED(srgb->InitializeFromExifColorSpace(1))&&SUCCEEDED(wic()->CreateFormatConverter(&cv))&&SUCCEEDED(cv->Initialize(from,F,WICBitmapDitherTypeNone,0,0,WICBitmapPaletteTypeCustom))&&SUCCEEDED(wic()->CreateBitmapFromSource(cv,WICBitmapCacheOnLoad,&was))
   &&SUCCEEDED(wic()->CreateColorTransformer(&tr))&&SUCCEEDED(tr->Initialize(was,its,srgb,F))&&SUCCEEDED(wic()->CreateBitmapFromSource(tr,WICBitmapCacheOnLoad,&now));

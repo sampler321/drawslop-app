@@ -28,3 +28,17 @@ test "the note tells what somebody was doing, and nothing of what the drawing is
     a.job.on = true
     assert a.doing_words().contains("select, exporting")
 }
+test "notes of a crash can be sent when there are any" {
+    provide { Host, std.sys.Host } {
+        let a = App {}
+        a.data = "/tmp/drawslop-no-notes-here"
+        a.mishap_read()
+        assert !a.mishap.notes && !a.mishap.back
+        assert a.mishap_notes() == "/tmp/drawslop-no-notes-here/crashes.txt"
+        a.data = "/tmp/drawslop-crash-notes"
+        let _ = try std.sys.Fs.create_dir(a.data)
+        let _ = try std.sys.Fs.write_atomic(a.mishap_notes(), "one note")
+        a.mishap_read()
+        assert a.mishap.notes && !a.mishap.back
+    }
+}

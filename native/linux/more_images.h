@@ -122,6 +122,7 @@ static bool linuxDecodeWebp(const uint8_t *d, size_t len, std::vector<uint8_t> &
   for (size_t i = 12; i + 8 <= len;) {
     const uint32_t n = (uint32_t)d[i + 4] | (uint32_t)d[i + 5] << 8 | (uint32_t)d[i + 6] << 16 | (uint32_t)d[i + 7] << 24;
     if (n > len - i - 8) break;
+    if (!memcmp(d + i, "ICCP", 4)) readProfile(theColours, d + i + 8, n);
     if (!memcmp(d + i, "ANMF", 4) && n > 24) {
       const uint8_t *p = d + i + 24;
       const size_t m = n - 16;
@@ -167,6 +168,9 @@ static bool linuxDecodeTiff(const std::string &path, const uint8_t *d, size_t le
     ok = image(t, w, h, (uint32_t *)out.data(), 1, 0) != 0; // from the top left; red is the lowest byte, and colour is times cover already
     outW = (int)w;
     outH = (int)h;
+    uint32_t n = 0;
+    const uint8_t *icc = nullptr;
+    if (ok && field(t, 34675, &n, &icc) && icc) readProfile(theColours, icc, n);
   }
   shut(t);
   return ok;
@@ -190,6 +194,13 @@ static bool linuxDecodeHeif(const uint8_t *d, size_t len, std::vector<uint8_t> &
   static const auto ih = (int (*)(const void *, int))dlsym(lib, "heif_image_get_height");
   static const auto plane = (const uint8_t *(*)(const void *, int, int *))dlsym(lib, "heif_image_get_plane_readonly");
   static const auto gone = (void (*)(const void *))dlsym(lib, "heif_image_release");
+  // What its colours mean: a profile, or numbers of which 12 is Display P3.
+  static const auto kind = (int (*)(const void *))dlsym(lib, "heif_image_handle_get_color_profile_type");
+  static const auto large = (size_t (*)(const void *))dlsym(lib, "heif_image_handle_get_raw_color_profile_size");
+  static const auto raw = (Err (*)(const void *, void *))dlsym(lib, "heif_image_handle_get_raw_color_profile");
+  struct Numbers { uint8_t version; int primaries, transfer; };
+  static const auto told = (Err (*)(const void *, Numbers **))dlsym(lib, "heif_image_handle_get_nclx_color_profile");
+  static const auto free_ = (void (*)(Numbers *))dlsym(lib, "heif_nclx_color_profile_free");
   if (!make || !drop || !read || !first || !let || !wide_ || !high || !decode || !iw || !ih || !plane || !gone) return false;
   void *c = make(), *h = nullptr, *i = nullptr;
   if (!c) return false;
@@ -211,6 +222,17 @@ static bool linuxDecodeHeif(const uint8_t *d, size_t len, std::vector<uint8_t> &
       ok = true;
     }
     gone(i);
+  }
+  if (ok && kind && large && raw && told && free_) {
+    const int k = kind(h);
+    if (k == ('n' << 24 | 'c' << 16 | 'l' << 8 | 'x')) {
+      Numbers *n = nullptr;
+      if (!told(h, &n).code && n && n->primaries == 12) p3Colours(theColours);
+      if (n) free_(n);
+    } else if (const size_t n = k ? large(h) : 0; n && n < (1u << 24)) {
+      std::vector<uint8_t> b(n);
+      if (!raw(h, b.data()).code) readProfile(theColours, b.data(), n);
+    }
   }
   if (h) let(h);
   drop(c);

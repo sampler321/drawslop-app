@@ -18,6 +18,7 @@
 
 static const uint32_t LINUX_IMG_MAX_DIM = 16384;
 static const uint64_t LINUX_IMG_MAX_PIXELS = 1ull << 26; // 64M pixels (~256MB RGBA)
+#include "../win/colours.h"
 
 // ---- EXIF orientation (JPEG APP1, tag 0x0112) ----
 
@@ -145,6 +146,13 @@ static bool linuxDecodePngImpl(
     return false;
   }
 
+  {
+    png_charp name = nullptr;
+    int how = 0;
+    png_bytep icc = nullptr;
+    png_uint_32 n = 0;
+    if (png_get_iCCP(png, info, &name, &how, &icc, &n)) readProfile(theColours, icc, n);
+  }
   if (bitDepth == 16) png_set_strip_16(png);
   if (colorType == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
   if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8) png_set_expand_gray_1_2_4_to_8(png);
@@ -277,6 +285,7 @@ static bool linuxDecodeJpeg(const uint8_t *data, size_t len, std::vector<uint8_t
   int iw = 0, ih = 0;
   if (!linuxDecodeJpegImpl(data, len, out, rowBuf, iw, ih)) return false;
   linuxApplyOrientation(out, iw, ih, orient);
+  jpegProfile(theColours, data, len);
   outW = iw;
   outH = ih;
   return true;
@@ -460,6 +469,7 @@ static std::vector<uint8_t> linuxDecode(const std::string &path, int most, int h
   std::vector<uint8_t> px;
   int w = 0, h = 0;
   bool ok = false;
+  theColours.on = false;
   if (raw.size() >= 8 && png_sig_cmp(raw.data(), 0, 8) == 0) {
     ok = linuxDecodePng(raw.data(), raw.size(), px, w, h);
   } else if (raw.size() >= 3 && raw[0] == 0xFF && raw[1] == 0xD8) {
@@ -494,6 +504,7 @@ static std::vector<uint8_t> linuxDecode(const std::string &path, int most, int h
 
   if ((uint64_t)cropW * cropH > LINUX_IMG_MAX_PIXELS) return {};
   auto out = linuxResampleRgba(px, w, h, tw, th, cropX, cropY, cropW, cropH);
+  toSrgb(theColours, out.data(), out.size());
   outW = cropW;
   outH = cropH;
   return out;

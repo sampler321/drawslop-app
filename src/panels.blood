@@ -610,7 +610,7 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
     let w = 270.0 * d
     let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
     let top = a.top() + 8.0 * d
-    let y = a.tall_panel(x, top, w, 292.0 * d)
+    let y = a.tall_panel(x, top, w, (if a.mishap.notes { 340.0 } else { 292.0 }) * d)
     let ix = x + 8.0 * d
     let iw = w - 16.0 * d
     let k = 36.0 * d
@@ -639,6 +639,13 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
     if a.switch(607, ix + 12.0 * d, s, iw - 24.0 * d, "Light interface", a.light) { a.light = !a.light }
     if a.switch(608, ix + 12.0 * d, s + 36.0 * d, iw - 24.0 * d, "Draw with finger", a.finger) { a.finger = !a.finger }
     a.text(3, ix + 12.0 * d, s + 88.0 * d, "Tab hides the interface", t.dim)
+    if a.mishap.notes {
+        a.box(ix + 12.0 * d, s + 105.0 * d, iw - 24.0 * d, 1.0, 0.0, t.line)
+        if row_btn(mut a, 616, ix, s + 111.0 * d, iw, if Host.share("") != 0 { "Send crash notes..." } else { "Show crash notes" }, "") {
+            let _ = Host.share(a.mishap_notes())
+            hit = true
+        }
+    }
     if hit { a.pop = .None }
 }
 /// The reference photo beside the drawing: drag it anywhere, pull its corner to resize.

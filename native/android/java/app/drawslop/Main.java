@@ -363,7 +363,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         File f = new File(path);
         try {
             Uri u = publish(f);
-            runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType(type(path)).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)));
+            // The clip lets the menu itself look at the file: without it a picture has no preview there, and the name is a number.
+            Intent send = new Intent(Intent.ACTION_SEND).setType(type(path)).putExtra(Intent.EXTRA_STREAM, u).putExtra(Intent.EXTRA_TITLE, f.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(android.content.ClipData.newUri(getContentResolver(), f.getName(), u));
+            runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
         } catch (Exception e) { failed(f.getName() + " could not be shared. Is the tablet full?", e); }
     }
     void failed(String s, Exception e) { Log.w("drawslop", e); runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show()); }
@@ -408,7 +411,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     static MessageDigest digest() { try { return MessageDigest.getInstance("SHA-256"); } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); } }
     static String hex(MessageDigest d) { StringBuilder h = new StringBuilder(); for (byte b : d.digest()) h.append(String.format("%02x", b)); return h.toString(); }
     void drop(Uri u) { try { getContentResolver().delete(u, null, null); } catch (RuntimeException e) { Log.w("drawslop", e); } }
-    static String type(String path) { return path.endsWith(".png") ? "image/png" : path.endsWith(".jpg") ? "image/jpeg" : path.endsWith(".pdf") ? "application/pdf" : path.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream"; }
+    static String type(String path) { return path.endsWith(".png") ? "image/png" : path.endsWith(".jpg") ? "image/jpeg" : path.endsWith(".pdf") ? "application/pdf" : path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".txt") ? "text/plain" : "application/octet-stream"; }
     /** Files saved under a name of the user's choice are copied out as soon as they are complete. */
     static final Set<String> chosen = Collections.synchronizedSet(new HashSet<>());
     static FileObserver watch;

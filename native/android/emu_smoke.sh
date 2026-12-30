@@ -27,5 +27,10 @@ adb shell input keyevent KEYCODE_BACK; sleep 5; snap 3-back; front && say "Back:
 adb shell input keyevent KEYCODE_BACK; sleep 5; snap 4-left; front && say "Back on the home page did not leave" no || say "Back again leaves" ok
 [ "$(pid)" = "$P" ] && say "it was the same process all along" ok || say "the app ended: $P, now $(pid)" no
 adb shell am force-stop app.drawslop; sleep 2; open; sleep 20; snap 5-again; [ -n "$(pid)" ] && say "it opens again" ok || say "it does not open again" no
+# A crash: it says so at the next start, keeps a note, and the note can be sent from the share menu. Places on a pixel_c: 2.39 dots to one of the interface.
+adb shell kill -SEGV "$(pid)"; sleep 4; open; sleep 14; snap 6-crashed; N=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name crashes.txt 2>/dev/null | head -1 | tr -d '\r')
+[ -n "$N" ] && adb shell cat "$N" | grep -q SIGSEGV && say "the crash is written down" ok || say "no note of the crash" no
+adb shell input tap 2388 62; sleep 2; snap 7-menu; adb shell input tap 2090 872; sleep 5; snap 8-send
+adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -qiE 'chooser|resolver|intentresolver' && say "the note can be sent" ok || say "the note can not be sent" no
 adb logcat -d > "$O/log.txt"; grep -E ' [IWEF] drawslop|FATAL|F DEBUG  ' "$O/log.txt" | cut -c1-240 | tail -50
 adb emu kill > /dev/null 2>&1; [ $bad = 0 ] && echo "ALL OK"; exit $bad

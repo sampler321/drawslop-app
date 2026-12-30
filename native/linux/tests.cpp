@@ -37,6 +37,52 @@ static std::string bmp(int w, int h, int bits, const std::string &extra, const s
 static std::vector<uint8_t> read(const std::string &b, int &w, int &h) { put("t.pic", b); return linuxDecode("t.pic", 4096, 0, w, h); }
 static bool dot(const std::vector<uint8_t> &v, int at, int r, int g, int b, int a) { const uint8_t *p = &v[(size_t)at * 4]; return p[0] == r && p[1] == g && p[2] == b && p[3] == a; }
 
+/// A colour profile of three curves and a matrix, as phones write it: Display P3 with the curve of sRGB.
+static std::string profile() {
+  const auto big = [](uint32_t v) { return std::string{(char)(v >> 24), (char)(v >> 16), (char)(v >> 8), (char)v}; };
+  const auto part = [&](double v) { return big((uint32_t)(int32_t)lround(v * 65536)); };
+  const std::string zero(4, 0), curve = std::string("para") + zero + std::string("\0\3\0\0", 4) + part(2.4) + part(1 / 1.055) + part(.055 / 1.055) + part(1 / 12.92) + part(.04045);
+  const std::string all[4] = {"XYZ " + zero + part(.51512) + part(.2412) + part(-.00105), "XYZ " + zero + part(.29198) + part(.69225) + part(.04189), "XYZ " + zero + part(.1571) + part(.06657) + part(.78407), curve};
+  std::string tags, body;
+  const char *const NAMES[6] = {"rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC"};
+  const uint32_t at = 132 + 6 * 12;
+  for (int i = 0; i < 6; i++) tags += NAMES[i] + big(at + (uint32_t)(i < 3 ? i * 20 : 60)) + big((uint32_t)all[i < 3 ? i : 3].size());
+  for (auto &q : all) body += q;
+  return std::string(16, 0) + "RGB XYZ " + std::string(104, 0) + big(6) + tags + body;
+}
+
+static void colours() {
+  int w, h;
+  const std::string p3 = profile();
+  Colours o;
+  IS(readProfile(o, (const uint8_t *)p3.data(), p3.size()) && o.on);
+  std::vector<uint8_t> v = {200, 100, 50, 255, 128, 128, 128, 255, 255, 255, 255, 255, 0, 0, 0, 255, 100, 50, 25, 128, 0, 0, 0, 0}; // straight and see-through
+  toSrgb(o, v.data(), v.size());
+  IS(abs(v[0] - 215) < 2 && abs(v[1] - 93) < 2 && abs(v[2] - 31) < 2 && v[3] == 255); // stronger than its numbers say
+  IS(dot(v, 1, 128, 128, 128, 255) && dot(v, 2, 255, 255, 255, 255) && dot(v, 3, 0, 0, 0, 255) && dot(v, 5, 0, 0, 0, 0));
+  IS(abs(v[16] - 107) < 2 && v[19] == 128);
+  // In a JPEG, in two pieces that stand the wrong way round.
+  std::vector<uint8_t> px(32 * 32 * 4, 255);
+  for (size_t i = 0; i < px.size(); i += 4) { px[i] = 200; px[i + 1] = 100; px[i + 2] = 50; }
+  IS(linuxWriteImage("t.jpg", px.data(), 32, 32, 128, 300, .95f));
+  std::string j;
+  { FILE *f = fopen("t.jpg", "rb"); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f))) j.append(b, n); fclose(f); }
+  const auto piece = [&](int i, const std::string &b) { const size_t n = b.size() + 16; return std::string("\xff\xe2") + (char)(n >> 8) + (char)n + std::string("ICC_PROFILE\0", 12) + (char)i + (char)2 + b; };
+  v = read(j.substr(0, 2) + piece(2, p3.substr(100)) + piece(1, p3.substr(0, 100)) + j.substr(2), w, h);
+  IS(w == 32 && abs(v[0] - 215) < 4 && abs(v[1] - 93) < 4 && abs(v[2] - 31) < 5);
+  v = read(j.substr(0, 2) + piece(1, p3.substr(0, 100)) + j.substr(2), w, h); // half of it is none
+  IS(w == 32 && abs(v[0] - 200) < 4 && abs(v[2] - 50) < 5);
+  // Damaged ones: any answer is fine, as long as it stays inside its memory.
+  uint32_t r = 7;
+  for (int i = 0; i < 60000; i++) {
+    std::string c = p3;
+    for (int k = 0; k < 3; k++) { r = r * 1664525 + 1013904223; c[128 + (r >> 8) % (c.size() - 128)] = (char)(r >> 24); }
+    if (i % 5 == 0) c.resize((r >> 4) % c.size());
+    c.shrink_to_fit();
+    readProfile(o, (const uint8_t *)c.data(), c.size());
+  }
+}
+
 static void pictures() {
   int w, h;
   // Two by two, 24 bits, from the bottom up: below red green, above blue white. This is what bmp_of() in src/contents.blood writes.
@@ -152,7 +198,7 @@ static void one() {
 int main(int n, char **v) {
   if (n > 1 && !strcmp(v[1], "second")) { home = "data"; char *c = getcwd(nullptr, 0); home = std::string(c) + "/data"; free(c); return firstOne(n > 2 && !strcmp(v[2], "--soon") ? 1000 : 10000) ? 0 : 1; }
   char d[] = "/tmp/drawslop-tests-XXXXXX"; const std::string me = linuxReal("/proc/self/exe"); if (!mkdtemp(d) || chdir(d) || symlink(me.c_str(), "self")) return 2;
-  metal(); pictures(); names(); one();
+  metal(); pictures(); colours(); names(); one();
   printf(bad ? "%d failed, see %s\n" : "all good\n", bad, d);
   if (!bad) { const std::string rm = std::string("rm -r ") + d; if (system(rm.c_str())) return 2; }
   return bad != 0;

@@ -2,11 +2,14 @@
 /// where a crash can not take it away (native/ios/crash.h) and writes the note.
 namespace drawslop
 
-/// back: the app was closed unexpectedly, and nobody has been told yet. said: what the host heard last.
-pub struct Mishap { back: bool = false, said: str = "" }
+/// back: the app was closed unexpectedly, and nobody has been told yet. said: what the host heard last. notes: there are notes of such times to send.
+pub struct Mishap { back: bool = false, said: str = "", notes: bool = false }
+/// Where the hosts keep them (native/ios/crash.h). They leave the app only when somebody sends them.
+fn App.mishap_notes(a: App) -> str { "${a.data}/crashes.txt" }
 const MISHAP: str = "Drawslop closed unexpectedly. Your drawing is back."
 /// At the start: did the host find that the last time ended badly?
 pub fn App.mishap_read(mut a: App) needs { std.sys.Fs } {
+    a.mishap.notes = (try std.sys.Fs.exists(a.mishap_notes())).ok() ?? false
     let p = "${a.data}/crashed.txt"
     if !((try std.sys.Fs.exists(p)).ok() ?? false) { return }
     let _ = try std.sys.Fs.remove(p)
