@@ -288,6 +288,8 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
   if (last && a - last < 200) gapT.push_back(a - last);
   last = a;
  }
+ if (linuxOutNow.active && !linuxOutNow.how) { usleep(1000); left_ = tick(); return true; } // the clock of a test counts pictures, and a file takes as long as it takes
+ if (hold > clock_) usleep(1000); // what works on other threads gets its time as well
  clock_ += 8;
  {
   static bool go = getenv("DS_EARLY") != nullptr, came = false;
