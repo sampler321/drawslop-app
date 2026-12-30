@@ -99,8 +99,11 @@ gen_wl "staging/fractional-scale/fractional-scale-v1.xml" "fractional-scale-v1"
 PKGS="wayland-client wayland-egl wayland-cursor egl glesv2 xkbcommon freetype2 fontconfig libpng libjpeg"
 PKG_CFLAGS=$(pkg-config --cflags $PKGS)
 PKG_LIBS=$(pkg-config --libs $PKGS)
-# PORTABLE=1: libjpeg has another name on every distribution, so it goes inside, with libpng and zlib. For package.sh.
+# PORTABLE=1: libjpeg has another name on every distribution, so it goes inside, with libpng and zlib. So does the C++ library: that of Red Hat 9 and the likes is older than the one
+# this is made with, and there it did not start. For package.sh.
+LINK_STD=
 if [ -n "${PORTABLE:-}" ]; then
+    LINK_STD="-static-libstdc++ -static-libgcc"
     PKG_LIBS="-Wl,--exclude-libs,ALL -Wl,-Bstatic -lpng16 -ljpeg -lz -Wl,-Bdynamic $(pkg-config --libs wayland-client wayland-egl wayland-cursor egl glesv2 xkbcommon freetype2 fontconfig)"
 fi
 
@@ -136,7 +139,7 @@ echo "[linux] linking target/linux/drawslop"
 "$CXX" -O2 \
     "$APP_OBJ"/*.o \
     "$C_OBJ"/*.o \
-    $PKG_LIBS -lm -lpthread -ldl \
+    $LINK_STD $PKG_LIBS -lm -lpthread -ldl \
     -o "$OUT/drawslop"
 
 echo "[linux] built $OUT/drawslop ($(du -h "$OUT/drawslop" | cut -f1))"

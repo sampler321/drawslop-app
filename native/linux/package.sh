@@ -5,7 +5,7 @@ set -eu
 V=${1:?package.sh VERSION RUNTIME}; RT=${2:?package.sh VERSION RUNTIME}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); L="$ROOT/native/linux"; T="$ROOT/target/linux"; A=$(uname -m)
 [ -x "$T/drawslop" ] || { echo "build it first: PORTABLE=1 native/linux/build.sh" >&2; exit 1; }
-if ldd "$T/drawslop" | grep -E 'libjpeg|not found'; then echo "not made with PORTABLE=1, or a library is missing" >&2; exit 1; fi
+if ldd "$T/drawslop" | grep -E 'libjpeg|libstdc|not found'; then echo "not made with PORTABLE=1, or a library is missing" >&2; exit 1; fi
 rm -rf "$T/pack" "$T/out"; P="$T/pack/drawslop"; D="$T/pack/AppDir"; mkdir -p "$P/licenses" "$D/usr/bin" "$T/out"
 "${STRIP:-llvm-strip}" --strip-all -o "$P/drawslop" "$T/drawslop"; chmod 755 "$P/drawslop"
 cp "$L/drawslop.desktop" "$L/drawslop.xml" "$L/install.sh" "$P/"; chmod 755 "$P/install.sh"

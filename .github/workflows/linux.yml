@@ -60,6 +60,26 @@ jobs:
           path: |
             target/linux/out/*
             target/linux/smoke/*.png
+  # The finished download on other systems than the one it was made on. A release does not wait for it: look here before it is published.
+  elsewhere:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "almalinux:9", get: "dnf install -y mesa-libEGL mesa-libGLES mesa-dri-drivers freetype fontconfig libxkbcommon libwayland-client libwayland-egl libwayland-cursor dejavu-sans-fonts gawk" }
+          - { image: "fedora:latest", get: "dnf install -y mesa-libEGL mesa-libGLES mesa-dri-drivers freetype fontconfig libxkbcommon libwayland-client libwayland-egl libwayland-cursor dejavu-sans-fonts gawk" }
+          - { image: "ubuntu:22.04", get: "apt-get update && apt-get install -y --no-install-recommends libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfreetype6 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core gawk" }
+          - { image: "archlinux:latest", get: "pacman -Syu --noconfirm mesa freetype2 fontconfig libxkbcommon wayland ttf-dejavu gawk" }
+          - { image: "opensuse/tumbleweed", get: "zypper -n install Mesa-libEGL1 Mesa-libGLESv2-2 Mesa-dri libfreetype6 fontconfig libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 dejavu-fonts gawk tar gzip" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Drawslop-linux-x86_64, path: in }
+      - run: |
+          mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -c '${{ matrix.get }} > /tmp/get.log 2>&1 || { tail -20 /tmp/get.log; exit 1; }; sh native/linux/smoke.sh try/drawslop/drawslop smoke'
   release:
     if: startsWith(github.ref, 'refs/tags/linux-v')
     needs: build

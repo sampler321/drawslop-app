@@ -1,5 +1,6 @@
 #!/bin/sh
 # hosts_check.sh : every function that src/host.blood asks for is there in the hosts of Windows, Linux, Android, iPad and Mac. Quick: only the text is looked at. Fails with the names of those that are missing.
+command -v unifdef > /dev/null || { echo "install unifdef first" >&2; exit 2; }
 cd "$(dirname "$0")/.."; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 grep -ohE '= "ds_[a-z0-9_]+"' src/*.blood | grep -oE 'ds_[a-z0-9_]+' | sort -u > "$T/want"
 for h in "Windows -D_WIN32 -U__ANDROID__ native/win" "Linux -U_WIN32 -U__ANDROID__ native/linux" "Android -U_WIN32 -D__ANDROID__ native/android"; do set -- $h; unifdef -t $2 $3 native/host_win.cpp > "$T/$1" || [ $? = 1 ]; cat $(find $4 native/win native -maxdepth 1 -name '*.h' -o -maxdepth 1 -name '*.c' -o -maxdepth 1 -name '*.cpp' | grep -v 'host_win.cpp\|host_stub\|native/host.h') >> "$T/$1"; done

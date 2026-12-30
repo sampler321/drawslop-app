@@ -6,6 +6,10 @@ Some numbers in the source are measurements of how Photoshop, Illustrator and Fr
 
 Drawslop's reading and writing of brush and drawing files of other programs is its own work.
 
+## In the finished Linux app: the C++ library of GCC
+
+Parts of libstdc++ and libgcc are inside the downloads for Linux. They come under the GNU General Public License, version 3, with the GCC Runtime Library Exception, version 3.1, which lets a program that uses them go under its own terms. Copyright © Free Software Foundation, Inc. The source: <https://gcc.gnu.org>.
+
 ## In the finished app: Blood
 
 The app is compiled with [Blood](https://github.com/anomalyco/blood), and parts of its standard library end up in it.
