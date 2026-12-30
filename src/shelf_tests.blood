@@ -194,3 +194,17 @@ test "brush sets that were brought in stay together under their own name, and th
         assert seen == "|Charcoal 2 0|Megapack 0 0|Classic 2 1|Inks 2 1"
     }
 }
+test "brushes from Photoshop and Illustrator are found by the name of that program" {
+    provide { Host, std.sys.Host } {
+        let a = App { data: "/nowhere/at/all" }
+        let g = a.set_group("Charcoal")
+        a.presets.push(Preset { name: "Vine", group: g, b: Brush { mode: MODE_DAB, dab: Dab { ps: .Some(Ps {}) } } })
+        a.presets.push(Preset { name: "Leaf", group: g, b: Brush { mode: MODE_ART } })
+        a.presets.push(Preset { name: "Round", group: 0 })
+        for q in [("photoshop", 0u64), ("Photoshop vine", 0), ("illustrator", 1)] {
+            a.query = q.0.clone()
+            a.list_brushes()
+            assert a.rows.len() == 1 && a.rows[0] == q.1
+        }
+    }
+}

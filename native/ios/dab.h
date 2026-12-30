@@ -99,7 +99,7 @@ fragment MF fmixf(FP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape*
 // one that is mixed with itself; 2 and 4 seen from nearer than its own dots.
 constant bool fGR=fPAP>0,fNEAR=fPAP==2||fPAP==4,fWARP=fPAP>2;
 struct OP{float4 sv[[position]];float2 uv;float2 wp[[function_constant(fGR)]];float2 lp;float3 c[[flat]];float t[[flat]];float4 k[[flat]];};
-vertex OP vown(uint vid[[vertex_id]],uint n[[instance_id]],constant VX*v[[buffer(0)]],constant Frame&F[[buffer(1)]],constant Shape*sh[[buffer(2)]]){texture2d<float> e_;DAB d{F.m0,F.m1,F.vp,F.misc,float4(0),sh,Tex{e_},Tex{e_},Tex{e_},Fb{0},NIL,NIL,NIL,NIL};constant VX&q=v[n];DP i=d.vsdab(DI{q.pos,q.uv,q.a,q.w,q.t,0,vid});OP o;o.sv=i.sv;o.uv=i.uv;if(fGR)o.wp=i.wp;o.lp=i.lp;o.c=i.c.rgb;o.t=i.c.w;o.k=i.k;return o;}
+vertex OP vown(uint vid[[vertex_id]],uint n[[instance_id]],constant VX*v[[buffer(0)]],constant Frame&F[[buffer(1)]],constant Shape*sh[[buffer(2)]]){texture2d<float> e_;DAB d{F.m0,F.m1,F.vp,F.misc,float4(0),sh,Tex{e_},Tex{e_},Tex{e_},Fb{0},NIL,NIL,NIL,NIL};constant VX&q=v[n];DP i=d.vsdab(DI{q.pos,q.uv,q.a,q.w,q.t,q.s&0xfff00000u,vid});OP o;o.sv=i.sv;o.uv=i.uv;if(fGR)o.wp=i.wp;o.lp=i.lp;o.c=i.c.rgb;o.t=i.c.w;o.k=i.k;return o;}
 static float ownTap(texture2d<float> g,float2 p,float m){if(!fNEAR)return g.sample(wrapS,p,level(max(log2(m),0.))).r;float2 n=float2(g.get_width(),g.get_height()),q=p*n-.5,f=fract(q);q-=f;float2 f2=f*f,f3=f2*f,w0=(1-f)*(1-f)*(1-f)/6,w1=(4-6*f2+3*f3)/6,w3=f3/6,w2=1-w0-w1-w3,g0=w0+w1,g1=w2+w3,a=(q+w1/g0-.5)/n,b=(q+w3/g1+1.5)/n;
  float c=(g.sample(wrapS,a,level(0)).r*g0.x+g.sample(wrapS,float2(b.x,a.y),level(0)).r*g1.x)*g0.y+(g.sample(wrapS,float2(a.x,b.y),level(0)).r*g0.x+g.sample(wrapS,b,level(0)).r*g1.x)*g1.y;float2 t=p*n;return c+(noise(t*1.7)*.6+noise(t*4.3)*.4-.5)*.22*saturate(.75-m);}
 static float3 ownSides(float2 p){return max(1+float3(dot(p,float2(.9553,.2955)),dot(p,float2(-.7336,.6796)),dot(p,float2(-.2217,-.9751))),0)/3;} // sides()
@@ -118,7 +118,7 @@ fragment F4 flaid4(CP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape
 /// The app's own brushes in the tables below.
 static const int OWN=10;
 static uint32_t textHash(const std::string&s,const char*from,const char*to){size_t a=s.find(from),b=s.find(to);uint32_t h=2166136261u;if(a==std::string::npos||b==std::string::npos)return 0;for(;a<b;a++)h=(h^(uint8_t)s[a])*16777619u;return h;}
-static const uint32_t FAST_OF=573333810u;
+static const uint32_t FAST_OF=2038488269u; // native/ios/fast_check.py says when it does not fit any more
 static bool fastTrue(){static const bool ok=[]{uint32_t h=textHash(HLSL_DAB,"DP vsdab(","struct CP{");if(h!=FAST_OF)fprintf(stderr,"dab.h: the shared dab shader changed (%uu), dabs take the long way\n",h);return h==FAST_OF;}();return ok;}
 static const uint32_t MIX_OF=1277262827u; // the same for vsmix() and psmix()
 static bool mixTrue(){static const bool ok=[]{uint32_t h=textHash(std::string(HLSL_DAB)+"$","DP vsmix(","$");if(h!=MIX_OF)fprintf(stderr,"dab.h: psmix() changed (%uu), mixing brushes take the long way\n",h);return h==MIX_OF;}();return ok;}

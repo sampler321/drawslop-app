@@ -33,7 +33,7 @@ static bool miniBegin(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,const D
  mini.t=t;mini.at=0;mini.n=c-a;mini.X=X;mini.Y=Y;mini.r=r;memcpy(mini.m,f->m,24);mini.on=lyT[t];mini.was=items[t];mini.owed=false;return true;}
 /// Whether it can be done, and in what box: `p` more than what is wanted on all sides.
 static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RECT&r,LONG&p,LONG*oX,LONG*oY,UINT*ow,UINT*oh){
- p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==7||x.kind==9||x.kind==GROUND)return false;
+ p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==9||x.kind==GROUND)return false;if(x.kind==7){if(unknownMix(d,q,q+1))return false;continue;}/* a smudge that is worked out carries its paint along on a grid of the drawing: laid down it is like any other stroke. One in sight made every push of the page paint all of its layer */
   if(x.kind==4){if(x.row>>31)return false;p=std::max(p,16+(LONG)ceilf(std::max(0.f,shp[(x.row&RM)+2].c1[3])*sqrtf(fabsf(f->m[0]*f->m[4]-f->m[1]*f->m[3]))*.2f));}}
  p+=2;const LONG X=std::max<LONG>(0,r.left-p),Y=std::max<LONG>(0,r.top-p);const UINT w=std::min<UINT>(tw,(UINT)(std::min<LONG>(tw,r.right+p)-X+255)&~255u),h=std::min<UINT>(th,(UINT)(std::min<LONG>(th,r.bottom+p)-Y+255)&~255u);if((float)w*h>tw*(float)th*.5f)return false;if(oX){*oX=X;*oY=Y;*ow=w;*oh=h;}return true;}
 /// Every frame, before anything else is done to layer `t`. True: its picture has to be looked at again, as when the app says that it changed.

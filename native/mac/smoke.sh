@@ -20,3 +20,4 @@ done
 size() { n=$(wc -c < "$O/$1" 2>/dev/null || echo 0); [ $n -gt "$2" ] || { ls -l "$O"; tail -40 "$O/log.txt"; echo "$1 is missing or empty"; exit 1; }; echo "$1 $n"; }
 cat "$T/data/graphics.txt" >> "$O/log.txt" 2>/dev/null || true
 size drawn.png 60000; size out.png 200000; size out.svg 20000; size out.slop 3000
+if grep -q "take the long way\|fast dabs [0-9-]" "$O/log.txt"; then grep "long way\|fast dabs" "$O/log.txt"; echo "dabs are painted the slow way"; exit 1; fi
