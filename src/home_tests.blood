@@ -289,3 +289,22 @@ test "a drawing that can not be saved is told, tried again, and told when it wor
         assert !a.save_due()
     }
 }
+test "brushes and palettes that can not be read are put by, not written over" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("damaged")
+        for n in ["brushes.json", "paints.json"] {
+            let _ = try std.sys.Fs.remove("${a.data}/damaged $n")
+            let _ = try std.sys.write_text("${a.data}/$n", "{\"half\":[1,2")
+        }
+        a.load_kept()
+        assert a.toast.starts_with("Your own brushes could not be read")
+        a.load_paints()
+        assert a.pal.k.sets.len() == 1
+        a.keep_brushes()
+        for n in ["brushes.json", "paints.json"] { assert ((try std.sys.Fs.read_text("${a.data}/damaged $n")).ok() ?? "") == "{\"half\":[1,2" }
+        // What is right stays where it is.
+        a.toast = ""
+        a.load_kept()
+        assert a.toast.is_empty()
+    }
+}

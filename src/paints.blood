@@ -31,13 +31,13 @@ fn basic() -> Palette {
 
 // ---- What is kept
 pub fn App.load_paints(mut a: App) needs { std.sys.Fs } {
-    if (try std.sys.Fs.read_text("${a.data}/paints.json")).ok() is .Some(t) { if (try std.json.decode<Paints>(t)).ok() is .Some(k) {
+    if drawn_text("${a.data}/paints.json") is .Some(t) { if (try std.json.decode<Paints>(t)).ok() is .Some(k) {
         a.pal.k = k.clone()
         if k.col is .Some(c) { a.col = c }
         if k.col2 is .Some(c) { a.col2 = c }
         let c = a.col
         a.set_col(c)
-    } }
+    } else { a.keep_damaged("paints.json", "Your palettes") } }
     a.some_palette()
 }
 /// There is always one palette to choose from, and the one shown exists.

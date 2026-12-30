@@ -10,7 +10,7 @@ pub struct Held { key: str = "", used: u64 = 0, w: f32 = 0.0, h: f32 = 0.0, comi
 /// size: the size last chosen for a new drawing. dead: drawings no preview could be made of.
 pub struct Home {
     on: bool = false, bin: bool = false, cards: Vec<Card> = [], ties: Ties = Ties {}, menu: str = "", menu_at: P = P {}, asks: u64 = 0, of: str = "", done: bool = false
-    held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], size: Form = Form { w: "2400", h: "1600" }
+    held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], first: u64 = 0, size: Form = Form { w: "2400", h: "1600" }
 }
 const HOME_SCROLL: u64 = 5
 const HELD_MOST: u64 = 40
@@ -206,7 +206,10 @@ fn App.await_new(mut a: App) needs { std.sys.Fs } {
 /// Makes the preview of the next drawing that lacks one: put here by hand, or from before there were previews.
 pub fn App.peek_next(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let bin = a.home.bin
-    for i in 0..a.home.cards.len() {
+    let n = a.home.cards.len()
+    for k in 0..n {
+        // From the first one in sight on, then those above it.
+        let i = (a.home.first + k) % n
         let c = a.home.cards[i]
         if a.home.dead.contains(c.name) || c.seen > 0 && (bin || c.seen >= c.at) { continue }
         let name = c.name.clone()
@@ -358,10 +361,12 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
     let off = if free && a.home.menu.is_empty() { a.scroller(HOME_SCROLL, all) } else { a.scroll[HOME_SCROLL] }
     let open: Option<u64> = .None
     let back: Option<u64> = .None
+    a.home.first = n
     for i in 0..n {
         let x = side + (i % c).to_f32() * (cw + gap)
         let y = top + 20.0 * d + (i / c).to_f32() * ch - std.f32.round(off)
         if y > a.h || y + ch < top { continue }
+        if i < a.home.first { a.home.first = i }
         let name = a.home.cards[i].name.clone()
         let now = !bin && name == a.kept_as
         let q = Card { name: name.clone(), at: a.home.cards[i].at, seen: a.home.cards[i].seen }

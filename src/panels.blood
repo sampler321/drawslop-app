@@ -296,12 +296,19 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let most = a.h - a.top() - (if half { 476.0 } else { 438.0 }) * d
     // The bars for a selection stay free.
     if some && a.bar_tall > 0.0 { most = fmax(most - fmax(a.bar_tall - 90.0 * d, 0.0), fmin(most, 190.0 * d)) }
+    // In a low window two layers stay in sight, and the panel itself scrolls.
+    most = fmax(most, 124.0 * d)
     a.book_begin(fmin(a.book.tall, most))
     let list = fmin(a.book.tall, most)
     let h = list + (if half { 368.0 } else { 330.0 }) * d
     let x = a.right_x(w)
     let y = a.top() + 10.0 * d
-    a.panel(x, y, w, h)
+    if y + h > a.h - 8.0 * d && a.book.tall > list + 1.0 {
+        // Over the list it is the list that scrolls.
+        let from = fmax(y + 52.0 * d + list - a.scroll[5], y)
+        a.reach = Zone { x: x, y: from, w: w, h: fmax(a.h - 8.0 * d - from, 0.0) }
+    }
+    y = a.tall_panel(x, y, w, h)
     a.text(2, x + 18.0 * d, y + 28.0 * d, if wide { "${a.many_count()} picked" } else { "Layers" }, t.ink)
     // Several layers or groups in hand: tap to begin, tap to end.
     if a.btn(3712, x + w - (if wide { 138.0 } else { 208.0 }) * d, y + 11.0 * d, (if wide { 82.0 } else { 64.0 }) * d, 34.0 * d, if wide { "Done" } else { "Select" }, wide) {
@@ -504,6 +511,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.sel.clear()
         a.touch()
     } }
+    a.tall_end()
     if a.pop == .Grain {
         a.level = 6
         a.grain_menu(a.beside(x, 210.0 * d, w), by)
@@ -1406,8 +1414,10 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         // Picking layers ends with their panel.
         if a.pop != .Layers && a.pop != .Blend && a.pop != .Grain { a.book.many.clear() }
         if a.pop != .Layers && a.pop != .Blend && a.pop != .Grain { a.book.choose = false }
+        // The lists beside the layers leave them where they were scrolled to.
+        let same = (a.pop == .Layers || a.pop == .Blend || a.pop == .Grain) && (a.pop_was == .Layers || a.pop_was == .Blend || a.pop_was == .Grain)
         a.pop_was = a.pop
-        a.scroll[5] = 0.0
+        if !same { a.scroll[5] = 0.0 }
     }
     a.pad_z = Zone {}
     a.run = 0

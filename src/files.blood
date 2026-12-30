@@ -205,9 +205,20 @@ pub fn App.keep_brushes(mut a: App) needs { std.sys.Fs } {
     for q in a.presets { if q.group == 5 { v.push(q.clone()) } }
     let _ = write("${a.data}/brushes.json", a.pack_file(v, false))
 }
+/// A file of one's own that can not be read is put beside its place, or the next one that is kept would be written over it.
+pub fn App.keep_damaged(mut a: App, name: str, what: str) needs { std.sys.Fs } {
+    let to = "damaged $name"
+    for k in 2..100u64 {
+        if !((try std.sys.Fs.exists("${a.data}/$to")).ok() ?? false) { break }
+        to = "damaged $k $name"
+    }
+    if !(try std.sys.Fs.rename("${a.data}/$name", "${a.data}/$to")).is_ok() { return }
+    a.say("$what could not be read. The file is kept as \"$to\"")
+    a.toast_t += 6000.0
+}
 pub fn App.load_kept(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
-    if read("${a.data}/brushes.json") is .Some(t) {
-        if (try std.json.decode<BrushFile>(t)).ok() is .Some(f) { let _ = a.add_pack(f, 5) }
+    if drawn_text("${a.data}/brushes.json") is .Some(t) {
+        if (try std.json.decode<BrushFile>(t)).ok() is .Some(f) { let _ = a.add_pack(f, 5) } else { a.keep_damaged("brushes.json", "Your own brushes") }
     }
     a.load_sets()
     a.load_prefs()
