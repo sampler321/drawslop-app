@@ -150,7 +150,7 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  [W makeKeyAndOrderFront:nil];[W makeFirstResponder:C];[NSApp activateIgnoringOtherApps:YES];
  CADisplayLink*l=[C displayLinkWithTarget:self selector:@selector(vsync)];[l addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
  if(tests){snapped=dispatch_semaphore_create(0);FILE*f=fopen(getenv("DS_SCRIPT"),"r");if(!f){printf("no script\n");exit(1);}std::thread([f]{@autoreleasepool{play(f);}}).detach();}
- NSThread*t=[[NSThread alloc]initWithBlock:^{static char nm[]="drawslop";char*v[]={nm,nullptr};blood_main(1,v,*_NSGetEnviron());boxOn(false);exit(0);}];t.stackSize=16<<20;t.qualityOfService=NSQualityOfServiceUserInteractive;[t start];}
+ NSThread*t=[[NSThread alloc]initWithBlock:^{static char nm[]="drawslop";char*v[]={nm,nullptr};blood_main(1,v,*_NSGetEnviron());boxOn(false);dispatch_group_wait(onTheWay(),dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC));exit(0);}];t.stackSize=16<<20;t.qualityOfService=NSQualityOfServiceUserInteractive;[t start];}
 -(void)vsync{dispatch_semaphore_signal(tick);}
 // The app saves and ends by itself; the window stays until then.
 -(BOOL)windowShouldClose:(NSWindow*)w{say(9);return NO;}

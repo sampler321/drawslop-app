@@ -574,6 +574,8 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
         rounds(mut a, mut info, out, slow, done, pond, back)
         // Before waiting for the others: a library may still be on its way.
         a.autosave()
+        // That file is another one than its picture belongs to: without a new one the next start begins with an empty page.
+        let _ = a.look_take()
         std.sync.Channel.close(out)
         std.sync.Channel.close(slow)
         std.sync.Channel.close(pond)

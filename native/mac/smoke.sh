@@ -11,6 +11,8 @@ line() { awk -v s=$S -v y="$1" 'BEGIN{n=60;printf "1 1 7 0 %g %g 0.1\n",300*s,y*
 { y=130; for c in 323 367 411 455 587 675; do tap 410 26; tap 200 $c; tap 500 175; line $y; y=$((y+110)); done; echo "wait 2500"; echo "snap $O/drawn.png"; echo "wait 1500"; } > "$T/draw.txt"
 run() { DS_DATA="$T/data" DS_SIZE=${W}x$H DS_SCRIPT="$1" DS_DIALOG="${2:-}" "$P" >> "$O/log.txt" 2>&1 & X=$!; i=0; while kill -0 $X 2>/dev/null; do sleep 1; i=$((i+1)); if [ $i = ${3:-999} ]; then screencapture -x "$O/screen.png" || true; fi; if [ $i -gt 120 ]; then sample $X 2 -file "$O/hung.txt" >/dev/null 2>&1 || true; kill -9 $X; echo "it hung"; tail -40 "$O/log.txt"; exit 1; fi; done; wait $X || { echo "ended wrong"; tail -40 "$O/log.txt"; cp ~/Library/Logs/DiagnosticReports/Drawslop* "$O/" 2>/dev/null || true; exit 1; }; }
 mkdir -p "$T/data"; run "$T/draw.txt" "" 20
+# Closed: the picture the next start begins with is there, whole.
+L="$T/data/Previews/$(sed 's/.*"pic":"\([^"]*\)".*/\1/' "$T/data/Previews/last.json" 2>/dev/null)"; [ -f "$L" ] && [ -s "$L" ] || { ls -l "$T/data/Previews"; echo "no picture for the next start"; exit 1; }
 for f in "png 894 129 441" "svg 1140 129 418" "slop 1140 179 279"; do
     set -- $f; { echo "wait 1000"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 8000"; echo "snap $O/$1-after.png"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
 done

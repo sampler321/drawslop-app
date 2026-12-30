@@ -8,6 +8,8 @@ line() { awk -v y="$1" 'BEGIN{n=60;print "1 1 1 0 300 " y " 0.1";for(i=1;i<n;i++
 { y=130; for c in 323 367 411 455 587 675; do tap 410 26; tap 200 $c; tap 500 175; line $y; y=$((y+110)); done; echo "wait 2500"; echo "snap $O/drawn.png"; } > "$T/draw.txt"
 run() { HOME="$T/home" DS_DATA="$T/data" DS_SIZE=1280x800x1 DS_SCRIPT="$1" DS_DIALOG="${2:-}" timeout 300 "$P" > "$O/log.txt" 2>&1 || { cat "$O/log.txt"; echo "ended wrong"; exit 1; }; }
 mkdir -p "$T/home" "$T/data"; run "$T/draw.txt"
+# Closed: the picture the next start begins with is there, whole.
+L="$T/data/Previews/$(sed 's/.*"pic":"\([^"]*\)".*/\1/' "$T/data/Previews/last.json" 2>/dev/null)"; [ -f "$L" ] && [ -s "$L" ] || { ls -l "$T/data/Previews"; echo "no picture for the next start"; exit 1; }
 for f in "png 894 129 441" "svg 1140 129 418" "slop 1140 179 279"; do
     set -- $f; { echo "wait 1500"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 9000"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
 done

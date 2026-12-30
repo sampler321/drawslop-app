@@ -18,15 +18,20 @@ static void packLater(std::wstring path,std::vector<uint8_t>px,UINT w,UINT h,UIN
 #else
 static int savePng(const std::string&,ID3D11Texture2D*,UINT,UINT,float,float);
 #endif
-/// False when the screen does not show all of this piece of the canvas, upright, finished and without anything over it. Made smaller when it is larger than w x h.
-static int screenTo(const decltype(wide(0,0))&path,UINT w,UINT h,const float*o,float quality){const float*m=lf.m;if(!acT[accI]||pending||opening||job.t>=0||tw!=cw||th!=ch||!lf.art[2]||m[1]!=0||m[3]!=0||m[0]<=0||m[4]<=0||lf.grid>0||lf.photo_a>0)return 0;for(auto&q:ld)if(q.src==1)return 0;
- const int x0=(int)lroundf(m[0]*o[0]+m[2]),y0=(int)lroundf(m[4]*o[1]+m[5]),x1=(int)lroundf(m[0]*(o[0]+o[2])+m[2]),y1=(int)lroundf(m[4]*(o[1]+o[3])+m[5]);if(x0<0||y0<0||x1>(int)tw||y1>(int)th||x1-x0<8||y1-y0<8)return 0;
- const UINT a=(UINT)(x1-x0),b=(UINT)(y1-y0);const float k=std::min({1.f,(float)w/a,(float)h/b});D3D11_BOX x={(UINT)x0,(UINT)y0,0,(UINT)x1,(UINT)y1,1};D3D11_TEXTURE2D_DESC d;acT[accI]->GetDesc(&d);d.MipLevels=1;d.Width=a;d.Height=b;ID3D11Texture2D*t=0;
+static int pieceTo(const decltype(wide(0,0))&path,ID3D11Texture2D*from,int x0,int y0,int x1,int y1,UINT w,UINT h,float quality);
+/// The whole page in small, see whole.h, when it is of this very drawing: zoomed in, turned or with the grid on the screen itself is no picture of it, and painting one makes everybody wait.
+static int smallTo(const decltype(wide(0,0))&path,UINT w,UINT h,const float*o,float quality){if(opening||!whole.still||!whole.key||whole.key!=whole.now||!wv.acT[wholeI]||lf.photo_a>0)return 0;for(int i=0;i<4;i++)if(o[i]!=lf.art[i])return 0;return pieceTo(path,wv.acT[wholeI],0,0,(int)wv.tw,(int)wv.th,w,h,quality);}
+/// False when neither the screen shows all of this piece of the canvas, upright, finished and without anything over it, nor the small one does. Made smaller when it is larger than w x h.
+static int screenTo(const decltype(wide(0,0))&path,UINT w,UINT h,const float*o,float quality){const float*m=lf.m;for(auto&q:ld)if(q.src==1)return 0;if(!acT[accI]||pending||opening||job.t>=0||tw!=cw||th!=ch||!lf.art[2]||m[1]!=0||m[3]!=0||m[0]<=0||m[4]<=0||lf.grid>0||lf.photo_a>0)return smallTo(path,w,h,o,quality);
+ const int x0=(int)lroundf(m[0]*o[0]+m[2]),y0=(int)lroundf(m[4]*o[1]+m[5]),x1=(int)lroundf(m[0]*(o[0]+o[2])+m[2]),y1=(int)lroundf(m[4]*(o[1]+o[3])+m[5]);if(x0<0||y0<0||x1>(int)tw||y1>(int)th||x1-x0<8||y1-y0<8)return smallTo(path,w,h,o,quality);
+ return pieceTo(path,acT[accI],x0,y0,x1,y1,w,h,quality);}
+static int pieceTo(const decltype(wide(0,0))&path,ID3D11Texture2D*from,int x0,int y0,int x1,int y1,UINT w,UINT h,float quality){
+ const UINT a=(UINT)(x1-x0),b=(UINT)(y1-y0);const float k=std::min({1.f,(float)w/a,(float)h/b});D3D11_BOX x={(UINT)x0,(UINT)y0,0,(UINT)x1,(UINT)y1,1};D3D11_TEXTURE2D_DESC d;from->GetDesc(&d);d.MipLevels=1;d.Width=a;d.Height=b;ID3D11Texture2D*t=0;
 #ifdef _WIN32
- d.Usage=D3D11_USAGE_STAGING;d.BindFlags=d.MiscFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;if(FAILED(D->CreateTexture2D(&d,0,&t)))return 0;C->CopySubresourceRegion(t,0,0,0,0,acT[accI],0,&x);D3D11_MAPPED_SUBRESOURCE p;if(FAILED(C->Map(t,0,D3D11_MAP_READ,0,&p))){SAFE(t);return 0;}
+ d.Usage=D3D11_USAGE_STAGING;d.BindFlags=d.MiscFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;if(FAILED(D->CreateTexture2D(&d,0,&t)))return 0;C->CopySubresourceRegion(t,0,0,0,0,from,0,&x);D3D11_MAPPED_SUBRESOURCE p;if(FAILED(C->Map(t,0,D3D11_MAP_READ,0,&p))){SAFE(t);return 0;}
  std::vector<uint8_t>px((size_t)a*b*4);for(UINT j=0;j<b;j++){const uint8_t*q=(const uint8_t*)p.pData+(size_t)j*p.RowPitch;uint8_t*z=&px[(size_t)j*a*4];for(UINT i=0;i<a;i++,q+=4,z+=4){z[0]=q[2];z[1]=q[1];z[2]=q[0];z[3]=255;}}C->Unmap(t,0);SAFE(t);
  packLater(path,std::move(px),a,b,std::max(1u,(UINT)(a*k+.5f)),std::max(1u,(UINT)(b*k+.5f)),quality);return 1;
 #else // written at once here, and only as large as it is on the screen
- if(k<1||FAILED(D->CreateTexture2D(&d,0,&t)))return 0;C->CopySubresourceRegion(t,0,0,0,0,acT[accI],0,&x);const auto part=path+".new";const bool ok=savePng(part,t,a,b,0,quality)&&!rename(part.c_str(),path.c_str());SAFE(t);if(!ok)remove(part.c_str());return ok;
+ if(k<1||FAILED(D->CreateTexture2D(&d,0,&t)))return 0;C->CopySubresourceRegion(t,0,0,0,0,from,0,&x);const auto part=path+".new";const bool ok=savePng(part,t,a,b,0,quality)&&!rename(part.c_str(),path.c_str());SAFE(t);if(!ok)remove(part.c_str());return ok;
 #endif
 }

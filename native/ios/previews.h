@@ -13,14 +13,16 @@ static int32_t picSoon(uint32_t sl,NSString*path){static NSOperationQueue*q;stat
    Pixels r=pixels(path,640);std::lock_guard<std::mutex>g(comingM);if(Coming*c=mine()){c->p=std::move(r);c->done=true;}}}];return-1;}}
  picT[sl]=textured(p);return picT[sl]?(int32_t)(p.w<<16|p.h):0;}
 /// A piece of a finished picture, x0,y0 and cw_ x ch_ pixels, on its way to a file, made smaller when it is larger than w x h.
+/// Pictures on their way to a file. The Mac waits for them before it ends.
+static dispatch_group_t onTheWay(){static dispatch_group_t g=dispatch_group_create();return g;}
 static bool pieceLater(NSString*path,id<MTLTexture>from,int x0,int y0,int cw_,int ch_,int w,int h,float quality){
  id<MTLBuffer>b=[D newBufferWithLength:(NSUInteger)cw_*ch_*4 options:MTLResourceStorageModeShared];if(!b)return false;
  id<MTLBlitCommandEncoder>e=[cmd() blitCommandEncoder];[e copyFromTexture:from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(x0,y0,0)sourceSize:MTLSizeMake(cw_,ch_,1)toBuffer:b destinationOffset:0 destinationBytesPerRow:cw_*4 destinationBytesPerImage:(NSUInteger)cw_*ch_*4];[e endEncoding];
  float k=std::min({1.f,(float)w/cw_,(float)h/ch_});int tw=std::max(1,(int)lroundf(cw_*k)),th=std::max(1,(int)lroundf(ch_*k));
- send(^(id<MTLCommandBuffer>q,bool ok){(void)q;if(!ok)return;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{NSString*to=[path stringByAppendingString:@".new"];id<MTLBuffer>r=b;
+ dispatch_group_enter(onTheWay());send(^(id<MTLCommandBuffer>q,bool ok){(void)q;if(ok)dispatch_group_async(onTheWay(),dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{NSString*to=[path stringByAppendingString:@".new"];id<MTLBuffer>r=b;
   if(tw<cw_||th<ch_){r=[D newBufferWithLength:(NSUInteger)tw*th*4 options:MTLResourceStorageModeShared];if(!r)return;CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);uint32_t how=(uint32_t)kCGBitmapByteOrder32Little|(uint32_t)kCGImageAlphaNoneSkipFirst;
    CGContextRef f=CGBitmapContextCreate(b.contents,cw_,ch_,8,cw_*4,cs,how),t=CGBitmapContextCreate(r.contents,tw,th,8,tw*4,cs,how);CGImageRef i=CGBitmapContextCreateImage(f);CGContextSetInterpolationQuality(t,kCGInterpolationHigh);CGContextDrawImage(t,CGRectMake(0,0,tw,th),i);CGImageRelease(i);CGContextRelease(f);CGContextRelease(t);CGColorSpaceRelease(cs);}
-  if(pngOf(to,r,tw,th,false,0,quality))rename(to.fileSystemRepresentation,path.fileSystemRepresentation);}});});return true;}
+  if(pngOf(to,r,tw,th,false,0,quality))rename(to.fileSystemRepresentation,path.fileSystemRepresentation);}});dispatch_group_leave(onTheWay());});return true;}
 /// The whole page from the large pictures of the layers, laid over each other: for when the screen shows only a part of it. They have to be up to date. When they
 /// are not and there is no time to wait, the small picture of the page has to do.
 static bool pageTo(NSString*path,int w,int h,const float*o,float quality){if(moving||again||bad||lf.photo_a>0||memcmp(o,lf.art,16))return false;for(auto&q:ld)if(q.src==1)return false;
