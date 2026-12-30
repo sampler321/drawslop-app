@@ -114,7 +114,10 @@ pub fn App.place_svg_file(mut a: App, p: str) needs { Host, std.sys.Fs } {
     let .Some(t) = read(p) else { return a.say("Could not read that file") }
     if !a.can_draw() { return }
     let v = import_svg(t)
-    if v.len() == 0 { return a.say("No shapes found in that SVG") }
+    // The app's own files may hold more for other programs, but everything in them comes back.
+    let lost = if t.contains("$SVG_NAMES viewBox=") { "" } else { svg_lost(t) }
+    if v.len() == 0 { return a.say(if lost.is_empty() { "No shapes found in that SVG" } else { "No shapes found in that SVG. $lost" }) }
+    if !lost.is_empty() { a.say(lost) }
     a.lay_down(t, mut v)
     a.mark()
     let out: Vec<u64> = []

@@ -1478,6 +1478,8 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let t = a.theme()
         // The layer panel says at its top what is picked: a message keeps to the left of it, or goes to the bottom where there is no room.
         let free = if (a.pop == .Layers || a.pop == .Blend || a.pop == .Grain) && !a.zen && !a.home.on { a.book.z.x - 10.0 * d } else { a.w }
+        // Nor does it cover the name and the cross of the studio.
+        if a.studio && !a.zen && !a.home.on { for q in a.lids_new { if q.level == 1 && q.z.y < a.top() + 70.0 * d && q.z.x + q.z.w > a.w * 0.6 { free = fmin(free, q.z.x - 10.0 * d) } } }
         let low = free < a.w && free < 330.0 * d
         if low { free = a.w }
         let ls = a.two_lines(1, s, free - (if free < a.w { 56.0 } else { 150.0 }) * d)

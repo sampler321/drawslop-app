@@ -252,3 +252,14 @@ test "a dense ring of discs melts into one band with its hole" {
     assert inside_all(r, pt(100.0, 0.0)) && inside_all(r, pt(0.0, -85.0))
     assert !inside_all(r, pt(0.0, 0.0)) && !inside_all(r, pt(0.0, 75.0))
 }
+
+test "a shape that crosses nothing is known as such, so that a file with thousands of them comes in fast" {
+    let ring = import_svg("<svg><path fill-rule='evenodd' d='M0 0H40V40H0zM10 10V30H30V10z'/><path fill-rule='evenodd' d='M0 0H40V40H0zM10 10H30V30H10z'/><path fill-rule='evenodd' d='M0 0L40 40V0L0 40z'/><path fill-rule='evenodd' d='M0 0C100 60 -60 60 40 0L40 -9L0 -9z'/><path fill-rule='evenodd' d='M0 0C10 60 30 60 40 0L40 -9L0 -9z'/><path fill-rule='evenodd' d='M0 0H40V40H0zM20 20H60V60H20z'/><path fill-rule='evenodd' d='M0 0H40V40H0zM50 0H90V40H50z'/></svg>")
+    assert ring.map { s => svg_plain(s.paths) } == [true, false, false, false, true, false, true]
+}
+
+test "what an SVG has that does not come in is told" {
+    assert svg_lost("<svg><!-- <text>a</text> --><textPath/><path d='M0 0H9'/></svg>") == "" && svg_lost("<svg") == ""
+    assert svg_lost("<svg><text x='1'>a</text><path d='M0 0H9'/></svg>") == "Left out: text. Turn text into outlines first to keep it"
+    assert svg_lost("<svg><image href='a.png'/><mask id='m'/><filter/></svg>") == "Left out: pictures, soft masks and effects"
+}

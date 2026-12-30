@@ -437,6 +437,16 @@ pub fn tilt_of(e: Ev) -> P {
 }
 priv fn lean(e: Ev) -> f32 { clampf((tilt_of(e).len() * 75.0 - 25.0) / 50.0, 0.0, 1.0) }
 
+/// Could this line come near the box? A curve never leaves the box around its nodes and handles.
+fn near_loop(q: Path, lo: P, hi: P) -> bool {
+    let u = pt(1.0e30, 1.0e30)
+    let v = pt(-1.0e30, -1.0e30)
+    for e in q.a { for p in [e.p, e.i, e.o] {
+        u = pt(fmin(u.x, p.x), fmin(u.y, p.y))
+        v = pt(fmax(v.x, p.x), fmax(v.y, p.y))
+    } }
+    u.x <= hi.x && v.x >= lo.x && u.y <= hi.y && v.y >= lo.y
+}
 /// Does a line enter the loop or cross its edge?
 pub fn loop_meets(t: [P], f: [S]) -> bool {
     let n = t.len()
@@ -1312,6 +1322,7 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
             }
             if a.trail.len() > 4 {
                 let t = a.lasso()
+                let (lo, hi) = bounds([t.clone()])
                 let hit: Vec<u64> = if a.shift || a.circle { a.sel.clone() } else { [] }
                 let only = a.inside_of()
                 let had = a.ticked(hit)
@@ -1325,7 +1336,7 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
                         if had[id] || no.len() > 0 && no[id] { continue }
                         if only.is_some() && !inside[id] { continue }
                         let some = false
-                        for q in a.pool[id].sh.paths { if loop_meets(t, flatten(q, 0.5, 2)) { some = true } }
+                        for q in a.pool[id].sh.paths { if !some && near_loop(q, lo, hi) && loop_meets(t, flatten(q, 0.5, 2)) { some = true } }
                         if some { for i in a.taken_with(id) { if !had[i] {
                             had[i] = true
                             hit.push(i)

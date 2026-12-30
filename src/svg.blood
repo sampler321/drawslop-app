@@ -466,6 +466,30 @@ pub fn import_svg(s: str) -> Vec<Shape> {
     b.walk(s, 0, s.len(), Ctx {}, 0, mut out)
     out
 }
+/// What this file shows that does not come in, in words; empty when that is nothing.
+pub fn svg_lost(s: str) -> str {
+    let kinds = [("text", "text"), ("image", "pictures"), ("pattern", "patterns"), ("mask", "soft masks"), ("filter", "effects")]
+    let there = [false, false, false, false, false]
+    let i: u64 = 0
+    while i < s.len() {
+        let lt = s.find_from("<", i) ?? s.len()
+        if lt >= s.len() { break }
+        if s[lt..].starts_with("<!--") {
+            i = (s.find_from("-->", lt) ?? s.len()) + 3
+            continue
+        }
+        let gt = s.find_from(">", lt) ?? s.len()
+        if gt >= s.len() { break }
+        i = gt + 1
+        for k in 0..kinds.len() { if is_tag(s[lt + 1..gt], kinds[k].0) { there[k] = true } }
+    }
+    let v: Vec<str> = []
+    for k in 0..kinds.len() { if there[k] { v.push(kinds[k].1.clone()) } }
+    if v.len() == 0 { return "" }
+    let o = v[0].clone()
+    for k in 1..v.len() { o = if k + 1 == v.len() { "$o and ${v[k]}" } else { "$o, ${v[k]}" } }
+    if there[0] { "Left out: $o. Turn text into outlines first to keep it" } else { "Left out: $o" }
+}
 /// The page of the whole file: where it begins, how wide and how high it is. Nothing told: no size.
 pub fn svg_page(s: str) -> (P, f32, f32) {
     let i: u64 = 0
@@ -871,6 +895,71 @@ priv fn SvgBook.show(b: SvgBook, c: Ctx, mut out: Vec<Shape>, move q: Shape) {
     }
     out.push(move q)
 }
+/// Whether no line here crosses or touches another, and nothing is wound around twice: then both ways of filling are the same.
+/// Nearly every shape in a real drawing is so, and this is seen far sooner than the shape is worked out anew. When in doubt it says no.
+fn svg_plain(ps: Vec<Path>) -> bool {
+    let rs: Vec<Vec<P>> = []
+    let es: Vec<(f32, f32, P, P, u64, u64)> = []
+    let e = bounds(ps.map { q => q.a.map { a => a.p } })
+    let tol = clampf(fmax(e.1.x - e.0.x, e.1.y - e.0.y) * 0.0005, 0.00002, 0.05)
+    for q in ps {
+        let n = q.a.len()
+        if n < 2 { continue }
+        let r: Vec<P> = [q.a[0].p]
+        for k in 0..n {
+            let u = q.a[k]
+            let v = q.a[(k + 1) % n]
+            let m: u64 = if (k + 1 == n && !q.closed) || (u.o.dist(u.p) < 0.0001 && v.i.dist(v.p) < 0.0001) { 1 } else { flat_steps(u.p, u.o, v.i, v.p, tol) }
+            if m == 2 || m == 3 { m = 4 }
+            for j in 1..=m {
+                let to = if j == m { v.p } else { cubic(u.p, u.o, v.i, v.p, j.to_f32() / m.to_f32()) }
+                let was = r[r.len() - 1]
+                if to.x != was.x || to.y != was.y { r.push(to) }
+            }
+        }
+        // It ends where it began.
+        if r.len() > 1 { r.truncate(r.len() - 1) }
+        if r.len() < 3 { continue }
+        for k in 0..r.len() {
+            let a = r[k]
+            let b = r[(k + 1) % r.len()]
+            es.push((fmin(a.x, b.x), fmax(a.x, b.x), a, b, rs.len(), k))
+        }
+        rs.push(move r)
+    }
+    es.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } } }
+    let left = es.len() * 100
+    for i in 0..es.len() {
+        let a = es[i]
+        for j in i + 1..es.len() {
+            let b = es[j]
+            if b.0 > a.1 { break }
+            if left == 0 { return false }
+            left -= 1
+            if fmax(a.2.y, a.3.y) < fmin(b.2.y, b.3.y) || fmin(a.2.y, a.3.y) > fmax(b.2.y, b.3.y) { continue }
+            if a.4 == b.4 {
+                let n = rs[a.4].len()
+                if (a.5 + 1) % n == b.5 || (b.5 + 1) % n == a.5 { continue }
+            }
+            let d = a.3.sub(a.2)
+            let f = b.3.sub(b.2)
+            let s = d.cross(b.2.sub(a.2))
+            let t = d.cross(b.3.sub(a.2))
+            let u = f.cross(a.2.sub(b.2))
+            let v = f.cross(a.3.sub(b.2))
+            if !((s > 0.0 && t > 0.0) || (s < 0.0 && t < 0.0) || (u > 0.0 && v > 0.0) || (u < 0.0 && v < 0.0)) { return false }
+        }
+    }
+    if rs.len() < 2 { return true }
+    if rs.len() > 200 { return false }
+    let turn: Vec<f32> = rs.map { r => if area(r) > 0.0 { 1.0 } else { -1.0 } }
+    for i in 0..rs.len() {
+        let w = turn[i]
+        for j in 0..rs.len() { if j != i && inside(rs[j], rs[i][0]) { w += turn[j] } }
+        if w > 1.5 || w < -1.5 { return false }
+    }
+    true
+}
 /// The same paint as outlines in which every second ring is a hole, when these are not that already.
 priv fn svg_wound(ps: Vec<Path>) -> Option<Vec<Path>> {
     let n: u64 = 0
@@ -878,7 +967,7 @@ priv fn svg_wound(ps: Vec<Path>) -> Option<Vec<Path>> {
         n += q.a.len()
         for e in q.a { if !(sane(e.p) && sane(e.i) && sane(e.o)) { return .None } }
     }
-    if n < 4 || n > 20000 { return .None }
+    if n < 4 || n > 20000 || svg_plain(ps) { return .None }
     let v = combine_paths(ps, [], .Unite, false)
     let m: u64 = 0
     for q in v { m += q.a.len() }
