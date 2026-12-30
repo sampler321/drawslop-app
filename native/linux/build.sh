@@ -115,7 +115,7 @@ done
 "$CC" -O2 -fPIC -Wall -Wextra $PKG_CFLAGS -I"$ROOT/native" -I"$WL_OUT" \
     -c "$ROOT/native/linux/wl_shim.c" -o "$C_OBJ/wl_shim.o"
 # shellcheck disable=SC2086
-"$CXX" -std=c++17 -O2 -fPIC -Wno-missing-field-initializers $PKG_CFLAGS \
+"$CXX" -std=c++17 -O2 -fPIC -Wno-missing-field-initializers "-DDS_VERSION=\"${VERSION:-}\"" $PKG_CFLAGS \
     -I"$SHADERS" -I"$WL_OUT" -I"$ROOT/native" \
     -c "$ROOT/native/host_win.cpp" -o "$C_OBJ/host_win.o"
 

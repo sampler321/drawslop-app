@@ -30,6 +30,9 @@ pub struct Dab {
     t_size: f32 = 0.0, t_flow: f32 = 0.0, aim: f32 = 0.0, v_size: f32 = 0.0, v_space: f32 = 0.0
     // Colour change per dab, and per stroke
     hue: f32 = 0.0, sat: f32 = 0.0, light: f32 = 0.0, mix: f32 = 0.0, s_hue: f32 = 0.0, s_light: f32 = 0.0
+    // Which colour a dab gets goes by its number in the stroke, as its size and turn do. By where it lies, as in older drawings, all of them got another one when the pen
+    // was lifted: the finished line lies a hair beside the one under the pen
+    by_dab: bool = false
     // Finish
     wet: f32 = 0.0, burnt: f32 = 0.0, gran: f32 = 0.0, relief: f32 = 0.0
     // Dual brush: 0 off, else how it combines
@@ -46,6 +49,8 @@ pub const SMEAR_STEP: f32 = 0.0333
 pub const DOES: [str; 4] = ["Paint", "Smudge", "Mix", "Erase"]
 /// Layer blend modes first, then those only a stroke has.
 pub const S_BLENDS: [str; 18] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Color dodge", "Color burn", "Soft light", "Difference", "Hue & color", "Luminosity", "Hard light", "Linear burn", "Linear dodge", "Dissolve", "Behind", "Clear"]
+/// Whether its dabs differ in colour.
+pub fn Dab.dapples(d: Dab) -> bool { d.hue > 0.0 || d.sat > 0.0 || d.light > 0.0 || d.mix > 0.0 }
 pub fn Dab.stroke_blend(d: Dab) -> u64 { if d.tool == 3 { 17 } else { d.blend } }
 pub const DUALS: [str; 11] = ["Off", "Multiply", "Linear burn", "Erase", "Hard mix", "Colour burn", "Darken", "Overlay", "Colour dodge", "Linear height", "Height"]
 
@@ -172,6 +177,7 @@ fn lay_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, id: u32, se
     let least = fmax(b.size * t.size * 0.006, 0.12 * b.unit())
     // Closer than this nobody sees dabs apart, so a few become one that is as strong as they are together.
     let floor = if b.at > 0.0 { if kind == K_MIX { 0.1 } else { fmin(0.12, b.size * 0.03) } } else { 0.0 }
+    let numbered = kind != K_MIX && d.by_dab && d.dapples()
     let area = w.area
     let base = clampf(t.count, 1.0, 16.0)
     let salt: u64 = if !plain && kind == K_DUAL { 977 } else { 0 }
@@ -219,7 +225,7 @@ fn lay_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, id: u32, se
                 q = q * sp.stretch
             }
             if step > want && !mixing { flow = as_one(mut k_flow, flow, 1.0 + (step / want - 1.0) * t.build) }
-            m.v.push(Vtx { x: at.x, y: at.y, u: g, v: mirrored(round, fy), a: pack3(flow, if mixing { paint_left(d, s, b.size) } else { e.a }, e.f * mixf(1.0, laid.push, 0.6)), w: mirrored(q, fx), t: if mixing { state } else { s }, s: if mixing { wet_tag(id, 1.0, 1.0) } else { id } })
+            m.v.push(Vtx { x: at.x, y: at.y, u: g, v: mirrored(round, fy), a: pack3(flow, if mixing { paint_left(d, s, b.size) } else { e.a }, e.f * mixf(1.0, laid.push, 0.6)), w: mirrored(q, fx), t: if mixing { state } else { s }, s: if mixing { wet_tag(id, 1.0, 1.0) } else { if numbered { id | (1u32 + (rand01(z + 11) * 4094.0).to_u32()) << 20 } else { id } } })
             area += q * q * 4.0 * round
         }
         if mixing { state = next_state(state, step, b, mut run) }

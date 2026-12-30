@@ -331,7 +331,7 @@ priv fn erase_fills(mut a: App) needs { Host } {
 }
 pub fn App.new_shape(a: App, move ps: Vec<Path>) -> Shape {
     let from = if ps.len() > 0 && ps[0].a.len() > 0 { ps[0].a[0].p } else { P {} }
-    Shape { wipe: a.wiping(), lie: new_lie(a.brush, from, a.next_seed), paths: move ps, sc: if a.lent { Col { a: 1.0 } } else { a.col }, sc2: if a.lent { Col { a: 1.0 } } else { a.col2 }, brush: a.brush, seed: a.next_seed }
+    Shape { wipe: a.wiping(), lie: new_lie(a.brush, from, a.next_seed), paths: move ps, sc: if a.lent { Col { a: 1.0 } } else { a.col }, sc2: if a.lent { Col { a: 1.0 } } else { a.col2 }, brush: Brush { dab: Dab { by_dab: true, ..a.brush.dab }, ..a.brush }, seed: a.next_seed }
 }
 /// The brush behind the eraser: round, hard, the same width whatever the pressure.
 pub fn rubber(size: f32) -> Brush {
@@ -1099,7 +1099,8 @@ priv fn start_edit(mut a: App) needs { Host, std.tasks.Tasks } {
     a.base = move v
 }
 priv fn apply_base(mut a: App, m: Mat, k: f32) needs { Host, std.tasks.Tasks } {
-    if a.lift.on {
+    let uneven = m.b == 0.0 && m.c == 0.0 && std.f32.abs(std.f32.abs(m.a) - std.f32.abs(m.d)) > 0.003 * fmax(std.f32.abs(m.a), std.f32.abs(m.d))
+    if a.lift.on && !(uneven && a.hand_reshapes()) {
         a.lift.m = m
         a.hand.m = m
         a.lift.k = k
@@ -1113,7 +1114,8 @@ priv fn apply_base(mut a: App, m: Mat, k: f32) needs { Host, std.tasks.Tasks } {
         a.pool[id].sh = move s
         a.moved_by(id, m, false)
     }
-    a.refresh_sel()
+    // Many take a while to work out: then steps are left out, never the last.
+    if a.points_of(a.sel) > 3000 { a.refresh_soon() } else { a.refresh_sel() }
 }
 pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Tasks } {
     let sp = pt(e.x, e.y)

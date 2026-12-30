@@ -137,3 +137,19 @@ test "simple brushes come first in the list, the plain round one on top" {
     a.list_brushes()
     for i in a.rows { assert a.presets[i].name != "Studio Ink" }
 }
+test "a brush of your own goes from the list, one that comes with the app does not, and the one in hand stays the one in hand" {
+    provide { Host, std.sys.Host } {
+        let a = App {}
+        for g in [1u64, 5, 5, 5] { a.presets.push(Preset { name: "B ${a.presets.len()}", group: g }) }
+        a.data = "/nowhere/at/all"
+        a.preset = 3
+        a.drop_brush(0)
+        assert a.presets.len() == 4
+        a.drop_brush(1)
+        assert a.presets.len() == 3 && a.preset == 2 && a.presets[a.preset].name == "B 3"
+        a.drop_brush(2)
+        assert a.presets.len() == 2 && a.preset == 0
+        a.drop_brush(9)
+        assert a.presets.len() == 2
+    }
+}

@@ -165,3 +165,4 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 -(void)windowDidChangeOcclusionState:(NSNotification*)n{bool see=W.occlusionState&NSWindowOcclusionStateVisible;if(unseen.exchange(!see)&&see){force_=true;[C sized];}}
 @end
 int main(int c,const char**v){@autoreleasepool{NSApplication*a=NSApplication.sharedApplication;static AppDelegate*d;d=[AppDelegate new];a.delegate=d;[a setActivationPolicy:NSApplicationActivationPolicyRegular];[a run];}return 0;}
+#include "update.h"

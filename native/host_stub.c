@@ -36,3 +36,4 @@ void ds_exporting(uint32_t o){(void)o;}
 float ds_painted(void){return 1;}
 void ds_doing(const uint8_t*p,size_t n){(void)p;(void)n;}
 void ds_export_log(const uint8_t*p,size_t n,const uint8_t*f,size_t m){(void)p;(void)n;(void)f;(void)m;}
+int64_t ds_update(uint32_t k,uint8_t*o,size_t n){(void)k;(void)o;(void)n;return 0;}

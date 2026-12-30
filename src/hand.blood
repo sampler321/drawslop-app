@@ -164,9 +164,23 @@ fn moves_along(s: Shape) -> bool {
     let b = s.brush
     if b.mode == MODE_WATER || b.mode == MODE_OIL { return false }
     if b.mode != MODE_DAB { return b.look.mat == 0 || (b.look.mat <= 8 && own) }
-    // Colours that differ from dab to dab go by where on the canvas each one lies, but for the Photoshop kind.
-    if b.dab.ps.is_none() { if b.dab.hue > 0.0 || b.dab.sat > 0.0 || b.dab.light > 0.0 || b.dab.mix > 0.0 { return false } } else { if !own { return false } }
+    // In older strokes colours that differ from dab to dab go by where on the canvas each one lies, but for the Photoshop kind.
+    if b.dab.ps.is_none() { if b.dab.dapples() && !b.dab.by_dab { return false } } else { if !own { return false } }
     b.dab.tool != 2 && (!b.grainy() || own)
+}
+/// What is in the hand is squeezed or stretched one way: lines keep their thickness then, which a stretched picture does not show. From here on the strokes themselves
+/// are worked out for every step, and only they are painted again. False: it stays a picture.
+pub fn App.hand_reshapes(mut a: App) -> bool {
+    if !a.lift.on || !a.lift.split || (!a.plain_hand() && !a.hand.shown) { return false }
+    for q in a.hand.layers { if q.1 == 4 { return false } }
+    a.lift = Lift {}
+    a.hand.state = 0
+    a.hand.m = Mat {}
+    a.edit_sel_soon()
+    a.base = []
+    for i in a.sel { a.base.push(a.pool[i].sh.clone()) }
+    a.hand_same()
+    true
 }
 /// It was put down, moved by m.
 pub fn App.hand_down(mut a: App, m: Mat) {
@@ -226,13 +240,18 @@ pub fn App.hand_unbent(mut a: App) {
     a.hand_same()
     a.hand.state = 7
 }
-/// Whether this host can only move, turn and resize what is in the hand.
+/// Whether this host has nothing in the hand while that rests, can't show it from an angle, and paints it anew for every change.
 fn App.plain_hand(a: App) -> bool { a.hand.most >= 256 }
-/// A smudge that gets other settings is only right in the layer itself: nothing of it stays in the hand. The same for all, on a host that only moves.
-fn App.lets_go(mut a: App) -> bool {
-    if a.plain_hand() {
-        a.hand.state = 0
-        return true
+/// A smudge that gets other settings is only right in the layer itself: nothing of it stays in the hand. A plain host has nothing in the hand while that rests:
+/// there it is taken up now, when it is worth that.
+fn App.lets_go(mut a: App) -> bool needs { Host } {
+    if a.plain_hand() && a.hand.state != 1 {
+        a.look_at_hand()
+        if !a.hand.ok || !a.heavy_hand() {
+            a.hand.state = 0
+            return true
+        }
+        a.hand.shown = true
     }
     for q in a.hand.layers { if q.1 == 4 {
         a.hand.state = 0
@@ -241,7 +260,7 @@ fn App.lets_go(mut a: App) -> bool {
     false
 }
 /// What is picked was changed, and has to be painted to know what it looks like now.
-pub fn App.hand_redo(mut a: App) {
+pub fn App.hand_redo(mut a: App) needs { Host } {
     if a.lets_go() { return }
     if !a.hand.shown || a.hand.state == 1 || a.hand.state == 6 { return }
     a.hand_same()
@@ -249,7 +268,7 @@ pub fn App.hand_redo(mut a: App) {
     a.hand.live = GLayer { v0: 0.0, v3: 1.0, v4: 0.0, v5: 1.0 }
 }
 /// Only its strength changed, to `fade` times what it was when the hand came down, or its colour: then all of it has colour `c`.
-pub fn App.hand_look(mut a: App, c: Option<Col>, fade: f32) {
+pub fn App.hand_look(mut a: App, c: Option<Col>, fade: f32) needs { Host } {
     if a.lets_go() { return }
     if !a.hand.shown || a.hand.state == 1 || a.hand.state == 6 { return }
     a.hand_same()
@@ -280,7 +299,10 @@ fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { H
         // Nothing of a smudge is painted before it is pulled at: it changes with every other setting it gets.
         if (q.1 == 4 || a.plain_hand()) && a.hand.state == 0 { continue }
         let tex = (a.doc.layers[q.0].tex % 64).to_u32()
-        let new: u32 = if fresh || a.dirty[a.doc.layers[q.0].tex % 64] { 1 } else { 0 }
+        let soiled = a.dirty[a.doc.layers[q.0].tex % 64]
+        let new: u32 = if fresh || soiled { 1 } else { 0 }
+        // What changes under the hand is what is picked, never what stays.
+        let other: u32 = if fresh || (soiled && a.hand.state != 4 && a.hand.state != 5) { 1 } else { 0 }
         let mine: Vec<u64> = []
         let rest: Vec<u64> = []
         for i in a.doc.layers[q.0].items { if i < a.hand.has.len() && a.hand.has[i] { mine.push(i) } else { rest.push(i) } }
@@ -309,7 +331,7 @@ fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { H
         if !q.2 {
             let at = ds.len()
             a.item_draws(q.0, rest, false, .None, mut ds)
-            ls.push(GLayer { first: at.to_u32(), count: (ds.len() - at).to_u32(), dirty: new, tex: tex, part: 1 })
+            ls.push(GLayer { first: at.to_u32(), count: (ds.len() - at).to_u32(), dirty: other, tex: tex, part: 1 })
         }
         a.hand.shown = true
     }

@@ -1181,6 +1181,7 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 /// The app may be closed next, so the drawing is kept now.
 -(void)applicationDidReceiveMemoryWarning:(UIApplication*)a{lean=tight=true;if(box)box->low=1;trouble("the iPad is short of memory");DsEv e={};e.kind=12;e.t=nowms();post(e);}
 @end
+#include "../mac/update.h"
 int main(int c,char**v){@autoreleasepool{return UIApplicationMain(c,v,nil,NSStringFromClass(AppDelegate.class));}}
 #elif defined(DRAWSLOP_MAC)
 static void cancelBegins(const std::string&){} // only the test host measures how long a cancel takes
@@ -1196,6 +1197,7 @@ API int32_t ds_share(const uint8_t*p,size_t n){if(n)printf("share %.*s\n",(int)n
 API int64_t ds_opened(uint8_t*o,size_t n){static bool once;const char*s=getenv("DS_OPEN");if(once||!s)return 0;once=true;return out(@(s),o,n);}
 API void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;}
 API int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){(void)p;(void)n;(void)d;(void)m;return -1;}
+API int64_t ds_update(uint32_t what,uint8_t*o,size_t n){(void)what;(void)o;(void)n;return 0;}
 API void ds_typing(uint32_t on){typing_=on;}
 /// Work per frame since the last "stat": time in the app and on the GPU.
 static double own(){timespec t;clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t);return t.tv_sec*1e3+t.tv_nsec/1e6;} // what the app's own thread really worked: the clock on the wall says nothing on a busy Mac

@@ -324,6 +324,10 @@ pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         x -= (bar[1] + 8.0) * d
         if a.btn(1803, x, y - bh * 0.5, bar[1] * d, bh, if small { "Open" } else { "Open a file" }, false) { return a.open() }
         x -= (bar[2] + 8.0) * d
+        // A newer version, when there is room for it beside the title.
+        let after = (78.0 + a.text_w(2, title) / d) * d
+        let there = a.newer.state == 3 || a.newer.state == 4 || (a.newer.state == 2 || a.newer.state == 6) && a.newer.is_newer()
+        if there && after + 200.0 * d < x { if a.btn(1806, after, y - bh * 0.5, 184.0 * d, bh, a.newer.says(), true) { a.newer_tap() } }
         if a.btn(1804, x, y - bh * 0.5, bar[2] * d, bh, if small { "Deleted" } else { "Recently deleted" }, false) { return a.show_bin(true) }
     }
     if !a.home.menu.is_empty() { a.card_menu() }

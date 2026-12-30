@@ -220,7 +220,7 @@ float3 unpack(float a){return float3(fmod(floor(a/65536),256),fmod(floor(a/256),
 #ifndef TIGHT
 #define TIGHT(D) 1
 #endif
-DP vsdab(DI v){v.s&=0xfffff;DP o;float2 q=float2(v.vid&1,v.vid>>1)*2-1;Shape S=shapes[v.s],D=shapes[v.s+1];float R=abs(v.w),rn=max(abs(v.uv.y),.02);
+DP vsdab(DI v){uint nr=v.s>>20;v.s&=0xfffff;DP o;float2 q=float2(v.vid&1,v.vid>>1)*2-1;Shape S=shapes[v.s],D=shapes[v.s+1];float R=abs(v.w),rn=max(abs(v.uv.y),.02);
  // On the page no dab is thinner than .8 of a dot, and it has a rim of one: what is traced for an export has both of a pencil too, or thin lines were gone.
  float zd=zoomf();if(ISPS&&m0.w<-.5&&zd>1&&shapes[v.s+2].c1.y>0)zd=1;
  float3 pk=unpack(v.a);float mr=.8/zd;if(R<mr){pk.x*=R/mr;R=mr;}
@@ -230,7 +230,7 @@ DP vsdab(DI v){v.s&=0xfffff;DP o;float2 q=float2(v.vid&1,v.vid>>1)*2-1;Shape S=s
  if(ISPS){float k=floor(v.uv.x/6.2831853),h=(k-1)*.0490874-v.uv.x;o.lp=k<1?float2(rn+2,0):normalize(float2(cos(h)*(v.w<0?-1:1),sin(h)/rn*(v.uv.y<0?-1:1)))*rn;float g=floor(v.t)+.5;float3 c=lerp(S.c0.rgb,S.c1.rgb,frac(v.t));
   if(D.soft+D.rough+D.follow>0){c=tohsv(c);c.x=frac(c.x+1+(hash(float2(g,1.7))-.5)*2*D.soft);c.y=saturate(c.y+(hash(float2(g,5.3))-.5)*2*D.rough);c.z=saturate(c.z+(hash(float2(g,9.1))-.5)*2*D.follow);c=unhsv(c);}
   o.c=float4(c,v.t);return o;}
- float2 h=frac(v.pos*.37)+v.t*.013+S.seed;float3 c=lerp(S.c0.rgb,S.c1.rgb,D.seed*hash(h*71.3));
+ float2 h=nr>0?float2(nr%64,nr/64)*.137+S.seed:frac(v.pos*.37)+v.t*.013+S.seed;float3 c=lerp(S.c0.rgb,S.c1.rgb,D.seed*hash(h*71.3));
  if(D.soft>0)c=hue(c,(hash(h*53.1+3)-.5)*6.2832*D.soft);if(D.rough>0)c=lerp(dot(c,float3(.3,.59,.11)),c,1+(hash(h*37.7+7)-.5)*2*D.rough);if(D.follow>0){float g=(hash(h*91.9+11)-.5)*2*D.follow;c=g<0?c*(1+g):lerp(c,1,g*.75);}
  if(D.angle<0)o.lp=rot(q*float2(1,rn),v.uv.x); // solid ink: which way from the middle of the dab, 1 at its edge
  c*=1-shapes[v.s+2].c1.y*pk.z;o.c=float4(saturate(c),v.t);return o;}

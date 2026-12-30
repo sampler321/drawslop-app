@@ -206,6 +206,8 @@ fn file_words(id: u64) -> (str, str) {
         606 => said("Export PNG", "Makes a normal picture, at the size of your canvas.")
         607 => said("", "Makes the bars and panels light.")
         608 => said("", "On: one finger draws. Off: one finger moves the page, and only the pen draws.")
+        617 => said("Newer version", "Looks whether there is a newer Drawslop, brings it in and puts it in place. Your drawings stay as they are.")
+        618 => said("Look for updates by itself", "Asks the website once after the start whether there is a newer version. Nothing about you or your drawings is sent, and nothing is put in place without you.")
         616 => said("Crash notes", "What Drawslop wrote down when it closed unexpectedly: when, the version, and what it was doing. Nothing of your drawing or its name. It stays here until you send it.")
         609 => said("Export PDF", "Makes a vector file in the best quality, for print and Illustrator. It is large and takes a while.")
         610 => said("", "For SVG: fewer tones and colours, a smaller file.")
@@ -562,6 +564,7 @@ fn more_words(id: u64, label: str) -> (str, str) {
         }
     }
     if id >= 20000 && id < 30000 { return said("Favourite", "Keeps this brush under Favourites. Tap the star again to take it out.") }
+    if id >= 900000 && id < 990000 { return said("Delete brush", "Takes this brush off the list. Tap it twice. What you drew with it stays as it is.") }
     if id >= 30000 && id < 40000 { return said("Rename brush", "Gives this brush another name.") }
     said("", "")
 }

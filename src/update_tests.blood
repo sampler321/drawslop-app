@@ -1,0 +1,18 @@
+namespace drawslop
+
+test "a version is newer by its last number, and nonsense is never newer" {
+    assert version_no("0.1.1783") == 1783 && version_no("") == 0 && version_no("0.1.x") == 0
+    let q = Newer {}
+    q.hear("0.1.1782|0.1.1783|2|0")
+    assert q.is_newer() && q.says() == "Update to 0.1.1783"
+    q.hear("0.1.1783|0.1.1783|2|0")
+    assert !q.is_newer() && q.says() == "Check for updates"
+    q.hear("0.1.1999|0.1.1783|2|0")
+    assert !q.is_newer()
+    q.hear("|0.1.1783|2|0")
+    assert !q.is_newer()
+    q.hear("0.1.1782|0.1.1783|3|41")
+    assert q.state == 3 && q.says() == "Coming in, 41%"
+    q.hear("rubbish")
+    assert q.state == 3
+}

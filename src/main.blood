@@ -10,6 +10,7 @@ priv fn live(mut a: App) needs { Host } {
         a.runs.on = false
         return
     }
+    a.brush.dab.by_dab = true
     if can_run(a.brush, a.art) && !a.ink.snapped && a.ink.pts.len() > 0 {
         let b = a.brush
         let c = if a.lent { Col { a: 1.0 } } else { a.col }
@@ -606,6 +607,7 @@ priv fn send_off(mut a: App, out: std.sync.Channel<Job>, slow: std.sync.Channel<
 /// Round and round until the app is closed.
 priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, done: std.sync.Channel<Result_>, pond: std.sync.Channel<Pond>, back: std.sync.Channel<Pond>) needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let evs: Vec<Ev> = Vec.filled(512, Ev {})
+    let built = false
     while !a.quit {
         let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.opening
         let got = Host.pump(mut evs, if live_now || a.saving.on { 0 } else { 200 })
@@ -642,6 +644,9 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             }
         }
         if more { a.wet_settle() }
+        // Tapped before the first picture was there: without an interface it went to the page, and a dot of paint lay where the brushes should have opened.
+        if count > 0 && !built { a.build_ui() }
+        built = true
         // The pen comes down: the tip and paper of its brush have to be there.
         for k in 0..count { if evs[k].kind == 1 { a.hand_tiles() } }
         // Presses and releases on the interface each get their own pass, so quick taps never vanish.
@@ -695,6 +700,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             Host.typing(if a.typing { if a.naming.what > 0 { 2 } else { 1 } } else { 0 })
         }
         a.open_sent()
+        a.newer_step()
         if count > 0 || live_now { a.calm = a.now } else { if a.now - a.calm > 700.0 { a.warm_up() } }
         if a.drag == .None { a.watch_shader() }
         if count > 0 { a.frames = 3 }

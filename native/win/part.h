@@ -15,7 +15,6 @@ static bool differs(const std::vector<Item>&was,const std::vector<Item>&now,cons
 static float partCost(const DsDraw&x,const float*m){D3D11_RECT r;if(!x.count||x.kind==8||!screenBox(m,x.x0,x.y0,x.x1,x.y1,r)||!inPart(r))return 0;if(x.kind!=4&&x.kind!=5)return drawCost(x,m);const float z=fabsf(m[0]*m[4]-m[1]*m[3]),all=std::max(1.f,(x.x1-x.x0)*(x.y1-x.y0)*z);
  if(x.kind==4)partOf(x.row,m,r);const float in=(float)std::max<LONG>(0,r.right-r.left)*std::max<LONG>(0,r.bottom-r.top);return x.cost*256.f*z*std::min(1.f,in/all)+x.count*40.f+in*2+60000;}
 /// Brings the picture of layer `t` up to date, draws a to c of `d`, when only a part of it changed and that is no more than `left`. False: paint it whole.
-#ifndef _WIN32
 static const float MEND=3e7f;
 /// A box `r` of layer `t` that is painted anew in a picture of its own, hardly larger, some of it every frame; the layer shows what it was until that is done. Every stroke that is
 /// kept within an outline goes over all of its picture several times: over the whole screen a small cut through a hundred of them took 0.8 s. Moved by whole dots, so it comes out
@@ -45,24 +44,14 @@ static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dir
  if(dirty||c-a!=w.n){w.t=-1;z.n=(UINT)w.was.size();items[t]=std::move(w.was);return true;}
  if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return false;}
 #define CUT ((float)(r.right-r.left)*(r.bottom-r.top)*2+2e5f)
-#else
-static const float MEND=0;
-static bool miniGoes(const DsFrame*,const DsDraw*,UINT,UINT,int,bool,bool,float&,bool&){return false;}
-#define CUT (tw*(float)th)
-#endif
 static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,bool&changed){LState&z=ls[t];if(!z.ok||memcmp(z.m,f->m,24)||items[t].size()!=z.n)return false;
  float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}const bool light=est<=left&&!unknownMix(d,a,c);
-#ifdef _WIN32
- if(light)return false;
-#endif
  float all=est;for(UINT q=a;q<c;q++)if(d[q].kind==8)all+=cutCost();
  std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r;if(!differs(items[t],now,f->m,r))return false;if(light&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
  if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
-#ifndef _WIN32
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
   if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}
-#endif
   {if(est>std::max(left,MEND))return false;
   resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=changed=true;}}
  z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;return true;}

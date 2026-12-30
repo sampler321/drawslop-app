@@ -291,6 +291,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         runOnUiThread(() -> { InputMethodManager m = getSystemService(InputMethodManager.class); view.typing = on != 0; view.done = on == 2; view.mid = ""; view.accent = 0; view.sides();
             if (on != 0) { view.requestFocus(); m.restartInput(view); m.showSoftInput(view, 0); } else m.hideSoftInputFromWindow(view.getWindowToken(), 0); });
     }
+    void page(String url) { runOnUiThread(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception e) { say("No browser to show " + url); } }); }
     void say(String what) { runOnUiThread(() -> Toast.makeText(this, what, Toast.LENGTH_LONG).show()); }
     /** The words of the iPad. The empty view goes, or it would lie over them as a black hole. On the newest screen: another may have taken over meanwhile. */
     void noGraphics() {

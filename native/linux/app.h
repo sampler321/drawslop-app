@@ -457,3 +457,4 @@ API int64_t ds_shader(const uint8_t* s, size_t n, uint8_t* e, size_t m) {
  if (a.find(bare("float n=fbm(p*.02*s.scale+s.seed);")) != std::string::npos || a.empty()) return 0;
  return out("Custom brush shaders are not supported on Linux yet", e, m);
 }
+#include "update.h"

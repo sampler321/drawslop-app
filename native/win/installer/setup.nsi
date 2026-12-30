@@ -43,6 +43,7 @@ VIAddVersionKey LegalCopyright "${NAME}"
 ; Asks to close a program that is running, and waits for it. It is never ended from here: there may be work in it that is not saved.
 !macro CLOSED un
 Function ${un}Closed
+ StrCpy $3 0
  again:
  ${IfNot} ${FileExists} "$INSTDIR\${NAME}.exe"
   Return
@@ -52,6 +53,16 @@ Function ${un}Closed
  ${IfNot} ${Errors}
   FileClose $0
   Return
+ ${EndIf}
+ ; Started by the program itself, see native/win/update.h: that closes in a moment, after it has saved.
+ ${GetParameters} $1
+ ClearErrors
+ ${GetOptions} $1 "/UPDATE" $2
+ ${IfNot} ${Errors}
+ ${AndIf} $3 < 240
+  IntOp $3 $3 + 1
+  Sleep 250
+  Goto again
  ${EndIf}
  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is still open.$\r$\n$\r$\nSave your drawing and close ${NAME}, then choose Retry." /SD IDCANCEL IDRETRY again
  SetErrorLevel 2
@@ -125,6 +136,16 @@ Function .onInit
  ${GetOptions} $1 "/NODESKTOP" $2
  ${IfNot} ${Errors}
   !insertmacro UnselectSection ${Desktop}
+ ${EndIf}
+FunctionEnd
+
+; After an update the program is there again, by itself.
+Function .onInstSuccess
+ ${GetParameters} $1
+ ClearErrors
+ ${GetOptions} $1 "/UPDATE" $2
+ ${IfNot} ${Errors}
+  Exec '"$INSTDIR\${NAME}.exe"'
  ${EndIf}
 FunctionEnd
 

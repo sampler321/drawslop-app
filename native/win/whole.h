@@ -26,16 +26,12 @@ static void wholeTake(const DsFrame*f,const DsLayer*l,size_t nl,int a){if(!whole
 static void wholeUnder(const DsFrame*f,const DsLayer*l,size_t nl,ID3D11RenderTargetView*to=0/* or on this */){if(!to)to=msR;if(!whole.still||whole.key!=whole.now||!wv.acV[wholeI]||!pswp)return;struct Q{float x[4],y[4];};std::vector<Q>old;const float X[4]={0,(float)tw,(float)tw,0},Y[4]={0,0,(float)th,(float)th};
  for(size_t i=0;i<nl;i++){const float*z=ls[l[i].tex%MAXL].m;if(!l[i].visible||!l[i].count||!lyV[l[i].tex%MAXL]||!memcmp(z,f->m,24)||fabsf(z[0]*z[4]-z[1]*z[3])<1e-12f)continue;z=reaches(l[i].tex%MAXL);float o[8];warp(f->m,z,o);Q q;for(int j=0;j<4;j++){q.x[j]=o[0]*X[j]+o[1]*Y[j]+o[2];q.y[j]=o[4]*X[j]+o[5]*Y[j]+o[6];}bool there=false;for(auto&p:old)there|=!memcmp(&p,&q,sizeof q);if(!there)old.push_back(q);}
  bool owed=false;
-#ifndef _WIN32
  owed=oweAny(f,l,nl);
-#endif
  if(old.empty()&&!owed)return;ID3D11ShaderResourceView*v=wv.acV[wholeI];float k[12]={};warp(whole.m,f->m,k+4);comC(k,12);C->PSSetConstantBuffers(1,1,&cbC);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->OMSetDepthStencilState(dOff,0);C->OMSetRenderTargets(1,&to,0);C->OMSetBlendState(bOver,0,~0u);C->VSSetShader(vsq,0,0);C->PSSetShader(pswp,0,0);C->PSSetShaderResources(0,1,&v);
  // What every one of them reaches in this band of lines: from L to R.
  auto reach=[&](int y0,int y1,int&L,int&R){float a=0,b=(float)tw;for(auto&q:old)for(int e=0;e<2;e++){float y=e?y1-.01f:y0+.01f,u=1e9f,w=-1e9f;for(int i=0;i<4;i++){int j=(i+1)&3;if((q.y[i]<=y)!=(q.y[j]<=y)){float x=q.x[i]+(y-q.y[i])/(q.y[j]-q.y[i])*(q.x[j]-q.x[i]);u=std::min(u,x);w=std::max(w,x);}}a=std::max(a,u);b=std::min(b,w);}L=(int)ceilf(std::min(a,(float)tw));R=(int)floorf(std::max(b,0.f));if(R<=L)L=R=(int)tw;};
  auto lay=[&](int x0,int y0,int x1,int y1){if(x1<=x0||y1<=y0)return;D3D11_RECT r={x0,y0,x1,y1};C->RSSetScissorRects(1,&r);C->Draw(3,0);};
-#ifndef _WIN32
  if(owed)oweUnder(f,l,nl,lay);
-#endif
  int from=0,L=0,R=0;if(!old.empty())for(int y=0;y<=(int)th;y+=8){int a=-1,b=-1;if(y<(int)th)reach(y,std::min(y+8,(int)th),a,b);if(y&&(a!=L||b!=R)){int to=std::min(y,(int)th);lay(0,from,L,to);lay(R,from,(int)tw,to);from=y;}L=a;R=b;}
  if(!old.empty()&&from<(int)th&&L>=0){lay(0,from,L,(int)th);lay(R,from,(int)tw,(int)th);}
  ID3D11ShaderResourceView*nul[1]={};C->PSSetShaderResources(0,1,nul);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&all);C->OMSetBlendState(bNone,0,~0u);}

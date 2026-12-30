@@ -475,6 +475,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if !head.is_empty() { a.text(3, lx + 12.0 * d, ly + 12.0 * d - off, a.fitted(3, head, lw - 24.0 * d), t.dim) }
     let from = clampf(std.f32.floor((off - hh) / rh), 0.0, a.rows.len().to_f32()).to_u64()
     let picked: Option<u64> = .None
+    let gone: Option<u64> = .None
     a.little = true
     for r in from..a.rows.len() {
         let ry = std.f32.round(ly + hh) + r.to_f32() * rh - off
@@ -485,14 +486,14 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let bh = rh - 6.0 * d
         if on { a.box(lx, ry, lw - 6.0 * d, bh, 10.0 * d, t.on) } else { if a.over(lx, ry, lw - 6.0 * d, bh) && !a.scrolling { a.box(lx, ry, lw - 6.0 * d, bh, 10.0 * d, t.field) } }
         let ink = if on { rgb(0xffffff) } else { t.ink }
-        let name = a.fitted(1, shown_name(a.presets[i]), lw - (if on { 110.0 } else { 66.0 }) * d)
+        let name = a.fitted(1, shown_name(a.presets[i]), lw - (if on { if a.presets[i].group >= 5 { 150.0 } else { 110.0 } } else { 66.0 }) * d)
         let nw = a.text_w(1, name)
         a.text(1, lx + 12.0 * d, ry + 16.0 * d, name, ink)
         if mixed {
             // Where it lives, when there is room for it.
             let g = a.presets[i].group
             let s = if g < 6 { a.group_name(g) } else { plain(last_part(parts_of(a.group_name(g)).2)) }
-            let room = lw - (if on { 122.0 } else { 78.0 }) * d - nw
+            let room = lw - (if on { if a.presets[i].group >= 5 { 162.0 } else { 122.0 } } else { 78.0 }) * d - nw
             if room > 60.0 * d { a.text(3, lx + 22.0 * d + nw, ry + 16.5 * d, a.fitted(3, s, room), if on { ink.fade(0.75) } else { t.dim }) }
         }
         let b2 = a.presets[i].b
@@ -510,6 +511,20 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.icon(I_NAME, sx - 40.0 * d, ry + 17.0 * d, 17.0 * d, ink)
             if a.tap(30000 + i, sx - 66.0 * d, ry, b, b) { a.name_it(2, i) }
             a.bare(30000 + i)
+            // Of the brushes that come with the app none goes: there would be no way back.
+            if a.presets[i].group >= 5 {
+                let sure = a.sure == 900000 + i && a.now - a.sure_at < 3000.0
+                if sure { a.dot(pt(sx - 80.0 * d, ry + 17.0 * d), 14.0 * d, rgb(0xd9372a)) }
+                a.icon(I_TRASH, sx - 80.0 * d, ry + 17.0 * d, 17.0 * d, ink)
+                if a.tap(900000 + i, sx - 104.0 * d, ry, 42.0 * d, b) {
+                    if sure { gone = .Some(i) } else {
+                        a.sure = 900000 + i
+                        a.sure_at = a.now
+                        a.say("Tap again to delete ${plain(name)}")
+                    }
+                }
+                a.bare(900000 + i)
+            }
         }
     }
     a.little = false
@@ -521,10 +536,25 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     if extra > 0.0 { own_brushes(mut a, lx, ly + a.rows.len().to_f32() * rh - off + 6.0 * d, lw - 6.0 * d) }
     a.clip_off()
+    if gone is .Some(i) {
+        a.sure = 0
+        a.drop_brush(i)
+        return
+    }
     if picked is .Some(i) {
         a.pick_brush(i)
         a.keep_shelf()
     }
+}
+/// Takes a brush of your own, or one that was brought in, off the list. The brush in hand stays what it is.
+pub fn App.drop_brush(mut a: App, i: u64) needs { std.sys.Fs } {
+    if i >= a.presets.len() || a.presets[i].group < 5 { return }
+    let g = a.presets[i].group
+    let it = a.preset
+    let _ = a.presets.remove(i) ?? Preset {}
+    if it == i { a.preset = 0 } else { if it > i && it <= a.presets.len() { a.preset = it - 1 } }
+    a.keep_group(g)
+    a.say(if it == i { "Brush deleted. You can still draw with it until you pick another." } else { "Brush deleted" })
 }
 priv fn own_brushes(mut a: App, x: f32, y: f32, w: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi

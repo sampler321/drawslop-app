@@ -1,6 +1,5 @@
 // What of a stroke matters when only a part of the picture is painted: see win/near.h and win/part.h.
 #pragma once
-#ifndef _WIN32
 /// The dabs of `x` that can reach `r`, and the box around those. Few that lie between them come along: a call costs more. False: it can't be told, all of them.
 static bool fewDabs(const float*m,const DsDraw&x,const D3D11_RECT&r,Runs&o,D3D11_RECT&box){o.clear();box={(LONG)tw,(LONG)th,0,0};const UINT end=x.start+x.count;
  if(x.src==1){if(!x.count||end>liveV.size())return false;const float z=sqrtf(fabsf(m[0]*m[4]-m[1]*m[3]));for(UINT i=x.start;i<end;i++){const DsVtx&c=liveV[i];const float u=m[0]*c.x+m[1]*c.y+m[2],v=m[3]*c.x+m[4]*c.y+m[5],p=1.4143f*fabsf(c.w)*std::max(1.f,fabsf(c.v))*z+4;if(!(u+p>r.left&&u-p<r.right&&v+p>r.top&&v-p<r.bottom))continue;
@@ -35,8 +34,3 @@ static float costHere(const DsDraw*d,size_t i,const float*m){const DsDraw&x=d[i]
  if(x.kind!=4&&x.kind!=5)return drawCost(x,m);if(!x.count||!screenBox(m,x.x0,x.y0,x.x1,x.y1,r)||!inPart(r))return 0;Runs a;if((x.row>>31&&x.kind==4)||!fewDabs(m,x,part,a,v))return drawCost(x,m);if(a.empty())return 500;float n=0;for(auto&k:a)n+=k.second;
  const float in=(float)std::max<LONG>(0,std::min(v.right,part.right)-std::max(v.left,part.left))*std::max<LONG>(0,std::min(v.bottom,part.bottom)-std::max(v.top,part.top)),all=std::max(1.f,(float)(v.right-v.left)*(v.bottom-v.top));
  return x.cost*256.f*fabsf(m[0]*m[4]-m[1]*m[3])*n/x.count*std::min(1.f,in/all)+n*40+in*2+(x.kind==4?EACH:EACH/2);}
-#else
-static float costHere(const DsDraw*d,size_t i,const float*m){return drawCost(d[i],m)+(d[i].kind==8?cutCost():0);}
-struct Few{bool none=false;Few(const float*,const DsDraw&,const DsDraw*,D3D11_RECT&){}};
-static int within(const float*,const DsDraw*,size_t,size_t,D3D11_RECT&){return 0;}
-#endif

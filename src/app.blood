@@ -142,7 +142,7 @@ pub struct App {
     // Interface
     pop: Pop = .None, studio: bool = false, page: u64 = 0, page_h: f32 = 400.0, group: u64 = 0, light: bool = false, zones: Vec<Zone> = [], ui: Vec<Vtx> = [], icons: Vec<Icon> = [], cmds: Vec<GUi> = [], run: u64 = 0, font: Vec<Glyph> = [], slot: u64 = 8
     down: bool = false, press: bool = false, rel: bool = false, hot: u64 = 0, lib_open: str = "", scroll: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], scrolling: bool = false, press_at: P = P {}, wheel: f32 = 0.0
-    mishap: Mishap = Mishap {}, loader: Loader = Loader {}, toast: str = "", toast_t: f32 = -9999.0, quit: bool = false, frames: u64 = 3, shader_m: u64 = 0, shader_ck: f32 = 0.0, zen: bool = false, clip: Zone = Zone {}, clipped: bool = false, styling: bool = false
+    newer: Newer = Newer {}, mishap: Mishap = Mishap {}, loader: Loader = Loader {}, toast: str = "", toast_t: f32 = -9999.0, quit: bool = false, frames: u64 = 3, shader_m: u64 = 0, shader_ck: f32 = 0.0, zen: bool = false, clip: Zone = Zone {}, clipped: bool = false, styling: bool = false
     pad: Vec<Vec<S>> = [], pad_ink: Ink = Ink {}, pad_on: bool = false, pad_real: bool = false, pad_p: f32 = 0.0, pad_b: Brush = Brush {}, pad_z: Zone = Zone {}
     // What was chosen in the export sheet, whether it was asked for (1 to save, 2 to share), and the one being made
     out: ExportSet = ExportSet {}, out_go: u64 = 0, job: SvgJob = SvgJob {}, errand: Errand = Errand {}, pens: StrokeJob = StrokeJob {}, writing: Writing = Writing {}, portion: Handful = Handful { n: 1 }, while_busy: Vec<Ev> = [], panel_at: [u64; 4] = [0, 0, 0, 0]

@@ -36,7 +36,9 @@ jobs:
           curl -fsSL -o /tmp/runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${{ matrix.arch }}
           echo "${{ matrix.rt }}  /tmp/runtime" | sha256sum -c
       - name: Build
-        run: PORTABLE=1 BLOOD=/opt/blood/blood sh native/linux/build.sh
+        run: |
+          case "$GITHUB_REF" in refs/tags/linux-v*) export VERSION=${GITHUB_REF#refs/tags/linux-v};; esac
+          PORTABLE=1 BLOOD=/opt/blood/blood sh native/linux/build.sh
       - name: Tests
         run: |
           sh native/hosts_check.sh

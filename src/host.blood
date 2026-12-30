@@ -75,4 +75,5 @@ pub extern service Host {
     fn export_log(what: [u8], path: [u8]) = "ds_export_log"
     fn doing(what: [u8]) = "ds_doing"
     fn painted() -> f32 = "ds_painted"
+    fn update(what: u32, mut out: [u8]) -> i64 = "ds_update"
 }

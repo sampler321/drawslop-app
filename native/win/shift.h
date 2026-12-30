@@ -1,7 +1,6 @@
 // The page moved by whole dots and nothing else changed: the picture of a heavy layer moves along, and only the strips that came into sight are painted, in the small picture of
 // win/part.h, some of it every frame. All of the layer was painted again after every push of the page. As on the iPad.
 #pragma once
-#ifndef _WIN32
 /// The strips of layer t that are still to be painted: in its picture `on`, which shows view `m`.
 struct Owe{ID3D11Texture2D*on=0;float m[6]={};std::vector<D3D11_RECT>r;};static Owe owes[MAXL];
 static bool owing(int t){const Owe&o=owes[t];return !o.r.empty()&&ls[t].ok&&o.on==lyT[t]&&!memcmp(o.m,ls[t].m,24);}
@@ -24,8 +23,3 @@ static void oweStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&lef
 template<class T>static void oweUnder(const DsFrame*f,const DsLayer*l,size_t nl,T lay){for(size_t i=0;i<nl;i++){const int t=l[i].tex%MAXL;if(l[i].visible&&owing(t)&&!memcmp(owes[t].m,f->m,24))for(auto&r:owes[t].r)lay(r.left,r.top,r.right,r.bottom);}}
 static bool oweAny(const DsFrame*f,const DsLayer*l,size_t nl){bool any=false;oweUnder(f,l,nl,[&](LONG,LONG,LONG,LONG){any=true;});return any;}
 static void oweDone(int t){if(!owes[t].r.empty())owes[t].r.erase(owes[t].r.begin());if(!owes[t].r.empty())pending=true;}
-#else
-static bool owing(int){return false;}
-static bool shifted(const DsFrame*,const DsDraw*,UINT,UINT,int){return false;}
-static void oweStep(const DsFrame*,const DsDraw*,UINT,UINT,int,float&,bool&){}
-#endif
