@@ -29,6 +29,11 @@ pub struct Ink {
     still: f32 = 0.0       // when the pen last really moved
     still_at: P = P {}
     snapped: bool = false
+    // Samples that come in bunches with one time stamp: when the last bunch came, how many it has, how many the one before had and the time between.
+    bunch_t: f32 = 0.0
+    bunch_n: u64 = 0
+    bunch_was: u64 = 0
+    bunch_ms: f32 = 0.0
 }
 pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.on = true
@@ -49,6 +54,10 @@ pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.still = r.t
     k.still_at = r.p
     k.snapped = false
+    k.bunch_t = r.t
+    k.bunch_n = 1
+    k.bunch_was = 1
+    k.bunch_ms = 0.0
     k.nibs.push(Nib { p: r.p, w: k.pr, t: r.t, lean: r.lean, s: smooth_ms(b, 0.0) })
     k.pts.push(S { p: r.p, w: b.width_at(k.pr), f: k.pr, t: r.lean })
 }
@@ -60,8 +69,9 @@ pub fn smooth_ms(b: Brush, fast: f32) -> f32 {
     b.smooth * b.smooth * 62.0 / (1.0 + fast * 0.45) + top * top * 95.0
 }
 /// `px` is the size of one screen pixel in canvas units; `lean` is 0 upright .. 1 flat.
-pub fn Ink.add(mut k: Ink, r: Raw, b: Brush, real: bool, lean: f32, px: f32) {
+pub fn Ink.add(mut k: Ink, got: Raw, b: Brush, real: bool, lean: f32, px: f32) {
     k.px = px
+    let r = Raw { t: k.spread(got.t), ..got }
     let dt = fmax(r.t - k.last.t, 0.0)
     if dt <= 0.0 {
         // Same time stamp: remember where the nib is, and let the next sample cover the whole step.
@@ -94,6 +104,20 @@ pub fn Ink.add(mut k: Ink, r: Raw, b: Brush, real: bool, lean: f32, px: f32) {
         k.way_t = k.nibs[k.done].t
         k.done += 1
     }
+}
+/// When a sample was really there. Some pens send theirs in bunches, all with the time of the first, and a curve drawn from the first ones alone is
+/// too flat: the others are spread over the time until the next bunch, as many as the last one had.
+priv fn Ink.spread(mut k: Ink, t: f32) -> f32 {
+    if t > k.bunch_t {
+        if t - k.bunch_t < 60.0 { k.bunch_ms = t - k.bunch_t }
+        k.bunch_was = k.bunch_n
+        k.bunch_n = 1
+        k.bunch_t = t
+        return t
+    }
+    k.bunch_n += 1
+    if t < k.bunch_t || k.bunch_n > k.bunch_was || k.bunch_ms < 4.0 { return t }
+    t + k.bunch_ms * (k.bunch_n - 1).to_f32() / k.bunch_was.to_f32()
 }
 /// The first answers about the lean are guesses, and a stroke must not swing round at its start: what is known after this long holds from the beginning.
 const LEARN_MS: f32 = 45.0
@@ -250,8 +274,8 @@ priv fn Ink.ahead(k: Ink, b: Brush, now: f32, move out: Vec<S>, way: P) -> Vec<S
 /// The pen left the surface at `r`: often a good way past its last sample.
 pub fn Ink.lift(mut k: Ink, r: Raw, b: Brush, px: f32) {
     let d = r.p.dist(k.last.p)
-    // Samples that come in bunches with one time stamp: the way to here took as long as the pen needed for it.
-    let dt = if r.t > k.last.t || d < 0.01 * px { r.t - k.last.t } else { clampf(d / fmax(k.pace, 0.0001), 1.0, 12.0) }
+    // Time stamps are not always right, those of samples that come in bunches least of all: the way to here took at least as long as the pen needed for it.
+    let dt = if d < 0.01 * px { r.t - k.last.t } else { fmax(r.t - k.last.t, clampf(d / fmax(k.pace, 0.0001), 1.0, 8.0)) }
     if !k.snapped && dt > 0.0 && dt < 40.0 && d > 0.7 * px && d < k.pace * dt * 3.0 + 4.0 * px {
         // The pressure of a lifted pen says nothing: carry on as it was going.
         let n = k.nibs.len()

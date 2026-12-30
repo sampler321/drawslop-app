@@ -223,8 +223,26 @@ test "ink ends where the pen lifted, also when samples come in bunches with one 
     let b = presets()[0].b
     k.begin(Raw { p: elbow(0.0), w: 0.2, t: 0.0 }, b, true)
     for i in 1..=23u64 { k.add(Raw { p: elbow(i.to_f32() * 5.0), w: 0.6, t: (i / 4 * 4).to_f32() * 5.0 }, b, true, 0.0, 1.0) }
-    k.lift(Raw { p: elbow(118.0), w: 0.0, t: 100.0 }, b, 1.0)
+    k.lift(Raw { p: elbow(118.0), w: 0.0, t: 111.0 }, b, 1.0)
     assert k.pts[k.pts.len() - 1].p.dist(elbow(118.0)) < 1.0
+    // Every sample has its own time, but the lift is told too soon.
+    let s = Ink {}
+    s.begin(Raw { p: elbow(0.0), w: 0.2, t: 0.0 }, b, true)
+    for i in 1..=20u64 { s.add(Raw { p: elbow(i.to_f32() * 5.0), w: 0.6, t: i.to_f32() * 5.0 }, b, true, 0.0, 1.0) }
+    s.lift(Raw { p: elbow(108.0), w: 0.0, t: 100.5 }, b, 1.0)
+    assert s.pts[s.pts.len() - 1].p.dist(elbow(108.0)) < 1.0
+}
+priv fn on_ring(i: u64) -> P { pt(std.f32.cos(i.to_f32() * 0.09) * 60.0, std.f32.sin(i.to_f32() * 0.09) * 60.0) }
+test "a curve is as round when samples come in bunches with one time stamp" {
+    let b = presets()[0].b
+    for bunch in [1u64, 2, 3, 4, 5] {
+        let k = Ink {}
+        k.begin(Raw { p: on_ring(0), w: 0.6, t: 100.0 }, b, true)
+        for i in 1..=70u64 { k.add(Raw { p: on_ring(i), w: 0.6, t: 100.0 + ((i + bunch - 1) / bunch * bunch).to_f32() * 6.0 }, b, true, 0.0, 1.0) }
+        k.lift(Raw { p: on_ring(71), w: 0.0, t: 100.0 + 73.0 * 6.0 }, b, 1.0)
+        // The first two bunches only teach how many there are.
+        for i in k.pts.len() / 4..k.pts.len() { assert std.f32.abs(k.pts[i].p.len() - 60.0) < 1.5 }
+    }
 }
 test "resting without a word in the middle of a stroke moves no ink" {
     for soft in [0.0f32, 0.45, 1.0] { for rest in [30.0f32, 100.0, 400.0, 2000.0] {

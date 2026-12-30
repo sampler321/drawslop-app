@@ -1,16 +1,17 @@
 #!/bin/sh
 # Builds Drawslop.app for the Mac: target/mac/Drawslop.app and Drawslop-mac.zip. On a Mac with Xcode or its command line tools, and Blood.
+#   IR=folder         has what Blood makes of the app already, in aarch64 and x86_64, made on another computer (see .github/workflows/mac.yml): Blood is not needed then
 #   VERSION=0.1.1761   what it calls itself      ARCHS="arm64 x86_64"   for which processors
 # It is signed without an Apple account ("ad hoc"), so a Mac asks before it opens one that was downloaded.
 set -e
 cd "$(dirname "$0")/../.."
-BLOOD=${BLOOD:-$(command -v blood || ls -d "$HOME"/.blood/toolchains/*/blood | tail -1)}
+[ -n "$IR" ] || BLOOD=${BLOOD:-$(command -v blood || ls -d "$HOME"/.blood/toolchains/*/blood | tail -1)}
 V=${VERSION:-0.1.0} O=target/mac SDK=$(xcrun --sdk macosx --show-sdk-path) MIN=14.0
 rm -rf $O/Drawslop.app $O/Drawslop-mac.zip; mkdir -p $O; BINS=
 for A in ${ARCHS:-arm64 x86_64}; do
   T=$A; [ $A = arm64 ] && T=aarch64
   D=$O/$A; rm -rf $D; mkdir -p $D/obj
-  "$BLOOD" build drawslop.main --emit ir --target $T-apple-darwin -o $D/ir
+  if [ -n "$IR" ]; then cp -R "$IR/$T" $D/ir; else "$BLOOD" build drawslop.main --emit ir --target $T-apple-darwin -o $D/ir; fi
   # AppKit owns main(); the app runs on its own thread as blood_main.
   sed -i '' 's/@main(/@blood_main(/' $D/ir/*-entry.ll
   if [ $A = x86_64 ]; then sh native/mac/names.sh $D/ir; fi

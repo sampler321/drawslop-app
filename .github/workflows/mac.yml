@@ -8,33 +8,57 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: macos-15
+  # What Blood makes of the app is the same on every computer, and there is no Blood for Intel Macs.
+  parts:
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Blood
         run: |
-          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
-          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  /tmp/blood.tgz" | shasum -a 256 -c
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
+          echo "2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468  /tmp/blood.tgz" | sha256sum -c
           mkdir -p /tmp/blood && tar xzf /tmp/blood.tgz -C /tmp/blood
+      - run: |
+          for t in aarch64 x86_64; do /tmp/blood/blood build drawslop.main --emit ir --target $t-apple-darwin -o target/parts/$t; done
+          tar czf parts.tgz -C target parts
+      - uses: actions/upload-artifact@v4
+        with: { name: mac-parts, path: parts.tgz, retention-days: 1 }
+  # GitHub has far more Intel Macs free than others.
+  build:
+    needs: parts
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: mac-parts, path: /tmp }
       - name: Build
         run: |
           case "$GITHUB_REF" in refs/tags/mac-v*) export VERSION=${GITHUB_REF#refs/tags/mac-v};; *) export VERSION=0.0.0;; esac
-          BLOOD=/tmp/blood/blood native/mac/build.sh
+          tar xzf /tmp/parts.tgz -C /tmp; IR=/tmp/parts native/mac/build.sh
       - name: It draws and exports in its window
-        run: native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke
-      - name: The Intel part does too
-        run: |
-          softwareupdate --install-rosetta --agree-to-license
-          ARCH=x86_64 native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke-intel
+        run: native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke-intel
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Drawslop-mac
           path: |
             target/mac/Drawslop-mac.zip
-            target/mac/smoke/*
             target/mac/smoke-intel/*
+  # The same app on Apple silicon. It can take long before one is free, so a release does not wait for it: look here before it is published.
+  silicon:
+    needs: build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Drawslop-mac, path: in }
+      - name: It draws and exports in its window
+        run: |
+          mkdir out; ditto -x -k in/Drawslop-mac.zip out; codesign --verify --strict out/Drawslop.app
+          native/mac/smoke.sh out/Drawslop.app target/mac/smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Drawslop-mac-silicon, path: target/mac/smoke/* }
   release:
     if: startsWith(github.ref, 'refs/tags/mac-v')
     needs: build
