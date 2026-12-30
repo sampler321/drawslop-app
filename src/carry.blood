@@ -165,12 +165,27 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             }
         }
     }
-    let more = clampf((most - wide) / (if cut > words.len() - cut { cut } else { words.len() - cut }).to_f32(), 0.0, 22.0 * d)
-    let w = 12.0 * d
-    for i in 0..cut { w += need[i] + more }
-    let w2 = 12.0 * d
-    for i in cut..words.len() { w2 += need[i] + more }
-    w = fmin(fmax(w, w2), a.bar_most())
+    // Where each row begins. On a phone two are not enough: then every row takes what fits.
+    let from: Vec<u64> = if rows == 1 { [0] } else { [0, cut] }
+    if wide > most {
+        from = [0]
+        let at: f32 = 0.0
+        for i in 0..words.len() {
+            if at > 0.0 && at + need[i] > most {
+                from.push(i)
+                at = 0.0
+            }
+            at += need[i]
+        }
+        rows = from.len()
+    }
+    from.push(words.len())
+    let fullest: u64 = 1
+    for r in 0..rows { if from[r + 1] - from[r] > fullest { fullest = from[r + 1] - from[r] } }
+    let more = clampf((most - wide) / fullest.to_f32(), 0.0, 22.0 * d)
+    let w: f32 = 0.0
+    for r in 0..rows { w = fmax(w, w3(need, from[r], from[r + 1]) + more * (from[r + 1] - from[r]).to_f32() + 12.0 * d) }
+    w = fmin(w, a.bar_most())
     let rh = 40.0 * d
     let h = 46.0 * d + rh * (rows - 1).to_f32()
     let x = a.bar_x(w)
@@ -179,11 +194,14 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.panel(x, y, w, h)
     a.bar_top(y)
     let bx = x + 6.0 * d
+    let row: u64 = 0
     for i in 0..words.len() {
-        let row: u64 = if i < cut { 0 } else { 1 }
-        if i == cut { bx = x + 6.0 * d }
+        if i == from[row + 1] {
+            row += 1
+            bx = x + 6.0 * d
+        }
         // Every row fills the panel.
-        let mine = (w - 12.0 * d) / ((if row == 0 { w3(need, 0, cut) } else { w3(need, cut, need.len()) }) + more * (if row == 0 { cut } else { need.len() - cut }).to_f32())
+        let mine = (w - 12.0 * d) / (w3(need, from[row], from[row + 1]) + more * (from[row + 1] - from[row]).to_f32())
         let bw = (need[i] + more) * mine
         let id = words[i].0
         let hit = a.btn(id, bx + 3.0 * d, y + 6.0 * d + rh * row.to_f32(), bw - 6.0 * d, 34.0 * d, words[i].1, id == 943 && a.to_layer)

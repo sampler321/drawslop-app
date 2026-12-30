@@ -42,7 +42,9 @@ pub fn App.bar_room(a: App) -> f32 { if a.bar_tall > 0.0 && a.crowded() { a.bar_
 pub fn App.bar_top(mut a: App, y: f32) { a.bar_new = fmax(a.bar_new, a.h - y) }
 
 /// Panel for something h tall. In a window too low for it the panel is as tall as fits and what is in it can be scrolled. Returns where its top then lies.
-pub fn App.tall_panel(mut a: App, x: f32, y: f32, w: f32, h: f32) -> f32 {
+pub fn App.tall_panel(mut a: App, x: f32, y: f32, w: f32, h: f32) -> f32 { a.tall_sheet(5, x, y, w, h) }
+/// The same with a place of its own to remember how far it was scrolled.
+fn App.tall_sheet(mut a: App, k: u64, x: f32, y: f32, w: f32, h: f32) -> f32 {
     let most = a.h - y - 8.0 * a.dpi
     if h <= most {
         a.panel(x, y, w, h)
@@ -53,7 +55,7 @@ pub fn App.tall_panel(mut a: App, x: f32, y: f32, w: f32, h: f32) -> f32 {
     a.inner = a.clip
     // Dragging in the colour field picks a colour, it doesn't scroll.
     if a.hot >= 310 && a.hot <= 312 && a.down { a.busy = true }
-    let off = std.f32.round(a.scroller(5, h))
+    let off = std.f32.round(a.scroller(k, h))
     a.nested = true
     y - off
 }

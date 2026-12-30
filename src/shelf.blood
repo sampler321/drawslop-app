@@ -73,15 +73,19 @@ pub fn App.fitted(a: App, f: u64, s: str, w: f32) -> str {
     if a.text_w(f, s) <= w { return s.clone() }
     let n = s.len()
     if n < 8 { return s.clone() }
-    let tail: u64 = if n > 20 { 7 } else { 3 }
-    let end = cut_text(s, n - tail, n)
-    let k = n - tail
-    while k > 1 {
-        k -= 1
-        let q = "${cut_text(s, 0, k).trim()}...${end.trim()}"
-        if a.text_w(f, q) <= w { return q }
+    let tails: [u64; 3] = [7, 3, 0]
+    for tail in tails {
+        if tail == 7 && n <= 20 { continue }
+        let end = cut_text(s, n - tail, n)
+        let k = n - tail
+        while k > 1 {
+            k -= 1
+            let q = "${cut_text(s, 0, k).trim()}...${end.trim()}"
+            // With little room more letters of its beginning say more than its end.
+            if a.text_w(f, q) <= w && (k > 2 || tail == 0) { return q }
+        }
     }
-    end
+    cut_text(s, 0, 2)
 }
 
 // ---- What it remembers

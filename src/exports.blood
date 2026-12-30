@@ -604,10 +604,10 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
             if s.kind == OUT_AI { tall += 44.0 }
         }
     }
-    let w = 400.0 * d
-    let x = a.w - 62.0 * d - w
+    let w = fmin(400.0 * d, a.w - 16.0 * d)
+    let x = fmax(a.w - 62.0 * d - w, 8.0 * d)
     let y = 62.0 * d
-    a.panel(x, y, w, tall * d)
+    y = a.tall_panel(x, y, w, tall * d)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
     a.text(2, ix, y + 25.0 * d, "Export", t.ink)

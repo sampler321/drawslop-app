@@ -13,6 +13,7 @@ pub struct Home {
     held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], first: u64 = 0, size: Form = Form { w: "2400", h: "1600" }
 }
 const HOME_SCROLL: u64 = 5
+const HOME_SHEET: u64 = 6
 const HELD_MOST: u64 = 40
 pub const I_MORE: str = "M5 11.4A0.6 0.6 0 1 0 5 12.6A0.6 0.6 0 1 0 5 11.4M12 11.4A0.6 0.6 0 1 0 12 12.6A0.6 0.6 0 1 0 12 11.4M19 11.4A0.6 0.6 0 1 0 19 12.6A0.6 0.6 0 1 0 19 11.4"
 
@@ -318,6 +319,7 @@ pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.home.menu = ""
             a.form = a.home.size.clone()
             a.home.asks = 3
+            a.scroll[HOME_SHEET] = 0.0
         }
         x -= (bar[1] + 8.0) * d
         if a.btn(1803, x, y - bh * 0.5, bar[1] * d, bh, if small { "Open" } else { "Open a file" }, false) { return a.open() }
@@ -461,7 +463,7 @@ fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
 fn App.ask_delete(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
     let t = a.theme()
-    let w = 400.0 * d
+    let w = fmin(400.0 * d, a.w - 16.0 * d)
     let h = 176.0 * d
     let x = (a.w - w) * 0.5
     let y = (a.h - h) * 0.42
@@ -485,7 +487,7 @@ fn App.ask_delete(mut a: App) needs { Host, std.sys.Fs } {
 fn App.ask_name(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
     let t = a.theme()
-    let w = 400.0 * d
+    let w = fmin(400.0 * d, a.w - 16.0 * d)
     let h = 184.0 * d
     let x = (a.w - w) * 0.5
     let y = 90.0 * d
@@ -514,12 +516,12 @@ fn App.ask_name(mut a: App) needs { Host, std.sys.Fs } {
 fn App.ask_size(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
     let t = a.theme()
-    let w = 520.0 * d
-    let h = 508.0 * d
+    let w = fmin(520.0 * d, a.w - 16.0 * d)
+    let h = (if w < 448.0 * d { 640.0 } else { 508.0 }) * d
     let x = (a.w - w) * 0.5
     let y = 40.0 * d
-    a.panel(x, y, w, h)
     if a.tap(1806, x, y, w, h) {}
+    y = a.tall_sheet(HOME_SHEET, x, y, w, h)
     let ix = x + 24.0 * d
     let iw = w - 48.0 * d
     a.text(2, ix, y + 38.0 * d, "New drawing", t.ink)
@@ -532,10 +534,12 @@ fn App.ask_size(mut a: App) needs { Host, std.sys.Fs } {
     if a.btn(1826, x + w - 124.0 * d, y + 16.0 * d, 100.0 * d, 44.0 * d, "Create", ok) && ok { return a.make_new() }
     let q = y + 78.0 * d + a.size_fields(ix, y + 78.0 * d, iw)
     let all = a.fixed_sizes()
-    let bw = iw / 3.0
+    // Two in a row where three would be too narrow for what they say.
+    let per: u64 = if iw < 400.0 * d { 2 } else { 3 }
+    let bw = iw / per.to_f32()
     for i in 0..all.len() {
-        let bx = ix + (i % 3).to_f32() * bw
-        let by = q + 12.0 * d + (i / 3).to_f32() * 66.0 * d
+        let bx = ix + (i % per).to_f32() * bw
+        let by = q + 12.0 * d + (i / per).to_f32() * 66.0 * d
         let cw = bw - 8.0 * d
         let fw = read_num(a.form.w)
         let fh = read_num(a.form.h)
@@ -546,10 +550,12 @@ fn App.ask_size(mut a: App) needs { Host, std.sys.Fs } {
         let k = 30.0 * d / fmax(all[i].w, all[i].h)
         let ink = if on { rgb(0xffffff) } else { t.ink }
         a.ring(bx + 25.0 * d - all[i].w * k * 0.5, by + 29.0 * d - all[i].h * k * 0.5, all[i].w * k, all[i].h * k, 2.0 * d, ink)
-        a.text(1, bx + 50.0 * d, by + 20.0 * d, all[i].name, ink)
+        let short: [str; 9] = ["Screen", "Square", "4K", "A5", "A4", "A3", "Postcard", "Post", "Story"]
+        a.text(1, bx + 50.0 * d, by + 20.0 * d, if i < 9 && a.text_w(1, all[i].name) > cw - 54.0 * d { short[i] } else { all[i].name }, ink)
         a.text(3, bx + 50.0 * d, by + 39.0 * d, "${show_num(all[i].w)} x ${show_num(all[i].h)} ${UNITS[all[i].unit]}", if on { rgb(0xffffff) } else { t.dim })
         if hit { a.form.fill(all[i]) }
     }
+    a.tall_end()
 }
 fn App.make_new(mut a: App) needs { Host, std.sys.Fs } {
     let q = a.form.pixels()
