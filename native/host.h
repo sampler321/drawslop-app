@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 // kind 13: a typed character, in key (8 rubs out, 13 is return, 27 when the keyboard was put away). ds_typing(1) says the app wants text: show a keyboard where there is none; 2 is the same for a name, with Done in place of Search.
-// kind 1 down 2 move 3 up 4 wheel 5 key down 6 key up 8 size 9 close 10 hover 11 cancel 12 app goes to the background 14 nothing hovers any more (a pen or mouse out of reach). Kind 10 brings the pen's tilt along as well. Flag 128 with kind 11: this system takes a hand back before the pen is down.
+// kind 1 down 2 move 3 up 4 wheel 5 key down 6 key up 8 size 9 close 10 hover 11 cancel 12 app goes to the background 14 nothing hovers any more (a pen or mouse out of reach) 15 two fingers on a trackpad: moved by tx, ty dots, zoomed by e^p and turned by tw since the last one; flag 64 with the first. Kind 10 brings the pen's tilt along as well. Flag 128 with kind 11: this system takes a hand back before the pen is down.
 typedef struct { uint32_t kind, dev, id, flags, key, t; float x, y, p, tx, ty, tw; } DsEv;
 // int32_t ds_fullscreen(void): a real full screen where windows exist, and 1; 0 where the app has the whole screen anyway: it then hides its interface.
 typedef struct { float x, y, u, v, a, w, t; uint32_t s; } DsVtx;

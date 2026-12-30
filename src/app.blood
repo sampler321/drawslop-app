@@ -119,6 +119,10 @@ pub struct App {
     // Texture shapes, see stamps.blood: the undo step that began placing one, which kind, the number each kind is drawn with, and the open tab
     placing: Option<u64> = .None, stamp_kind: u64 = 0, stamp_group: u64 = 0, batch: Batch = Batch {}, shape_tab: u64 = 0
     // What a hovering pen or mouse shows, see outline.blood; and the colour the picker is over
+    // The colour circle dragged onto the drawing, see colour_drop.blood
+    drop: InkDrop = InkDrop {}
+    // Brush Studio is about the fill of a shape that has an outline too
+    of_fill: bool = false
     edge: TipEdge = TipEdge {}, hold: Hold = Hold {}, pick_at: P = P {}, pick_ok: bool = false, pick_col: Option<Col> = .None
     // The clean shape a held stroke became, and where the pen was then, see snap_pull.blood
     snap_base: Vec<S> = [], snap_from: P = P {}
@@ -882,7 +886,7 @@ pub fn App.reset(mut a: App) {
 priv fn solid(s: Shape) -> Vec<Path> { within_area(s, if s.fill { s.paths.clone() } else { solid_paths(s) }) }
 pub fn App.bool_sel(mut a: App, op: BoolOp) needs { Host } {
     if a.sel.len() < 2 { return a.say("Select two or more shapes first") }
-    for i in a.sel { if !a.pool[i].sh.tex.is_empty() { return a.say("Texture shapes stay whole: use Erase or Clip to layer below") } }
+    for i in a.sel { if !a.pool[i].sh.tex.is_empty() { return a.say("Stamps stay whole: use Erase or Clip to layer below") } }
     if op == .Unite {
         // Said once; a second tap means it.
         if a.merge_loses() && a.now - a.warned > 6000.0 {

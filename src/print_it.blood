@@ -155,6 +155,13 @@ fn App.plates(mut a: App, mut v: Vec<Patch>, sheet: bool, ground: bool) -> Vec<P
     if sheet { p.insert(0, move base) ?? () }
     p
 }
+/// The name of an ink; another ink that is called the same gets a number.
+fn App.free_ink_name(a: App, ls: [Layer], s: str, run: u64) -> str {
+    let _ = a
+    let runs: Vec<u64> = []
+    for l in ls { if l.run > 0 && l.run != run && l.name.starts_with("$s ink") && !runs.contains(l.run) { runs.push(l.run) } }
+    if runs.len() == 0 { "$s ink" } else { "$s ink ${runs.len() + 1}" }
+}
 fn free_tex(ls: [Layer]) -> u64 {
     let t: u64 = 0
     while t < 63 {
@@ -164,6 +171,57 @@ fn free_tex(ls: [Layer]) -> u64 {
         t += 1
     }
     t
+}
+/// What a printer would call this ink.
+fn ink_name(c: Col) -> str {
+    let q = c.to_hsv()
+    if q.2 < 0.22 || lum(c) < 0.12 { return "Black" }
+    if q.1 < 0.12 { return if q.2 > 0.85 { "Pale" } else { "Grey" } }
+    let h = q.0 * 360.0
+    if h < 14.0 || h >= 345.0 { return if q.1 < 0.5 && q.2 > 0.7 { "Pink" } else { "Red" } }
+    if h < 42.0 { return if q.2 < 0.65 { "Brown" } else { "Orange" } }
+    if h < 68.0 { return "Yellow" }
+    if h < 160.0 { return "Green" }
+    if h < 192.0 { return "Teal" }
+    if h < 252.0 { return "Blue" }
+    if h < 290.0 { return "Purple" }
+    "Pink"
+}
+/// The other way to print: every layer stays what it is, in its place and with its name, and gets the grain of a print. Nothing turns
+/// see-through, so what lies on top still covers, and moving a layer does what one expects.
+pub fn App.print_layers(mut a: App) -> bool {
+    let any = false
+    let todo = false
+    for l in a.doc.layers { if l.visible && l.items.len() > 0 {
+        any = true
+        if l.grain == 0 { todo = true }
+    } }
+    if !any {
+        a.say("Draw something first")
+        return false
+    }
+    if !todo {
+        a.say("Already printed. Undo brings your drawing back")
+        return false
+    }
+    a.mark()
+    let fine = clampf(2400.0 / fmax(fmax(a.doc.w, a.doc.h), 1.0), 0.4, 2.5)
+    if hue_gap(a.doc.bg, rgb(0xffffff)) < 0.02 { a.doc.bg = rgb(0xf8f4ea) }
+    for l in 0..a.doc.layers.len() {
+        let k: view Layer = a.doc.layers[l]
+        if !k.visible || k.items.len() == 0 || k.grain > 0 { continue }
+        let c = a.layer_inks(l)
+        let dark = c[0] != NO_INK && c[1] == NO_INK && lum(unpacked(c[0])) < 0.35
+        a.doc.layers[l].grain = 1
+        a.doc.layers[l].grain_size = fine * (if l % 3 == 1 { 1.2 } else { if l % 3 == 2 { 0.9 } else { 1.0 } })
+        a.doc.layers[l].grain_ink = if dark { 0.97 } else { 0.92 }
+        // A run of its own, so that the specks of two layers do not fall on each other.
+        a.doc.layers[l].run = l % 15 + 1
+        a.soil(l)
+    }
+    a.touch()
+    a.say("Printed. Your layers stay as they were. Undo brings your drawing back")
+    true
 }
 /// One tap. True when there was something to print.
 pub fn App.print_it(mut a: App) -> bool needs { Host } {
@@ -244,7 +302,7 @@ pub fn App.print_it(mut a: App) -> bool needs { Host } {
             for k in 0..runs.len() { if hue_gap(runs[k], ps[i].c) < 0.09 { run = k } }
             if !sheet && run == runs.len() { runs.push(ps[i].c) }
             let dark = lum(ps[i].c) < 0.35
-            let k = Layer { name: if sheet { "Paper" } else { "Ink ${run + 1}" }, tex: 0, items: ps[i].items.clone(), run: run + 1 }
+            let k = Layer { name: if sheet { "Paper" } else { a.free_ink_name(out, ink_name(runs[run]), run + 1) }, tex: 0, items: ps[i].items.clone(), run: run + 1 }
             if !sheet {
                 k.blend = 1
                 k.grain = 1

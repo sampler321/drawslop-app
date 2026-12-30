@@ -112,7 +112,7 @@ priv fn taskbar(mut a: App) {
     if a.icon_btn(48, I_PHOTO, cx, y + 308.0 * k * d, b, a.pop == .Photo, true) { toggle_pop(mut a, .Photo) }
     if a.icon_btn(49, if a.still { I_LOCK } else { I_OPEN }, cx, y + 354.0 * k * d, b, a.still, true) {
         a.still = !a.still
-        a.say(if a.still { "Canvas locked: your hand can't move it. Tap the lock again to move it" } else { if system_of(a.data) == ON_WINDOWS { "Canvas free: you can move, zoom and turn it again" } else { "Canvas free: fingers move, zoom and turn it again" } })
+        a.say(if a.still { "Canvas locked: your hand can't move it. Tap the lock again to move it" } else { if on_desk(system_of(a.data)) { "Canvas free: you can move, zoom and turn it again" } else { "Canvas free: fingers move, zoom and turn it again" } })
     }
     let z = "${std.f32.round(a.zoom / a.dpi * 100.0).to_i64()}%"
     a.text_mid(3, cx, a.h - 22.0 * d, z, t.dim)
@@ -308,7 +308,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.choose(!wide)
         wide = a.wide()
     }
-    if !wide && a.btn(398, x + w - 138.0 * d, y + 13.0 * d, 82.0 * d, 30.0 * d, "Print it", false) { let _ = a.print_it() }
+    if !wide && a.btn(398, x + w - 138.0 * d, y + 13.0 * d, 82.0 * d, 30.0 * d, "Print it", a.book.printing) { a.book.printing = !a.book.printing }
     if a.icon_btn(400, I_PLUS, x + w - 30.0 * d, y + 28.0 * d, 34.0 * d, false, true) {
         a.mark()
         a.new_layer("Layer ${n + 1}")
@@ -318,6 +318,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let marks = a.marks
     a.clip_to(x, ly, w, list)
     a.from_all_of(x, y, w, ly - y + list)
+    a.lay_pull(Zone { x: x, y: ly, w: w, h: list })
     let off = a.scroller(1, a.book.tall)
     a.book.z = Zone { x: x, y: ly, w: w, h: list }
     let rows = a.book.rows.clone()
@@ -367,6 +368,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let ex = x + w - 32.0 * d
         a.icon(if a.doc.layers[l].visible && !a.doc.layers[l].ghost { I_EYE } else { I_EYE_OFF }, ex, ry + rh * 0.5, 18.0 * d, ink.fade(if a.doc.layers[l].visible { 0.9 } else { 0.5 }))
         if a.held(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh, 450.0, 0.0) { a.solo(l) }
+        a.lay_held(l, x + 20.0 * d + ix, ry, w - 70.0 * d - ix, rh)
         let eye = a.tap(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh)
         a.bare(410 + l)
         if eye {
@@ -411,6 +413,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     a.clip_off()
     a.book_drag(x, ly - off, w, Zone { x: x, y: ly, w: w, h: list })
+    a.lay_drag(x, ly - off, w, Zone { x: x, y: ly, w: w, h: list })
     a.book_rest()
     let c = a.cur
     let by = ly + list + 8.0 * d
@@ -507,6 +510,33 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     a.blend_menu(x, by, w)
     a.held_menu(x, w)
+    a.print_menu(x, w)
+}
+/// The two ways to print.
+fn App.print_menu(mut a: App, x: f32, w: f32) needs { Host } {
+    if a.pop != .Layers || a.wide() { a.book.printing = false }
+    if !a.book.printing { return }
+    let d = a.dpi
+    let t = a.theme()
+    let pw = 268.0 * d
+    let px = a.beside(x, pw, w)
+    let py = a.top() + 10.0 * d
+    a.level = 6
+    a.panel(px, py, pw, 172.0 * d)
+    let say: [(str, str, str); 2] = [("Keep my layers", "Print grain on every layer. Paint covers", "what lies under it, as now"), ("One layer per ink", "Every colour becomes a see-through ink.", "Inks mix where they cross")]
+    for i in 0..2u64 {
+        let ry = py + 8.0 * d + i.to_f32() * 78.0 * d
+        a.box(px + 8.0 * d, ry, pw - 16.0 * d, 74.0 * d, 9.0 * d, if a.over(px, ry, pw, 74.0 * d) { t.field.mix(t.ink, 0.08) } else { t.field })
+        a.text(1, px + 20.0 * d, ry + 18.0 * d, say[i].0, t.ink)
+        a.text(3, px + 20.0 * d, ry + 38.0 * d, say[i].1, t.dim)
+        a.text(3, px + 20.0 * d, ry + 54.0 * d, say[i].2, t.dim)
+        let hit = a.tap(3760 + i, px + 8.0 * d, ry, pw - 16.0 * d, 74.0 * d)
+        a.reads(3760 + i, say[i].0)
+        if hit {
+            a.book.printing = false
+            let _ = if i == 0 { a.print_layers() } else { a.print_it() }
+        }
+    }
 }
 /// The list of blend modes, for the layer in use or all that are picked.
 fn App.blend_menu(mut a: App, x: f32, by: f32, w: f32) {
@@ -589,7 +619,7 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
         a.place_svg()
         hit = true
     }
-    if row_btn(mut a, 605, ix, z + k, iw, if system_of(a.data) == ON_WINDOWS { "Export..." } else { "Export or share..." }, "") {
+    if row_btn(mut a, 605, ix, z + k, iw, if on_desk(system_of(a.data)) { "Export..." } else { "Export or share..." }, "") {
         a.pop = .Export
         return
     }
@@ -765,7 +795,7 @@ priv fn canvas_menu(mut a: App) needs { Host } {
 priv fn shape_tabs(mut a: App, x: f32, y: f32, w: f32) {
     let d = a.dpi
     let bw = (w - 44.0 * d) * 0.5
-    let names: [str; 2] = ["Shapes", "Textures"]
+    let names: [str; 2] = ["Shapes", "Stamps"]
     for i in 0..2u64 { if a.btn(4890 + i, x + 18.0 * d + i.to_f32() * (bw + 8.0 * d), y + 10.0 * d, bw, 44.0 * d, names[i], a.shape_tab == i) { a.shape_tab = i } }
 }
 priv fn texture_menu(mut a: App) needs { Host, std.sys.Fs } {
@@ -808,8 +838,14 @@ priv fn studio(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
     let sel = a.sel.len() > 0
-    let on_fill = if sel { !a.pool[a.sel[0]].sh.stroke } else { a.tool == .Fill || (a.tool == .Shape && a.shape_fill && !a.shape_stroke) }
-    a.text(2, ix, y + 28.0 * d, if on_fill { "Fill style" } else { if sel { "Edit strokes" } else { "Brush Studio" } }, t.ink)
+    // A shape with a fill and an outline has two looks: which of them this is about is chosen here.
+    let both = if sel { a.pool[a.sel[0]].sh.fill && a.pool[a.sel[0]].sh.stroke } else { a.tool == .Shape && a.shape_fill && a.shape_stroke && a.shape_kind != 4 }
+    if both {
+        if a.btn(3764, ix, y + 11.0 * d, 74.0 * d, 34.0 * d, "Fill", a.of_fill) { a.of_fill = true }
+        if a.btn(3765, ix + 80.0 * d, y + 11.0 * d, 92.0 * d, 34.0 * d, "Outline", !a.of_fill) { a.of_fill = false }
+    }
+    let on_fill = if both { a.of_fill } else { if sel { !a.pool[a.sel[0]].sh.stroke } else { a.tool == .Fill || (a.tool == .Shape && a.shape_fill && !a.shape_stroke) } }
+    if !both { a.text(2, ix, y + 28.0 * d, if on_fill { "Fill style" } else { if sel { "Edit strokes" } else { "Brush Studio" } }, t.ink) }
     if a.icon_btn(700, I_CLOSE, x + w - 30.0 * d, y + 28.0 * d, 34.0 * d, false, true) { a.studio = false }
     let b = if sel && !on_fill { a.pool[a.sel[0]].sh.brush } else { a.brush }
     if on_fill { b.look = if sel { a.pool[a.sel[0]].sh.flook } else { a.fill_look } }
@@ -1081,6 +1117,7 @@ priv fn studio(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     for k in 0..a.sel.len() {
         let id = a.sel[k]
         if on_fill {
+            if !a.pool[id].sh.fill { continue }
             a.pool[id].sh.flook = b.look
             a.pool[id].sh.grad = Grad {}
             continue
@@ -1396,6 +1433,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         taskbar(mut a)
         toolbar(mut a)
         a.level = 5
+        a.drop_pull()
         match a.pop {
             .Brushes => a.library()
             .Color => a.colours()
@@ -1453,6 +1491,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.box(s.x, s.y, s.w, s.h, 9.0 * d, t.field)
         a.text_mid(1, s.x + s.w * 0.5, s.y + s.h * 0.5, "Cancel", t.ink)
     }
+    a.drop_step()
     a.export_panel()
     a.draw_bars()
     if renaming {

@@ -97,6 +97,7 @@ pub fn brush_two(b: Brush, art: Vec<Art>) -> u64 {
 /// What the second colour does right now: its name and a line that says so. Empty when it does nothing.
 pub fn App.second_use(a: App) -> (str, str) {
     let k: u64 = 0
+    if a.sel_edged() { return ("Outline", "Colour changes the fill, Outline its edge") }
     if a.sel.len() > 0 {
         let id = a.sel[0]
         k = if a.pool[id].sh.fill { if a.pool[id].sh.tex.is_empty() { look_two(a.pool[id].sh.flook) } else { 0 } } else { brush_two(a.pool[id].sh.brush, a.art) }
@@ -162,6 +163,16 @@ pub fn App.swap_colours(mut a: App) {
     a.col2 = c
     a.set_col(if a.second { a.col2 } else { a.col })
 }
+/// With something selected the panel opens on the colours that has.
+fn App.take_shown(mut a: App) {
+    if a.sel.len() == 0 || a.pop == .Color || a.grad.on { return }
+    let s: view Shape = a.pool[a.sel[0]].sh
+    if erases(s) || smears(s) || s.burn.len() > 0 || s.fill && s.grad.kind > 0 { return }
+    a.col = if s.fill || !s.tex.is_empty() { s.fc } else { s.sc }
+    if s.fill && s.stroke { a.col2 = s.sc }
+}
+/// Whether the colour wheel changes both the fill and the outline of what is selected.
+fn App.sel_edged(a: App) -> bool { a.sel.len() > 0 && a.pool[a.sel[0]].sh.fill && a.pool[a.sel[0]].sh.stroke && takes_colour(a.pool[a.sel[0]].sh.brush, a.art) }
 /// The colour in hand in the toolbar, with the second one behind it while something uses it.
 pub fn App.colour_dots(mut a: App, cx: f32, y: f32) {
     let d = a.dpi
@@ -174,10 +185,13 @@ pub fn App.colour_dots(mut a: App, cx: f32, y: f32) {
     }
     a.dot(pt(cx, y - 1.0 * d), 14.0 * d, t.ink)
     a.dot(pt(cx, y - 1.0 * d), 12.0 * d, a.col)
+    // While it is dragged out, its place says so.
+    if a.drop.on { a.ring(cx - 15.0 * d, y - 16.0 * d, 30.0 * d, 30.0 * d, 15.0 * d, t.on) }
     let to_two = two && a.tap(30, cx + 13.0 * d, y - 22.0 * d, 24.0 * d, 44.0 * d)
     if two { a.bare(30) }
     if to_two {
         let same = a.pop == .Color && a.second
+        if !same { a.take_shown() }
         a.aim_second()
         a.pop = if same { .None } else { .Color }
     }
@@ -185,6 +199,7 @@ pub fn App.colour_dots(mut a: App, cx: f32, y: f32) {
     a.bare(31)
     if to_one {
         let same = a.pop == .Color && !a.second && a.pal.own.is_none() && !a.pal.saved
+        if !same { a.take_shown() }
         a.aim_main()
         a.pop = if same { .None } else { .Color }
     }
@@ -488,6 +503,7 @@ pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let c = a.col
     let c2 = a.col2
     if first && front { a.pal.due = true }
+    let edged = a.sel_edged()
     let form: Vec<u64> = []
     let ink: Vec<u64> = []
     for k in 0..a.sel.len() {
@@ -500,7 +516,9 @@ pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
                 a.pool[id].sh.grad = Grad {}
             } else { a.pool[id].sh.sc = c }
         }
-        if was2.pack() != c2.pack() { if f { a.pool[id].sh.fc2 = c2 } else { a.pool[id].sh.sc2 = c2 } }
+        if was2.pack() != c2.pack() { if f {
+            if edged && a.pool[id].sh.stroke { a.pool[id].sh.sc = c2 } else { a.pool[id].sh.fc2 = c2 }
+        } else { a.pool[id].sh.sc2 = c2 } }
     }
     a.rebuild_all(form)
     a.tinted(ink)
@@ -557,7 +575,7 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
     let two = a.second_use()
     let brush = a.pal.own.is_some() || a.pal.saved
     let n = a.pal.k.recent.len()
-    let head = if two.0.is_empty() || brush { 56.0 * d } else { 72.0 * d }
+    let head = if brush { 56.0 * d } else { 72.0 * d }
     let recent = if n == 0 { 40.0 * d } else { 22.0 * d + ((n + 7) / 8).to_f32() * s }
     let at = a.pal.k.at
     let many = a.pal.k.sets[at].cols.len() + (if a.pal.edit { 0 } else { 1 })
@@ -578,7 +596,10 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
     } else { if two.0.is_empty() {
         a.dot(pt(fx + 19.0 * d, hy + 18.0 * d), 17.0 * d, t.field.mix(t.ink, 0.2))
         a.dot(pt(fx + 19.0 * d, hy + 18.0 * d), 16.0 * d, opaque(a.col))
-        a.text(2, fx + 46.0 * d, hy + 18.0 * d, "Colour", t.ink)
+        // What it changes: people could not tell.
+        let n = a.sel.len()
+        a.text(2, fx + 46.0 * d, hy + 18.0 * d, if n == 0 { "Colour" } else { if n == 1 { "Selected colour" } else { "Colour of $n" } }, t.ink)
+        a.text(3, fx + 2.0 * d, hy + 48.0 * d, if n == 0 { "For what you draw next. To recolour, drag the circle onto it" } else { "Changes what you selected" }, t.dim)
     } else {
         let cw = (fw - 88.0 * d) * 0.5
         if a.chip(300, fx, hy, cw, "Colour", a.col, !a.second) { a.aim_main() }

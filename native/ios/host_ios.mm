@@ -1,5 +1,5 @@
 // iPad host: Metal renderer, touch and Apple Pencil input, files. Implements native/host.h.
-// Built for macOS it has no window: it replays a script of events and saves pictures, to test the renderer (see test.sh).
+// Built for macOS with DRAWSLOP_MAC it is the Mac app, see native/mac. Without that it has no window: it replays a script of events and saves pictures, to test the renderer (see test.sh).
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <CoreText/CoreText.h>
@@ -30,6 +30,10 @@
 #import <AppKit/AppKit.h>
 #endif
 #define API extern "C"
+#ifdef DRAWSLOP_MAC
+static std::atomic<float>cwWant{0},chWant{0};static NSCursor*cursor_; // the size of the window, and the pointer over it
+static std::atomic<bool>unseen{false};static const bool tests=getenv("DS_SCRIPT"); // whether the window is hidden behind others
+#endif
 static const int MAXL=64,AT=1024,FONTS=4,RING=2;
 static const MTLPixelFormat PF=MTLPixelFormatBGRA8Unorm;
 static float cw=2224,ch=1668,dpi=2;static double t0_;static std::atomic<bool>force_{true};static float gpuMs;
@@ -742,7 +746,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,siz
  // Back from the background, or after the GPU gave up on something: everything is painted anew, but bit by bit, while the old picture keeps showing.
  if(force&&M.w==(int)cw&&M.h==(int)ch){force=false;H=Set();for(Set*s:{&M,&N,&K}){s->job=-1;s->drawn=false;for(auto&z:s->ls){z.ok=false;z.it.clear();}}}
  if(M.w!=(int)cw||M.h!=(int)ch){if(!M.w||force){turnT=nil;size(M,(int)cw,(int)ch);force=true;}else if(!turned())force=true;
-#if TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE || defined(DRAWSLOP_MAC)
   ML.drawableSize=CGSizeMake(cw,ch);
 #endif
  }
@@ -773,6 +777,9 @@ API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,siz
  [mb endEncoding];
 #if TARGET_OS_IPHONE
  id<CAMetalDrawable>dr=quiet?nil:[ML nextDrawable];id<MTLTexture>to=dr.texture;
+#elif defined(DRAWSLOP_MAC)
+ // Nobody sees the window: it is painted aside, for no picture of the screen would come.
+ id<CAMetalDrawable>dr=quiet||unseen?nil:[ML nextDrawable];id<MTLTexture>to=quiet?nil:unseen?screen(M.w,M.h):dr.texture;
 #else
  id<MTLTexture>to=quiet?nil:screen(M.w,M.h);
 #endif
@@ -792,12 +799,16 @@ API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,siz
    if(eng){[e setRenderPipelineState:material(rows(),u[x.start].s)];soak(e,u[x.start].s);[e setVertexBytes:&ci length:sizeof ci atIndex:1];}
    else{bool th=x.kind==2||x.kind==5||x.kind==10||x.kind==20;id<MTLTexture>z=x.kind==20?(x.tex<picT.size()?picT[x.tex]:nil):x.kind==10?photoT:x.kind==2?(M.ly[x.tex%MAXL]?:littleN>>(x.tex%MAXL)&1?N.ly[x.tex%MAXL]:packM[x.tex%MAXL].little):x.kind==5?N.ac:nil;if(th&&!z)continue;[e setRenderPipelineState:th?pThumb:pUi];[e setVertexBytes:&cf length:sizeof cf atIndex:1];if(z)[e setFragmentTexture:z atIndex:0];}
    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:x.start vertexCount:x.count];}
-  faultPass(e);[e endEncoding];if(same_)checkStill(to);}
+  faultPass(e);[e endEncoding];if(same_)checkStill(to);
+#ifdef DRAWSLOP_MAC
+  if(tests){static id<MTLTexture>s;if(!s||s.width!=to.width||s.height!=to.height)s=tex(M.w,M.h,PF,1,false);id<MTLBlitCommandEncoder>b=[cmd() blitCommandEncoder];[b copyFromTexture:to toTexture:s];[b endEncoding];shot=s;}
+#endif
+ }
  else if(!quiet){notShown();again=true;trouble(!to?"no picture to draw in came in time":"the picture to draw in has another size");to=nil;}
  begun=false;
  // Shown only once it is finished, and only when nothing before it went wrong: until then the last good picture stays up.
 uint32_t mine=pNow++;
-#if TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE || defined(DRAWSLOP_MAC)
  if(!to)dr=nil;send(^(id<MTLCommandBuffer>q,bool ok){if(ok&&dr)[dr present];
 #else
  send(^(id<MTLCommandBuffer>q,bool ok){if(ok&&to)shot=to;
@@ -918,9 +929,13 @@ API int32_t ds_image(uint32_t kind,const uint8_t*p,size_t n,uint8_t*o,size_t m){
  CGImageRef i=CGImageSourceCreateThumbnailAtIndex(s,0,(__bridge CFDictionaryRef)@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,(id)kCGImageSourceCreateThumbnailWithTransform:@YES,(id)kCGImageSourceThumbnailMaxPixelSize:@2048});CFRelease(s);if(!i)return 0;
  CGFloat w=CGImageGetWidth(i),h=CGImageGetHeight(i),k=kind?z/std::min(w,h):z/std::max(w,h);CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();CGContextRef c=CGBitmapContextCreate(o,z,z,8,z,cs,kCGImageAlphaNone);CGColorSpaceRelease(cs);CGContextSetGrayFillColor(c,1,1);CGContextFillRect(c,CGRectMake(0,0,z,z));CGContextSetInterpolationQuality(c,kCGInterpolationHigh);CGContextDrawImage(c,CGRectMake((z-w*k)/2,(z-h*k)/2,w*k,h*k),i);CGContextRelease(c);CGImageRelease(i);return 1;}}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){@autoreleasepool{NSString*d=str(p,n);NSMutableString*r=[NSMutableString string];for(NSString*f in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:d error:nil]sortedArrayUsingSelector:@selector(compare:)]){BOOL dir=NO;if([NSFileManager.defaultManager fileExistsAtPath:[d stringByAppendingPathComponent:f]isDirectory:&dir]&&!dir)[r appendFormat:@"%@\n",f];}return out(r,o,m);}}
-API void ds_cursor(uint32_t k){(void)k;}
 static std::atomic<bool>typing_{false};
+#ifdef DRAWSLOP_MAC
+static void titled(NSString*s);
+#else
+API void ds_cursor(uint32_t k){(void)k;}
 API int32_t ds_fullscreen(void){return 0;} // an app always has the whole screen here: the button hides the interface instead
+#endif
 static void memStat(const char*n);static void partSays(const std::string&s);
 #if !TARGET_OS_IPHONE
 #include <malloc/malloc.h>
@@ -930,6 +945,9 @@ static uint64_t footNow(){task_vm_info_data_t v;mach_msg_type_number_t c=TASK_VM
 static void topLook(){uint64_t f=footNow();if(f<=topAll)return;topAll=f;topGfx=D.currentAllocatedSize;malloc_statistics_t m;malloc_zone_statistics(nullptr,&m);topHeap=m.size_in_use;}
 #endif
 API void ds_title(const uint8_t*p,size_t n){
+#ifdef DRAWSLOP_MAC
+ @autoreleasepool{titled(str(p,n));}
+#endif
 #if !TARGET_OS_IPHONE
  // DS_PARTS=1: what each part of an export by script took: time, processor time of all cores, and time of the chip.
  static const bool on=getenv("DS_PARTS");if(!on)return;static double t,c,w,x;static std::string was;static bool looks=false;if(!looks){looks=true;std::thread([]{for(;;){topLook();usleep(40000);}}).detach();}double T=CACurrentMediaTime()*1000,C=clock()/(double)CLOCKS_PER_SEC*1000,W=chipMs,X=chipPx/1e6;if(!was.empty())printf("part %-10s %6.0f ms, processor %6.0f ms, chip %6.0f ms, %7.0fM pixels: %6.0f ms on an iPad, graphics %4zu MB, at most %4zu, waited for shaders %.0f ms so far\n",was.c_str(),T-t,C-c,W-w,X-x,(X-x)*1e3/150,(size_t)D.currentAllocatedSize>>20,mostMem>>20,fastMs);mostMem=D.currentAllocatedSize;topLook();if(!was.empty()){printf("mem  %-10s highest %4llu MB: graphics %4llu, heap %4llu; now %4llu\n",was.c_str(),topAll.load()>>20,topGfx.load()>>20,topHeap.load()>>20,footNow()>>20);memStat(was.c_str());}topAll=0;t=T;c=C;w=W;x=X;was.assign((const char*)p,n);partSays(was);fflush(stdout);
@@ -1151,6 +1169,10 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 -(void)applicationDidReceiveMemoryWarning:(UIApplication*)a{lean=tight=true;if(box)box->low=1;trouble("the iPad is short of memory");DsEv e={};e.kind=12;e.t=nowms();post(e);}
 @end
 int main(int c,char**v){@autoreleasepool{return UIApplicationMain(c,v,nil,NSStringFromClass(AppDelegate.class));}}
+#elif defined(DRAWSLOP_MAC)
+static void cancelBegins(const std::string&){} // only the test host measures how long a cancel takes
+static void cancelTold(){}
+#include "../mac/app.h"
 #else
 // ---- macOS test host. DS_SCRIPT holds one step per line: "kind dev id flags x y p [key [tilt x, tilt y in degrees]]", "wait MS", "snap FILE", "stat NAME" "away MS" (off screen for a while, and everything is painted anew after that, to compare with) or "gone MS" (the same as an iPad does it: on it goes), or "size W H" to turn the screen. DS_SIZE=WxHxDPI is the size it starts with. DS_TRACE=1 prints the time of every frame. DS_HOLD=1500 waits so many ms before it starts, for a profile of the very beginning. The first step waits until the drawing is open and painted; DS_EARLY=1: not.
 static FILE*script;static std::vector<double>gpuT;

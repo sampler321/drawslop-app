@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>app.drawslop.mac</string>
+<key>CFBundleExecutable</key><string>Drawslop</string>
+<key>CFBundleName</key><string>Drawslop</string>
+<key>CFBundleDisplayName</key><string>Drawslop</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+<key>CFBundleVersion</key><string>__VERSION__</string>
+<key>CFBundleIconFile</key><string>Drawslop</string>
+<key>LSMinimumSystemVersion</key><string>__MIN__</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSHumanReadableCopyright</key><string>GPL-3.0-or-later. drawslop.pages.dev</string>
+<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Drawslop drawing</string><key>LSHandlerRank</key><string>Owner</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSItemContentTypes</key><array><string>app.drawslop.drawing</string></array></dict></array>
+<key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>app.drawslop.drawing</string><key>UTTypeDescription</key><string>Drawslop drawing</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>slop</string></array></dict></dict></array>
+</dict></plist>

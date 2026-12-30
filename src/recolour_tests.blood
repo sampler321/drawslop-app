@@ -1,0 +1,128 @@
+namespace drawslop
+
+priv fn dyed_slab(x: f32, y: f32, s: f32, c: u32, edge: bool) -> Shape {
+    Shape { paths: [poly_path([pt(x, y), pt(x + s, y), pt(x + s, y + s), pt(x, y + s)])], fill: true, stroke: edge, fc: rgb(c), sc: rgb(0x111111), brush: Brush { size: 12.0, min_size: 1.0 } }
+}
+priv fn dye_bench() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.w = 1200.0
+    a.h = 900.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.build_ui()
+    a
+}
+priv fn dye_drag(mut a: App, kind: u32, p: P) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    a.now += 30.0
+    let _ = a.event(Ev { kind: kind, dev: 0, id: 3, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+    a.build_ui()
+    a.press = false
+    a.rel = false
+}
+/// Where the colour circle is: the middle of what a tap there reaches.
+priv fn dye_circle(mut a: App) -> P needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let x: f32 = 300.0
+    while x < 1190.0 {
+        a.press = true
+        a.down = true
+        a.mouse = pt(x, 26.0)
+        a.hot = 0
+        a.build_ui()
+        let hit = a.hot == 31
+        a.press = false
+        a.down = false
+        a.hot = 0
+        if hit { return pt(x + 8.0, 26.0) }
+        x += 4.0
+    }
+    pt(0.0, 0.0)
+}
+priv fn drag_colour(mut a: App, to: P) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let c = dye_circle(mut a)
+    assert c.x > 0.0
+    dye_drag(mut a, 1, c)
+    dye_drag(mut a, 2, c.add(pt(0.0, 20.0)))
+    dye_drag(mut a, 2, a.screen(to))
+    assert a.drop.on
+    dye_drag(mut a, 3, a.screen(to))
+    assert !a.drop.on && a.pop == .None
+}
+test "the colour circle dragged onto a fill, an outline or a line recolours just that, in one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = dye_bench()
+        let _ = a.add(dyed_slab(200.0, 200.0, 300.0, 0xffc83c, true))
+        a.new_layer("Top")
+        let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(600.0, 200.0)), corner_at(pt(600.0, 500.0))] }], sc: rgb(0x111111), brush: Brush { size: 6.0, min_size: 1.0 } })
+        a.col = rgb(0x2f63b8)
+        let n = a.undo.len()
+        drag_colour(mut a, pt(350.0, 350.0))
+        let s = a.pool[a.doc.layers[0].items[0]].sh.clone()
+        assert alike(s.fc, rgb(0x2f63b8)) && alike(s.sc, rgb(0x111111)) && a.undo.len() == n + 1 && a.sel.len() == 0
+        a.col = rgb(0xd03030)
+        drag_colour(mut a, pt(350.0, 201.0))
+        let s = a.pool[a.doc.layers[0].items[0]].sh.clone()
+        assert alike(s.fc, rgb(0x2f63b8)) && alike(s.sc, rgb(0xd03030))
+        // Near a thin line is good enough.
+        drag_colour(mut a, pt(604.0, 350.0))
+        assert alike(a.pool[a.doc.layers[1].items[0]].sh.sc, rgb(0xd03030))
+        a.do_undo()
+        a.do_undo()
+        a.do_undo()
+        assert alike(a.pool[a.doc.layers[0].items[0]].sh.fc, rgb(0xffc83c)) && a.undo.len() == n
+        // Let go of over the bar: nothing happens. A locked layer keeps its colour.
+        a.doc.layers[0].locked = true
+        assert a.drop_find(pt(350.0, 350.0), 1.0).is_none()
+    }
+}
+test "dropped on one of what is selected, all of that gets the colour and stays selected" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = dye_bench()
+        let i = a.add(dyed_slab(100.0, 100.0, 100.0, 0xffc83c, false))
+        let j = a.add(dyed_slab(300.0, 100.0, 100.0, 0x3cc8ff, false))
+        let k = a.add(dyed_slab(500.0, 100.0, 100.0, 0x3cffc8, false))
+        a.sel = [i, j]
+        a.drop_on(i, false, rgb(0xd03030))
+        assert a.sel.len() == 2
+        for q in a.sel { assert alike(a.pool[q].sh.fc, rgb(0xd03030)) }
+        assert alike(a.pool[k].sh.fc, rgb(0x3cffc8))
+        a.drop_on(k, false, rgb(0x000000))
+        assert a.sel.len() == 2 && !a.sel.contains(k)
+    }
+}
+test "the outline of a finished shape can be given a colour, and the panel opens on the colours it has" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = dye_bench()
+        let i = a.add(dyed_slab(200.0, 200.0, 300.0, 0xffc83c, true))
+        a.sel = [i]
+        assert a.second_use().0 == "Outline"
+        a.take_shown()
+        assert alike(a.col, rgb(0xffc83c)) && alike(a.col2, rgb(0x111111))
+        a.pool[i].sh.stroke = false
+        assert a.second_use().0 != "Outline"
+    }
+}
+test "printing layer by layer keeps every layer, its name, its order and what it covers" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = dye_bench()
+        a.doc.layers[0].name = "Sky"
+        let _ = a.add(dyed_slab(0.0, 0.0, 800.0, 0xffc83c, false))
+        a.new_layer("Tree")
+        let _ = a.add(dyed_slab(100.0, 100.0, 300.0, 0x2f63b8, false))
+        a.new_layer("Empty")
+        let was = a.encode(true)
+        assert a.print_layers()
+        assert a.doc.layers.len() == 3 && a.doc.layers[0].name == "Sky" && a.doc.layers[1].name == "Tree"
+        for l in 0..2u64 { assert a.doc.layers[l].blend == 0 && a.doc.layers[l].grain == 1 && a.doc.layers[l].items.len() == 1 && a.doc.layers[l].opacity == 1.0 }
+        assert a.doc.layers[2].grain == 0 && a.doc.layers[0].run != a.doc.layers[1].run
+        assert !a.print_layers()
+        a.do_undo()
+        assert a.encode(true) == was
+        assert a.print_it() && a.doc.layers[0].name == "Yellow ink" && a.doc.layers[1].name == "Blue ink"
+    }
+}

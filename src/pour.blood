@@ -18,7 +18,8 @@ struct Cell { x: u64 = 0, y: u64 = 0 }
 struct Brim { ver: u32 = 0, looked: bool = false, faint: bool = false, tol: f32 = 0.0, rings: Vec<Vec<P>> = [] }
 /// One tap, waiting or being worked on.
 @derive(Copy)
-struct Tap { p: P = P {}, here: bool = false, col: Col = Col {}, col2: Col = Col {}, look: Look = Look {} }
+/// own: only lines of the layer in use count.
+struct Tap { p: P = P {}, here: bool = false, own: bool = false, col: Col = Col {}, col2: Col = Col {}, look: Look = Look {} }
 pub struct Pour {
     on: bool = false, tap: Tap = Tap {}, more: Vec<Tap> = [], phase: u64 = 0, at: u64 = 0, since: f32 = 0.0, sign: u64 = 0, stop: Zone = Zone {}
     brims: Vec<Brim> = []
@@ -113,9 +114,9 @@ priv fn App.brim(mut a: App, id: u64) -> bool {
 // ---- Taps
 /// A tap with the Fill tool. The work starts right away and goes on in the frames after it.
 pub fn App.pour_tap(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
-    if a.inp.here && !a.can_draw() { return }
+    if (a.inp.here || a.inp.own) && !a.can_draw() { return }
     if p.x < a.doc.x || p.y < a.doc.y || p.x > a.doc.far().x || p.y > a.doc.far().y { return a.say("Tap on the page to fill") }
-    let t = Tap { p: p, here: a.inp.here, col: a.col, col2: a.col2, look: a.fill_look }
+    let t = Tap { p: p, here: a.inp.here, own: a.inp.own, col: a.col, col2: a.col2, look: a.fill_look }
     if a.pour.on {
         if a.pour.more.len() < 12 { a.pour.more.push(t) }
         return
@@ -123,6 +124,8 @@ pub fn App.pour_tap(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     a.pour_begin(t)
     a.pour_step(12.0)
 }
+/// Whether what is on layer k counts for this tap.
+fn App.pour_sees(a: App, t: Tap, k: u64) -> bool { a.doc.layers[k].visible && !a.doc.layers[k].ghost && (!t.own || k == a.cur) }
 priv fn App.pour_begin(mut a: App, t: Tap) needs { Host } {
     let info = GInfo {}
     Host.info(mut info)
@@ -901,11 +904,11 @@ priv fn App.pour_do(mut a: App, mut j: Pour) -> bool needs { Host, std.tasks.Tas
         // Outlines of everything that is drawn. Those there already cost nothing.
         0 => {
             let n: u64 = 0
-            for l in a.doc.layers { for id in l.items {
+            for k in 0..a.doc.layers.len() { for id in a.doc.layers[k].items {
                 n += 1
                 if n <= j.at { continue }
                 j.at = n
-                if l.visible && !l.ghost && (blocks(a.pool[id].sh) || erases(a.pool[id].sh) || a.pool[id].sh.atop) { if a.brim(id) || a.look_at(id) { return true } }
+                if a.pour_sees(j.tap, k) && (blocks(a.pool[id].sh) || erases(a.pool[id].sh) || a.pool[id].sh.atop) { if a.brim(id) || a.look_at(id) { return true } }
             } }
             j.at = 0
             j.phase = 1
@@ -914,7 +917,7 @@ priv fn App.pour_do(mut a: App, mut j: Pour) -> bool needs { Host, std.tasks.Tas
         1 => {
             let hit: Option<u64> = .None
             for k in 0..a.doc.layers.len() {
-                if !a.doc.layers[k].visible || a.doc.layers[k].ghost { continue }
+                if !a.pour_sees(j.tap, k) { continue }
                 if j.tap.here && k != a.cur { continue }
                 let mine: Option<u64> = .None
                 for id in a.doc.layers[k].items {
@@ -934,7 +937,7 @@ priv fn App.pour_do(mut a: App, mut j: Pour) -> bool needs { Host, std.tasks.Tas
                 if j.turn == 0 { j.turn = 1 }
                 if j.turn == 1 {
                     // Colour on the layers below is no reason not to fill here, nor is what covers the spot from above.
-                    for k in a.cur..a.doc.layers.len() { if a.doc.layers[k].visible && !a.doc.layers[k].ghost { for id in a.doc.layers[k].items {
+                    for k in a.cur..a.doc.layers.len() { if a.pour_sees(j.tap, k) { for id in a.doc.layers[k].items {
                         let rub = erases(a.pool[id].sh)
                         if rub && a.pool[id].sh.brush.opacity > 0.5 || blocks(a.pool[id].sh) && !a.pour.brims[id].faint && !inside_all(a.pour.brims[id].rings, j.tap.p) { j.walls.push((id, k)) }
                     } } }
@@ -942,7 +945,7 @@ priv fn App.pour_do(mut a: App, mut j: Pour) -> bool needs { Host, std.tasks.Tas
                     j.phase = 2
                     return true
                 }
-                for k in 0..a.doc.layers.len() { if a.doc.layers[k].visible && !a.doc.layers[k].ghost { for id in a.doc.layers[k].items {
+                for k in 0..a.doc.layers.len() { if a.pour_sees(j.tap, k) { for id in a.doc.layers[k].items {
                     if blocks(a.pool[id].sh) && !a.pour.brims[id].faint && inside_all(a.pour.brims[id].rings, j.tap.p) { hit = .Some(id) }
                 } } }
             }
@@ -954,7 +957,7 @@ priv fn App.pour_do(mut a: App, mut j: Pour) -> bool needs { Host, std.tasks.Tas
                     past = true
                     continue
                 }
-                if past && a.doc.layers[k].visible && !a.doc.layers[k].ghost && (blocks(a.pool[id].sh) && !a.pour.brims[id].faint || erases(a.pool[id].sh) && a.pool[id].sh.brush.opacity > 0.5) { j.walls.push((id, k)) }
+                if past && a.pour_sees(j.tap, k) && (blocks(a.pool[id].sh) && !a.pour.brims[id].faint || erases(a.pool[id].sh) && a.pool[id].sh.brush.opacity > 0.5) { j.walls.push((id, k)) }
             } }
             a.pour_grid(mut j)
             j.phase = 2

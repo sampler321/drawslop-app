@@ -119,6 +119,12 @@ pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
             a.wheel += e.p
             return true
         }
+        15 => {
+            a.mouse = p
+            a.hover = true
+            a.wheel += e.ty / (60.0 * a.dpi)
+            return true
+        }
         5 => if e.key == 27 {
             if a.typing {
                 a.typing = false

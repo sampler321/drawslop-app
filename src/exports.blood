@@ -30,7 +30,7 @@ const OUT_SAYS: [str; 12] = [
 ]
 /// The two lines under the kinds of file, in the words of the system.
 pub fn out_says(kind: u64, sys: u64) -> (str, str) {
-    if kind == OUT_SLOP && sys == ON_WINDOWS { return ("The drawing itself, to go on with on another PC".clone(), "or a tablet. Brushes and photos travel along.".clone()) }
+    if kind == OUT_SLOP && on_desk(sys) { return ((if sys == ON_MAC { "The drawing itself, to go on with on another Mac" } else { "The drawing itself, to go on with on another PC" }).clone(), "or a tablet. Brushes and photos travel along.".clone()) }
     if kind == OUT_SLOP && sys == ON_ANDROID { return ("The drawing itself, to go on with on a tablet".clone(), "or Windows PC. Brushes and photos travel along.".clone()) }
     (OUT_SAYS[kind * 2].clone(), OUT_SAYS[kind * 2 + 1].clone())
 }

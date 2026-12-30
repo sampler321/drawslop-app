@@ -617,7 +617,7 @@ pub fn App.join_many(mut a: App) needs { Host, std.tasks.Tasks } {
         if p.whole && l.clip { if a.base_of(p.l) is .Some(b) { clip = ls.contains(b) } }
         for i in f {
             let s: view Shape = a.pool[i].sh
-            if !s.tex.is_empty() { return a.say("Texture shapes stay whole: use Erase or Clip to layer below") }
+            if !s.tex.is_empty() { return a.say("Stamps stay whole: use Erase or Clip to layer below") }
             if erases(s) || smears(s) { continue }
             if clip || p.whole && s.atop { mute.push(i) } else { paint = true }
         }

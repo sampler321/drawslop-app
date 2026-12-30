@@ -1731,6 +1731,7 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 }
             }
         }
+        15 => return a.trackpad(e)
         5 => {
             if a.lift.on && (e.key < 16 || e.key > 18) {
                 a.put_down()
@@ -1782,6 +1783,28 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
         }
         _ => {}
     }
+    false
+}
+/// Two fingers on a trackpad: the page moves, zooms and turns with them, and a list under the pointer scrolls. Flag 64: they came down just now.
+pub fn App.trackpad(mut a: App, e: Ev) -> bool {
+    let p = pt(e.x, e.y)
+    if over_ui(a, p) {
+        a.mouse = p
+        a.wheel += e.ty / (60.0 * a.dpi)
+        return true
+    }
+    // Not under a line that is being drawn.
+    if a.drag != .None { return false }
+    if a.still {
+        if (e.flags & 64) != 0 { a.say("The canvas is locked. Tap the lock on the right to move it") }
+        return false
+    }
+    if (e.flags & 64) != 0 { a.rot_free = a.rot }
+    a.pan = a.pan.add(pt(e.tx, e.ty))
+    a.loose = true
+    a.view_new = true
+    if e.p != 0.0 { a.zoom_at(p, std.f32.exp(e.p)) }
+    if e.tw != 0.0 { a.turn_by(p, e.tw) }
     false
 }
 priv fn App.key(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {

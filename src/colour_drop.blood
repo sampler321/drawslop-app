@@ -1,0 +1,140 @@
+/// The colour circle dragged out of the bar and let go of on the drawing: what lies there gets the colour, an open space is filled with it.
+/// Works with every tool, and nothing has to be selected first.
+namespace drawslop
+
+/// two: it is the second colour that is dragged. id, line: what it would land on, and whether on its line. at: where the pen was when that was looked up.
+pub struct InkDrop { on: bool = false, two: bool = false, id: Option<u64> = .None, line: bool = false, at: P = P { x: -1.0e9 }, made: u32 = 0 }
+
+fn App.drop_takes(a: App, id: u64, line: bool) -> bool {
+    let s: view Shape = a.pool[id].sh
+    if erases(s) || smears(s) || s.burn.len() > 0 { return false }
+    !line || takes_colour(s.brush, a.art)
+}
+/// What is seen at a point: the topmost line or fill, whatever layer it is on, and whether it is the line of it.
+pub fn App.drop_find(a: App, p: P, slack: f32) -> Option<(u64, bool)> {
+    let n = a.doc.layers.len()
+    for k in 0..n {
+        let l = n - 1 - k
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
+        let no = a.ticked_some(a.fixed(l))
+        let m = a.doc.layers[l].items.len()
+        for j in 0..m {
+            let id = a.doc.layers[l].items[m - 1 - j]
+            if no.len() > 0 && no[id] || !hits(a, id, p, slack) { continue }
+            let s: view Shape = a.pool[id].sh
+            if s.area.len() > 0 && !inside_all(s.area, p) { continue }
+            let line = s.stroke && (!s.fill || on_line(a, id, p, slack))
+            if !erases(s) && !smears(s) && s.burn.len() == 0 { return .Some((id, line)) }
+        }
+    }
+    .None
+}
+/// Gives a line, or a fill, another colour. One step, and what was selected stays so.
+pub fn App.drop_on(mut a: App, id: u64, line: bool, c: Col) needs { Host, std.tasks.Tasks } {
+    let had = a.sel.clone()
+    // One of what is selected: then all of that.
+    if !had.contains(id) { a.sel = [id] }
+    a.edit_sel()
+    for n in a.sel.clone() {
+        let s = a.pool[n].sh.clone()
+        if erases(s) || smears(s) || s.burn.len() > 0 { continue }
+        if line && s.stroke || !s.fill && s.tex.is_empty() { s.sc = Col { a: s.sc.a, ..c } } else {
+            s.fc = Col { a: s.fc.a, ..c }
+            s.grad = Grad {}
+        }
+        a.pool[n].sh = move s
+    }
+    a.refresh_sel()
+    if !had.contains(id) { a.sel = had }
+    a.used(c)
+    a.nav_new = true
+}
+/// Begins once the circle is pulled away from its place.
+pub fn App.drop_pull(mut a: App) {
+    if a.help || a.drop.on || !a.down || a.press || a.hot != 30 && a.hot != 31 || a.touches.len() > 1 { return }
+    if a.mouse.dist(a.press_at) < 12.0 * a.dpi { return }
+    a.drop = InkDrop { on: true, two: a.hot == 30 }
+    // Letting go is no tap any more.
+    a.scrolling = true
+    a.pop = .None
+}
+/// The circle in the hand, what it would change, and what happens when it lands.
+pub fn App.drop_step(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.drop.on { return }
+    a.busy = true
+    if !a.down && !a.rel || a.touches.len() > 1 || a.home.on {
+        a.drop = InkDrop {}
+        return
+    }
+    let d = a.dpi
+    let t = a.theme()
+    let m = a.mouse
+    let p = a.world(m)
+    let c = if a.drop.two { a.col2 } else { a.col }
+    let e = a.doc.far()
+    let free = p.x >= a.doc.x && p.y >= a.doc.y && p.x <= e.x && p.y <= e.y
+    for z in a.zones { if m.x >= z.x && m.y >= z.y && m.x < z.x + z.w && m.y < z.y + z.h { free = false } }
+    if a.drop.at.dist(m) > 0.4 || a.drop.made != a.made {
+        a.drop.at = m
+        a.drop.made = a.made
+        // First what is right under the pen, then a thin line close by.
+        let q: Option<(u64, bool)> = .None
+        if free { q = a.drop_find(p, a.px()) }
+        if free && q.is_none() { q = a.drop_find(p, 9.0 * a.px() * d) }
+        a.drop.id = .None
+        if q is .Some(v) {
+            a.drop.id = .Some(v.0)
+            a.drop.line = v.1
+        }
+    }
+    if a.rel {
+        let q = a.drop.clone()
+        a.drop = InkDrop {}
+        a.frames = 3
+        if !free { return }
+        if q.id is .Some(id) {
+            if !a.drop_takes(id, q.line) { return a.say("This brush has colours of its own. Select the line and open Brush Studio to change them") }
+            return a.drop_on(id, q.line, c)
+        }
+        let was = a.col
+        a.col = c
+        a.pour_tap(p)
+        a.col = was
+        return
+    }
+    let say = ""
+    if a.drop.id is .Some(id) {
+        let s = a.pool[id].sh.clone()
+        say = if !a.drop.line { "Fill" } else { if s.fill { "Outline" } else { "Line" } }
+        let all = a.sel.contains(id) && a.sel.len() > 1
+        if all { say = "All ${a.sel.len()} selected" }
+        for q in s.paths {
+            let v = flatten(q, 0.7 * a.px(), 3)
+            let step = v.len() / 700 + 1
+            let was: Option<P> = .None
+            let i: u64 = 0
+            while i < v.len() {
+                let z = a.screen(v[i].p)
+                if was is .Some(w) {
+                    a.line(w, z, 4.0 * d, Col { r: 1.0, g: 1.0, b: 1.0, a: 0.9 })
+                    a.line(w, z, 2.0 * d, t.on)
+                }
+                was = .Some(z)
+                i += step
+            }
+        }
+    } else { if free { say = "Fill this space" } }
+    // Above a finger, so it is not hidden by it.
+    let o = if a.own_dev == 2 { m.sub(pt(0.0, 46.0 * d)) } else { m }
+    if a.own_dev == 2 { a.line(o, m, 2.0 * d, t.dim) }
+    a.dot(o, 17.0 * d, Col { a: 0.3 })
+    a.dot(o, 16.0 * d, rgb(0xffffff))
+    a.dot(o, 13.5 * d, opaque(c))
+    if !say.is_empty() {
+        let w = a.text_w(1, say) + 24.0 * d
+        let x = clampf(o.x - w * 0.5, 6.0 * d, a.w - w - 6.0 * d)
+        let y = if o.y > 80.0 * d { o.y - 58.0 * d } else { o.y + 26.0 * d }
+        a.box(x, y, w, 30.0 * d, 9.0 * d, t.on)
+        a.text_mid(1, x + w * 0.5, y + 15.0 * d, say, rgb(0xffffff))
+    }
+}

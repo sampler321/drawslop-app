@@ -5,16 +5,35 @@ namespace drawslop
 fn said(name: str, text: str) -> (str, str) { (name.clone(), text.clone()) }
 
 // The system the app runs on, for the few texts that differ. The folder of the drawings tells: "C:/..." or "//server/..." on Windows, "/data/..." on
-// Android. Everything else is the iPad, or its twin on the Mac.
+// Android, ".../drawslop" on Linux and "/Users/you/Drawslop" on a Mac. Everything else is the iPad, or its twin for tests.
 pub const ON_IPAD: u64 = 0
 pub const ON_WINDOWS: u64 = 1
 pub const ON_ANDROID: u64 = 2
-pub fn system_of(data: str) -> u64 { if data.contains(":/") || data.starts_with("//") { ON_WINDOWS } else { if data.starts_with("/data/") { ON_ANDROID } else { ON_IPAD } } }
+pub const ON_LINUX: u64 = 3
+pub const ON_MAC: u64 = 4
+pub fn system_of(data: str) -> u64 {
+    if data.contains(":/") || data.starts_with("//") { return ON_WINDOWS }
+    if data.starts_with("/data/") { return ON_ANDROID }
+    if data.ends_with("/drawslop") { return ON_LINUX }
+    if data.starts_with("/Users/") && data.ends_with("/Drawslop") { ON_MAC } else { ON_IPAD }
+}
+/// A computer with a window, a mouse and keys.
+pub fn on_desk(sys: u64) -> bool { sys == ON_WINDOWS || sys == ON_LINUX || sys == ON_MAC }
 
 /// The same as explain(), in the words of the system.
 pub fn explain_on(sys: u64, id: u64, label: str, tool: Tool) -> (str, str) {
     if sys == ON_ANDROID && id == 4 { return said("Full screen", "Hides the buttons, so only your drawing is left. A small button in the corner brings them back.") }
-    if sys == ON_WINDOWS {
+    if sys == ON_MAC {
+        match id {
+            2 => return said("Undo", "Takes back the last thing you did. Command Z does the same.")
+            3 => return said("Redo", "Puts back what you undid. Shift Command Z does the same.")
+            4 => return said("Full screen", "Fills the whole screen with Drawslop. Click it again to get the window back.")
+            953 => return said("", "Slide to zoom in or out. The mouse wheel does the same, and so does a pinch on the trackpad.")
+            T_CANVAS => if tool == .Brush { return said("Your drawing", "Draw here with the brush. Hold still at the end of a line to make it a clean shape. On a trackpad two fingers move, zoom and turn the page. With a mouse, the wheel zooms and the right button moves it.") }
+            _ => {}
+        }
+    }
+    if on_desk(sys) {
         match id {
             2 => return said("Undo", "Takes back the last thing you did. Ctrl Z does the same, and so does a tap with two fingers.")
             3 => return said("Redo", "Puts back what you undid. Ctrl Y does the same, and so does a tap with three fingers.")
@@ -54,11 +73,11 @@ fn bar_words(id: u64, tool: Tool) -> (str, str) {
         14 => said("Edit nodes  A", "Bends a line. Tap a line, then drag its points. Tap between two points to add one.")
         15 => said("Stroke width  W", "Makes a part of a line thicker or thinner. Put the pen on the line and drag away from its middle, or towards it.")
         16 => said("Fill  G", "Fills a closed space with your colour in one tap. Tap the tool again to choose where the fill goes.")
-        17 => said("Shapes  U", "Draws clean shapes with one drag. Tap it again to choose a shape, or to place a texture.")
+        17 => said("Shapes  U", "Draws clean shapes with one drag. Tap it again to choose a shape, or to place a stamp.")
         18 => said("Cut  C", "Tap a line to cut it in two. Swipe across a piece to take that piece away.")
         19 => said("Pick colour  I", "Tap your drawing to take a colour from it.")
         30 => said("Second colour", "Used for gradients, and by brushes that vary their colour. Tap it to change it.")
-        31 => said("Colour", "The colour you paint with. Tap it to choose another one.")
+        31 => said("Colour", "The colour you paint with. Tap it to choose another one. Drag it onto a line or fill to recolour that, or onto an open space to fill it.")
         40 => said("Layers", "Opens the list of layers. Layers are like clear sheets on top of each other.")
         41 => said("Brush Studio", "Changes how your brush works. With lines selected, it changes those lines.")
         42 => said("Canvas and symmetry", "Mirror drawing, grid, paper, and the size and colour of the canvas.")
@@ -135,6 +154,12 @@ fn layer_words(id: u64, label: str) -> (str, str) {
         3715 => return said("", "Puts the layers you picked together in one layer. Each stays a group in it, with its own name, eye and lock.")
         3716 => return said("", "Mirrors what you picked from left to right, around its own middle. With nothing picked it mirrors the whole layer.")
         3717 => return said("", "Mirrors what you picked from top to bottom, around its own middle. With nothing picked it mirrors the whole layer.")
+        3764 => return said("", "The looks below are for the inside of the shape.")
+        3765 => return said("", "The looks below are for the edge of the shape.")
+        3762 => return said("", "Lines on every layer you can see keep the colour in.")
+        3763 => return said("", "Only lines on the layer you are on keep the colour in. What lies on other layers does not matter.")
+        3760 => return said("", "Gives every layer the grain of a print. Names, order and what covers what stay the same.")
+        3761 => return said("", "Takes your drawing apart: one layer for every colour, as a riso printer does. The inks are see-through, so colours mix where they cross.")
         3718 => return said("", "Lets what you picked, or else the whole layer, show only inside something: the layer below, one shape, or a closed space. Free lets go of it.")
         3725 => return said("", "Shows this layer only where the layer below it has paint. The button with the arrow at the side of the screen does the same.")
         3720 => return said("", "What you picked lies outside what you see. This brings it into view.")
@@ -232,7 +257,7 @@ fn panel_words(id: u64, label: str) -> (str, str) {
         4721 => return said("", "How large the texture of the paper is.")
         4722 => return said("", "Leaves out the colour of the paper, so your own colours stay as they are.")
         4890 => return said("Shapes", "Squares, circles, polygons, stars and lines.")
-        4891 => return said("Textures", "Dust, scratches, splatter and more, to lay on your drawing. Shapes you saved are here too.")
+        4891 => return said("Stamps", "Dust, scratches, splatter and more, to lay on your drawing. Shapes you saved are here too.")
         4900 => return said("Fill", "Keeps the texture as paint, in your colour.")
         4901 => return said("Erase", "Uses the texture to take paint away from the layer.")
         4902 => return said("Surprise me", "Makes a new version of the same texture.")
@@ -246,7 +271,7 @@ fn panel_words(id: u64, label: str) -> (str, str) {
     }
     if id >= 4700 && id < 4720 { return said("Paper", "Tap a paper to lay it over the whole drawing. None takes it away.") }
     if id >= 4780 && id < 4790 { return said("Group of textures", "Goes to this group in the list.") }
-    if id >= 4800 && id < 4890 { return said("Texture", "Tap it to put it on your drawing. Then drag it, pull its frame, and tap Fill to keep it.") }
+    if id >= 4800 && id < 4890 { return said("Stamp", "Tap it to put it on your drawing. Then drag it, pull its frame, and tap Fill to keep it.") }
     let _ = label
     said("", "")
 }
@@ -460,6 +485,7 @@ fn more_words(id: u64, label: str) -> (str, str) {
         940 => return said("Cut", "Takes what you selected away, ready to paste.")
         941 => return said("Copy", "Copies what you selected, ready to paste.")
         942 => return said("Paste", "Puts what you cut or copied on the layer you are on.")
+        947 => return said("", "Opens the looks for what you selected: print grain, pencil, watercolour, patterns and more. For a whole layer, use Grain in the list of layers.")
         946 => return said("", "Opens the brush list. Tap a brush and your lines get it. Tap on to try others. Size, colour and place stay.")
         943 => return said("To layer", "Moves what you selected to another layer. It stays in the same place.")
         949 => return said("New layer", "Moves it to a new layer.")

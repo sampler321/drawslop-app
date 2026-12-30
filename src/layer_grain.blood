@@ -117,7 +117,7 @@ pub fn App.grain_menu(mut a: App, bx: f32, y0: f32) needs { Host } {
     let t = a.theme()
     let w = 210.0 * d
     let on = a.doc.layers[a.cur].grain
-    let h = 9.0 * 30.0 * d + 16.0 * d + (if on > 0 { 146.0 * d } else { 0.0 })
+    let h = 9.0 * 30.0 * d + 16.0 * d + (if on > 0 { 146.0 * d } else { 0.0 }) + 50.0 * d
     let y = fmax(fmin(y0, a.h - h - 12.0 * d), a.top() + 10.0 * d)
     a.panel(bx, y, w, h)
     for i in 0..9u64 {
@@ -141,4 +141,7 @@ pub fn App.grain_menu(mut a: App, bx: f32, y0: f32) needs { Host } {
         let y1 = z + 94.0 * d
         if a.btn(1662, bx + 12.0 * d, y1, w - 24.0 * d, 32.0 * d, "Burn in, to blend it", false) && a.can_draw() && a.burn_in() { a.say("Grain burnt in: blenders now work on it. Undo brings it back") }
     }
+    // People looked for this in three places.
+    a.text(3, bx + 16.0 * d, y + h - 40.0 * d, "For the whole layer. For one line", t.dim)
+    a.text(3, bx + 16.0 * d, y + h - 24.0 * d, "or shape: select it, tap Texture", t.dim)
 }

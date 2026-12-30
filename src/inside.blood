@@ -3,7 +3,7 @@ namespace drawslop
 
 /// The choices that are remembered after a restart.
 @derive(Copy, std.Json)
-pub struct InPrefs { layer: bool = false, area: bool = false, here: bool = false, tuck: f32 = 0.5, gap: f32 = 12.0 }
+pub struct InPrefs { layer: bool = false, area: bool = false, here: bool = false, own: bool = false, tuck: f32 = 0.5, gap: f32 = 12.0 }
 
 /// Live water runs through a pool that knows no layer, and blending brushes lay no paint of their own.
 pub fn can_inside(b: Brush) -> bool { b.mode != MODE_WATER && !(b.mode == MODE_DAB && b.dab.tool > 0) }
@@ -63,7 +63,7 @@ pub fn App.fill_menu(mut a: App) needs { std.sys.Fs } {
     let w = 290.0 * d
     let x = a.w * 0.5 + 46.0 * d - w * 0.5
     let y = a.top() + 8.0 * d
-    a.panel(x, y, w, 258.0 * d)
+    a.panel(x, y, w, 324.0 * d)
     let bw = (w - 42.0 * d) * 0.5
     if a.btn(985, x + 18.0 * d, y + 14.0 * d, bw, 32.0 * d, "Under the lines", !a.inp.here) {
         a.inp.here = false
@@ -73,6 +73,16 @@ pub fn App.fill_menu(mut a: App) needs { std.sys.Fs } {
         a.inp.here = true
         a.keep_inside()
     }
+    a.text(3, x + 18.0 * d, y + 62.0 * d, "Stops at lines of", a.theme().dim)
+    if a.btn(3762, x + 18.0 * d, y + 74.0 * d, bw, 32.0 * d, "All layers", !a.inp.own) {
+        a.inp.own = false
+        a.keep_inside()
+    }
+    if a.btn(3763, x + 24.0 * d + bw, y + 74.0 * d, bw, 32.0 * d, "This layer", a.inp.own) {
+        a.inp.own = true
+        a.keep_inside()
+    }
+    y += 66.0 * d
     a.inp.gap = a.slider(988, x + 18.0 * d, y + 58.0 * d, w - 36.0 * d, "Close gaps", a.inp.gap, 0.0, 40.0, 1.0, 3)
     let q = a.slider(987, x + 18.0 * d, y + 110.0 * d, w - 36.0 * d, "Tuck", a.inp.tuck, 0.0, 1.0, 1.0, 0)
     a.inp.tuck = q

@@ -50,7 +50,7 @@ pub fn App.join_layer(mut a: App) {
     let v = a.free_items(l)
     let paint = false
     for i in v {
-        if !a.pool[i].sh.tex.is_empty() { return a.say("Texture shapes stay whole: use Erase or Clip to layer below") }
+        if !a.pool[i].sh.tex.is_empty() { return a.say("Stamps stay whole: use Erase or Clip to layer below") }
         if !erases(a.pool[i].sh) && !smears(a.pool[i].sh) { paint = true }
     }
     if !paint { return a.say("There is nothing on this layer to make a shape of") }

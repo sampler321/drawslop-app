@@ -140,6 +140,7 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         for q in a.group_words() { words.push((q.0, q.1.clone())) }
         words.push((4299, "Save as shape"))
         words.push((946, "Change brush"))
+        words.push((947, "Texture"))
     }
     // As wide as the words are, and no narrower than a finger; with room left they all get some of it.
     let need: Vec<f32> = []
@@ -198,6 +199,14 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             942 => a.paste_sel()
             943 => a.to_layer = !a.to_layer
             946 => a.swap_open()
+            947 => {
+                // Straight to where the texture of this line or fill is.
+                let s = a.pool[a.sel[0]].sh.clone()
+                a.of_fill = s.fill
+                a.studio = true
+                a.page = if !s.fill && s.brush.mode == MODE_DAB { 4 } else { 5 }
+                a.scroll[2] = 0.0
+            }
             4299 => a.save_shape()
             _ => a.group_do(id)
         }

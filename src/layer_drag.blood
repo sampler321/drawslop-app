@@ -1,0 +1,133 @@
+/// Layers in another order, by dragging their rows in the panel. With a mouse, or when the whole list is in view, a row comes along at once;
+/// in a longer list a pen or a finger scrolls, so there it is held for a moment first. What is clipped to a layer goes with it, and so do all that are picked.
+namespace drawslop
+
+const LAY_HOLD: f32 = 300.0
+
+/// The layers that go along with layer l, from the bottom up.
+fn App.lay_with(a: App, l: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = a.doc.layers.len()
+    let all = a.wide() && a.has_picked(l)
+    let k: u64 = 0
+    while k < n {
+        let mine = if all { a.has_picked(k) } else { k == l }
+        let base = !a.doc.layers[k].clip
+        if mine { out.push(k) }
+        k += 1
+        if mine && base { while k < n && a.doc.layers[k].clip {
+            out.push(k)
+            k += 1
+        } }
+    }
+    out
+}
+/// Puts layers right under what is layer `gap` now, or on top of all when that is their number. One step; false when nothing changes.
+pub fn App.lay_move(mut a: App, ids: Vec<u64>, gap: u64) -> bool {
+    let n = a.doc.layers.len()
+    if ids.len() == 0 || gap > n { return false }
+    let to = gap
+    // Between a layer and what is clipped to it goes only what is clipped itself; the rest goes over all of that.
+    if !a.doc.layers[ids[0]].clip { while to < n && a.doc.layers[to].clip && !ids.contains(to) { to += 1 } }
+    let order: Vec<u64> = []
+    for k in 0..to { if !ids.contains(k) { order.push(k) } }
+    let at = order.len()
+    order.append_copy(ids)
+    for k in to..n { if !ids.contains(k) { order.push(k) } }
+    let same = true
+    for k in 0..n { if order[k] != k { same = false } }
+    if same { return false }
+    let t = a.doc.layers[a.cur].tex
+    a.mark()
+    let up: Vec<Layer> = []
+    for k in 0..ids.len() { up.push(a.doc.layers.remove(ids[ids.len() - 1 - k]) ?? Layer {}) }
+    for v in up { a.doc.layers.insert(at, v.clone()) ?? () }
+    for l in 0..n { if a.doc.layers[l].tex == t { a.cur = l } }
+    a.touch()
+    a.nav_new = true
+    true
+}
+/// Under which layer something lands that is let go of at `my`, and where the line for that is. An open layer counts with all that is in it.
+fn App.lay_gap(a: App, my: f32) -> (u64, f32) {
+    let r: view Vec<Line> = a.book.rows
+    let best = (a.doc.layers.len(), 0.0)
+    for i in 0..r.len() {
+        if r[i].kind != 0 { continue }
+        let end = a.book.tall
+        for j in i + 1..r.len() { if r[j].kind == 0 {
+            end = r[j].y
+            break
+        } }
+        if my >= (r[i].y + end) * 0.5 { best = (r[i].l, end) }
+    }
+    best
+}
+fn App.lay_take(mut a: App, l: u64) {
+    a.book.lay = .Some(a.doc.layers[l].tex)
+    a.book.moving = false
+    a.book.printing = false
+    a.busy = true
+}
+/// Before the list scrolls: a row that is pulled right away. `z` is the list on the screen.
+pub fn App.lay_pull(mut a: App, z: Zone) {
+    if a.book.lay.is_some() { a.busy = true }
+    let d = a.dpi
+    if a.help || !a.down || a.press || a.busy || a.scrolling || a.book.lay.is_some() || a.book.grab.len() > 0 || a.hot < 480 || a.hot >= 480 + a.doc.layers.len() { return }
+    if std.f32.abs(a.mouse.y - a.press_at.y) < 6.0 * d || (a.own_dev != 0 && a.book.tall > z.h + 1.0) || a.touches.len() > 1 { return }
+    a.lay_take(a.hot - 480)
+}
+/// A row that is held: from then on it comes along.
+pub fn App.lay_held(mut a: App, l: u64, x: f32, y: f32, w: f32, h: f32) {
+    if a.held(480 + l, x, y, w, h, LAY_HOLD, 0.0) && !a.scrolling && !a.busy && a.touches.len() < 2 && std.f32.abs(a.mouse.y - a.press_at.y) < 6.0 * a.dpi {
+        a.lay_take(l)
+        a.book.moving = true
+        a.scrolling = true
+    }
+}
+/// The layer in the hand, while it is dragged and when it lands. `y` is where the list starts, less how far it is scrolled; `z` is what is seen of it.
+pub fn App.lay_drag(mut a: App, x: f32, y: f32, w: f32, z: Zone) {
+    let tex: u64 = 0
+    if a.book.lay is .Some(q) { tex = q } else { return }
+    let d = a.dpi
+    let t = a.theme()
+    let l = a.doc.layers.len()
+    for k in 0..a.doc.layers.len() { if a.doc.layers[k].tex == tex { l = k } }
+    if !a.down && !a.rel || l == a.doc.layers.len() {
+        a.book.lay = .None
+        a.book.moving = false
+        return
+    }
+    if !a.book.moving && std.f32.abs(a.mouse.y - a.press_at.y) >= 6.0 * d {
+        a.book.moving = true
+        // Letting go is no tap any more.
+        a.scrolling = true
+    }
+    let ids = a.lay_with(l)
+    let my = clampf(a.mouse.y, z.y, z.y + z.h) - y
+    let q = a.lay_gap(my)
+    if a.book.moving && a.down {
+        // Near an end the list goes on.
+        let edge = 36.0 * d
+        let v = if a.mouse.y < z.y + edge { a.mouse.y - z.y - edge } else { if a.mouse.y > z.y + z.h - edge { a.mouse.y - z.y - z.h + edge } else { 0.0 } }
+        if v != 0.0 && a.book.tall > z.h {
+            a.scroll[1] = clampf(a.scroll[1] + clampf(v / d / 36.0, -1.0, 1.0) * 0.45 * d * clampf(a.now - a.book.at, 0.0, 40.0), 0.0, a.book.tall - z.h)
+            a.frames = 3
+        }
+        a.clip_to(z.x, z.y, z.w, z.h)
+        for r in a.book.rows.clone() { if r.kind == 0 && ids.contains(r.l) { a.box(x + 6.0 * d, y + r.y, w - 12.0 * d, TALL_LAYER * d, 10.0 * d, t.panel.fade(0.55)) } }
+        let ly = clampf(y + q.1, z.y + 2.0 * d, z.y + z.h - 2.0 * d)
+        a.box(x + 10.0 * d, ly - 1.25 * d, w - 20.0 * d, 2.5 * d, 1.2 * d, t.on)
+        a.dot(pt(x + 10.0 * d, ly), 4.0 * d, t.on)
+        a.clip_off()
+        let s = a.fitted(1, if ids.len() > 1 { "${ids.len()} layers" } else { plain(a.doc.layers[l].name) }, 150.0 * d)
+        let tw = a.text_w(1, s) + 28.0 * d
+        a.shadow(a.mouse.x - tw - 14.0 * d, a.mouse.y - 16.0 * d, tw, 32.0 * d, 9.0 * d)
+        a.box(a.mouse.x - tw - 14.0 * d, a.mouse.y - 16.0 * d, tw, 32.0 * d, 9.0 * d, t.on)
+        a.text(1, a.mouse.x - tw, a.mouse.y, s, rgb(0xffffff))
+    }
+    a.book.at = a.now
+    if !a.rel { return }
+    if a.book.moving { let _ = a.lay_move(ids, q.0) }
+    a.book.lay = .None
+    a.book.moving = false
+}

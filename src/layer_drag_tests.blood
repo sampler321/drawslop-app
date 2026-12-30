@@ -1,0 +1,108 @@
+namespace drawslop
+
+fn stacked(n: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.w = 1200.0
+    a.h = 900.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.doc.layers[0].name = "A"
+    for i in 1..n { a.new_layer("${["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N"][i]}") }
+    a.pop = .Layers
+    a.build_ui()
+    a.press = false
+    a
+}
+/// From the bottom up.
+fn stack_of(a: App) -> str {
+    let o = ""
+    for l in a.doc.layers { o = "$o${l.name}" }
+    o
+}
+fn drag_at(mut a: App, kind: u32, dev: u32, x: f32, y: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let _ = a.event(Ev { kind: kind, dev: dev, id: 3, x: x, y: y, p: 0.5, t: a.now.to_u32() })
+    a.build_ui()
+    a.press = false
+    a.rel = false
+}
+test "a layer goes where its row is dragged with the mouse, in one step, and a tap still only picks it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        assert stack_of(a) == "ABCD"
+        let z = a.book.z
+        let x = z.x + 150.0
+        let undo = a.undo.len()
+        // The top one, D, to between B and A.
+        drag_at(mut a, 1, 0, x, z.y + 31.0)
+        drag_at(mut a, 2, 0, x, z.y + 60.0)
+        drag_at(mut a, 2, 0, x, z.y + 62.0 * 3.0 + 8.0)
+        assert a.book.lay.is_some() && a.book.moving && stack_of(a) == "ABCD"
+        drag_at(mut a, 3, 0, x, z.y + 62.0 * 3.0 + 8.0)
+        assert stack_of(a) == "ADBC" && a.undo.len() == undo + 1 && a.book.lay.is_none()
+        // The layer in hand stays the one in hand.
+        assert a.doc.layers[a.cur].name == "D"
+        a.do_undo()
+        assert stack_of(a) == "ABCD"
+        // A tap, and a pull that comes back to where it began, change nothing.
+        let n = a.undo.len()
+        drag_at(mut a, 1, 0, x, z.y + 62.0 + 31.0)
+        drag_at(mut a, 3, 0, x, z.y + 62.0 + 31.0)
+        assert a.doc.layers[a.cur].name == "C"
+        drag_at(mut a, 1, 0, x, z.y + 31.0)
+        drag_at(mut a, 2, 0, x, z.y + 120.0)
+        drag_at(mut a, 2, 0, x, z.y + 33.0)
+        drag_at(mut a, 3, 0, x, z.y + 33.0)
+        assert stack_of(a) == "ABCD" && a.undo.len() == n && a.doc.layers[a.cur].name == "C"
+    }
+}
+test "in a list too long for the screen a finger scrolls, and drags after it was held" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(14)
+        a.scroll[1] = 0.0
+        a.build_ui()
+        let z = a.book.z
+        assert a.book.tall > z.h
+        let x = z.x + 150.0
+        drag_at(mut a, 1, 2, x, z.y + 200.0)
+        drag_at(mut a, 2, 2, x, z.y + 150.0)
+        drag_at(mut a, 2, 2, x, z.y + 100.0)
+        assert a.book.lay.is_none() && a.scroll[1] > 0.0
+        drag_at(mut a, 3, 2, x, z.y + 100.0)
+        assert stack_of(a) == "ABCDEFGHIJKLMN"
+        a.fling = 99
+        a.scroll[1] = 0.0
+        a.now += 1000.0
+        drag_at(mut a, 1, 2, x, z.y + 31.0)
+        a.now += 350.0
+        a.build_ui()
+        assert a.book.lay.is_some()
+        drag_at(mut a, 2, 2, x, z.y + 62.0 * 2.0 + 5.0)
+        drag_at(mut a, 3, 2, x, z.y + 62.0 * 2.0 + 5.0)
+        assert stack_of(a) == "ABCDEFGHIJKLNM"
+    }
+}
+test "what is clipped goes along with its layer, and nothing comes between them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(5)
+        // C is clipped to B.
+        a.doc.layers[2].clip = true
+        assert a.lay_with(1) == [1u64, 2] && a.lay_with(2) == [2u64] && a.lay_with(3) == [3u64]
+        assert a.lay_move(a.lay_with(1), 5) && stack_of(a) == "ADEBC"
+        // E dropped between B and C goes over both.
+        assert a.lay_move([2], 4) && stack_of(a) == "ADBCE"
+        assert a.lay_move([0], 3) && stack_of(a) == "DBCAE"
+        assert !a.lay_move([1u64, 2], 2) && !a.lay_move([4], 5) && !a.lay_move([4], 4)
+        // Several that are picked go together and keep their order.
+        a.choose(true)
+        for l in [0u64, 4] { if !a.has_picked(l) { a.toggle_layer(l) } }
+        assert a.has_picked(0) && a.has_picked(4)
+        assert a.lay_with(4).contains(0) && a.lay_move(a.lay_with(4), 3)
+        assert stack_of(a).contains("DE") || stack_of(a).contains("ED")
+    }
+}

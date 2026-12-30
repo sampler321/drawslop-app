@@ -26,8 +26,12 @@ pub struct Book {
     pics: Vec<Small> = [], dirty: bool = false, asked: Vec<u64> = [], asked_at: u64 = 0
     // The row that is dragged: what it stands for, whether it is a group, and where it would go
     grab: Vec<u64> = [], group: u64 = 0, title: str = "", moving: bool = false, at: f32 = 0.0, drop: Drop = Drop {}
+    // The layer that is dragged, by its picture number, see layer_drag.blood
+    lay: Option<u64> = .None
     // The list on the screen, and a second finger on it
     z: Zone = Zone {}, more: Option<P> = .None, adding: bool = false
+    // The two ways to print are on show, see print_it.blood
+    printing: bool = false
     // Several layers picked, see many.blood: while `choose` every tap adds or takes away. fades: how strong they were when the slider was taken; warn: what was asked last
     choose: bool = false, many: Vec<u64> = [], fades: Vec<(u64, f32)> = [], warn: str = ""
     // Paint kept inside soft paint was given an outline: it may show wider than it did, see keeps_in.blood
@@ -41,7 +45,7 @@ pub const ROW_ID: u64 = 40000
 /// Pictures of groups come after those of the home screen.
 const PIC_FROM: u64 = 192
 const PIC_MOST: u64 = 60
-const TALL_LAYER: f32 = 62.0
+pub const TALL_LAYER: f32 = 62.0
 const TALL_ROW: f32 = 44.0
 
 @overflow(wrap) fn mixed(h: u64, v: u64) -> u64 { (h ^ v) * 1099511628211 }
@@ -94,7 +98,7 @@ fn App.book_sig(a: App) -> u64 {
 fn App.word_of(mut a: App, id: u64) -> u64 {
     let s: view Shape = a.pool[id].sh
     let own = ""
-    if s.burn.len() > 0 { own = "Grain" } else { if !s.tex.is_empty() { own = "Texture" } else { if !s.stroke { own = if s.fill { "Fill" } else { "Shape" } } } }
+    if s.burn.len() > 0 { own = "Grain" } else { if !s.tex.is_empty() { own = "Stamp" } else { if !s.stroke { own = if s.fill { "Fill" } else { "Shape" } } } }
     let b = s.brush
     let k: u64 = 1469598103934665603
     if own.is_empty() {
@@ -288,7 +292,7 @@ pub fn App.layer_fold(mut a: App, i: u64, l: u64, x: f32, y: f32, w: f32, h: f32
     if a.fold(ROW_ID + i * 8 + 1, x, y, w, h, a.is_open(l), c) { a.book_open(l) }
 }
 fn how_many(n: u64, what: str) -> str {
-    let one = what == "Fill" || what == "Texture" || what == "Shape"
+    let one = what == "Fill" || what == "Stamp" || what == "Shape"
     "$n ${if one { "shape" } else { "line" }}${if n == 1 { "" } else { "s" }}"
 }
 /// A row inside a layer.

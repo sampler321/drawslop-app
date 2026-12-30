@@ -1,0 +1,37 @@
+namespace drawslop
+
+test "two fingers on a trackpad move, zoom and turn the page, scroll a list, and leave a line alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        a.presets = presets()
+        a.brush = a.presets[0].b
+        a.w = 1200.0
+        a.h = 800.0
+        a.font = Vec.filled(380, Glyph {})
+        Host.glyphs(mut a.font)
+        a.sync_dirty()
+        a.reset()
+        a.fit_view()
+        let at = pt(600.0, 400.0)
+        let was = a.pan
+        let _ = a.event(Ev { kind: 15, flags: 64, x: at.x, y: at.y, tx: 12.0, ty: -7.0 })
+        assert std.f32.abs(a.pan.x - was.x - 12.0) < 0.01 && std.f32.abs(a.pan.y - was.y + 7.0) < 0.01
+        // What lies under the pointer stays there while it zooms and turns.
+        let under = a.world(at)
+        let z = a.zoom
+        let _ = a.event(Ev { kind: 15, x: at.x, y: at.y, p: 0.5 })
+        assert std.f32.abs(a.zoom / z - 1.6487) < 0.01 && a.world(at).dist(under) < 0.05
+        let _ = a.event(Ev { kind: 15, x: at.x, y: at.y, tw: 0.4 })
+        assert a.rot != 0.0 && a.world(at).dist(under) < 0.05
+        // Not under the pen.
+        let _ = a.event(Ev { kind: 1, x: at.x, y: at.y, p: 0.5, dev: 1, id: 7 })
+        let pan = a.pan
+        let _ = a.event(Ev { kind: 15, flags: 64, x: at.x, y: at.y, tx: 50.0 })
+        assert a.pan.x == pan.x
+        let _ = a.event(Ev { kind: 3, x: at.x, y: at.y, dev: 1, id: 7, t: 50 })
+        // Locked: it stays where it is.
+        a.still = true
+        let _ = a.event(Ev { kind: 15, flags: 64, x: at.x, y: at.y, tx: 50.0, p: 1.0 })
+        assert a.pan.x == pan.x
+    }
+}

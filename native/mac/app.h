@@ -1,0 +1,163 @@
+// Mac: a window for the Metal renderer of the iPad, with mouse, trackpad, pen tablet and keys, menus and file windows.
+// Part of native/ios/host_ios.mm when that is built with -DDRAWSLOP_MAC. The app runs on a thread of its own; everything AppKit happens on the main one.
+// For tests: DS_DATA=folder keeps the drawings there, DS_SCRIPT=file plays the lines the test host takes, in the window, and "snap FILE" saves what is in it.
+#pragma once
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+extern "C" int blood_main(int,char**,char**);
+static NSWindow*W;static std::atomic<bool>leaving_{false};static std::atomic<float>newDpi{0};
+static void onMain(void(^b)(void)){if(NSThread.isMainThread)b();else dispatch_async(dispatch_get_main_queue(),b);}
+static NSString*dataDir(){static NSString*d;static dispatch_once_t o;dispatch_once(&o,^{const char*e=getenv("DS_DATA");d=e&&*e?@(e):[NSHomeDirectory() stringByAppendingPathComponent:@"Drawslop"];[NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];});return d;}
+static void say(uint32_t kind,uint32_t key=0,uint32_t flags=0){DsEv e={};e.kind=kind;e.key=key;e.flags=flags;e.t=nowms();if(kind==8){e.x=cwWant;e.y=chWant;}post(e);}
+static uint32_t mods(NSEventModifierFlags m){return(m&(NSEventModifierFlagControl|NSEventModifierFlagCommand)?8:0)|(m&NSEventModifierFlagShift?16:0)|(m&NSEventModifierFlagOption?32:0);}
+/// The number Windows gives a key. Letters go by what the keyboard types, or by their place where it types another alphabet; the rest by their place.
+static uint32_t vk(NSEvent*e){NSString*s=e.charactersIgnoringModifiers.uppercaseString;unichar c=s.length?[s characterAtIndex:0]:0;if(c>='A'&&c<='Z')return c;
+ switch(e.keyCode){case 0x24:case 0x4c:return 13;case 0x30:return 9;case 0x31:return 32;case 0x33:return 8;case 0x35:return 27;case 0x75:return 46;case 0x7b:return 37;case 0x7e:return 38;case 0x7c:return 39;case 0x7d:return 40;
+  case 0x7a:return 112;case 0x78:return 113;case 0x63:return 114;case 0x76:return 115;case 0x60:return 116;case 0x61:return 117;case 0x62:return 118;case 0x64:return 119;case 0x65:return 120;case 0x6d:return 121;case 0x67:return 122;case 0x6f:return 123;}
+ switch(c){case'[':return 219;case']':return 221;case'=':case'+':return 187;case'-':return 189;case',':return 188;case'.':return 190;}if(c>='0'&&c<='9')return c;
+ static const char at[]="ASDFHGZXCV\0BQWERYT123465=97-80]OU[IP\0LJ\0K\0\0\0NM.";unsigned k=e.keyCode;char q=k<sizeof at-1?at[k]:0;if(q>='A'&&q<='Z')return c>127||!c?q:0;if(q>='0'&&q<='9')return q;return q=='['?219:q==']'?221:q=='='?187:q=='-'?189:q=='.'?190:0;}
+/// A file the app was asked to open: it takes it at its next round.
+static std::mutex om;static NSString*handed;
+static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say(8);}
+@interface Canvas:NSView @end
+@implementation Canvas{bool rubs,penNear;uint32_t held;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
+-(instancetype)initWithFrame:(NSRect)f{self=[super initWithFrame:f];self.wantsLayer=YES;self.layerContentsRedrawPolicy=NSViewLayerContentsRedrawNever;[self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];return self;}
+-(CALayer*)makeBackingLayer{return ML=[CAMetalLayer layer];}
+-(BOOL)isFlipped{return YES;}
+-(BOOL)isOpaque{return YES;}
+-(BOOL)acceptsFirstResponder{return YES;}
+-(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
+-(BOOL)mouseDownCanMoveWindow{return NO;}
+-(void)updateTrackingAreas{[super updateTrackingAreas];if(area)[self removeTrackingArea:area];area=[[NSTrackingArea alloc]initWithRect:self.bounds options:NSTrackingMouseMoved|NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect|NSTrackingCursorUpdate owner:self userInfo:nil];[self addTrackingArea:area];}
+/// Tells the app how many pixels there are now, and how many go into a point.
+-(void)sized{CGFloat s=self.window.backingScaleFactor?:2;NSSize z=self.bounds.size;float w=(float)std::round(z.width*s),h=(float)std::round(z.height*s);if(w<64||h<64)return;ML.contentsScale=s;cwWant=w;chWant=h;if(!pumped){cw=w;ch=h;dpi=(float)s;}else newDpi=(float)s;say(8);}
+-(void)setFrameSize:(NSSize)n{[super setFrameSize:n];[self sized];}
+-(void)viewDidChangeBackingProperties{[super viewDidChangeBackingProperties];[self sized];}
+/// `k`: 1 down, 2 move, 3 up, 10 hover.
+-(void)send:(NSEvent*)n kind:(uint32_t)k flag:(uint32_t)b{bool pen=n.subtype==NSEventSubtypeTabletPoint;NSPoint p=[self convertPoint:n.locationInWindow fromView:nil];float s=(float)self.window.backingScaleFactor;DsEv e={};e.kind=k;e.dev=pen?1:0;e.id=pen?7:1;e.flags=mods(n.modifierFlags)|b;e.x=(float)p.x*s;e.y=(float)p.y*s;e.p=.5f;e.t=(uint32_t)(std::max(0.,n.timestamp-t0_)*1000);
+ // The tilt goes from -1 to 1, up is positive; the app takes degrees, down is positive.
+ if(pen){e.p=k==10?.5f:(float)n.pressure;e.tx=(float)n.tilt.x*64;e.ty=(float)n.tilt.y*-64;if(rubs)e.flags|=1;}post(e);}
+-(uint32_t)button:(NSEvent*)e{return e.type==NSEventTypeRightMouseDown||e.type==NSEventTypeLeftMouseDown&&(e.modifierFlags&NSEventModifierFlagControl)?2:e.type==NSEventTypeOtherMouseDown?4:1;}
+/// One button at a time: a second one while the first is down is passed over. held: 1 left, 2 right, 4 middle.
+-(void)press:(NSEvent*)e{if(held)return;held=[self button:e];[self send:e kind:1 flag:held&6];}
+-(void)drag:(NSEvent*)e{if(held)[self send:e kind:2 flag:held&6];}
+-(void)lift:(NSEvent*)e of:(uint32_t)b{if(!(held&b))return;uint32_t f=held&6;held=0;[self send:e kind:3 flag:f];}
+-(void)mouseDown:(NSEvent*)e{[self press:e];}
+-(void)rightMouseDown:(NSEvent*)e{[self press:e];}
+-(void)otherMouseDown:(NSEvent*)e{[self press:e];}
+-(void)mouseDragged:(NSEvent*)e{[self drag:e];}
+-(void)rightMouseDragged:(NSEvent*)e{[self drag:e];}
+-(void)otherMouseDragged:(NSEvent*)e{[self drag:e];}
+-(void)mouseUp:(NSEvent*)e{[self lift:e of:3];} // Control and a click count as the right button, but the left one is let go
+-(void)rightMouseUp:(NSEvent*)e{[self lift:e of:2];}
+-(void)otherMouseUp:(NSEvent*)e{[self lift:e of:4];}
+-(void)mouseMoved:(NSEvent*)e{if(!held)[self send:e kind:10 flag:0];}
+-(void)mouseExited:(NSEvent*)e{if(!held)say(14);}
+-(void)tabletProximity:(NSEvent*)e{penNear=e.enteringProximity;rubs=penNear&&e.pointingDeviceType==NSPointingDeviceTypeEraser;if(!penNear&&!held)say(14);}
+/// The window lost the keys or the mouse: what is down will never lift.
+-(void)letGo{if(held){held=0;DsEv e={};e.kind=11;for(uint32_t pen:{0u,1u}){e.dev=pen;e.id=pen?7:1;e.t=nowms();post(e);}}for(uint32_t k:{16u,17u,18u,32u})say(6,k);was=0;}
+// A wheel zooms, as on Windows. A trackpad says how far the fingers went, so the page goes along; with Command it zooms.
+-(void)scrollWheel:(NSEvent*)n{if(held)return;NSPoint p=[self convertPoint:n.locationInWindow fromView:nil];float s=(float)self.window.backingScaleFactor;DsEv e={};e.id=1;e.x=(float)p.x*s;e.y=(float)p.y*s;e.flags=mods(n.modifierFlags);e.t=nowms();
+ if(!n.hasPreciseScrollingDeltas){float d=(float)(n.scrollingDeltaY?:n.scrollingDeltaX);if(!d)return;e.kind=4;e.p=std::clamp(d,-3.f,3.f);post(e);return;}
+ e.kind=15;if(n.phase&NSEventPhaseBegan)e.flags|=64;if(!n.scrollingDeltaX&&!n.scrollingDeltaY)return;if(n.modifierFlags&NSEventModifierFlagCommand)e.p=(float)n.scrollingDeltaY*.01f;else{e.tx=(float)n.scrollingDeltaX*s;e.ty=(float)n.scrollingDeltaY*s;}post(e);}
+-(void)pinch:(NSEvent*)n zoom:(float)z turn:(float)t{if(held)return;NSPoint p=[self convertPoint:n.locationInWindow fromView:nil];float s=(float)self.window.backingScaleFactor;DsEv e={};e.kind=15;e.id=1;e.x=(float)p.x*s;e.y=(float)p.y*s;e.p=z;e.tw=t;e.flags=mods(n.modifierFlags)|(n.phase&NSEventPhaseBegan?64:0);e.t=nowms();post(e);}
+-(void)magnifyWithEvent:(NSEvent*)e{[self pinch:e zoom:logf(std::max(.2f,1+(float)e.magnification)) turn:0];}
+-(void)rotateWithEvent:(NSEvent*)e{[self pinch:e zoom:0 turn:-e.rotation*(float)M_PI/180];}
+-(void)smartMagnifyWithEvent:(NSEvent*)e{say(5,48,8);say(6,48,8);}
+// Keys.
+-(void)keyDown:(NSEvent*)e{uint32_t f=mods(e.modifierFlags);if(uint32_t k=vk(e)){say(5,k,f|(e.isARepeat?64:0));if(e.modifierFlags&NSEventModifierFlagCommand)say(6,k,f);} // with Command down nobody hears of keys that lift
+ if(typing_&&!(e.modifierFlags&NSEventModifierFlagCommand))[self interpretKeyEvents:@[e]];}
+-(void)keyUp:(NSEvent*)e{if(uint32_t k=vk(e))say(6,k,mods(e.modifierFlags));}
+-(void)flagsChanged:(NSEvent*)e{NSEventModifierFlags now=e.modifierFlags;const struct{NSEventModifierFlags f;uint32_t k;}q[]={{NSEventModifierFlagShift,16},{NSEventModifierFlagControl|NSEventModifierFlagCommand,17},{NSEventModifierFlagOption,18}};for(auto&x:q){bool a=was&x.f,b=now&x.f;if(a!=b)say(b?5:6,x.k,mods(now));}was=now;}
+-(BOOL)performKeyEquivalent:(NSEvent*)e{if(self.window.firstResponder!=self||!(e.modifierFlags&NSEventModifierFlagCommand)||[NSApp.mainMenu performKeyEquivalent:e])return[super performKeyEquivalent:e];[self keyDown:e];return YES;}
+-(void)insertText:(id)t{NSString*s=[t isKindOfClass:NSAttributedString.class]?[t string]:t;for(NSUInteger i=0;i<s.length;i++){unichar c=[s characterAtIndex:i];if(c>=32&&c!=127&&(c<0xF700||c>0xF8FF))say(13,c);}}
+-(void)insertNewline:(id)s{say(13,13);}
+-(void)deleteBackward:(id)s{say(13,8);}
+-(void)doCommandBySelector:(SEL)s{if(s==@selector(insertNewline:)||s==@selector(deleteBackward:))((void(*)(id,SEL,id))[self methodForSelector:s])(self,s,nil);} // the others would beep
+-(void)cursorUpdate:(NSEvent*)e{[cursor_ set];}
+-(void)resetCursorRects{[self addCursorRect:self.bounds cursor:cursor_?:NSCursor.arrowCursor];}
+-(void)menuKey:(NSMenuItem*)m{uint32_t f=8|(m.tag&256?16:0);say(5,m.tag&255,f);say(6,m.tag&255,f);}
+-(BOOL)validateMenuItem:(NSMenuItem*)m{return YES;}
+// A drawing dropped on the window.
+-(NSURL*)dropped:(id<NSDraggingInfo>)i{return[i.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}].firstObject;}
+-(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i{return[@[@"slop",@"svg"] containsObject:[self dropped:i].pathExtension.lowercaseString]?NSDragOperationCopy:NSDragOperationNone;}
+-(BOOL)performDragOperation:(id<NSDraggingInfo>)i{NSURL*u=[self dropped:i];if(!u)return NO;handOver(u.path);return YES;}
+@end
+static Canvas*C;
+API void ds_typing(uint32_t on){typing_=on!=0;}
+API void ds_cursor(uint32_t k){static uint32_t l=99;if(k==l)return;l=k;onMain(^{static NSCursor*none;if(!none)none=[[NSCursor alloc]initWithImage:[[NSImage alloc]initWithSize:NSMakeSize(16,16)] hotSpot:NSZeroPoint];
+ cursor_=k==1?none:k==2?NSCursor.openHandCursor:k==3?NSCursor.pointingHandCursor:k==4?NSCursor.crosshairCursor:NSCursor.arrowCursor;[W invalidateCursorRectsForView:C];if(C&&W.isKeyWindow&&NSPointInRect([C convertPoint:W.mouseLocationOutsideOfEventStream fromView:nil],C.bounds))[cursor_ set];});}
+API int32_t ds_fullscreen(void){onMain(^{[W toggleFullScreen:nil];});return 1;}
+static void titled(NSString*s){onMain(^{W.title=s.length?s:@"Drawslop";});}
+API void ds_reveal(const uint8_t*p,size_t n){NSURL*u=[NSURL fileURLWithPath:str(p,n)];onMain(^{NSURL*t=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"];if(t)[NSWorkspace.sharedWorkspace openURLs:@[u] withApplicationAtURL:t configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];else[NSWorkspace.sharedWorkspace openURL:u];});}
+API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 0;NSURL*u=[NSURL fileURLWithPath:str(p,n)];onMain(^{[NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[u]];});return 0;}
+API int32_t ds_put(const uint8_t*,size_t,const uint8_t*,size_t){return -1;}
+API int64_t ds_datadir(uint8_t*o,size_t n){@autoreleasepool{return out(dataDir(),o,n);}}
+API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(om);NSString*s=handed;handed=nil;return s?out(s,o,n):0;}
+/// The app waits here while the window for a file is up.
+API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min(k,10u);if(const char*e=getenv("DS_DIALOG"))return out(@(e),o,n);static NSString*const X[]={@"slop",@"slop",@"svg",@"png",@"svg",@"png",@"slopbrush",@"slopbrush",@"pdf",@"jpg",@"ai"};bool save=k==0||k==2||k==3||k==6||k>=8;size_t m=0;while(m<n&&o[m])m++;NSString*name=m?str(o,m):@"Untitled";
+ __block NSString*r=nil;dispatch_semaphore_t s=dispatch_semaphore_create(0);
+ onMain(^{NSSavePanel*p=save?[NSSavePanel savePanel]:[NSOpenPanel openPanel];UTType*own=[UTType typeWithFilenameExtension:X[k]];
+  if(save){p.nameFieldStringValue=[name.pathExtension.lowercaseString isEqual:X[k]]?name:[name stringByAppendingPathExtension:X[k]];p.canCreateDirectories=YES;p.extensionHidden=NO;if(own)p.allowedContentTypes=@[own];}
+  else if(k==5)p.allowedContentTypes=@[UTTypeImage];
+  // Brushes come as several kinds of file, .slopbrush, .abr and .ai: the app tells them apart itself.
+  else if(k!=7&&own)p.allowedContentTypes=@[own];
+  [p beginSheetModalForWindow:W completionHandler:^(NSModalResponse q){if(q==NSModalResponseOK)r=p.URL.path;[W makeFirstResponder:C];dispatch_semaphore_signal(s);}];});
+ dispatch_semaphore_wait(s,DISPATCH_TIME_FOREVER);return r?out(r,o,n):0;}}
+API int32_t ds_open(void){@autoreleasepool{if(!gpu()){onMain(^{NSAlert*a=[NSAlert new];a.messageText=@"Drawslop could not start its graphics";a.informativeText=@"Your drawings are safe. Restart the Mac and try again. If that does not help, there is more about it in graphics.txt in the folder Drawslop.";[a runModal];exit(1);});for(;;)sleep(1000);}return 1;}}
+// Tests: a script that plays in the window.
+static std::mutex sm;static NSString*snapTo;static dispatch_semaphore_t snapped;
+static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep((useconds_t)(ms*1000));continue;}
+  if(sscanf(b,"snap %399s",w)==1){{std::lock_guard<std::mutex>g(sm);snapTo=@(w);}dispatch_semaphore_signal(wake);dispatch_semaphore_wait(snapped,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC));continue;}
+  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
+ fclose(f);printf("SCRIPT done\n");fflush(stdout);say(9);}
+static void snapNow(){NSString*to;{std::lock_guard<std::mutex>g(sm);to=snapTo;snapTo=nil;}if(!to)return;bool ok=shot&&png(to,shot,false,0,0);printf("snap %s %s, window %.0f x %.0f at %.1f\n",to.UTF8String,ok?"saved":"FAILED",cw,ch,dpi);fflush(stdout);dispatch_semaphore_signal(snapped);}
+API int64_t ds_peek(DsEv*o,size_t n){onlyBar=true;std::lock_guard<std::mutex>g(qm);size_t k=std::min(n,Q.size());for(size_t i=0;i<k;i++)if(Q[i].kind==8){cw=Q[i].x;ch=Q[i].y;}memcpy(o,Q.data(),k*sizeof(DsEv));Q.erase(Q.begin(),Q.begin()+k);return(int64_t)k;}
+API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
+ // Another screen with other pixels: the letters are made anew, the app notices by itself.
+ if(float d=newDpi.exchange(0);d>0&&d!=dpi){finish();dpi=d;fonts();force_=true;}
+ if(shown){shown=false;while(!dispatch_semaphore_wait(tick,DISPATCH_TIME_NOW)){}dispatch_semaphore_wait(tick,dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC));
+  if(!begun&&!dispatch_semaphore_wait(inflight,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC)))dispatch_semaphore_signal(inflight);}
+ const double from=CACurrentMediaTime();static double lull;static bool rested;
+ for(;;){snapNow();{std::lock_guard<std::mutex>g(qm);if(!Q.empty()){lull=0;rested=false;while(!dispatch_semaphore_wait(wake,DISPATCH_TIME_NOW)){}size_t k=std::min(n,Q.size());for(size_t i=0;i<k;i++)if(Q[i].kind==8){cw=Q[i].x;ch=Q[i].y;}memcpy(o,Q.data(),k*sizeof(DsEv));Q.erase(Q.begin(),Q.begin()+k);return(int64_t)k;}}
+  if(!wait){lull=0;rested=false;return 0;}double t=CACurrentMediaTime();if(!lull)lull=t;if(!rested&&t-lull>1.5){rested=true;@autoreleasepool{rest();}}
+  if((t-from)*1000>=wait)return 0;dispatch_semaphore_wait(wake,dispatch_time(DISPATCH_TIME_NOW,(int64_t)std::max(1.,wait-(t-from)*1000)*NSEC_PER_MSEC));}}}
+@interface AppDelegate:NSObject<NSApplicationDelegate,NSWindowDelegate> @end
+@implementation AppDelegate
+-(void)menus{NSMenu*bar=[NSMenu new];auto top=[&](NSString*t){NSMenuItem*i=[bar addItemWithTitle:t action:nil keyEquivalent:@""];NSMenu*m=[[NSMenu alloc]initWithTitle:t];i.submenu=m;return m;};
+ // These press the key for the app: it does the rest, also when it has to ask first.
+ auto key=[&](NSMenu*m,NSString*t,NSString*k,int vk,bool shift){NSMenuItem*i=[m addItemWithTitle:t action:@selector(menuKey:) keyEquivalent:k];i.tag=vk|(shift?256:0);i.target=C;i.keyEquivalentModifierMask=NSEventModifierFlagCommand|(shift?NSEventModifierFlagShift:0);};
+ NSMenu*a=top(@"Drawslop");[a addItemWithTitle:@"About Drawslop" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];[a addItem:NSMenuItem.separatorItem];[a addItemWithTitle:@"Show Drawings Folder" action:@selector(folder:) keyEquivalent:@""].target=self;[a addItem:NSMenuItem.separatorItem];
+ [a addItemWithTitle:@"Hide Drawslop" action:@selector(hide:) keyEquivalent:@"h"];[a addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"].keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagOption;[a addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];[a addItem:NSMenuItem.separatorItem];[a addItemWithTitle:@"Quit Drawslop" action:@selector(terminate:) keyEquivalent:@"q"];
+ NSMenu*f=top(@"File");key(f,@"Your Drawings",@"n",78,false);key(f,@"Open…",@"o",79,false);[f addItem:NSMenuItem.separatorItem];key(f,@"Save",@"s",83,false);key(f,@"Save As…",@"s",83,true);
+ NSMenu*e=top(@"Edit");key(e,@"Undo",@"z",90,false);key(e,@"Redo",@"z",90,true);[e addItem:NSMenuItem.separatorItem];key(e,@"Cut",@"x",88,false);key(e,@"Copy",@"c",67,false);key(e,@"Paste",@"v",86,false);key(e,@"Duplicate",@"d",68,false);key(e,@"Select All",@"a",65,false);[e addItem:NSMenuItem.separatorItem];key(e,@"Group",@"g",71,false);key(e,@"Ungroup",@"g",71,true);
+ NSMenu*v=top(@"View");key(v,@"Whole Page",@"0",48,false);[v addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagControl;
+ NSMenu*w=top(@"Window");[w addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];[w addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];[w addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];NSApp.mainMenu=bar;NSApp.windowsMenu=w;}
+-(void)folder:(id)s{[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:dataDir() isDirectory:YES]];}
+-(void)applicationWillFinishLaunching:(NSNotification*)n{common();cursor_=NSCursor.arrowCursor;}
+-(void)applicationDidFinishLaunching:(NSNotification*)n{
+ // It never naps: an export goes on behind other windows.
+ static id busy;busy=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"drawing"];
+ [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSQuitAlwaysKeepsWindows":@NO,@"ApplePressAndHoldEnabled":@NO}];NSEvent.mouseCoalescingEnabled=NO;NSWindow.allowsAutomaticWindowTabbing=NO;NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+ boxStart(dataDir());NSRect r=NSScreen.mainScreen.visibleFrame;r=NSInsetRect(r,r.size.width*.06,r.size.height*.05);float w,h;const char*z=getenv("DS_SIZE");
+ W=[[NSWindow alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,420);W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
+ C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else W.frameAutosaveName=@"Drawslop";
+ ML.device=MTLCreateSystemDefaultDevice();ML.pixelFormat=PF;ML.framebufferOnly=!tests;ML.opaque=YES;ML.maximumDrawableCount=3;ML.contentsGravity=kCAGravityTopLeft;ML.backgroundColor=[NSColor colorWithWhite:.067 alpha:1].CGColor;
+ // The colours of a drawing are sRGB; without this a screen that can show more would make them glaring.
+ CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);ML.colorspace=cs;CGColorSpaceRelease(cs);[self menus];[C sized];ML.drawableSize=CGSizeMake(cw,ch);
+ [W makeKeyAndOrderFront:nil];[W makeFirstResponder:C];[NSApp activateIgnoringOtherApps:YES];
+ CADisplayLink*l=[C displayLinkWithTarget:self selector:@selector(vsync)];[l addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ if(tests){snapped=dispatch_semaphore_create(0);FILE*f=fopen(getenv("DS_SCRIPT"),"r");if(!f){printf("no script\n");exit(1);}std::thread([f]{@autoreleasepool{play(f);}}).detach();}
+ NSThread*t=[[NSThread alloc]initWithBlock:^{static char nm[]="drawslop";char*v[]={nm,nullptr};blood_main(1,v,*_NSGetEnviron());boxOn(false);exit(0);}];t.stackSize=16<<20;t.qualityOfService=NSQualityOfServiceUserInteractive;[t start];}
+-(void)vsync{dispatch_semaphore_signal(tick);}
+// The app saves and ends by itself; the window stays until then.
+-(BOOL)windowShouldClose:(NSWindow*)w{say(9);return NO;}
+-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a{say(9);return NSTerminateLater;}
+-(BOOL)applicationSupportsSecureRestorableState:(NSApplication*)a{return YES;}
+-(void)application:(NSApplication*)a openURLs:(NSArray<NSURL*>*)u{for(NSURL*x in u)if(x.isFileURL){handOver(x.path);break;}}
+-(void)applicationDidBecomeActive:(NSNotification*)n{boxOn(true);}
+-(void)applicationDidResignActive:(NSNotification*)n{[C letGo];boxOn(false);say(12);}
+-(void)windowDidResignKey:(NSNotification*)n{[C letGo];}
+/// Behind other windows, minimised or on another desktop: nothing is waited for from the screen, see drawTo().
+-(void)windowDidChangeOcclusionState:(NSNotification*)n{bool see=W.occlusionState&NSWindowOcclusionStateVisible;if(unseen.exchange(!see)&&see){force_=true;[C sized];}}
+@end
+int main(int c,const char**v){@autoreleasepool{NSApplication*a=NSApplication.sharedApplication;static AppDelegate*d;d=[AppDelegate new];a.delegate=d;[a setActivationPolicy:NSApplicationActivationPolicyRegular];[a run];}return 0;}

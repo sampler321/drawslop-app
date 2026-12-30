@@ -88,6 +88,23 @@ test "an empty page fills whole, and a fill that is there changes colour" {
         assert poured(a).len() == 2 && a.toast.contains("on the page")
     }
 }
+test "with lines of this layer only, what lies on other layers does not keep the colour in" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for own in [false, true] {
+            let a = paper()
+            // A wide frame, and on the layer above it a line right across.
+            for s in [dash(280.0, 300.0, 720.0, 300.0), dash(700.0, 280.0, 700.0, 720.0), dash(720.0, 700.0, 280.0, 700.0), dash(300.0, 720.0, 300.0, 280.0)] { let _ = a.add(s.clone()) }
+            let at = a.cur
+            a.new_layer("Other")
+            let _ = a.add(dash(500.0, 200.0, 500.0, 800.0))
+            a.cur = at
+            a.inp.own = own
+            pour_poke(mut a, pt(400.0, 500.0))
+            let v = poured(a)
+            assert v.len() == 1 && std.f32.abs(size_of(a, v[0]) - (if own { 160000.0 } else { 80000.0 })) < 1500.0
+        }
+    }
+}
 test "on this layer: colour on another layer does not take the room away" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         // The ground covers the page or only a part of it; it lies below the lines or above them.

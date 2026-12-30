@@ -3,24 +3,27 @@ namespace drawslop
 test "the folder of the drawings tells the system" {
     assert system_of("C:/Users/me/Documents/Drawslop") == ON_WINDOWS && system_of("//server/home/Documents/Drawslop") == ON_WINDOWS
     assert system_of("/data/user/0/app.drawslop/files/Drawslop") == ON_ANDROID
-    for p in ["", "/var/mobile/Containers/Data/Application/1/Documents", "/private/tmp/data/x", "/Users/me/Documents/Drawslop"] { assert system_of(p) == ON_IPAD }
+    for p in ["", "/var/mobile/Containers/Data/Application/1/Documents", "/private/tmp/data/x", "/Users/me/Library/Developer/x/Documents"] { assert system_of(p) == ON_IPAD }
+    assert system_of("/home/me/.local/share/drawslop") == ON_LINUX && system_of("/Users/me/Drawslop") == ON_MAC
+    assert on_desk(ON_WINDOWS) && on_desk(ON_LINUX) && on_desk(ON_MAC) && !on_desk(ON_IPAD) && !on_desk(ON_ANDROID)
 }
-test "Windows and Android are not told about the iPad, and the iPad reads what it always did" {
+test "the others are not told about the iPad, and the iPad reads what it always did" {
     let tools: [Tool; 3] = [.Brush, .Select, .Pen]
     for tool in tools { for i in 0..12000u64 {
         let q = explain(i, "Stroke", tool)
         let p = explain_on(ON_IPAD, i, "Stroke", tool)
         assert p.0 == q.0 && p.1 == q.1
-        for sys in [ON_WINDOWS, ON_ANDROID] {
+        for sys in [ON_WINDOWS, ON_ANDROID, ON_LINUX, ON_MAC] {
             let w = explain_on(sys, i, "Stroke", tool)
             assert w.0 == q.0 && !w.1.contains("iPad") && w.1.is_empty() == q.1.is_empty()
         }
     } }
     assert !explain_on(ON_ANDROID, 4, "", .Brush).1.contains("Windows")
+    assert explain_on(ON_MAC, 2, "", .Brush).1.contains("Command") && explain_on(ON_LINUX, 2, "", .Brush).1.contains("Ctrl")
     assert explain_on(ON_WINDOWS, T_CANVAS, "", .Brush).1.contains("wheel") && !explain_on(ON_ANDROID, T_CANVAS, "", .Brush).1.contains("wheel")
 }
 test "what an export says fits the system" {
     assert out_says(5, ON_IPAD).0 == "The drawing itself, to go on with on another iPad" && out_says(5, ON_IPAD).1 == "or Windows PC. Brushes and photos travel along."
-    for sys in [ON_WINDOWS, ON_ANDROID] { for k in 0..6u64 { assert !out_says(k, sys).0.contains("iPad") && (k == 5 || out_says(k, sys).0 == out_says(k, ON_IPAD).0) } }
+    for sys in [ON_WINDOWS, ON_ANDROID, ON_LINUX, ON_MAC] { for k in 0..6u64 { assert !out_says(k, sys).0.contains("iPad") && (k == 5 || out_says(k, sys).0 == out_says(k, ON_IPAD).0) } }
     assert keep_word(true, ON_IPAD) == "Save in Files" && keep_word(true, ON_ANDROID) == "Save as..." && keep_word(false, ON_WINDOWS) == "Save as..."
 }
