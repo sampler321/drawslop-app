@@ -37,6 +37,8 @@ jobs:
           tar xzf /tmp/parts.tgz -C /tmp; IR=/tmp/parts native/mac/build.sh
       - name: It draws and exports in its window
         run: native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke-intel
+      - name: It updates itself
+        run: native/mac/update_try.sh target/mac/Drawslop.app target/mac/smoke-intel
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -56,6 +58,7 @@ jobs:
         run: |
           mkdir out; ditto -x -k in/Drawslop-mac.zip out; codesign --verify --strict out/Drawslop.app
           native/mac/smoke.sh out/Drawslop.app target/mac/smoke
+          native/mac/update_try.sh out/Drawslop.app target/mac/smoke
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: Drawslop-mac-silicon, path: target/mac/smoke/* }

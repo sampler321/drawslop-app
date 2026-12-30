@@ -5,7 +5,7 @@ The drawing was made by robots. A script goes on by its own clock, so both do ex
 import gzip, math, os, resource, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1280, 800
-MORE = 1.2  # so many times the old one is clearly more; the same version against itself stays within 5%
+MORE = 1.1  # so many times the old one is clearly more; the same version against itself stays within 3%
 
 def tap(x, y): return [f'10 0 1 0 {x} {y} 0', f'1 0 1 0 {x} {y} 0.5', f'3 0 1 0 {x} {y} 0.5', 'wait 400']
 def key(k, f=0): return [f'5 0 0 {f} 0 0 0 {k}', f'6 0 0 {f} 0 0 0 {k}']
@@ -27,6 +27,7 @@ STEPS = {
     'drag all': drag(),
 }
 
+CACHE = {} # the shaders the driver has made: kept from one run to the next, as on anybody's computer
 def once(program, step, picture=None):
     T = tempfile.mkdtemp()
     try:
@@ -34,7 +35,7 @@ def once(program, step, picture=None):
         with gzip.open(HERE + '/heavy.slop.gz') as a, open(T + '/d/autosave.slop', 'wb') as b: shutil.copyfileobj(a, b)
         with open(T + '/s', 'w') as f: f.write('\n'.join(['wait 3000'] + STEPS[step] + ([f'snap {picture}'] if picture else [])) + '\n')
         a = resource.getrusage(resource.RUSAGE_CHILDREN)
-        env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE=f'{W}x{H}x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1')
+        env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE=f'{W}x{H}x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR=CACHE[program], MESA_SHADER_CACHE_MAX_SIZE='2G')
         r = subprocess.run([program], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
         b = resource.getrusage(resource.RUSAGE_CHILDREN)
         if r.returncode or b'NOT OPEN' in r.stdout: sys.exit(f'{program}, {step}: ended with {r.returncode}\n' + r.stdout.decode(errors='replace')[-2000:])
@@ -43,15 +44,19 @@ def once(program, step, picture=None):
 
 if __name__ == '__main__':
     old, new = map(os.path.abspath, sys.argv[1:3]); rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 4
+    store = tempfile.TemporaryDirectory(); CACHE.update({old: store.name + '/old', new: store.name + '/new'})
+    if old == new: sys.exit('give it two copies')
     if os.environ.get('PICTURES'):
         for s in STEPS: once(new, s, f"{os.environ['PICTURES']}/{s.replace(' ', '-')}.png")
     bad = 0; steps = ['open'] + [s for s in sys.argv[4:] or STEPS if s != 'open']; t = {s: {old: [], new: []} for s in steps}
+    for p in (old, new):
+        for s in steps: once(p, s) # not counted: fills that store
     for r in range(rounds): # all steps in every round: a computer that gets slow for a while then spoils a round of each, and not all of one
         for s in steps:
             for p in ((old, new) if r % 2 == 0 else (new, old)): t[s][p].append(once(p, s))
     print(f'{"seconds of processor":22}{"old":>8}{"new":>8}')
     for s in steps:
         a, b = (min(t[s][p]) - (min(t['open'][p]) if s != 'open' else 0) for p in (old, new)) # besides opening it, which is in each of them
-        slow = b > a * MORE and b - a > .5; bad |= slow
+        slow = b > a * MORE and b - a > .25; bad |= slow
         print(f'{s:22}{a:8.2f}{b:8.2f}  {(b / a - 1) * 100:+.0f}%{"  CLEARLY SLOWER" if slow else ""}   all: {" ".join("%.2f" % x for x in t[s][old])} | {" ".join("%.2f" % x for x in t[s][new])}')
     sys.exit(bad)
