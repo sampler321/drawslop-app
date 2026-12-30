@@ -201,6 +201,7 @@ pub fn App.unload(mut a: App, c: Crate) -> str needs { std.sys.Fs } {
     let g = a.set_group(c.name)
     let n = a.add_pack(f, g)
     a.group = g
+    a.show_set(g)
     keep_set(a, g)
     if c.left > 0 { "$n brushes added as ${c.name}, ${c.left} could not be read" } else { "$n brushes added as ${c.name}" }
 }
@@ -218,6 +219,7 @@ fn App.unload_abr(mut a: App, k: AbrKit, name: str) -> str needs { std.sys.Fs } 
         keep_set(a, g)
     }
     a.group = first
+    a.show_set(first)
     let sets = if k.sets.len() > 1 { " in ${k.sets.len()} sets" } else { "" }
     let out = "$n Photoshop brushes added$sets"
     if k.partly > 0 { out = "$out, ${k.partly} not exactly as there" }
@@ -267,4 +269,9 @@ pub fn App.load_sets(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let g = a.set_group(file_name(names[i]))
         let _ = a.add_pack(f, g)
     }
+}
+/// A set that just came in is in sight in the list on the left, and open when it is one of several.
+fn App.show_set(mut a: App, g: u64) {
+    a.lib_open = parts_of(plain(a.group_name(g))).0
+    a.tree_show = true
 }

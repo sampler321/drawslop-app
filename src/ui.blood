@@ -578,6 +578,12 @@ pub fn App.end_ui(mut a: App) { flush(mut a, 0, 0) }
 pub fn App.field(mut a: App, kind: f32, x: f32, y: f32, w: f32, h: f32, hue: f32, c: Col) {
     quad4(mut a, x, y, w, h, 0.0, 0.0, 1.0, 1.0, hue, 0.0, kind * 1000.0 + 0.25, c.pack())
 }
+/// The shades of one hue in a triangle, its corners `r` from the middle: the hue on the right, white at the top, black at the bottom.
+pub fn App.shade_tri(mut a: App, c: P, r: f32, hue: f32) {
+    let h = r * 0.8660254 + 1.0
+    let w = r * 0.5 + 1.0
+    quad4(mut a, c.x - w, c.y - h, r * 1.5 + 2.0, h * 2.0, 0.0 - w, 0.0 - h, r + 1.0, h, hue, r, 10000.25, 0xffffffff)
+}
 /// The ring of hues around the wheel: red on the right, then against the clock.
 pub fn App.wheel_ring(mut a: App, c: P, r: f32, inner: f32) {
     let g = r + 1.0

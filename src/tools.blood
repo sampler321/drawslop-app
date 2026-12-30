@@ -1265,7 +1265,8 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
                 a.drag = .Ink
                 return
             }
-            let q = if a.ink.snapped { fit(a.ink.pts, false, 0.05, 0.05) } else { fit_lean(a.ink.pts, false, fmax(0.6 * px, 0.006), keep, if a.brush.leans() { 0.04 } else { 9.0 }) }
+            let q = if a.ink.snapped { fit(a.ink.pts, false, 0.05, 0.05) } else { fit_lean(a.ink.pts, false, ink_tol(a.brush, px), keep, if a.brush.leans() { 0.04 } else { 9.0 }) }
+            if !a.ink.snapped { even_marks(mut q.a, a.ink.pts, a.brush) }
             if a.ink.snapped && a.ink.pts.len() > 3 {
                 let n = a.ink.pts.len()
                 if a.ink.pts[0].p.dist(a.ink.pts[n - 1].p) < 0.05 { q = fit(a.ink.pts, true, 0.05, 0.05) }

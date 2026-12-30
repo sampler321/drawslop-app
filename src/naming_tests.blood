@@ -180,3 +180,25 @@ test "every control has an explanation" {
     }
     assert miss == ""
 }
+test "Cancel in the window for a name works where it lies over an open list" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App { w: 1280.0, h: 800.0, dpi: 1.0 }
+        a.font = Vec.filled(380, Glyph {})
+        Host.glyphs(mut a.font)
+        a.doc = Doc { w: 400.0, h: 400.0 }
+        a.new_layer("One")
+        a.presets = presets()
+        a.pop = .Brushes
+        a.build_ui()
+        a.name_it(2, 1)
+        a.build_ui()
+        for step in 0..2u64 {
+            a.mouse = pt(541.0, 194.0)
+            a.press = step == 0
+            a.down = step == 0
+            a.rel = step == 1
+            a.build_ui()
+        }
+        assert a.naming.what == 0 && a.presets[1].label.is_empty()
+    }
+}

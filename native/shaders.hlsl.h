@@ -182,6 +182,7 @@ float4 psui(U i):SV_Target{int kind=(int)(i.k/1000);float r=i.k-kind*1000.;float
  else if(kind==5)c.rgb=hsv(i.h.x,saturate(i.uv.x),1-saturate(i.uv.y));
  else if(kind==6)c.rgb=hsv(i.uv.x,1,1);
  else if(kind==7){float ck=fmod(floor(i.sv.x/6)+floor(i.sv.y/6),2);c.rgb=lerp(lerp(.75,.95,ck),c.rgb,saturate(i.uv.x));}
+ else if(kind==10){float R=i.h.y;float3 w;w.x=(i.uv.x/R+.5)/1.5;w.y=(1-w.x-i.uv.y/(R*.8660254))*.5;w.z=1-w.x-w.y;c.rgb=hsv(i.h.x,1,1)*saturate(w.x)+saturate(w.y);c.a*=saturate(min(w.x,min(w.y,w.z))*1.5*R+.5);} // the shades of one hue in a triangle: the hue itself on the right, white at the top, black at the bottom
  else if(kind==9){float d=length(i.uv);c.rgb=hsv(atan2(-i.uv.y,i.uv.x)/6.2831853,1,1);c.a*=saturate(i.h.x-d+.5)*saturate(d-i.h.y+.5);} // ring of hues: outer and inner radius
  else if(kind==8){float2 q=abs(i.uv)*i.h; float d=length(i.uv*i.h)-i.h.x; c.a*=saturate(.5-abs(d+r)+r*.5);}
  return float4(c.rgb*c.a,c.a);}

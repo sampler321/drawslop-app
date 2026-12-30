@@ -53,7 +53,7 @@ typedef struct { float u0, v0, u1, v1, w, h, ox, oy, adv; } DsGlyph;
 // Windows to pick a file. kind 0 save .slop, 1 open it, 2 save SVG, 3 PNG, 4 open SVG, 5 a picture, 6 save a brush, 7 open one, 8 save PDF, 9 JPG, 10 Illustrator. o comes with the name to propose, ended with a 0.   int64_t ds_dialog(uint32_t kind, uint8_t *o, size_t n);
 // Hands a file on: the share menu on a tablet (1), elsewhere shows it in its folder (0). An empty path only asks which of the two this is.   int32_t ds_share(const uint8_t *path, size_t n);
 // A drawing the app was asked to open from outside, once; 0 when there is none.   int64_t ds_opened(uint8_t *o, size_t n);
-// A newer version of the app: 0 asks the website which is the newest, 1 tells how it goes ("own version|newest|state|percent", see native/update.h), 2 brings it in, 3 puts it in place and starts the app again.   int64_t ds_update(uint32_t what, uint8_t *o, size_t n);
+// A newer version of the app: 0 asks the website which is the newest, 1 tells how it goes ("own version|newest|state|percent", see native/update.h), 2 brings it in, 3 puts it in place and starts the app again, 4 opens the page to report a problem.   int64_t ds_update(uint32_t what, uint8_t *o, size_t n);
 // How many MB the app may still take before the system closes it, 0 when that is not known. An export has fewer pictures under way when it is little.   uint32_t ds_left(void);
 // kind 5 with key 1000: the back button or swipe of an Android tablet, see src/back.blood. void ds_leave(void): the app goes to the background, nothing ends; only Android has that.
 // An export begins (1) or is over (0). What it paints in between comes out the same every time, also when it has to wait for something to be ready.   void ds_exporting(uint32_t on);

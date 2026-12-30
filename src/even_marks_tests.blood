@@ -1,0 +1,36 @@
+namespace drawslop
+
+test "leaves and petals stay where they are when the pen is lifted, and the line keeps few points" {
+    for z in [(58.0f32, 0.24f32), (70.0, 0.34), (40.0, 0.7)] {
+        let b = Brush { mode: MODE_DAB, size: z.0, min_size: 0.35, dab: Dab { main: Tip { spacing: z.1, turn: 0.4, side: 0.35, size_jit: 0.4 } } }
+        let s: Vec<S> = []
+        for k in 0..160u64 {
+            let u = k.to_f32()
+            let f = 0.5 + 0.4 * std.f32.sin(u * 0.11) + 0.01 * std.f32.sin(u * 1.9)
+            s.push(S { p: pt(300.0 + 5.2 * u + 0.15 * std.f32.sin(u * 1.7), 300.0 + 150.0 * std.f32.sin(u * 0.09) + 0.12 * std.f32.cos(u * 2.3)), f: f, w: b.width_at(f) })
+        }
+        let pen = Mesh {}
+        dab_stroke(mut pen, s, b, false, 2, 77)
+        let p = fit_lean(s, false, ink_tol(b, 1.0), dab_fit(b), 9.0)
+        let was = p.clone()
+        even_marks(mut p.a, s, b)
+        let done = shape_mesh(Shape { stroke: true, paths: [p.clone()], brush: b, seed: 0.077 }, 2, [])
+        assert p.a.len() < 40 && pen.v.len() == done.v.len()
+        let sum: f32 = 0.0
+        for i in 0..pen.v.len() {
+            let e = pt(pen.v[i].x, pen.v[i].y).dist(pt(done.v[i].x, done.v[i].y))
+            assert e < 2.0
+            sum += e
+        }
+        assert sum / pen.v.len().to_f32() < 0.5
+        // And nobody sees that it is thicker somewhere.
+        for i in 0..p.a.len() { assert std.f32.abs(p.a[i].w / was.a[i].w - 1.0) < 0.1 }
+    }
+}
+test "other brushes keep the line as it was" {
+    let b = Brush { mode: MODE_DAB, size: 20.0, dab: Dab { main: Tip { spacing: 0.05 } } }
+    assert !marks_apart(b) && ink_tol(b, 1.0) == 0.6
+    let a: Vec<Anchor> = [Anchor { w: 0.5 }, Anchor { p: pt(9.0, 0.0), w: 0.7 }]
+    even_marks(mut a, [S { w: 0.2 }, S { p: pt(4.0, 0.0), w: 0.9 }, S { p: pt(9.0, 0.0), w: 0.7 }], b)
+    assert a[0].w == 0.5 && a[1].w == 0.7
+}

@@ -62,12 +62,23 @@ static void updLoad() {
     updState = ok ? 4 : 6;
   }).detach();
 }
-/// what: 0 asks for the newest version, 1 only tells how it goes: "own version|newest|state|percent", 2 brings it in, 3 puts it in place and starts the app again.
+/// what: 0 asks for the newest version, 1 only tells how it goes: "own version|newest|state|percent", 2 brings it in, 3 puts it in place and starts the app again, 4 opens the page to report a problem.
 extern "C" int64_t ds_update(uint32_t what, uint8_t *o, size_t n) {
   // A test only asks when it is about this.
   if (what == 0 && !(getenv("DS_SCRIPT") && !getenv("DS_UPDATE"))) updAsk();
   if (what == 2) updLoad();
   if (what == 3 && updState == 4) { std::string f; { std::lock_guard<std::mutex> g(updLock); f = updNew.file; } if (updStart(f)) updClose(); else updState = 6; }
+#if defined(_WIN32)
+#define UPD_SYSTEM "Windows"
+#elif defined(DRAWSLOP_MAC)
+#define UPD_SYSTEM "Mac"
+#elif defined(__APPLE__)
+#define UPD_SYSTEM "iPad"
+#else
+#define UPD_SYSTEM "Linux"
+#endif
+  // Somebody has something to report: the page for that, with the version already in it. Nothing goes there before they send it.
+  if (what == 4) updPage("https://github.com/sampler321/drawslop-app/issues/new?body=" + ("Drawslop%20" + updOwn()) + "%20on%20" UPD_SYSTEM "%0A%0A");
   std::string v; { std::lock_guard<std::mutex> g(updLock); v = updNew.version; }
   const std::string s = updOwn() + "|" + v + "|" + std::to_string((int)updState) + "|" + std::to_string((int)updPart);
   if (s.size() > n) return 0;

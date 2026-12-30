@@ -4,9 +4,9 @@ namespace drawslop
 
 @derive(std.Json)
 pub struct Palette { name: str = "", cols: Vec<Col> = [] }
-/// What is kept between two sessions. square: the picker is the square with bars, else the wheel.
+/// What is kept between two sessions. square: the picker is the square with bars, else the wheel; tri: that has a triangle in it, not a square.
 @derive(std.Json)
-pub struct Paints { v: u64 = 1, square: bool = false, recent: Vec<Col> = [], at: u64 = 0, sets: Vec<Palette> = [], col: Option<Col> = .None, col2: Option<Col> = .None }
+pub struct Paints { v: u64 = 1, square: bool = false, tri: bool = false, recent: Vec<Col> = [], at: u64 = 0, sets: Vec<Palette> = [], col: Option<Col> = .None, col2: Option<Col> = .None }
 /// The panel's own state. own: which colour of the brush it changes; draft: the artwork that is being recoloured.
 pub struct PaintBox { k: Paints = Paints {}, new: bool = false, due: bool = false, edit: bool = false, naming: bool = false, name: str = "", own: Option<u64> = .None, saved: bool = false, ink_new: bool = false, draft: Option<u64> = .None, kin_of: u64 = 0, kin: Kin = Kin {} }
 /// The colours of an artwork as a few swatches: `heads` are shown, and every colour goes with one of them.
@@ -16,6 +16,7 @@ const RECENT_MOST: u64 = 16
 const PALETTE_MOST: u64 = 96
 const SWATCH_MOST: u64 = 16
 priv const BASIC: [u32; 24] = [0x17191f, 0x4a4e5a, 0x8e939f, 0xd7dae0, 0xffffff, 0x5b3a29, 0xa4552f, 0xe07b39, 0xf6b042, 0xfbe38e, 0xc8352b, 0xf2614a, 0xf79aa0, 0x8e2b5e, 0xd957a0, 0x432c7a, 0x7d5fd3, 0xb9a8f0, 0x1d3f8f, 0x2f7de1, 0x8cc7f5, 0x12665c, 0x36a573, 0xa7d676]
+const I_TRIANGLE: str = "M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5M8.8 7.2L17.6 12L8.8 16.8Z"
 const I_WHEEL: str = "M12 3.2A8.8 8.8 0 1 0 12 20.8A8.8 8.8 0 1 0 12 3.2M9 9H15V15H9Z"
 const I_FIELD: str = "M4 4H20V14.5H4ZM4 18.8H20"
 const I_SWAP: str = "M4 8.5H19M15.5 5L19 8.5L15.5 12M20 15.5H5M8.5 12L5 15.5L8.5 19"
@@ -607,8 +608,11 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
         if a.chip(301, fx + cw + 42.0 * d, hy, cw, two.0, a.col2, a.second) { a.aim_second() }
         a.text(3, fx + 2.0 * d, hy + 48.0 * d, two.1, t.dim)
     } }
-    if a.icon_btn(304, if a.pal.k.square { I_WHEEL } else { I_FIELD }, x + w - p - 20.0 * d, hy + 18.0 * d, 44.0 * d, false, true) {
-        a.pal.k.square = !a.pal.k.square
+    if a.icon_btn(304, if a.pal.k.square { I_WHEEL } else { if a.pal.k.tri { I_FIELD } else { I_TRIANGLE } }, x + w - p - 20.0 * d, hy + 18.0 * d, 44.0 * d, false, true) {
+        // One after the other: the wheel with a square, with a triangle, and the large square.
+        let was = (a.pal.k.square, a.pal.k.tri)
+        a.pal.k.tri = !was.0 && !was.1
+        a.pal.k.square = !was.0 && was.1
         a.pal.new = true
     }
     // The picker
@@ -641,10 +645,12 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
         let inn = r - 30.0 * d
         let q = inn * 0.7071 - 4.0 * d
         a.wheel_ring(mid, r, inn)
-        a.field(5.0, mid.x - q, mid.y - q, q * 2.0, q * 2.0, a.hue, rgb(0xffffff))
+        let tri = a.pal.k.tri
+        let tr = inn - 5.0 * d
+        if tri { a.shade_tri(mid, tr, a.hue) } else { a.field(5.0, mid.x - q, mid.y - q, q * 2.0, q * 2.0, a.hue, rgb(0xffffff)) }
         if a.grabs(310, fx, fy, fw, pick, "") {
             let far = m.dist(mid)
-            if far > inn - 4.0 * d && far < r + 10.0 * d { a.hot = 311 } else { if std.f32.abs(m.x - mid.x) < q + 8.0 * d && std.f32.abs(m.y - mid.y) < q + 8.0 * d { a.hot = 310 } }
+            if far > inn - 4.0 * d && far < r + 10.0 * d { a.hot = 311 } else { if (if tri { far < inn } else { std.f32.abs(m.x - mid.x) < q + 8.0 * d && std.f32.abs(m.y - mid.y) < q + 8.0 * d }) { a.hot = 310 } }
         }
         if a.down && a.hot == 311 && m.dist(mid) > 1.0 {
             let g = std.f32.atan2(mid.y - m.y, m.x - mid.x) / 6.2831853
@@ -652,13 +658,19 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
             moved = true
         }
         if a.down && a.hot == 310 {
-            a.sat = clampf((m.x - mid.x + q) / (q * 2.0), 0.0, 1.0)
-            a.val = 1.0 - clampf((m.y - mid.y + q) / (q * 2.0), 0.0, 1.0)
+            if tri {
+                let z = tri_shade(m.sub(mid), tr, a.sat)
+                a.sat = z.0
+                a.val = z.1
+            } else {
+                a.sat = clampf((m.x - mid.x + q) / (q * 2.0), 0.0, 1.0)
+                a.val = 1.0 - clampf((m.y - mid.y + q) / (q * 2.0), 0.0, 1.0)
+            }
             moved = true
         }
         let g = a.hue * 6.2831853
         a.knob_dot(mid.add(pt(std.f32.cos(g), 0.0 - std.f32.sin(g)).mul((r + inn) * 0.5)), 13.0 * d, hsv(a.hue, 1.0, 1.0))
-        a.knob_dot(pt(mid.x - q + a.sat * q * 2.0, mid.y + q - a.val * q * 2.0), 11.0 * d, hsv(a.hue, a.sat, a.val))
+        a.knob_dot(if tri { mid.add(tri_place(a.sat, a.val, tr)) } else { pt(mid.x - q + a.sat * q * 2.0, mid.y + q - a.val * q * 2.0) }, 11.0 * d, hsv(a.hue, a.sat, a.val))
     }
     // How see-through, which the colours of a brush have no use for
     let oy = fy + pick + 4.0 * d
@@ -691,6 +703,24 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
         a.show_col(q)
         a.put_aimed(q)
     }
+}
+/// Where a shade lies in the triangle, from its middle.
+fn tri_place(sat: f32, val: f32, r: f32) -> P {
+    let c = sat * val
+    let w = val - c
+    let k = 1.0 - val
+    pt(r * (c - (w + k) * 0.5), r * 0.8660254 * (k - w))
+}
+/// And which shade lies there; beside it, the one at the edge. Black has no strength of its own: `was` stays.
+fn tri_shade(p: P, r: f32, was: f32) -> (f32, f32) {
+    let c = (p.x / r + 0.5) / 1.5
+    let w = (1.0 - c - p.y / (r * 0.8660254)) * 0.5
+    let k = 1.0 - c - w
+    c = fmax(c, 0.0)
+    w = fmax(w, 0.0)
+    k = fmax(k, 0.0)
+    let v = clampf((c + w) / (c + w + k), 0.0, 1.0)
+    (if c + w > 0.0001 { clampf(c / (c + w), 0.0, 1.0) } else { was }, v)
 }
 priv fn App.knob_dot(mut a: App, p: P, r: f32, c: Col) {
     a.dot(p, r + 1.0 * a.dpi, Col { a: 0.35 })

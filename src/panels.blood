@@ -610,7 +610,7 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
     let w = 270.0 * d
     let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
     let top = a.top() + 8.0 * d
-    let y = a.tall_panel(x, top, w, (if a.mishap.notes { 470.0 } else { 422.0 }) * d)
+    let y = a.tall_panel(x, top, w, (if a.mishap.notes { 506.0 } else { 458.0 }) * d)
     let ix = x + 8.0 * d
     let iw = w - 16.0 * d
     let k = 36.0 * d
@@ -652,8 +652,12 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
         a.pop = .Keys
         return
     }
-    if row_btn(mut a, 617, ix, u + 42.0 * d, iw, a.newer.says(), a.newer.own.clone()) { a.newer_tap() }
-    if a.newer.state != 7 { if a.switch(618, ix + 12.0 * d, u + 84.0 * d, iw - 24.0 * d, "Look for updates by itself", !a.newer.quiet) { a.newer_quiet() } }
+    if row_btn(mut a, 1890, ix, u + 42.0 * d, iw, "Report a problem", "") {
+        a.newer_ask(4)
+        hit = true
+    }
+    if row_btn(mut a, 617, ix, u + 78.0 * d, iw, a.newer.says(), a.newer.own.clone()) { a.newer_tap() }
+    if a.newer.state != 7 { if a.switch(618, ix + 12.0 * d, u + 120.0 * d, iw - 24.0 * d, "Look for updates by itself", !a.newer.quiet) { a.newer_quiet() } }
     if hit { a.pop = .None }
 }
 /// The reference photo beside the drawing: drag it anywhere, pull its corner to resize.
@@ -1543,7 +1547,10 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.press = press
         a.rel = rel
         a.wheel = wheel
+        // In front of every panel: as if behind the list of brushes, Cancel did nothing where it lay over that.
+        a.level = 9
         a.naming_window()
+        a.level = 0
     }
     a.tell_end()
     if a.help { a.pad_z = Zone {} }

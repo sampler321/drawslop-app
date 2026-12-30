@@ -316,8 +316,46 @@ pub fn App.grow_tree(mut a: App) {
     v.push(Twig { g: G_RECENT, label: "Recent" })
     v.push(Twig { g: G_LIVE, label: "Live", n: live })
     if mine > 0 { v.push(Twig { g: 5, label: "Made by me", n: mine }) }
+    // Every set that was brought in stays together under its own name as well: gathered with the rest by what they paint, nobody found them back.
+    let own = a.set_twigs()
+    // So many that the rest would be pushed out of sight come last.
+    let few = own.len() <= 14
+    if few { for q in own { v.push(q.clone()) } }
+    if few && own.len() > 0 { v.push(Twig { kind: 3, label: "All brushes, by kind" }) }
     for m in MEDIA_ORDER { if n[m] > 0 { v.push(Twig { g: G_MED + m, label: MEDIA[m - 1].clone(), n: n[m] }) } }
+    if !few { for q in own { v.push(q.clone()) } }
     a.tree = move v
+}
+/// The sets that were brought in, by name. Those that came out of one file open and close together: "Megapack - Inks" and "Megapack - Pencils".
+fn App.set_twigs(a: App) -> Vec<Twig> {
+    let n: Vec<u64> = Vec.filled(a.sets.len(), 0)
+    for p in a.presets { if p.group >= 6 && p.group - 6 < n.len() { n[p.group - 6] += 1 } }
+    let order: Vec<(str, u64)> = []
+    for i in 0..n.len() { if n[i] > 0 { order.push((std.text.ascii_lower_str(plain(a.sets[i])), i)) } }
+    order.sort_by_key { q => q.0.clone() }
+    let v: Vec<Twig> = []
+    if order.len() == 0 { return v }
+    v.push(Twig { kind: 3, label: "Brush sets" })
+    let at: u64 = 0
+    while at < order.len() {
+        let i = order[at].1
+        let lib = parts_of(plain(a.sets[i])).0
+        let to = at + 1
+        while !lib.is_empty() && to < order.len() && parts_of(plain(a.sets[order[to].1])).0 == lib { to += 1 }
+        if to - at < 2 {
+            v.push(Twig { g: 6 + i, label: plain(a.sets[i]), n: n[i] })
+        } else {
+            let open = a.lib_open == lib
+            v.push(Twig { kind: 1, g: 6 + i, label: lib.clone(), open: open })
+            if open { for k in at..to {
+                let j = order[k].1
+                let q = parts_of(plain(a.sets[j]))
+                v.push(Twig { g: 6 + j, label: if q.1.is_empty() { q.2.clone() } else { "${q.1}, ${q.2}" }, n: n[j], deep: 1 })
+            } }
+        }
+        at = to
+    }
+    v
 }
 
 // ---- The panel
@@ -368,7 +406,7 @@ priv fn branches(mut a: App, x: f32, y: f32, w: f32, h: f32) {
     let all = 8.0 * d
     let shown: f32 = -1.0
     for q in a.tree {
-        if q.kind > 0 && q.kind < 3 && q.open { shown = all - 8.0 * d }
+        if q.kind > 0 && q.kind < 3 && q.open || q.kind == 0 && q.g >= 6 && q.g < G_FAV && q.g == a.group { shown = all - 8.0 * d }
         all += (if q.kind == 3 { 30.0 } else { 44.0 }) * d
     }
     // What was just opened comes up, so there is something of it to see.
@@ -425,6 +463,11 @@ priv fn branches(mut a: App, x: f32, y: f32, w: f32, h: f32) {
         if kind == 1 {
             a.lib_open = if a.tree[i].open { "" } else { label.clone() }
             a.part_open = ""
+            if !a.tree[i].open {
+                a.group = g
+                a.query = ""
+                a.scroll[0] = 0.0
+            }
         }
         if kind == 2 {
             let full = "${a.lib_open} - $label"
@@ -472,7 +515,12 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.clip_to(lx, ly, lw, lh)
     a.from_all_of(lx - 4.0 * d, y, x + w - lx + 4.0 * d, h)
     let off = std.f32.round(a.scroller(0, all))
-    if !head.is_empty() { a.text(3, lx + 12.0 * d, ly + 12.0 * d - off, a.fitted(3, head, lw - 24.0 * d), t.dim) }
+    if !head.is_empty() { a.text(3, lx + 12.0 * d, ly + 12.0 * d - off, a.fitted(3, head, lw - 64.0 * d), t.dim) }
+    if !head.is_empty() && !finding {
+        a.icon(I_NAME, lx + lw - 28.0 * d, ly + 12.0 * d - off, 15.0 * d, t.dim)
+        if a.tap(108, lx + lw - 50.0 * d, ly - 6.0 * d - off, 44.0 * d, 32.0 * d) { a.name_it(3, a.group) }
+        a.bare(108)
+    }
     let from = clampf(std.f32.floor((off - hh) / rh), 0.0, a.rows.len().to_f32()).to_u64()
     let picked: Option<u64> = .None
     let gone: Option<u64> = .None

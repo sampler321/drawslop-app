@@ -125,7 +125,7 @@ pub fn App.late_start(mut a: App) -> bool {
     let dabs: u64 = 0
     for g in a.live_runs { dabs += g.count.to_u64() }
     if a.ink.pts.len() < LONG && dabs < MANY { return false }
-    a.late = late_fit(a.ink.pts, fmax(0.6 * a.px(), 0.006), dab_fit(b), if b.leans() { 0.04 } else { 9.0 })
+    a.late = late_fit(a.ink.pts, ink_tol(b, a.px()), dab_fit(b), if b.leans() { 0.04 } else { 9.0 })
     a.late.when = a.now
     true
 }
@@ -171,7 +171,10 @@ pub fn App.late_step(mut a: App, ms: f32) needs { Host, std.tasks.Tasks } {
     let seed = (a.next_seed * 1000.0).to_u64()
     let fitting = a.late.laid == 0 && a.late.turn == 0
     while true {
-        if fitting { fitting = a.late.fit(a.ink.pts) } else { if !a.late.lay(all, b, seed) { break } }
+        if fitting {
+            fitting = a.late.fit(a.ink.pts)
+            if !fitting { even_marks(mut a.late.a, a.ink.pts, b) }
+        } else { if !a.late.lay(all, b, seed) { break } }
         if ms >= 0.0 {
             Host.info(mut clock)
             if clock.ms >= until { return }

@@ -176,3 +176,21 @@ test "a copy of a brush is one of your own, with a name of its own, and the firs
         assert a.presets[2].b.size == 70.0
     }
 }
+test "brush sets that were brought in stay together under their own name, and those of one file open together" {
+    provide { Host, std.sys.Host } {
+        let a = App { data: "/nowhere/at/all" }
+        for n in ["Megapack - Inks", "Charcoal", "Megapack - Classic"] {
+            let g = a.set_group(n)
+            for k in 0..2u64 { a.presets.push(Preset { name: "$n $k", group: g }) }
+        }
+        a.grow_tree()
+        let seen = ""
+        for q in a.tree { if q.g >= 6 && q.g < G_FAV { seen = "$seen|${q.label} ${q.n} ${q.kind}" } }
+        assert seen == "|Charcoal 2 0|Megapack 0 1"
+        a.show_set(6)
+        a.grow_tree()
+        seen = ""
+        for q in a.tree { if q.g >= 6 && q.g < G_FAV { seen = "$seen|${q.label} ${q.n} ${q.deep}" } }
+        assert seen == "|Charcoal 2 0|Megapack 0 0|Classic 2 1|Inks 2 1"
+    }
+}

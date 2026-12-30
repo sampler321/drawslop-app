@@ -1,0 +1,61 @@
+/// A brush with marks of their own, leaves or petals: how thick the line is says where the next one comes. The finished line has few points and is thicker or thinner here and there by a
+/// hair, and all marks after that shifted when the pen was lifted, up to eight dots. More points would cure it, but nobody can change a line of 150. So the points are
+/// made that hair thicker or thinner that as many marks lie between two of them as under the pen.
+namespace drawslop
+
+/// Whether somebody would see the marks shift. Brushes from Photoshop get a line that follows the pen closely, see dab_fit().
+fn marks_apart(b: Brush) -> bool {
+    let t: view Tip = b.dab.main
+    b.mode == MODE_DAB && b.dab.ps.is_none() && b.dab.p_size > 0.05 && b.dab.tool != 1 && b.dab.tool != 2 && (t.spacing >= 0.12 || t.side > 0.0 || t.run > 0.0 || t.turn > 0.0 || t.size_jit > 0.0 || t.flip > 0.0 || b.dab.dapples())
+}
+/// How closely the finished line follows the pen, when a dot of the screen is `px`.
+pub fn ink_tol(b: Brush, px: f32) -> f32 { fmax((if marks_apart(b) { 0.3 } else { 0.6 }) * px, 0.006) }
+/// How far one mark is from the next where the line has strength `w`: as lay_as() steps.
+fn mark_step(b: Brush, w: f32) -> f32 {
+    let t: view Tip = b.dab.main
+    let full = b.size * 0.5 * t.size
+    fmax(mixf(full, w * full, b.dab.p_size) * 2.0 * t.spacing, fmax(b.size * t.size * 0.006, 0.12 * b.unit()))
+}
+/// `s`: the line under the pen, `a`: the points of the finished one, each of them a sample of that.
+pub fn even_marks(mut a: Vec<Anchor>, s: [S], b: Brush) {
+    let n = a.len()
+    if n < 2 || s.len() < 3 || !marks_apart(b) { return }
+    // How many marks the pen left between two points.
+    let want: Vec<f32> = []
+    let at: u64 = 0
+    for k in 1..n {
+        let sum: f32 = 0.0
+        let there = false
+        while at + 1 < s.len() && !there {
+            sum += s[at].p.dist(s[at + 1].p) / mark_step(b, (s[at].w + s[at + 1].w) * 0.5)
+            at += 1
+            there = s[at].p.dist(a[k].p) < 0.0001
+        }
+        if !there { return }
+        want.push(sum)
+    }
+    let was: Vec<f32> = []
+    for q in a { was.push(q.w) }
+    for _ in 0..8u64 {
+        let now: Vec<f32> = Vec.filled(n - 1, 0.0)
+        let v = flatten(Path { a: a.clone() }, 0.03 * clampf(b.unit(), 0.1, 1.0), 8)
+        for i in 1..v.len() {
+            // Points of piece k lie between k and k + 1.
+            let k = clampf((v[i].g + v[i - 1].g) * 0.5, 0.0, (n - 2).to_f32() + 0.5).to_u64()
+            now[k] += v[i].p.dist(v[i - 1].p) / mark_step(b, (v[i].w + v[i - 1].w) * 0.5)
+        }
+        for k in 0..n {
+            let r: f32 = 0.0
+            let m: f32 = 0.0
+            if k > 0 && want[k - 1] > 0.0 {
+                r += now[k - 1]
+                m += want[k - 1]
+            }
+            if k < n - 1 && want[k] > 0.0 {
+                r += now[k]
+                m += want[k]
+            }
+            if m > 0.0 { a[k].w = clampf(a[k].w * r / m, was[k] * 0.85, was[k] * 1.15) }
+        }
+    }
+}

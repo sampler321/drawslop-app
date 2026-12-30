@@ -88,3 +88,16 @@ test "older brushes and artwork know nothing of changed colours" {
     let t = (try std.json.decode<Art>("{\"cols\":[1]}")).ok() ?? Art {}
     assert t.cols.len() == 1 && t.swap.len() == 0
 }
+test "a shade lies in the triangle where the finger that lands there picks it" {
+    for i in 0..11u64 { for j in 1..11u64 {
+        let s = i.to_f32() / 10.0
+        let v = j.to_f32() / 10.0
+        let q = tri_shade(tri_place(s, v, 80.0), 80.0, 0.5)
+        assert std.f32.abs(q.0 - s) < 0.001 && std.f32.abs(q.1 - v) < 0.001
+    } }
+    // The corners: the hue on the right, white at the top, black below, where the strength stays what it was.
+    assert tri_place(1.0, 1.0, 80.0).dist(pt(80.0, 0.0)) < 0.01 && tri_place(0.0, 1.0, 80.0).y < -69.0 && tri_place(0.3, 0.0, 80.0).y > 69.0
+    let far = tri_shade(pt(500.0, 0.0), 80.0, 0.5)
+    assert far.0 > 0.99 && far.1 > 0.99
+    assert tri_shade(pt(-60.0, 90.0), 80.0, 0.7).0 == 0.7
+}
