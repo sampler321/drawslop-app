@@ -2,8 +2,12 @@
 #pragma once
 #include <atomic>
 static std::atomic<int>updPart{0};
+#define near // these headers still use the two words, see the top of host_win.cpp
+#define far
 #include <winhttp.h>
 #include <bcrypt.h>
+#undef near
+#undef far
 #pragma comment(lib,"winhttp.lib")
 #pragma comment(lib,"bcrypt.lib")
 static bool updTest(){return testCopy();}

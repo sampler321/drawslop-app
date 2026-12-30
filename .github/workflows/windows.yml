@@ -44,7 +44,7 @@ jobs:
           case "$GITHUB_REF" in refs/tags/win-v*) V=${GITHUB_REF#refs/tags/win-v};; *) V=0.1.1;; esac
           echo "V=$V" >> "$GITHUB_ENV"; N=${V##*.}
           cd target/win; mkdir native files test
-          cp ../../native/host.h ../../native/host_win.cpp ../../native/shaders.hlsl.h native/; cp -r ../../native/win native/; rm -rf native/win/installer
+          cp ../../native/host.h ../../native/host_win.cpp ../../native/shaders.hlsl.h ../../native/update.h native/; cp -r ../../native/win native/; rm -rf native/win/installer
           cp ../../native/win/env_ci.bat env.bat; cp ../../native/win/installer/release.bat ../../native/app.ico .
           sed "s/@N@/$N/g" ../../native/win/installer/drawslop.rc > app.rc
           for n in Drawslop-test Drawslop; do cmd //c "release.bat $n"; done
