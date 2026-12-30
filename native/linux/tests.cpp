@@ -50,6 +50,28 @@ static void pictures() {
   IS(w == 1 && dot(v, 0, 30, 20, 10, 255));
   v = read(bmp(1, 1, 32, low(0xff, 4) + low(0xff00, 4) + low(0xff0000, 4), std::string("\x0a\x14\x1e\0", 4), 3), w, h); // red first
   IS(w == 1 && dot(v, 0, 10, 20, 30, 255));
+  // A GIF with its lines in four rounds: colour (x + y) % 4 of red, green, blue and none.
+  const std::string gif("\x47\x49\x46\x38\x39\x61\x05\x00\x06\x00\x81\x00\x00\xff\x00\x00\x00\xff\x00\x00\x00\xff\x09\x09\x09\x21\xf9\x04\x01\x00\x00\x03\x00\x2c\x00\x00\x00\x00\x05\x00\x06\x00\x00\x08\x12\x00\x01\x04\x10\x30\x40\x20\x41\x83\x05\x07\x26\x3c\xa8\x10\xa1\xc0\x80\x00\x3b", 65);
+  v = read(gif, w, h);
+  IS(w == 5 && h == 6);
+  if (w == 5 && h == 6)
+    for (int y = 0; y < 6; y++)
+      for (int x = 0; x < 5; x++) {
+        const int c = (x + y) % 4;
+        IS(c == 3 ? v[(y * 5 + x) * 4 + 3] == 0 : dot(v, y * 5 + x, c == 0 ? 255 : 0, c == 1 ? 255 : 0, c == 2 ? 255 : 0, 255));
+      }
+  // The same GIF with three wrong bytes, or cut short: any answer is fine, as long as it stays inside its memory.
+  {
+    uint32_t r = 7;
+    std::vector<uint8_t> o;
+    for (int i = 0; i < 60000; i++) {
+      std::string c = gif;
+      for (int k = 0; k < 3; k++) { r = r * 1664525 + 1013904223; c[(r >> 8) % c.size()] = (char)(r >> 24); }
+      c[7] = c[9] = 0;  // not a huge page, that only takes time
+      if (i % 5 == 0) c.resize((r >> 4) % c.size());
+      linuxDecodeGif((const uint8_t *)c.data(), c.size(), o, w, h);
+    }
+  }
   // Broken or lying ones are refused.
   IS(read(bmp(2, 2, 24, "", "short"), w, h).empty());
   IS(read(bmp(16000, 16000, 24, "", ""), w, h).empty());
@@ -100,7 +122,7 @@ static void names() {
   fake("1\n"); IS(dialog(0, "x").empty());
   fake("0 " + at + "/foo\n"); IS(dialog(1, "") == at + "/foo"); // opening asks nothing
   fake("0 " + at + "/a\n"); IS(dialog(9, "x") == at + "/a.jpg"); fake("0 " + at + "/a.jpeg\n"); IS(dialog(9, "x") == at + "/a.jpeg");
-  for (const char *x : {"tif", "gif", "webp"}) { fake("1\n"); dialog(5, ""); IS(heard().find(x) == std::string::npos); }
+  for (const char *x : {"*.png", "*.jpg", "*.bmp", "*.gif", "*.webp", "*.tif", "*.tiff", "*.heic", "*.avif"}) { fake("1\n"); dialog(5, ""); IS(count(heard(), x) > 0); } // all that can be read is offered
 }
 
 /// Mac and iPad make their shaders out of the shared ones when they start. A new one they do not know stays as it is, and then nothing is drawn at all.

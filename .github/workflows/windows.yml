@@ -73,6 +73,7 @@ jobs:
           path: |
             target/win/out/*
             target/win/smoke/*
+            target/win/test/*
             target/win/room/**
   release:
     if: startsWith(github.ref, 'refs/tags/win-v')

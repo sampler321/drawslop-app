@@ -25,7 +25,7 @@ jobs:
           apt-get install -y --no-install-recommends clang-19 lld-19 llvm-19 g++ pkg-config libwayland-bin wayland-protocols glslang-tools spirv-cross \
             libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libfreetype-dev libfontconfig-dev libpng-dev libjpeg62-turbo-dev zlib1g-dev \
             git file squashfs-tools desktop-file-utils curl ca-certificates libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core zenity \
-            libx11-dev libxi-dev xvfb openbox xdotool
+            libx11-dev libxi-dev xvfb openbox xdotool unifdef
           for t in clang clang++ ld.lld llvm-strip; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
       - uses: actions/checkout@v4
       - name: Blood
@@ -39,6 +39,7 @@ jobs:
         run: PORTABLE=1 BLOOD=/opt/blood/blood sh native/linux/build.sh
       - name: Tests
         run: |
+          sh native/hosts_check.sh
           /opt/blood/blood test
           g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests
           clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -ldl -o target/linux/hands && target/linux/hands

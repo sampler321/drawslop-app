@@ -33,3 +33,24 @@ test "only grainy Photoshop brushes with a hard step get fine specks" {
     // With the switch off nobody has any.
     assert FINE_SPECKS || pencil.fine_specks() == 0.0
 }
+priv fn pencil_laid(size: f32, tmode: u64) -> Mesh {
+    let m = Mesh {}
+    let b = Brush { size: size, min_size: 1.0, press_op: 0.0, ..dabs_with(Tip { grain: 3, flow: 0.8, spacing: 0.2 }, Dab { ps: .Some(Ps { tmode: tmode }) }) }
+    dab_stroke(mut m, [S { p: pt(0.0, 0.0), f: 1.0 }, S { p: pt(60.0, 0.0), f: 1.0 }], b, false, 0, 1)
+    m
+}
+priv fn dab_paint(v: Vtx) -> f32 { std.f32.floor(v.a / 65536.0) }
+test "a dab of a pencil is never thinner than at 100%, and as much weaker (issue 217)" {
+    let thin = pencil_laid(0.8, 9)
+    let old = pencil_laid(0.8, 0)
+    assert thin.v.len() > 20 && thin.v.len() == old.v.len()
+    for i in 0..thin.v.len() {
+        let was = std.f32.abs(old.v[i].w)
+        assert was < 0.45 && std.f32.abs(thin.v[i].w) == 0.8
+        assert std.f32.abs(dab_paint(thin.v[i]) - dab_paint(old.v[i]) * was / 0.8) < 1.0
+    }
+    // Wide enough by itself: as it was.
+    let wide = pencil_laid(3.0, 9)
+    let same = pencil_laid(3.0, 0)
+    for i in 0..wide.v.len() { assert wide.v[i].w == same.v[i].w && wide.v[i].a == same.v[i].a }
+}

@@ -440,7 +440,9 @@ static std::vector<uint8_t> linuxResampleRgba(
   return dst;
 }
 
-/// Decodes a PNG, JPEG or BMP file into upright premultiplied RGBA.
+#include "more_images.h"
+
+/// Decodes a PNG, JPEG, BMP, GIF, WebP, TIFF, HEIC or AVIF file into upright premultiplied RGBA.
 /// how 0: longer side <= most; 1: exact most x most; 2: longer side == most; 3: shorter side == most.
 static std::vector<uint8_t> linuxDecode(const std::string &path, int most, int how, int &outW, int &outH) {
   outW = outH = 0;
@@ -463,7 +465,8 @@ static std::vector<uint8_t> linuxDecode(const std::string &path, int most, int h
   } else if (raw.size() >= 3 && raw[0] == 0xFF && raw[1] == 0xD8) {
     ok = linuxDecodeJpeg(raw.data(), raw.size(), px, w, h);
   } else {
-    ok = linuxDecodeBmp(raw.data(), raw.size(), px, w, h);
+    ok = linuxDecodeBmp(raw.data(), raw.size(), px, w, h) || linuxDecodeGif(raw.data(), raw.size(), px, w, h) || linuxDecodeWebp(raw.data(), raw.size(), px, w, h) ||
+         linuxDecodeTiff(path, raw.data(), raw.size(), px, w, h) || linuxDecodeHeif(raw.data(), raw.size(), px, w, h);
   }
   if (!ok || w <= 0 || h <= 0 || px.size() < (size_t)w * h * 4) return {};
 

@@ -1,0 +1,8 @@
+#!/bin/sh
+# hosts_check.sh : every function that src/host.blood asks for is there in the hosts of Windows, Linux, Android, iPad and Mac. Quick: only the text is looked at. Fails with the names of those that are missing.
+cd "$(dirname "$0")/.."; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
+grep -ohE '= "ds_[a-z0-9_]+"' src/*.blood | grep -oE 'ds_[a-z0-9_]+' | sort -u > "$T/want"
+for h in "Windows -D_WIN32 -U__ANDROID__ native/win" "Linux -U_WIN32 -U__ANDROID__ native/linux" "Android -U_WIN32 -D__ANDROID__ native/android"; do set -- $h; unifdef -t $2 $3 native/host_win.cpp > "$T/$1" || [ $? = 1 ]; cat $(find $4 native/win native -maxdepth 1 -name '*.h' -o -maxdepth 1 -name '*.c' -o -maxdepth 1 -name '*.cpp' | grep -v 'host_win.cpp\|host_stub\|native/host.h') >> "$T/$1"; done
+for m in "iPad -UDRAWSLOP_MAC" "Mac -DDRAWSLOP_MAC"; do set -- $m; unifdef -t $2 native/ios/host_ios.mm > "$T/$1" || [ $? = 1 ]; cat native/ios/*.h $([ $1 = Mac ] && ls native/mac/*) >> "$T/$1"; done
+for h in Windows Linux Android iPad Mac; do for f in $(cat "$T/want"); do grep -qE "[a-z0-9_*]+ *\*? *\b$f\(" "$T/$h" || { echo "$h has no $f"; bad=1; }; done; done
+[ $bad = 0 ] && echo "every host has all $(wc -l < "$T/want") functions"; exit $bad

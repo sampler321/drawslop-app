@@ -25,10 +25,14 @@ Downloads: <https://drawslop.pages.dev>. What does not work yet: [docs/KNOWN-PRO
 | Two-, three-, four-finger tap | Undo, redo, hide the interface |
 | Wheel, Space + drag | Zoom, pan |
 | Two fingers on a touchpad (Mac, Linux) | Pan; pinch to zoom, turn to rotate |
+| Two fingers on a touchpad (Android) | Scroll |
+| Back button or swipe (Android) | Closes one thing at a time, then your drawings, then leaves |
 
-Drawings save themselves to `Documents/Drawslop`. The app exports PNG, JPG, SVG, PDF and Illustrator files. It imports Illustrator and Photoshop brush files; no brush files of others come with it.
+Drawings save themselves to `Documents/Drawslop`. The app exports PNG, JPG, SVG, PDF and Illustrator files. It imports Illustrator and Photoshop brush files ([how](https://drawslop-docs.pages.dev/docs/photoshop-brushes)); no brush files of others come with it.
 
 ## Build it
+
+The released versions are all built by GitHub, from the files in `.github/workflows/`. Those are also the best description of what each system needs; what follows is for your own computer.
 
 All of it needs [Blood](https://github.com/anomalyco/blood) **0.0.22**, the language most of the app is written in. Its releases have ready compilers for macOS on Apple silicon and for Linux; its [website](https://blood-lang.org) tells how to install one. Newer versions may work, they were not tried.
 
@@ -45,21 +49,21 @@ native/ios/build.sh install   # signs with the Apple ID in Xcode and installs on
 
 There is no team id in the project: the script takes the one Xcode knows, or say `TEAM=...`. Is `app.drawslop.ipad` taken for your Apple ID? Change it in `native/ios/Drawslop.xcodeproj/project.pbxproj` and in the last line of the script.
 
-**Windows** needs two computers for now. The Blood part is compiled on a Mac or Linux, with `clang`. The rest is compiled and linked on Windows 10 or 11 with the Visual Studio Build Tools, reached over ssh:
+**Windows** needs two computers when you do it yourself. The Blood part is compiled on a Mac or Linux, with `clang`. The rest is compiled and linked on Windows 10 or 11 with the Visual Studio Build Tools, reached over ssh:
 
 ```sh
 WIN=user@host ./build.sh
 ```
 
-The folders of the Build Tools and the Windows SDK stand in `tools/env.bat`; change them to yours. The host makes a folder `drawslop` in the home folder there. `native/win/release.sh` makes the installer, and also needs NSIS and 7-Zip on the first computer.
+The folders of the Build Tools and the Windows SDK stand in `tools/env.bat`; change them to yours. The host makes a folder `drawslop` in the home folder there. `native/win/release.sh` makes the installer, and also needs NSIS and 7-Zip on the first computer. `.github/workflows/windows.yml` does the same without ssh.
 
-**Android** (11 or newer, 64-bit ARM), on a Mac; not tried on Linux. Needs the Android SDK with NDK, platform 34 and build tools, a JDK, `glslang` and `spirv-cross`:
+**Android** (11 or newer, 64-bit ARM), on a Mac or Linux. Needs the Android SDK with NDK, platform 34 and build tools, a JDK, `glslang` and `spirv-cross`:
 
 ```sh
 native/android/build.sh       # target/android/Drawslop.apk, signed with a key made on your computer
 ```
 
-`native/android/release.sh` makes the public version and an F-Droid repository; the top of the script says what it needs.
+`native/android/release.sh` makes the public version and an F-Droid repository; the top of the script says what it needs. `UNSIGNED=1` leaves the signing to you, see `native/android/sign.sh`.
 
 **Mac** (experimental, macOS 14 or newer, Apple and Intel processors; needs Xcode's command line tools):
 

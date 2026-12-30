@@ -136,6 +136,7 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
     let full = b.size * 0.5 * t.size
     // What a pixel was at the size the brush was made at. Photoshop counts in whole pixels, which makes its small brushes paler and coarser.
     let one = b.unit()
+    let held_up = !two && o.hard < 0.0 && b.dab.tool != 1 && b.dab.tool != 2 && b.fine_specks() > 0.0
     let reach: f32 = if o.hard >= 0.0 { HARD_REACH } else { 512.0 / 500.0 }
     if !w.on {
         let q = sets_off(r, b.size, one)
@@ -330,6 +331,12 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
                 fill = 1.0
                 part = fl
             }
+            // Issue 217. No dab is painted thinner than THIN of a dot, but one closer by such a pencil keeps the tip it has at 100%, and of a thinner one
+            // that is less paint than its paper lets through: the line broke up. So it is that wide here, and as much weaker, as it is at 100% anyway.
+            if held_up && wr < THIN {
+                part = part * wr / THIN
+                wr = THIN
+            }
             let hint = k
             for j in 0..fill.to_u64() {
                 if j > 0 { at = on_way(r, fmin(s + j.to_f32() * one / fill, len), mut hint).p }
@@ -399,6 +406,8 @@ fn ps_tex(p: Ps) -> f32 { p.tmode.to_f32() + (if p.inv { 16.0 } else { 0.0 }) }
 fn ps_contrast(c: f32) -> f32 { if c < 0.0 { 1.0 + c } else { 1.0 / fmax(1.0 - c, 0.002) } }
 /// Brightness comes before a raised contrast but after a lowered one; the shader always adds it first.
 fn ps_bright(b: f32, c: f32) -> f32 { if c < 0.0 { b / fmax(1.0 + c, 0.002) } else { b } }
+/// The least half width of a dab, in dots: see vsdab() in native/shaders.hlsl.h.
+const THIN: f32 = 0.8
 const LN_97: f32 = -0.0304592
 const LN_975: f32 = -0.0253178
 /// How many dabs a dab can be split in, at most `n`, before each gets so weak that it rounds to nothing. `g` is the ln of what the dab lets through.
