@@ -1,0 +1,33 @@
+name: Android
+# Builds the Android version. It is not signed here: the key is not on GitHub. It is signed and published from the computer that has it (native/android/sign.sh).
+on:
+  push:
+    branches: [main, android-release]
+    tags: ["android-v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang-19 glslang-tools spirv-cross
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  /tmp/blood.tgz" | sha256sum -c
+          mkdir -p /tmp/blood && tar xzf /tmp/blood.tgz -C /tmp/blood
+          [ -d "$ANDROID_HOME/platforms/android-34" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null
+          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/build-tools"
+      - name: Build
+        run: |
+          case "$GITHUB_REF" in refs/tags/android-v*) V=${GITHUB_REF#refs/tags/android-v};; *) V=0.1.1;; esac
+          UNSIGNED=1 RELEASE=1 VERSION=$V CODE=${V##*.} JOBS=4 BLOOD=/tmp/blood/blood native/android/build.sh
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/aapt2" dump badging target/android/Drawslop-unsigned.apk | head -12; ls -l target/android/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drawslop-android
+          path: |
+            target/android/Drawslop-unsigned.apk
+            target/android/symbols/*

@@ -22,7 +22,7 @@ public static string Says(IntPtr h){var s="";EnumChildWindows(h,(c,l)=>{if(IsWin
 public static bool Next(IntPtr h){var b=GetDlgItem(h,1);if(b==IntPtr.Zero||!IsWindowEnabled(b))return false;PostMessage(h,0x111,(IntPtr)1,b);return true;} }
 '@
 function page($part){ foreach($i in 1..80){ $h=[U]::Setup($part); if($h -ne [IntPtr]::Zero){ return $h }; sleep -m 200 }; [IntPtr]::Zero }
-function through($part){ $h=page $part; $last=''; foreach($i in 1..60){ if([U]::Setup($part) -eq [IntPtr]::Zero){ return }; if($h -eq [IntPtr]::Zero){ '    NO WINDOW'; return }; $s=[U]::Says($h); if($s -ne $last){ "    $s"; $last=$s }; $null=[U]::Next($h); sleep -m 700 } }
+function through($part){ $h=page $part; $last=''; if($h -eq [IntPtr]::Zero){ '    NO WINDOW'; return }; foreach($i in 1..60){ $h=[U]::Setup($part); if($h -eq [IntPtr]::Zero){ sleep -m 900; $h=[U]::Setup($part); if($h -eq [IntPtr]::Zero){ return } }; $s=[U]::Says($h); if($s -ne $last){ "    $s"; $last=$s }; $null=[U]::Next($h); sleep -m 700 } }
 $env:DS_BACK='1'; $env:DS_SCRIPT=$null; $env:DS_DATA="$room\data"; mkdir -Force "$room\data" | out-null
 if((Test-Path $key) -or (Test-Path $dir)){ 'there is one already: look first'; exit 1 }
 $was=owners; $null=New-Item "$cls\.sloptest" -Force -Value 'Other.Thing'

@@ -209,12 +209,15 @@ static void put(ID3D11Buffer*b,const void*p,size_t n){if(!n)return;if(!b){torn=t
 static void put(ID3D11Buffer*b,const void*p,size_t n){if(!n)return;if(!b){torn=true;return;}C->fill(b,p,n);}
 #endif
 #ifdef _WIN32
-static void fonts(){SAFE(atlasV);BITMAPINFO bi={{sizeof(BITMAPINFOHEADER),(LONG)AT,-(LONG)AT,1,32}};void*bits;HDC dc=CreateCompatibleDC(0);HBITMAP bm=CreateDIBSection(dc,&bi,0,&bits,0,0);SelectObject(dc,bm);memset(bits,0,AT*AT*4);
+// Every letter is drawn Q times as large and brought back: at its own size GDI pulls it onto whole dots, and on a screen at 100% it was another letter.
+static void fonts(){SAFE(atlasV);const int Q=dpi>2?4:8,R=(int)(44*dpi)*Q;BITMAPINFO bi={{sizeof(BITMAPINFOHEADER),R,-R,1,32}};void*bits=0;HDC dc=CreateCompatibleDC(0);HBITMAP bm=CreateDIBSection(dc,&bi,0,&bits,0,0);HGDIOBJ b0=SelectObject(dc,bm);std::vector<uint8_t>a(AT*AT);
  SetTextColor(dc,0xffffff);SetBkMode(dc,TRANSPARENT);float px[FONTS]={13.f,13.f,21.f,11.f};int wt[FONTS]={400,600,650,500};int X=2,Y=2;
- for(int f=0;f<FONTS;f++){HFONT hf=CreateFontW(-(int)lroundf(px[f]*dpi),0,0,0,wt[f],0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");HGDIOBJ o=SelectObject(dc,hf);TEXTMETRICW tm;GetTextMetricsW(dc,&tm);
-  for(int c=0;c<95;c++){wchar_t s[2]={(wchar_t)(32+c),0};SIZE z;GetTextExtentPoint32W(dc,s,1,&z);int pw=z.cx+4,ph=tm.tmHeight;if(X+pw+2>(int)AT){X=2;Y+=ph+3;}TextOutW(dc,X+2,Y,s,1);DsGlyph&g=glyphs[f*95+c];
-   g={(float)X/AT,(float)Y/AT,(float)(X+pw)/AT,(float)(Y+ph)/AT,(float)pw,(float)ph,-2,0,(float)z.cx};X+=pw+2;}X=2;Y+=tm.tmHeight+3;SelectObject(dc,o);DeleteObject(hf);}
- GdiFlush();std::vector<uint8_t>a(AT*AT);for(UINT i=0;i<AT*AT;i++)a[i]=((uint8_t*)bits)[i*4+1];D3D11_TEXTURE2D_DESC d={AT,AT,1,1,DXGI_FORMAT_R8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};D3D11_SUBRESOURCE_DATA sd={a.data(),AT};ID3D11Texture2D*t;D->CreateTexture2D(&d,&sd,&t);D->CreateShaderResourceView(t,0,&atlasV);SAFE(t);DeleteObject(bm);DeleteDC(dc);}
+ auto font=[&](int f,int q){return CreateFontW(-(int)lroundf(px[f]*dpi*q),0,0,0,wt[f],0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");};
+ for(int f=0;f<FONTS;f++){HFONT hf=font(f,1);HGDIOBJ o=SelectObject(dc,hf);TEXTMETRICW tm,big;GetTextMetricsW(dc,&tm);SelectObject(dc,o);DeleteObject(hf);hf=font(f,Q);o=SelectObject(dc,hf);GetTextMetricsW(dc,&big);const int ph=tm.tmHeight,down=tm.tmAscent*Q-big.tmAscent; // the line it stands on is a whole dot, where it was
+  for(int c=0;c<95;c++){wchar_t s[2]={(wchar_t)(32+c),0};SIZE z;GetTextExtentPoint32W(dc,s,1,&z);int pw=std::min((z.cx+Q-1)/Q+4,(LONG)R/Q);if(X+pw+2>(int)AT){X=2;Y+=ph+3;}
+   if(bits&&Y+ph<(int)AT){memset(bits,0,(size_t)R*4*std::min(R,ph*Q));TextOutW(dc,2*Q,down,s,1);GdiFlush();for(int y=0;y<ph&&(y+1)*Q<=R;y++)for(int x=0;x<pw;x++){unsigned n=0;for(int v=0;v<Q;v++){const uint8_t*r=(const uint8_t*)bits+((size_t)(y*Q+v)*R+x*Q)*4+1;for(int u=0;u<Q;u++)n+=r[u*4];}a[(size_t)(Y+y)*AT+X+x]=(uint8_t)((n+Q*Q/2)/(Q*Q));}}
+   DsGlyph&g=glyphs[f*95+c];g={(float)X/AT,(float)Y/AT,(float)(X+pw)/AT,(float)(Y+ph)/AT,(float)pw,(float)ph,-2,0,(float)z.cx/Q};X+=pw+2;}X=2;Y+=ph+3;SelectObject(dc,o);DeleteObject(hf);}
+ SelectObject(dc,b0);D3D11_TEXTURE2D_DESC d={AT,AT,1,1,DXGI_FORMAT_R8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};D3D11_SUBRESOURCE_DATA sd={a.data(),AT};ID3D11Texture2D*t;D->CreateTexture2D(&d,&sd,&t);D->CreateShaderResourceView(t,0,&atlasV);SAFE(t);DeleteObject(bm);DeleteDC(dc);}
 #else
 static void fonts();
 #endif
@@ -243,7 +246,7 @@ API int32_t ds_open(void){
  dpi=GetDpiForSystem()/96.f;bool big;const RECT at=placed(big);W=CreateWindowExW(0,className(),L"Drawslop",WS_OVERLAPPEDWINDOW,at.left,at.top,at.right-at.left,at.bottom-at.top,0,0,I,0);if(!W)return 0;letters(false);dpi=GetDpiForWindow(W)/96.f;
  RegisterPowerSettingNotification(W,&GUID_CONSOLE_DISPLAY_STATE,DEVICE_NOTIFY_WINDOW_HANDLE); // only for the log
  barColour(false);DragAcceptFiles(W,TRUE);
- BOOL off=FALSE;for(int f=1;f<=11;f++)SetWindowFeedbackSetting(W,(FEEDBACK_TYPE)f,0,4,&off);RECT rc;GetClientRect(W,&rc);cw=rc.right;ch=rc.bottom;if(script){cw=2224;ch=1668;dpi=2;}
+ BOOL off=FALSE;for(int f=1;f<=11;f++)SetWindowFeedbackSetting(W,(FEEDBACK_TYPE)f,0,4,&off);RECT rc;GetClientRect(W,&rc);cw=rc.right;ch=rc.bottom;if(script){cw=2224;ch=1668;dpi=2;char z[64];float q[3];if(DWORD k=GetEnvironmentVariableA("DS_SIZE",z,64))if(k<64&&sscanf_s(z,"%fx%fx%f",q,q+1,q+2)==3&&q[0]>0&&q[1]>0&&q[2]>0){cw=q[0];ch=q[1];dpi=q[2];}}
  const bool back=testCopy()&&GetEnvironmentVariableW(L"DS_BACK",0,0)>0; // a test behind everything else, that never takes the keyboard
  backTest=back;if(GetEnvironmentVariableW(L"DS_SHADERS",0,0)>0){}else if(!script){if(back){SetWindowPos(W,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);ShowWindow(W,SW_SHOWNOACTIVATE);SetWindowPos(W,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);}else{ShowWindow(W,big?SW_SHOWMAXIMIZED:SW_SHOWNORMAL);atexit(keepPlace);}HDC h=GetDC(W);GetClientRect(W,&rc);FillRect(h,&rc,c.hbrBackground);ReleaseDC(W,h);GdiFlush();logf("window after %.0f ms",sinceStart());} // it is there at once; the picture follows
  shadeRead();

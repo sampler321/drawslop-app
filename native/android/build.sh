@@ -48,6 +48,8 @@ cp native/android/AndroidManifest.xml $W/; [ -n "$RELEASE" ] && sed -i.was 's/ a
 (cd $W/apk && zip -q -0 -r ../base.apk lib && zip -q ../base.apk classes.dex)
 # Not zipalign: before build tools 35 it can not lay code on 16 KB, and tablets with pages of that size then do not start the app.
 python3 native/android/align.py $W/base.apk $W/aligned.apk
+# UNSIGNED=1: signed somewhere else, where the key is (sign.sh).
+if [ -n "$UNSIGNED" ]; then cp $W/aligned.apk $B/Drawslop-unsigned.apk; python3 native/android/align.py -c $B/Drawslop-unsigned.apk; echo "built $B/Drawslop-unsigned.apk"; exit 0; fi
 # One key for good: Android only updates an app that is signed with the key it came with. Which one is said in a file outside the source, see release.sh.
 # Without it the app gets a key made here, good enough to try it on a tablet of your own.
 SET=${DRAWSLOP_ANDROID:-$HOME/.config/drawslop/android.sh}; [ ! -f "$SET" ] || . "$SET"

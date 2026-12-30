@@ -1,0 +1,48 @@
+name: iPad
+# Builds the iPad version and draws with it in a simulator. A tag ipad-v… also puts Drawslop.ipa, not signed (SideStore does that on the iPad), in a release of that name.
+on:
+  push:
+    branches: [main, ipad-release]
+    tags: ["ipad-v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blood
+        run: |
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
+          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  /tmp/blood.tgz" | shasum -a 256 -c
+          mkdir -p /tmp/blood && tar xzf /tmp/blood.tgz -C /tmp/blood
+      - name: Build
+        run: |
+          case "$GITHUB_REF" in refs/tags/ipad-v*) V=${GITHUB_REF#refs/tags/ipad-v};; *) V=0.0.0;; esac
+          for k in CFBundleShortVersionString CFBundleVersion; do plutil -replace $k -string "$V" native/ios/Info.plist; done
+          BLOOD=/tmp/blood/blood JOBS=3 native/ios/build.sh ipa
+          BLOOD=/tmp/blood/blood JOBS=3 native/ios/build.sh sim
+      - name: It draws in a simulator
+        run: native/ios/sim_smoke.sh target/ios-sim/dd/Build/Products/Release-iphonesimulator/Drawslop.app target/ios-sim/smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Drawslop-ipad
+          path: |
+            target/ios/Drawslop.ipa
+            target/ios-sim/smoke/*
+  release:
+    if: startsWith(github.ref, 'refs/tags/ipad-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: in }
+      - run: |
+          V=${GITHUB_REF_NAME#ipad-v}
+          mkdir out; find in -name Drawslop.ipa -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --draft --title "Drawslop $V for iPad (experimental)" --notes "See the page of this release."
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
