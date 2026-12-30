@@ -140,10 +140,12 @@ int main(void) {
 
     /* Points that are read at once keep the times at which they were made. */
     now_ms(); usleep(60000);
-    { const uint32_t n = (uint32_t)(mono_ns() / 1000000ull);
-      for (uint32_t i = 0; i < 4; i++) touch_motion(0, 0, n - 40 + i * 10, 0, F(i), F(1));
-      uint32_t was = 0;
-      for (int i = 0; i < 4; i++) { IS(next()); if (i) IS(e.t - was == 10); was = e.t; } }
+    { int off = 0; /* over and over: a clock that is rounded twice is wrong only now and then */
+      for (int k = 0; k < 20000; k++) {
+        const uint32_t n = (uint32_t)(mono_ns() / 1000000ull); g_wl.last_t = 0;
+        for (uint32_t i = 0; i < 4; i++) touch_motion(0, 0, n - 3 + i, 0, F(i), F(1));
+        for (int i = 0; i < 4; i++) { if (!next()) off++; else if (e.t != n - 3 + i - (uint32_t)(g_wl.t0_ns / 1000000ull)) off++; } }
+      IS(off == 0); }
     touch_motion(0, 0, 5, 0, F(1), F(1)); /* another clock */
     IS(next() && now_ms() - e.t < 50);
     touch_motion(0, 0, (uint32_t)(mono_ns() / 1000000ull) - 5000, 0, F(1), F(1)); /* longer ago than the app is there */

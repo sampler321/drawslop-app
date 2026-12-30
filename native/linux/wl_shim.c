@@ -134,11 +134,12 @@ static uint64_t mono_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static uint32_t now_ms(void) {
-    uint64_t n = mono_ns();
+/* In whole ticks of the clock the desktop counts on: rounded by itself, a sample would be a millisecond off now and then. */
+static uint32_t ms_at(uint64_t n) {
     if (g_wl.t0_ns == 0) g_wl.t0_ns = n;
-    return (uint32_t)((n - g_wl.t0_ns) / 1000000ull);
+    return (uint32_t)(n / 1000000ull - g_wl.t0_ns / 1000000ull);
 }
+static uint32_t now_ms(void) { return ms_at(mono_ns()); }
 
 static void q_push_raw(DsEv ev) {
     /* Coalesce consecutive mouse hover-only events so stale hover never piles up. */
@@ -160,9 +161,10 @@ static void q_push_raw(DsEv ev) {
 static void q_push(DsEv ev) {
     /* When it happened, not when it was read: several points of a pen come at once, and with one time for all a line is smoothed wrongly.
        Desktops count on the clock mono_ns() reads; a time that does not fit that is left alone. */
-    uint32_t t = now_ms();
+    const uint64_t n = mono_ns();
+    uint32_t t = ms_at(n);
     if (ev.t) {
-        uint32_t ago = (uint32_t)(mono_ns() / 1000000ull) - ev.t;
+        uint32_t ago = (uint32_t)(n / 1000000ull) - ev.t;
         if (ago < 60000 && ago <= t) t -= ago; /* also when the app was busy for a while: with one time for all, a whole line is a dot */
         if (t < g_wl.last_t) t = g_wl.last_t;
     }

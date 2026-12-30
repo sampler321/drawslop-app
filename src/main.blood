@@ -650,6 +650,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             a.rel = false
             a.wheel = 0.0
             let ui = false
+            let keyed = false
             // What came while an export was waiting for the chip.
             if a.while_busy.len() > 0 { for e in std.mem.replace(mut a.while_busy, []) { let _ = a.event(e) } }
             while i < count && !ui {
@@ -659,14 +660,27 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
                 i += 1
                 if e.kind == 2 && i < count && evs[i].kind == 2 && evs[i].dev == e.dev && evs[i].id == e.id && a.only_last() { continue }
                 a.more = e.dev == 2 && e.kind == 2 && more_moves(evs, i, count)
-                ui = a.event(e)
+                // A key can close a panel or change the tool as well.
+                ui = a.event(e) || e.kind == 5
+                keyed = keyed || e.kind == 5
+                // What is dragged on the interface has to have been where it is let go.
+                if e.kind == 2 && a.drag == .Ui && i < count && evs[i].kind != 2 { ui = true }
                 a.more = false
             }
             a.erase_on(info.tick > 0.0)
             a.lift_rest(info.tick > 1.0)
             hold(mut a)
             a.build_ui()
+            let tapped = a.press || a.rel || keyed
             if a.rel { a.hot = 0 }
+            if tapped {
+                // What the tap did, so that what comes next meets the interface as it is now: a line begun right after a brush was chosen, or while the
+                // computer was busy, lay on the panel that had just closed, and was lost.
+                a.press = false
+                a.rel = false
+                a.wheel = 0.0
+                a.build_ui()
+            }
             if i >= count { break }
         }
         // The stroke that just ended: what a tablet can do besides a frame.

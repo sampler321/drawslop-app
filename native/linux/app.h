@@ -273,7 +273,8 @@ static void inStep() {
  screenWait += tick() - t;
 }
 
-// ---- Test script runner ("kind dev id flags x y p [key [tx ty]]", "wait MS", "snap FILE", "stat NAME", "size W H SCALE", "lost")
+// ---- Test script runner ("kind dev id flags x y p [key [tx ty]]", "wait MS", "snap FILE", "stat NAME", "size W H SCALE", "lost",
+// "stall MS": the computer is busy that long, and what was done meanwhile comes in one go)
 static double left_;
 static std::vector<double> cpuT, wayT, gapT;
 
@@ -321,8 +322,11 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
  }
  if (hold > clock_) { left_ = tick(); return true; }
  char b[512], f[400];
+ static double jam; // until when it is busy
  for (long at; at = ftell(script), fgets(b, sizeof b, script);) {
   DsEv e = {}; float t; UINT w, h;
+  if (sscanf(b, "stall %f", &t) == 1) { jam = clock_ + t; continue; }
+  if (clock_ < jam && sscanf(b, "wait %f", &t) == 1) { clock_ += t; if (clock_ < jam || !got) continue; left_ = tick(); return true; }
   if (got && !strchr("0123456789", b[0])) { fseek(script, at, SEEK_SET); left_ = tick(); return true; }
   if (sscanf(b, "wait %f", &t) == 1) { hold = clock_ + t; left_ = tick(); return true; }
   if (sscanf(b, "stat %399s", f) == 1) { stat(f); continue; }
@@ -347,6 +351,7 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
    &e.kind, &e.dev, &e.id, &e.flags, &e.x, &e.y, &e.p, &e.key, &e.tx, &e.ty) >= 7) {
    e.t = (uint32_t)clock_;
    o[got++] = e;
+   if (clock_ < jam && (size_t)got < room) { if (e.kind == 2) clock_ += 4; continue; }
    if (e.kind == 2 && got < 4 && (size_t)got < room) continue;
    left_ = tick(); return true;
   }

@@ -329,6 +329,15 @@ static void bindV(ID3D11Buffer*b){UINT st=sizeof(DsVtx),o=0;C->IASetVertexBuffer
 // `all`: wet strokes are many small pieces; whatever any of them touches is paint, whichever way it turns.
 static void outline(ID3D11Buffer*b,UINT start,UINT n,bool all=false){if(n<2)return;ID3D11Buffer*bs[2]={b,b};UINT st[2]={sizeof(DsVtx),sizeof(DsVtx)},o[2]={start*(UINT)sizeof(DsVtx),(start+1)*(UINT)sizeof(DsVtx)};C->IASetVertexBuffers(0,2,bs,st,o);C->IASetInputLayout(ilf);C->VSSetShader(vsf,0,0);C->PSSetShader(psn,0,0);C->OMSetBlendState(bNoCol,0,~0u);C->OMSetDepthStencilState(all?dUni:dWnd,0);C->DrawInstanced(3,n-1,0,0);bindV(b);C->IASetInputLayout(il);C->VSSetShader(vs,0,0);}
 static void quad(ID3D11PixelShader*p,ID3D11RenderTargetView*r){C->OMSetRenderTargets(1,&r,WITH_DS(r));C->OMSetBlendState(bNone,0,~0u);C->VSSetShader(vsq,0,0);C->PSSetShader(p,0,0);C->Draw(3,0);}
+/// Only the box `r`, for a shader that asks for no more than where a dot is. Not a shape over all of it that is cut off: without a graphics card (llvmpipe) half the samples of the row
+/// above such a cut and of the column left of it are painted as well, and there lay old paint. It was seen as a thin line along the box of a smudge.
+#ifdef _WIN32
+static void boxed(const D3D11_RECT&){C->VSSetShader(vsq,0,0);C->Draw(3,0);}
+#else
+static ID3D11VertexShader*vscv;static void comC(const float*k,size_t n);
+static void boxed(const D3D11_RECT&r){const float k[4]={(float)r.left,(float)r.top,(float)r.right,(float)r.bottom};comC(k,4);C->VSSetShader(vscv,0,0);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);C->Draw(4,0);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);}
+#endif
+static void quad(ID3D11PixelShader*p,ID3D11RenderTargetView*r,const D3D11_RECT&in){C->OMSetRenderTargets(1,&r,WITH_DS(r));C->OMSetBlendState(bNone,0,~0u);C->PSSetShader(p,0,0);boxed(in);}
 static void viewport(UINT w,UINT h){D3D11_VIEWPORT v={0,0,(float)w,(float)h,0,1};D3D11_RECT r={0,0,(LONG)w,(LONG)h};C->RSSetViewports(1,&v);C->RSSetScissorRects(1,&r);}
 static float zoomNow=1; // dots to a unit in the view that is being painted
 static ID3D11Buffer*cbS,*cbB;static void cbuf(ID3D11Buffer*b,const DsFrame*f,bool ident){if(b!=cbS)zoomNow=ident?1:sqrtf(fabsf(f->m[0]*f->m[4]-f->m[1]*f->m[3]));float k[28]={f->m[0],f->m[1],f->m[2],(float)old_,f->m[3],f->m[4],f->m[5],0,(float)tw,(float)th,1.f/tw,1.f/th};if(ident){float i[8]={1,0,0,0,0,1,0,0};memcpy(k,i,32);}memcpy(k+12,f->art,16);memcpy(k+16,f->bg,16);memcpy(k+20,f->desk,16);memcpy(k+24,&f->paper,16);put(b,k,sizeof k);}
@@ -337,7 +346,11 @@ static DsFrame lf;static std::vector<DsLayer>ll;static std::vector<DsDraw>ld;sta
 /// the iPad. Where nothing is bound its size reads as 0, and the tip shaders divide by that.
 static ID3D11ShaderResourceView*blank(){static ID3D11ShaderResourceView*v;if(v)return v;D3D11_TEXTURE2D_DESC d={1,1,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};ID3D11Texture2D*t=0;const uint8_t z[4]={};if(FAILED(D->CreateTexture2D(&d,0,&t)))return 0;C->UpdateSubresource(t,0,0,z,4,0);D->CreateShaderResourceView(t,0,&v);SAFE(t);return v;}
 static ID3D11ShaderResourceView*tipOr(float i){auto*v=tipAt(i);return v?v:blank();}static ID3D11ShaderResourceView*grOr(float i){auto*v=grAt(i);return v?v:blank();}
-static ID3D11VertexShader*vsd,*vscv;static ID3D11PixelShader*psd[2],*pscv[2],*pscb[2],*pswp,*psld,*psbn;static ID3D11InputLayout*ild;static ID3D11BlendState*bDab,*bAtop;static ID3D11DeviceContext1*C1;
+static ID3D11VertexShader*vsd;
+#ifdef _WIN32
+static ID3D11VertexShader*vscv;
+#endif
+static ID3D11PixelShader*psd[2],*pscv[2],*pscb[2],*pswp,*psld,*psbn;static ID3D11InputLayout*ild;static ID3D11BlendState*bDab,*bAtop;static ID3D11DeviceContext1*C1;
 static void comC(const float*k,size_t n){float z[16]={};memcpy(z,k,n*4);put(cbC,z,64);}
 static bool screenBox(const float*m,float x0,float y0,float x1,float y1,D3D11_RECT&r){float a=1e30f,b=1e30f,c=-1e30f,d=-1e30f;for(int i=0;i<4;i++){float x=i&1?x1:x0,y=i&2?y1:y0,u=m[0]*x+m[1]*y+m[2],v=m[3]*x+m[4]*y+m[5];a=std::min(a,u);b=std::min(b,v);c=std::max(c,u);d=std::max(d,v);}
  // In a piece for an export a thin pencil is as thick as on the page and has a rim of one of its dots (vsdab, m0.w=-1): further than the box of its dabs, which would cut it off.
@@ -476,7 +489,7 @@ static ID3D11ShaderResourceView*met(Base&b,const DsDraw*d,size_t q){if(!(d[q].mo
 static void mixDabs(ID3D11RenderTargetView*out,const D3D11_RECT&r,ID3D11Buffer*vb,UINT start,UINT n,uint32_t row,const Carry&c){const DsShape*q=&shp[row];float k[8]={0,0,0,0,(float)row,0,(float)c.last,c.f};comC(k,8);ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&out,0);C->RSSetScissorRects(1,&r);C->OMSetBlendState(bMix,0,~0u);C->OMSetDepthStencilState(dOff,0);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);C->IASetInputLayout(ild);bindV(vb);C->VSSetShader(vsm,0,0);C->PSSetShader(psm[q[1].c1[3]<-.5f],0,0);
  C->VSSetShaderResources(0,1,&sbv);ID3D11ShaderResourceView*sv[7]={sbv,c.v,0,0,0,tipOr(q[1].c0[0]),grOr(q[1].c0[1])};C->PSSetShaderResources(0,7,sv);C->DrawInstanced(4,n,0,start);C->PSSetShaderResources(0,8,nul);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&all);}
 /// Copies one screen-sized picture onto another, inside `r`.
-static void over(ID3D11ShaderResourceView*from,ID3D11RenderTargetView*to,const D3D11_RECT&r){ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&to,0);C->PSSetShaderResources(0,1,&from);C->OMSetDepthStencilState(dOff,0);C->RSSetScissorRects(1,&r);quad(psld,to);C->PSSetShaderResources(0,1,nul);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&all);}
+static void over(ID3D11ShaderResourceView*from,ID3D11RenderTargetView*to,const D3D11_RECT&r){ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&to,0);C->PSSetShaderResources(0,1,&from);C->OMSetDepthStencilState(dOff,0);C->RSSetScissorRects(1,&r);quad(psld,to,r);C->PSSetShaderResources(0,1,nul);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&all);}
 /// How many brush pixels a frame may do. It goes by how long the last ones took: some 9 ms for the brushes, besides what laying the layers over each other takes
 /// in every frame (`idleMs`), so that a frame stays a frame and a view gets sharp soon; 14 while nothing has touched the app for a quarter of a second.
 static float share=2.5e7f,spent,navSpent,probed,idleMs=2;
@@ -579,14 +592,14 @@ static void spareGone(){for(auto&b:befs){SAFE(b.v);SAFE(b.t);b.w=b.h=0;}sheetsGo
 /// Puts back what was there outside the outline `x`, in the box `r`.
 static void outside(const Bef&o,const DsDraw&x,const D3D11_RECT&r){did.cut++;if(!dOut){D3D11_DEPTH_STENCIL_DESC z={};z.StencilEnable=TRUE;z.StencilReadMask=0xff;z.DepthFunc=D3D11_COMPARISON_ALWAYS;z.FrontFace={D3D11_STENCIL_OP_KEEP,D3D11_STENCIL_OP_KEEP,D3D11_STENCIL_OP_KEEP,D3D11_COMPARISON_EQUAL};z.BackFace=z.FrontFace;D->CreateDepthStencilState(&z,&dOut);}
  ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&msR,dsV);C->ClearDepthStencilView(dsV,D3D11_CLEAR_STENCIL,0,0);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->IASetInputLayout(il);C->RSSetScissorRects(1,&r);outline(vbS,x.start,x.count);
- C->PSSetShaderResources(0,1,&o.v);C->OMSetBlendState(bNone,0,~0u);C->OMSetDepthStencilState(dOut,0);C->VSSetShader(vsq,0,0);C->PSSetShader(psld,0,0);C->Draw(3,0);C->PSSetShaderResources(0,1,nul);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&all);C->OMSetDepthStencilState(dOff,0);}
+ C->PSSetShaderResources(0,1,&o.v);C->OMSetBlendState(bNone,0,~0u);C->OMSetDepthStencilState(dOut,0);C->PSSetShader(psld,0,0);boxed(r);C->PSSetShaderResources(0,1,nul);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&all);C->OMSetDepthStencilState(dOff,0);}
 static size_t maskAt(const DsDraw*d,size_t q){while(q>0&&d[q].kind!=8)q--;return q;}
 /// Lines next to each other are painted with four samples a dot and then count as one picture, before anything else goes over them: as on the iPad, where each such group
 /// is laid down by itself. Left to where a frame or a layer ends, borders of what lies over them came out by how fast the machine is.
 static void settle(){did.settled++;loose=false;if(!under())return;C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->OMSetDepthStencilState(dOff,0);ID3D11ShaderResourceView*no=0;C->OMSetRenderTargets(1,&msR,0);C->PSSetShaderResources(0,1,&udV);
 #ifndef _WIN32
  // Only where something was painted since the last time: everywhere else the samples of a dot are alike already.
- const D3D11_RECT was=C->sc;const Same&k=msT->rough;if(k.id){D3D11_RECT r={std::max(k.l,(LONG)0),std::max(k.t,(LONG)0),std::min(k.r,(LONG)tw),std::min(k.b,(LONG)th)};if(r.right>r.left&&r.bottom>r.top){C->RSSetScissorRects(1,&r);quad(psld,msR);}}else{const D3D11_RECT r={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&r);quad(psld,msR);}msT->settled();C->RSSetScissorRects(1,&was);
+ const D3D11_RECT was=C->sc;const Same&k=msT->rough;if(k.id){D3D11_RECT r={std::max(k.l,(LONG)0),std::max(k.t,(LONG)0),std::min(k.r,(LONG)tw),std::min(k.b,(LONG)th)};if(r.right>r.left&&r.bottom>r.top){C->RSSetScissorRects(1,&r);quad(psld,msR,r);}}else{const D3D11_RECT r={0,0,(LONG)tw,(LONG)th};C->RSSetScissorRects(1,&r);quad(psld,msR);}msT->settled();C->RSSetScissorRects(1,&was);
 #else
  quad(psld,msR);
 #endif
