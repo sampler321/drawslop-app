@@ -2,7 +2,7 @@
 
 # Drawslop
 
-A vector drawing app for iPad, Android tablets, Windows and Linux that feels like a sketchbook. Every stroke stays an editable path: change its brush, texture, width or shape after you drew it. Watercolour flows between strokes, oil carries colour along its bristles, and all of it stays vector.
+A vector drawing app for iPad, Android tablets, Windows, Mac and Linux that feels like a sketchbook. Every stroke stays an editable path: change its brush, texture, width or shape after you drew it. Watercolour flows between strokes, oil carries colour along its bristles, and all of it stays vector.
 
 <a href="https://drawslop.pages.dev/film.mp4"><img src="assets/film.webp" width="720" alt="A few seconds of the Drawslop film: a sketch of a wave turns into an oil painting. Click to watch all of it."></a>
 
@@ -60,6 +60,12 @@ native/android/build.sh       # target/android/Drawslop.apk, signed with a key m
 
 `native/android/release.sh` makes the public version and an F-Droid repository; the top of the script says what it needs.
 
+**Mac** (experimental, macOS 14 or newer, Apple and Intel processors; needs Xcode's command line tools):
+
+```sh
+native/mac/build.sh           # target/mac/Drawslop.app
+```
+
 **Linux** (experimental, 64-bit Intel/AMD or ARM; needs a Wayland desktop and OpenGL ES 3.2):
 
 ```sh
@@ -72,7 +78,7 @@ Opening and saving elsewhere uses `zenity` or `kdialog`, so have one of them. `n
 
 - `src/`, in Blood: the document, ink, curves, the brush engine, tools, files, exports and the interface. It draws its own buttons.
 - `native/shaders.hlsl.h`: what paint looks like, one source for all systems.
-- `native/ios/`: Metal, Apple Pencil. `native/host_win.cpp` and `native/win/`: Direct3D 11. `native/android/`: the renderer of Windows on OpenGL ES. `native/linux/`: the renderer of Android in a Wayland window, by [cinderflaer](https://github.com/cinderflaer).
+- `native/ios/`: Metal, Apple Pencil. `native/mac/`: the same renderer in a Mac window. `native/host_win.cpp` and `native/win/`: Direct3D 11. `native/android/`: the renderer of Windows on OpenGL ES. `native/linux/`: the renderer of Android in a Wayland window, by [cinderflaer](https://github.com/cinderflaer).
 - The Mac can run the iPad host without a window. It plays a script of pen events and is used for tests; see the end of `native/ios/host_ios.mm`.
 
 A stroke is a path with what the pen did. Paint is worked out from it by the graphics chip, at the size you look at, and can be thrown away at any time.

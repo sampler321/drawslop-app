@@ -261,6 +261,8 @@ static double left_;
 static std::vector<double> cpuT, wayT, gapT;
 
 static void stat(const char* n) {
+ pass.on = getenv("DS_PASS") != nullptr; // from the first count on: what each kind of picture takes
+ pass.tell(n);
  static const char* N[] = { "app", "until shown", "interval" };
  int i = 0;
  for (auto* v : { &cpuT, &wayT, &gapT }) {

@@ -19,6 +19,8 @@ pub fn system_of(data: str) -> u64 {
 }
 /// A computer with a window, a mouse and keys.
 pub fn on_desk(sys: u64) -> bool { sys == ON_WINDOWS || sys == ON_LINUX || sys == ON_MAC }
+/// Whether a brush shader of one's own can be compiled here: Android and Linux only have those the app was built with.
+pub fn own_shaders(sys: u64) -> bool { sys != ON_ANDROID && sys != ON_LINUX }
 
 /// The same as explain(), in the words of the system.
 pub fn explain_on(sys: u64, id: u64, label: str, tool: Tool) -> (str, str) {

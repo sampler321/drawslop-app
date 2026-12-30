@@ -64,6 +64,36 @@ int main(void) {
         IS(!next());
     }
 
+    /* A held key says itself again after a while; Ctrl+D held is still one copy; a key that is up says nothing. */
+    if (g_wl.xkb_state) {
+        kb_repeat_info(0, 0, 50, 30);
+        kb_key(0, 0, 1, 1, KEY_BACKSPACE, 1);
+        IS(next() && e.kind == 5 && e.key == 8); IS(next() && e.kind == 13);
+        key_again(); IS(!next());
+        usleep(40000); key_again();
+        IS(next() && e.kind == 5 && e.key == 8 && (e.flags & 64)); IS(next() && e.kind == 13 && e.key == 8);
+        key_again(); IS(!next());
+        kb_key(0, 0, 1, 1, KEY_BACKSPACE, 0); usleep(40000); key_again();
+        IS(next() && e.kind == 6 && !next());
+        kb_key(0, 0, 1, 1, KEY_LEFTSHIFT, 1); usleep(40000); key_again();
+        IS(next() && e.kind == 5 && !next()); kb_key(0, 0, 1, 1, KEY_LEFTSHIFT, 0); next();
+        kb_modifiers(0, 0, 1, 1 << xkb_keymap_mod_get_index(g_wl.xkb_keymap, XKB_MOD_NAME_CTRL), 0, 0, 0);
+        kb_key(0, 0, 1, 1, KEY_D, 1); usleep(40000); key_again();
+        IS(next() && e.kind == 5 && e.key == 'D' && !next());
+        kb_leave(0, 0, 1, 0); IS(next() && e.kind == 6 && !next());
+        kb_key(0, 0, 1, 1, KEY_Z, 1); next(); kb_leave(0, 0, 1, 0); next();
+        /* A Russian keyboard: letters are typed as they are, and shortcuts are where they are on an American one. */
+        const struct xkb_rule_names ru = { .layout = "ru" };
+        struct xkb_keymap *m = xkb_keymap_new_from_names(g_wl.xkb_ctx, &ru, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        if (m) {
+            g_wl.xkb_keymap = m; g_wl.xkb_state = xkb_state_new(m);
+            kb_key(0, 0, 1, 1, KEY_Z, 1);
+            IS(next() && e.kind == 5 && e.key == 'Z'); IS(next() && e.kind == 13 && e.key == 0x44f);
+            kb_key(0, 0, 1, 1, KEY_Z, 0); IS(next() && e.kind == 6 && e.key == 'Z' && !next());
+            IS(key_vk(KEY_M) == 'M' && key_vk(KEY_A) == 'A' && key_vk(KEY_L) == 'L' && key_vk(KEY_P) == 'P' && key_vk(KEY_LEFTBRACE) == 219 && key_vk(KEY_1) == '1');
+        }
+    }
+
     /* What is clicked while a file window is open is not for the page; that the window should close is. */
     ptr_button(0, 0, 1, 1, BTN_LEFT, 1);
     ptr_motion(0, 0, 1, F(3), F(3));

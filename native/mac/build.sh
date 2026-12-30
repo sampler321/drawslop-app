@@ -13,6 +13,7 @@ for A in ${ARCHS:-arm64 x86_64}; do
   "$BLOOD" build drawslop.main --emit ir --target $T-apple-darwin -o $D/ir
   # AppKit owns main(); the app runs on its own thread as blood_main.
   sed -i '' 's/@main(/@blood_main(/' $D/ir/*-entry.ll
+  if [ $A = x86_64 ]; then sh native/mac/names.sh $D/ir; fi
   FLAGS="$(sed -n 's/^cflags: //p' $D/ir/MANIFEST.txt) -isysroot $SDK -target $A-apple-macos$MIN"; export FLAGS D
   ls $D/ir | grep '\.ll$' | xargs -P ${JOBS:-$(sysctl -n hw.ncpu)} -n1 sh -c 'xcrun clang -Wno-override-module -c $FLAGS "$D/ir/$0" -o "$D/obj/$0.o"'
   xcrun clang++ -isysroot $SDK -target $A-apple-macos$MIN -std=c++20 -fobjc-arc -O2 -DDRAWSLOP_MAC -c native/ios/host_ios.mm -o $D/obj/host.o

@@ -5,7 +5,15 @@ namespace drawslop
 pub struct Batter { how: u64 = 0, w: Want = Want {}, q: Drawn = Drawn {}, raw: Vec<u8> = [] }
 pub struct Baked { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
 
+/// Works a tile out. One whose picture can not be read is a plain round tip, or a paper of the app's own: left empty, its place would still hold
+/// the tile of the brush that had it before, and the stroke would be painted with that.
 pub fn cook(t: Batter) -> Baked {
+    let q = cook_it(t)
+    if q.px.len() > 0 || t.how == 0 { return q }
+    if t.w.kind == 1 { return Baked { w: TILE, h: TILE, px: grain_draw(0) } }
+    Baked { w: 128, h: 128, px: tip_tile(Tone { n: 128, v: tip_draw_at(1, 128) }) }
+}
+fn cook_it(t: Batter) -> Baked {
     match t.how {
         1 => Baked { w: TILE, h: TILE, px: grain_draw(t.w.key) }
         2 => {

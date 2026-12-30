@@ -121,6 +121,9 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  for(;;){snapNow();{std::lock_guard<std::mutex>g(qm);if(!Q.empty()){lull=0;rested=false;while(!dispatch_semaphore_wait(wake,DISPATCH_TIME_NOW)){}size_t k=std::min(n,Q.size());for(size_t i=0;i<k;i++)if(Q[i].kind==8){cw=Q[i].x;ch=Q[i].y;}memcpy(o,Q.data(),k*sizeof(DsEv));Q.erase(Q.begin(),Q.begin()+k);return(int64_t)k;}}
   if(!wait){lull=0;rested=false;return 0;}double t=CACurrentMediaTime();if(!lull)lull=t;if(!rested&&t-lull>1.5){rested=true;@autoreleasepool{rest();}}
   if((t-from)*1000>=wait)return 0;dispatch_semaphore_wait(wake,dispatch_time(DISPATCH_TIME_NOW,(int64_t)std::max(1.,wait-(t-from)*1000)*NSEC_PER_MSEC));}}}
+/// A test needs a window of just the size it asks for: macOS makes one that is larger than the screen smaller.
+@interface TestWindow:NSWindow @end
+@implementation TestWindow -(NSRect)constrainFrameRect:(NSRect)r toScreen:(NSScreen*)s{return r;}@end
 @interface AppDelegate:NSObject<NSApplicationDelegate,NSWindowDelegate> @end
 @implementation AppDelegate
 -(void)menus{NSMenu*bar=[NSMenu new];auto top=[&](NSString*t){NSMenuItem*i=[bar addItemWithTitle:t action:nil keyEquivalent:@""];NSMenu*m=[[NSMenu alloc]initWithTitle:t];i.submenu=m;return m;};
@@ -139,7 +142,7 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  static id busy;busy=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"drawing"];
  [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSQuitAlwaysKeepsWindows":@NO,@"ApplePressAndHoldEnabled":@NO}];NSEvent.mouseCoalescingEnabled=NO;NSWindow.allowsAutomaticWindowTabbing=NO;NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
  boxStart(dataDir());NSRect r=NSScreen.mainScreen.visibleFrame;r=NSInsetRect(r,r.size.width*.06,r.size.height*.05);float w,h;const char*z=getenv("DS_SIZE");
- W=[[NSWindow alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,420);W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
+ W=[[(getenv("DS_SCRIPT")&&z?TestWindow.class:NSWindow.class) alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,420);W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
  C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else W.frameAutosaveName=@"Drawslop";
  ML.device=MTLCreateSystemDefaultDevice();ML.pixelFormat=PF;ML.framebufferOnly=!tests;ML.opaque=YES;ML.maximumDrawableCount=3;ML.contentsGravity=kCAGravityTopLeft;ML.backgroundColor=[NSColor colorWithWhite:.067 alpha:1].CGColor;
  // The colours of a drawing are sRGB; without this a screen that can show more would make them glaring.

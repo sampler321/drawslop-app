@@ -1021,15 +1021,16 @@ priv fn studio(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
                     b.look.bite = on_fill && (i == 2 || i == 3)
                 }
             }
-            if a.btn(797, ix, q + 336.0 * d, iw * 0.5 - 4.0 * d, 34.0 * d, "Load texture", false) {
+            let own = own_shaders(system_of(a.data))
+            if a.btn(797, ix, q + 336.0 * d, if own { iw * 0.5 - 4.0 * d } else { iw }, 34.0 * d, "Load texture", false) {
                 a.load_texture()
                 b.look.mat = 14
             }
-            if a.btn(798, ix + iw * 0.5 + 4.0 * d, q + 336.0 * d, iw * 0.5 - 4.0 * d, 34.0 * d, "Edit shader", false) {
+            if own && a.btn(798, ix + iw * 0.5 + 4.0 * d, q + 336.0 * d, iw * 0.5 - 4.0 * d, 34.0 * d, "Edit shader", false) {
                 a.edit_shader()
                 b.look.mat = 15
             }
-            a.text(3, ix, q + 390.0 * d, "Edit shader opens HLSL that reloads on save.", t.dim)
+            if own { a.text(3, ix, q + 390.0 * d, "Edit shader opens HLSL that reloads on save.", t.dim) }
         }
         6 if b.look.prints() => {
             b.look = a.print_page(b.look, ix, q, iw)

@@ -121,7 +121,7 @@ pub fn App.type_form(mut a: App, c: u32) -> bool {
     if !rub {
         if k == 4 {
             if c >= 32 && c < 127 && s.len() < 60 { s.push_byte(c.to_u8()) }
-            if c >= 192 && c < 256 && s.len() < 60 { s = "$s${plain(std.text.from_utf8([195, (128 + (c & 63)).to_u8()]) ?? "")}" }
+            if c >= 192 && c < 384 && s.len() < 60 { s = "$s${plain(spelled([c]))}" }
         } else {
             let dot = c == 44 || c == 46
             if s.len() < 8 && (c >= 48 && c <= 57 || dot && !s.contains(".")) { s.push_byte(if dot { 46 } else { c.to_u8() }) }

@@ -1,5 +1,7 @@
 // Turns the shared HLSL (native/shaders.hlsl.h) into Metal source at start-up, so both platforms use one set of materials.
 #pragma once
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include "../shaders.hlsl.h"
 static const char*MSL_PRE=R"X(
@@ -211,7 +213,7 @@ static void plain(std::string&s){every(s,"[unroll]","");every(s,"[loop]","");eve
 static std::string msl(std::string s,int part,const std::string&user,int*missing){ // part 0 materials, 1 compositing and interface, 2 dabs, 3 mixing
  std::string src=HLSL_COMMON;bool comp=part==1;
  if(part==0)src+=user+HLSL_MAIN;
- if(comp){std::string c=std::string(HLSL_BLEND)+HLSL_COMP;cut(c,"cbuffer C",missing);cut(c,"float4 old(",missing);cut(c,"float4 pswarp",missing);cut(c,"float4 psload",missing);cut(c,"float4 psphoto",missing);cut(c,"float4 pssheet",missing);cut(c,"float4 psburn",missing);cut(c,"float4 pscomp",missing,5);src+=c;}
+ if(comp){std::string c=std::string(HLSL_BLEND)+HLSL_COMP;cut(c,"cbuffer C",missing);cut(c,"float4 old(",missing);cut(c,"float4 pswarp",missing);cut(c,"float4 psload",missing);cut(c,"float4 psphoto",missing);cut(c,"float4 pssheet",missing);cut(c,"float4 psburn",missing);cut(c,"float4 pscomp",missing,5);cut(c,"float4 psstill",missing,2);cut(c,"float4 pslay",missing);/* only for the other hosts */src+=c;}
  if(part==0){cut(src,"struct FI{",missing);cut(src,"P vsfan(",missing);}
  const int common=5,main_=12;for(int i=0;i<(int)(sizeof MSL_MAP/sizeof*MSL_MAP);i++){bool want=i<common||(part==0?i<main_:comp&&i>=main_);if(!want)continue;if(src.find(MSL_MAP[i][0])==std::string::npos){if(missing)++*missing;fprintf(stderr,"msl: not found: %s\n",MSL_MAP[i][0]);}every(src,MSL_MAP[i][0],MSL_MAP[i][1]);}
  if(part>=2){std::string d=HLSL_DAB;for(const char*h:{"cbuffer C","Texture2D tipT","Texture2D pa","struct DI{","struct DP{","struct DO{","struct CP{","CP vscov(","struct MO{"})cut(d,h,missing);every(d,":SV_Target{","{");src+=std::string(part==3?"\n#define CS\n":"\n")+HLSL_BLEND+HLSL_SPEC+MSL_DAB_PRE+d+(part==3?std::string(HLSL_MIX)+MSL_MIX_POST:std::string(MSL_DAB_POST));}

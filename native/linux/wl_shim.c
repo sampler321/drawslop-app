@@ -73,6 +73,9 @@ static struct {
     struct xkb_state *xkb_state;
     uint32_t mods;
     uint32_t held[KEYS]; /* what each key that is down was said to be */
+    uint32_t rep_key, rep_vk, rep_ch; /* the key that is held, and what it says again */
+    uint64_t rep_at; /* when it says it next, 0: nothing is held */
+    int32_t rep_rate, rep_wait; /* as the desktop has it: times a second, and how long before the first; the first is 0 until it was told */
     struct wl_callback *frame_cb;
 
     float logical_w, logical_h;
@@ -484,6 +487,41 @@ static const struct wl_pointer_listener ptr_l = {
 };
 
 /* ---- wl_keyboard listener (xkbcommon) ---- */
+/* The key as a shortcut. On a keyboard without Latin letters Ctrl+Z is still the key that has Z in one of its other layouts, or where Z is on an American one. */
+static uint32_t key_vk(uint32_t key) {
+    const xkb_keycode_t code = (xkb_keycode_t)(key + 8);
+    const xkb_keysym_t sym = xkb_state_key_get_one_sym(g_wl.xkb_state, code);
+    uint32_t vk = xkb_keysym_to_vk(sym);
+    if (vk || xkb_keysym_to_utf32(sym) < 128) return vk;
+    const xkb_layout_index_t n = xkb_keymap_num_layouts_for_key(g_wl.xkb_keymap, code);
+    for (xkb_layout_index_t i = 0; i < n; i++) {
+        const xkb_keysym_t *v;
+        if (xkb_keymap_key_get_syms_by_level(g_wl.xkb_keymap, code, i, 0, &v) == 1 && (vk = xkb_keysym_to_vk(v[0]))) return vk;
+    }
+    static const char rows[] = "QWERTYUIOP\0\0\0\0ASDFGHJKL\0\0\0\0\0ZXCVBNM";
+    if (key == KEY_LEFTBRACE) return 219;
+    if (key == KEY_RIGHTBRACE) return 221;
+    return key >= KEY_Q && key <= KEY_M ? (uint32_t)(unsigned char)rows[key - KEY_Q] : 0;
+}
+static void key_say(uint32_t kind, uint32_t key, uint32_t flags, uint32_t time) {
+    DsEv ev = {0};
+    ev.kind = kind;
+    ev.flags = flags;
+    ev.key = key;
+    ev.t = time;
+    q_push(ev);
+}
+/* Wayland leaves it to the program to say a held key again. */
+static void key_again(void) {
+    if (!g_wl.rep_at) return;
+    const uint64_t n = mono_ns();
+    if (n < g_wl.rep_at) return;
+    /* Held a little long it is still one step back, one copy, one group; undo and redo do go on. As on Windows. */
+    const int once = g_wl.rep_vk == 27 || (g_wl.rep_vk >= 'A' && g_wl.rep_vk < 'Y' && (g_wl.mods & 8));
+    if (g_wl.rep_vk && !once) key_say(5, g_wl.rep_vk, g_wl.mods | 64, (uint32_t)(n / 1000000ull));
+    if (g_wl.rep_ch && !(g_wl.mods & 8)) key_say(13, g_wl.rep_ch, g_wl.mods, (uint32_t)(n / 1000000ull));
+    g_wl.rep_at = n + 1000000000ull / (uint64_t)g_wl.rep_rate; /* counted from now: after a pause they do not all come at once */
+}
 static void kb_keymap(void *data, struct wl_keyboard *kb, uint32_t format, int32_t fd, uint32_t size) {
     (void)data; (void)kb;
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
@@ -509,6 +547,7 @@ static void kb_enter(void *data, struct wl_keyboard *kb, uint32_t serial, struct
 static void kb_leave(void *data, struct wl_keyboard *kb, uint32_t serial, struct wl_surface *s) {
     (void)data; (void)kb; (void)serial; (void)s;
     g_wl.mods = 0;
+    g_wl.rep_at = 0;
     /* Nobody says any more when they are let go: Space would hold the page for ever. */
     for (uint32_t i = 0; i < KEYS; i++) {
         if (!g_wl.held[i]) continue;
@@ -523,8 +562,7 @@ static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t
     (void)data; (void)kb; (void)serial;
     if (!g_wl.xkb_state) return;
     xkb_keycode_t xkb_code = (xkb_keycode_t)(key + 8);
-    xkb_keysym_t sym = xkb_state_key_get_one_sym(g_wl.xkb_state, xkb_code);
-    uint32_t vk = xkb_keysym_to_vk(sym);
+    uint32_t vk = key_vk(key), said = 0;
     if (key < KEYS) {
         /* A key goes up as what it went down as, also when Shift changed in between. */
         if (state == WL_KEYBOARD_KEY_STATE_PRESSED) g_wl.held[key] = vk;
@@ -545,10 +583,18 @@ static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t
             DsEv cev = {0};
             cev.kind = 13;
             cev.flags = g_wl.mods;
-            cev.key = ch;
+            cev.key = said = ch;
             cev.t = time;
             q_push(cev);
         }
+    }
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+        if (key == g_wl.rep_key) g_wl.rep_at = 0;
+    } else if (xkb_keymap_key_repeats(g_wl.xkb_keymap, xkb_code) && (vk || said) && g_wl.rep_rate > 0) {
+        g_wl.rep_key = key;
+        g_wl.rep_vk = vk;
+        g_wl.rep_ch = said == 27 ? 0 : said;
+        g_wl.rep_at = mono_ns() + (uint64_t)g_wl.rep_wait * 1000000ull;
     }
 }
 static void kb_modifiers(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {
@@ -562,7 +608,10 @@ static void kb_modifiers(void *data, struct wl_keyboard *kb, uint32_t serial, ui
     g_wl.mods = m;
 }
 static void kb_repeat_info(void *data, struct wl_keyboard *kb, int32_t rate, int32_t delay) {
-    (void)data; (void)kb; (void)rate; (void)delay;
+    (void)data; (void)kb;
+    g_wl.rep_rate = rate;
+    g_wl.rep_wait = delay > 0 ? delay : 1;
+    if (rate <= 0) g_wl.rep_at = 0;
 }
 static const struct wl_keyboard_listener kb_l = {
     .keymap = kb_keymap,
@@ -1053,6 +1102,11 @@ static int32_t wl_poll_dispatch_(int timeout_ms, int32_t also_queued) {
     if (g_wl.q_head != g_wl.q_tail && !also_queued) {
         timeout_ms = 0;
     }
+    if (g_wl.rep_at && timeout_ms) {
+        const uint64_t n = mono_ns();
+        const int left = n >= g_wl.rep_at ? 0 : (int)((g_wl.rep_at - n + 999999ull) / 1000000ull);
+        if (timeout_ms < 0 || left < timeout_ms) timeout_ms = left;
+    }
     struct pollfd pfd = { .fd = wl_display_get_fd(g_wl.display), .events = events, .revents = 0 };
     int r = poll(&pfd, 1, timeout_ms);
     if (r < 0) {
@@ -1088,6 +1142,7 @@ static int32_t wl_poll_dispatch_(int timeout_ms, int32_t also_queued) {
             return -1;
         }
     }
+    key_again(); /* after what came in: the key may be up by now */
     return 0;
 }
 

@@ -5,7 +5,8 @@
 - **Live water spreads further than in other apps** on wide brushes.
 - **Imported Photoshop brushes come close, not exactly.** Settings without a match here are left out. Procreate brushes can not be read.
 - **Android is new.** Its speed on real tablets is hardly tested. Only 64-bit ARM.
-- **Linux is new and experimental.** It was tried without a real pen and without a real graphics card; tell us how it goes. It needs Wayland, X11 alone does not work. Held keys do not repeat, shortcuts need a Latin keyboard layout, there is no on-screen keyboard, and JPG pictures in CMYK are not read.
+- **Linux is new and experimental.** It was tried without a real pen and without a real graphics card; tell us how it goes. It needs Wayland, X11 alone does not work. There is no on-screen keyboard, and JPG pictures in CMYK are not read.
+- **The Mac version is new and experimental.** It was tried on Macs in a data centre, by a script: no Wacom tablet, no hands on a trackpad. It is not signed by Apple, so macOS asks you to allow it once.
 - **Windows:** the installer is not signed, so Windows warns about it.
 - **iPad:** the app is not in the App Store. It has to be signed with an Apple ID and, with a free one, renewed every seven days.
 - No text, no layer groups inside groups, no layer masks, no PSD files.

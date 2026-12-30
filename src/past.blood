@@ -326,12 +326,19 @@ fn put_file(path: str, text: str) -> bool needs { Host, std.sys.Fs } {
         _ => (try std.sys.Fs.write_atomic(path, text)).is_ok()
     }
 }
+/// Not the file the app itself works in: the next drawing would be written over it.
+pub fn App.not_ours(a: App, p: str) -> str needs { std.sys.Fs } {
+    if a.data.is_empty() || std.text.ascii_lower_str(p.replace("\\", "/")) != std.text.ascii_lower_str("${a.data}/autosave.slop".replace("\\", "/")) { return p.clone() }
+    let n: u64 = 2
+    while there("${a.data}/autosave $n.slop") { n += 1 }
+    "${a.data}/autosave $n.slop"
+}
 /// Keeps the drawing, and writes it to the file it was opened from or saved to. The words afterwards say where it is.
 pub fn App.save(mut a: App, as_new: bool) needs { Host, std.sys.Fs } {
     if as_new {
         let name = a.own_name()
         let .Some(p) = a.ask_as(0, name) else { return }
-        a.path = move p
+        a.path = a.not_ours(p)
         a.path_at = 0
         a.path_off = true
     }

@@ -1,0 +1,44 @@
+namespace drawslop
+
+test "names of drawings and palettes take letters from all over Europe, without their accents" {
+    provide { Host, std.sys.Host } {
+        let a = App {}
+        a.form.go_to(4)
+        for c in [0x141u32, 0xf3, 0x64, 0x17a, 0x20, 0x17c, 0x15b] { let _ = a.type_form(c) }
+        assert a.form.name == "Lodz zs"
+        for c in [0x17bu32, 0xf3, 0x142, 0x107] { let _ = a.type_name(c) }
+        assert a.pal.name == "Zolc"
+    }
+}
+test "a tip or paper that can not be read is a plain one, not that of another brush" {
+    for kind in [0u64, 1] { for how in [2u64, 3, 5, 9] {
+        let q = cook(Batter { how: how, w: Want { kind: kind } })
+        assert q.w > 0 && q.h > 0 && q.px.len() > 0
+    } }
+    assert cook(Batter {}).px.len() == 0
+}
+test "hundreds of brush sets with long names are all there at the next start" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = "/tmp/drawslop-many-sets"
+        let _ = try std.sys.Fs.make_dir_all("$dir/Brushes")
+        let a = App {}
+        a.data = dir.clone()
+        let one = std.json.encode(BrushFile { presets: [Preset { name: "One", group: 5, b: Brush {} }] })
+        for i in 0..520u64 { let _ = try std.sys.Fs.write_atomic("$dir/Brushes/A set of brushes with quite a long name that somebody gave it ${1000 + i}.slopbrush", one) }
+        a.load_sets()
+        assert a.sets.len() == 520 && a.presets.len() == 520 && a.sets[0].ends_with("1000") && a.sets[519].ends_with("1519")
+        for i in 0..520u64 { let _ = try std.sys.Fs.remove("$dir/Brushes/A set of brushes with quite a long name that somebody gave it ${1000 + i}.slopbrush") }
+    }
+}
+test "a drawing is not saved over the file the app works in" {
+    provide { Host, std.sys.Host } {
+        let a = App {}
+        a.data = "/tmp/drawslop-not-there"
+        assert a.not_ours("/tmp/drawslop-not-there/Autosave.slop") == "/tmp/drawslop-not-there/autosave 2.slop"
+        assert a.not_ours("/tmp/drawslop-not-there/Tree.slop") == "/tmp/drawslop-not-there/Tree.slop" && a.not_ours("/tmp/autosave.slop") == "/tmp/autosave.slop"
+    }
+}
+test "the button for a shader of your own is only there where one can be compiled" {
+    assert own_shaders(system_of("C:/Users/a/Drawslop")) && own_shaders(system_of("/Users/a/Drawslop")) && own_shaders(ON_IPAD)
+    assert !own_shaders(system_of("/data/user/0/x")) && !own_shaders(system_of("/home/a/drawslop"))
+}

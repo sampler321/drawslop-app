@@ -37,7 +37,9 @@ jobs:
       - name: Build
         run: PORTABLE=1 BLOOD=/opt/blood/blood sh native/linux/build.sh
       - name: Tests
-        run: /opt/blood/blood test
+        run: |
+          /opt/blood/blood test
+          g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests
       - name: Package
         run: |
           desktop-file-validate native/linux/drawslop.desktop

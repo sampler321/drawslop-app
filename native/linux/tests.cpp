@@ -1,5 +1,6 @@
 // Tests of the parts of the Linux side that need no window: pictures, names of files, one running copy per folder.
 // g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests
+#include "../ios/msl.h"
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
@@ -96,6 +97,12 @@ static void names() {
   for (const char *x : {"tif", "gif", "webp"}) { fake("1\n"); dialog(5, ""); IS(heard().find(x) == std::string::npos); }
 }
 
+/// Mac and iPad make their shaders out of the shared ones when they start. A new one they do not know stays as it is, and then nothing is drawn at all.
+static void metal() {
+  for (int part = 0; part < 4; part++) { int missing = 0; const std::string s = msl(MSL_PRE, part, "", &missing); IS(missing == 0);
+    for (const char *x : {":SV_Target", "\ncbuffer ", "\nTexture2D ", "\nSamplerState "}) IS(s.find(x) == std::string::npos); }
+}
+
 static void one() {
   char *c = getcwd(nullptr, 0); const std::string at = c; free(c);
   home = at + "/data"; mkdir("data", 0755); mkdir("data/Drawings", 0755); put("data/Drawings/own.slop", "x"); put("with space.slop", "x");
@@ -117,7 +124,7 @@ static void one() {
 int main(int n, char **v) {
   if (n > 1 && !strcmp(v[1], "second")) { home = "data"; char *c = getcwd(nullptr, 0); home = std::string(c) + "/data"; free(c); return firstOne(n > 2 && !strcmp(v[2], "--soon") ? 1000 : 10000) ? 0 : 1; }
   char d[] = "/tmp/drawslop-tests-XXXXXX"; const std::string me = linuxReal("/proc/self/exe"); if (!mkdtemp(d) || chdir(d) || symlink(me.c_str(), "self")) return 2;
-  pictures(); names(); one();
+  metal(); pictures(); names(); one();
   printf(bad ? "%d failed, see %s\n" : "all good\n", bad, d);
   if (!bad) { const std::string rm = std::string("rm -r ") + d; if (system(rm.c_str())) return 2; }
   return bad != 0;
