@@ -67,7 +67,7 @@ native/android/build.sh       # target/android/Drawslop.apk, signed with a key m
 native/mac/build.sh           # target/mac/Drawslop.app
 ```
 
-**Linux** (experimental, 64-bit Intel/AMD or ARM; needs a Wayland desktop and OpenGL ES 3.2):
+**Linux** (experimental, 64-bit Intel/AMD or ARM; Wayland or X11, needs OpenGL ES 3.2):
 
 ```sh
 native/linux/build.sh         # target/linux/drawslop; the packages it needs are at the top of the script
@@ -79,7 +79,7 @@ Opening and saving elsewhere uses `zenity` or `kdialog`, so have one of them. `n
 
 - `src/`, in Blood: the document, ink, curves, the brush engine, tools, files, exports and the interface. It draws its own buttons.
 - `native/shaders.hlsl.h`: what paint looks like, one source for all systems.
-- `native/ios/`: Metal, Apple Pencil. `native/mac/`: the same renderer in a Mac window. `native/host_win.cpp` and `native/win/`: Direct3D 11. `native/android/`: the renderer of Windows on OpenGL ES. `native/linux/`: the renderer of Android in a Wayland window, by [cinderflaer](https://github.com/cinderflaer).
+- `native/ios/`: Metal, Apple Pencil. `native/mac/`: the same renderer in a Mac window. `native/host_win.cpp` and `native/win/`: Direct3D 11. `native/android/`: the renderer of Windows on OpenGL ES. `native/linux/`: the renderer of Android in a Wayland or X11 window, first written by [cinderflaer](https://github.com/cinderflaer).
 - The Mac can run the iPad host without a window. It plays a script of pen events and is used for tests; see the end of `native/ios/host_ios.mm`.
 
 A stroke is a path with what the pen did. Paint is worked out from it by the graphics chip, at the size you look at, and can be thrown away at any time.

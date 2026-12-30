@@ -1,4 +1,4 @@
-// The Linux side of the app: Wayland + EGL/GLES 3.2 window, events, fonts, images, and files.
+// The Linux side of the app: Wayland or X11 window with EGL/GLES 3.2, events, fonts, images, and files.
 #pragma once
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -16,6 +16,9 @@
 
 #ifndef EGL_PLATFORM_WAYLAND_KHR
 #define EGL_PLATFORM_WAYLAND_KHR 0x31D8
+#endif
+#ifndef EGL_PLATFORM_X11_KHR
+#define EGL_PLATFORM_X11_KHR 0x31D5
 #endif
 #ifndef EGL_PLATFORM_SURFACELESS_MESA
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
@@ -115,18 +118,19 @@ static bool openWindow() {
   if (sscanf(z, "%ux%ux%f", &cw, &ch, &dpi) == 3) fixed = true;
  }
 
- bool useWayland = !script || getenv("WAYLAND_DISPLAY") != nullptr;
- if (useWayland && dslx_wl_open(cw, ch)) {
+ const bool x = getenv("DS_X11") && *getenv("DS_X11") == '1', seen = !script || getenv("WAYLAND_DISPLAY") != nullptr || x;
+ if (seen && dslx_wl_open(cw, ch)) {
   if (!fixed) {
    uint32_t pw = 0, ph = 0; float sc = 0;
    dslx_wl_dims(&pw, &ph, &sc);
    if (pw >= 64 && ph >= 64) { cw = pw; ch = ph; }
    if (sc > 0) dpi = sc;
   }
-  eD = getPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, dslx_wl_display());
-  if (eD == EGL_NO_DISPLAY) eD = eglGetDisplay((EGLNativeDisplayType)dslx_wl_display());
+  void* const d = dslx_x_on() ? dslx_x_display() : (void*)dslx_wl_display();
+  eD = getPlatformDisplay(dslx_x_on() ? EGL_PLATFORM_X11_KHR : EGL_PLATFORM_WAYLAND_KHR, d);
+  if (eD == EGL_NO_DISPLAY) eD = eglGetDisplay((EGLNativeDisplayType)d);
  } else {
-  if (!script) { logf("could not open Wayland window"); return false; }
+  if (!script) { logf("could not open a window: neither Wayland nor X11 answers"); return false; }
   headless = true;
   eD = getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY);
   if (eD == EGL_NO_DISPLAY) eD = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -142,7 +146,20 @@ static bool openWindow() {
  }
 
  EGLint n = 0;
- if (!headless) {
+ if (!headless && dslx_x_on()) {
+  // On X11 the window is there already, and only what looks like it fits: most with see-through dots don't.
+  const EGLint a[] = { EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE };
+  std::vector<EGLConfig> v(512);
+  if (!eglChooseConfig(eD, a, v.data(), (EGLint)v.size(), &n)) n = 0;
+  bool got = false;
+  for (EGLint i = 0; i < n && !got; i++) {
+   EGLint id = 0, many = 0;
+   eglGetConfigAttrib(eD, v[(size_t)i], EGL_NATIVE_VISUAL_ID, &id);
+   eglGetConfigAttrib(eD, v[(size_t)i], EGL_SAMPLES, &many);
+   if ((unsigned long)id == dslx_x_visual() && !many) { eF = v[(size_t)i]; got = true; }
+  }
+  if (!got) { logf("no EGL config for this X11 screen (%d looked at)", n); return false; }
+ } else if (!headless) {
   const EGLint a[] = {
    EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
    EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
@@ -191,7 +208,7 @@ static bool openWindow() {
  const EGLint pb[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
  eP = eglCreatePbufferSurface(eD, eF, pb);
  if (!headless) {
-  eS = eglCreateWindowSurface(eD, eF, (EGLNativeWindowType)dslx_wl_egl_window(), nullptr);
+  eS = eglCreateWindowSurface(eD, eF, dslx_x_on() ? (EGLNativeWindowType)dslx_x_window() : (EGLNativeWindowType)dslx_wl_egl_window(), nullptr);
   if (eS == EGL_NO_SURFACE) {
    logf("eglCreateWindowSurface failed: 0x%x", eglGetError());
    return false;
@@ -200,7 +217,7 @@ static bool openWindow() {
    logf("eglMakeCurrent (window) failed: 0x%x", eglGetError());
    return false;
   }
-  eglSwapInterval(eD, 0); // inStep() keeps time with the screen: waiting in here would never end while the window can't be seen, and nothing would be saved
+  eglSwapInterval(eD, dslx_x_on() ? 1 : 0); // X11 has nothing else to keep time with, and does not wait for a window that can't be seen. Wayland: inStep() keeps time with the screen: waiting in here would never end while the window can't be seen, and nothing would be saved
  } else {
   EGLSurface surf = (eP != EGL_NO_SURFACE) ? eP : EGL_NO_SURFACE;
   if (!eglMakeCurrent(eD, surf, surf, eC)) {

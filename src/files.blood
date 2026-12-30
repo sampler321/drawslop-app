@@ -112,13 +112,45 @@ pub fn App.place_svg(mut a: App) needs { Host, std.sys.Fs } {
 /// Puts the shapes of an SVG into the drawing, and picks them.
 pub fn App.place_svg_file(mut a: App, p: str) needs { Host, std.sys.Fs } {
     let .Some(t) = read(p) else { return a.say("Could not read that file") }
+    if !a.can_draw() { return }
     let v = import_svg(t)
     if v.len() == 0 { return a.say("No shapes found in that SVG") }
+    a.lay_down(t, mut v)
     a.mark()
     let out: Vec<u64> = []
     for s in v { out.push(a.add(s.clone())) }
     a.sel = move out
     a.tool = .Select
+}
+/// Where placed artwork goes: what came from here, or was made for a page of this size, right where it was. Anything else in the middle of the page,
+/// smaller when it would not fit, larger when it would hardly be seen.
+pub fn App.lay_down(a: App, t: str, mut v: Vec<Shape>) {
+    let (z, w, h) = (pt(a.doc.x, a.doc.y), a.doc.w, a.doc.h)
+    let (from, wide, high) = svg_page(t)
+    let same = std.f32.abs(wide - w) < 1.0 && std.f32.abs(high - h) < 1.0
+    if t.contains("$SVG_NAMES viewBox=") || (same && from.dist(z) < 0.5) { return }
+    let m = Mat.shift(z.x - from.x, z.y - from.y)
+    let k: f32 = 1.0
+    if !same {
+        let lo = pt(1.0e9, 1.0e9)
+        let hi = pt(-1.0e9, -1.0e9)
+        for s in v {
+            let e = bounds(rings(s, 0.5))
+            let g = if s.stroke { s.brush.size * 0.5 } else { 0.0 }
+            lo = pt(fmin(lo.x, e.0.x - g), fmin(lo.y, e.0.y - g))
+            hi = pt(fmax(hi.x, e.1.x + g), fmax(hi.y, e.1.y + g))
+        }
+        // How much of the page it takes, the way it is fullest.
+        let part = fmax((hi.x - lo.x) / fmax(w, 1.0), (hi.y - lo.y) / fmax(h, 1.0))
+        if !(part > 0.0 && part < 1.0e6) { return }
+        if part > 1.0 { k = 1.0 / part } else { if part < 0.1 { k = fmin(0.5 / part, 10000.0) } }
+        let c = lo.mix(hi, 0.5)
+        m = Mat { a: k, d: k, e: z.x + w * 0.5 - c.x * k, f: z.y + h * 0.5 - c.y * k }
+    }
+    for s in mut v {
+        s.map(m)
+        s.brush.size *= k
+    }
 }
 pub fn App.load_brush(mut a: App, mode: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let .Some(p) = a.ask(7) else { return }

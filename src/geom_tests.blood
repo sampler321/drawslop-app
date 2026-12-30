@@ -114,8 +114,18 @@ test "svg import reads what Illustrator and Inkscape write" {
     let v = import_svg("<svg><path d='M0 0H40V40H0zM20 20H60V60H20z'/><path d='M0 0H40V40H0zM10 10V30H30V10z' stroke='red'/><path fill-rule='evenodd' d='M0 0H40V40H0zM10 10H30V30H10z'/><path d='M0 0H40V40H0zM10 10H30V30H10z' stroke='#0f0'/></svg>")
     assert v.len() == 5 && v[0].paths.len() == 1 && near(total(rings(v[0], 0.02)), 2800.0, 1.0)
     assert v[1].paths.len() == 2 && v[1].stroke && v[2].paths.len() == 2 && v[3].paths.len() == 1 && !v[3].stroke && v[4].paths.len() == 2 && !v[4].fill
+    // Kept in an outline: a fill is cut, a line shows less, what lies outside is not there, and what lies wholly in it stays as it is.
+    let v = import_svg("<svg><defs><clipPath id='c'><rect width='50' height='50'/></clipPath></defs><g clip-path='url(#c)' transform='translate(100 0)'><rect x='30' y='30' width='40' height='40'/><path d='M0 25H90' stroke='red' stroke-width='2'/><circle cx='90' cy='90' r='9'/><circle cx='20' cy='20' r='9'/></g><rect width='9' height='9'/></svg>")
+    assert v.len() == 4 && near(total(rings(v[0], 0.02)), 400.0, 0.5) && near(v[0].paths[0].a[0].p.x, 140.0, 10.1)
+    assert v[1].stroke && v[1].area.len() == 1 && near(total(v[1].area), 2500.0, 0.5) && v[2].area.len() == 0 && v[2].paths[0].a.len() == 4 && v[3].area.len() == 0
+    // Broken lines: ten long, five apart, cut off straight; round ones are longer by a circle; and dots.
+    let v = import_svg("<svg fill='none' stroke='#f00' stroke-width='4'><path d='M0 0H40' stroke-dasharray='10 5'/><path d='M0 0H40' stroke-dasharray='10,5' stroke-dashoffset='-5'/><path d='M0 0H10V10' stroke-dasharray='100'/><g stroke-linecap='round'><path d='M0 0H50' stroke-dasharray='0 10'/><path d='M0 0H50'/></g></svg>")
+    assert v.len() == 5
+    assert v[0].fill && !v[0].stroke && v[0].paths.len() == 3 && near(total(rings(v[0], 0.02)), 120.0, 0.3) && near(v[0].fc.r, 1.0, 0.01)
+    assert v[1].paths.len() == 3 && near(total(rings(v[1], 0.02)), 100.0, 0.3) && v[2].paths.len() == 1 && near(total(rings(v[2], 0.02)), 80.0, 0.3)
+    assert v[3].paths.len() > 4 && near(total(rings(v[3], 0.02)), v[3].paths.len().to_f32() * 12.566, 1.5) && v[4].stroke
     // Damaged ones are read as far as they go.
-    let whole = "<svg><style>.a{fill:#f00}</style><g transform='translate(10 20) rotate(30) scale(2,1.5) skewX(5)' opacity='.5'><path class='a' d='M10,10 L 100-50.5.5 h20v-3 C1 2 3 4 5 6 S7 8 9 10 Q1 2 3 4T5 6 A25 26 -30 0 1 50 -25 a1,1 0 01 1,1z m5 5l1e2 3e-1'/><rect x='5' width='70' height='40' rx='6'/><circle cx='30' r='20' fill='Ł'/></g><use href='#q' x='4'/><rect id='q' width='50%' height='9' fill='url(#g)'/><radialGradient id='g' r='40%'><stop/><stop offset='.5' stop-color='#fff'/></radialGradient><polygon points='1,2 30,40 50 60'/></svg>"
+    let whole = "<svg><style>.a{fill:#f00}</style><g transform='translate(10 20) rotate(30) scale(2,1.5) skewX(5)' opacity='.5'><path class='a' d='M10,10 L 100-50.5.5 h20v-3 C1 2 3 4 5 6 S7 8 9 10 Q1 2 3 4T5 6 A25 26 -30 0 1 50 -25 a1,1 0 01 1,1z m5 5l1e2 3e-1'/><rect x='5' width='70' height='40' rx='6'/><circle cx='30' r='20' fill='Ł' stroke='red' stroke-dasharray='5 3 1' clip-path='url(#k)'/><clipPath id='k'><rect width='9' height='9'/></clipPath></g><use href='#q' x='4'/><rect id='q' width='50%' height='9' fill='url(#g)'/><radialGradient id='g' r='40%'><stop/><stop offset='.5' stop-color='#fff'/></radialGradient><polygon points='1,2 30,40 50 60'/></svg>"
     let s: u64 = 4711
     let some: u64 = 0
     for i in 0..600 {

@@ -1,5 +1,5 @@
 /* What pen, fingers and keys become, without a desktop: the listeners of wl_shim.c are called as Wayland would.
-   clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -o target/linux/hands && target/linux/hands */
+   clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -ldl -o target/linux/hands && target/linux/hands */
 #include "linux/wl_shim.c"
 #include <stdio.h>
 static int bad;
@@ -146,6 +146,30 @@ int main(void) {
       for (int i = 0; i < 4; i++) { IS(next()); if (i) IS(e.t - was == 10); was = e.t; } }
     touch_motion(0, 0, 5, 0, F(1), F(1)); /* another clock */
     IS(next() && now_ms() - e.t < 50);
+    touch_motion(0, 0, (uint32_t)(mono_ns() / 1000000ull) - 5000, 0, F(1), F(1)); /* longer ago than the app is there */
+    IS(next());
+
+    /* A pen on X11: pressure, tilt and turning between the ends the driver tells, and only what changed. */
+    {
+        g_wl.scale = 1; g_wl.pen_in_prox = 0; g_wl.pen_pending_kind = 0; g_wl.pen_dirty = 0; g_wl.mods = 0;
+        struct x_dev q = { .id = 9, .pen = 1, .eraser = 1, .turns = 1, .at = { 2, 3, 4, 5 }, .lo = { 0, -64, -64, -900 }, .hi = { 2048, 63, 63, 899 } };
+        q.tool.is_eraser = 1; q.tool.has_pressure = 1;
+        g_x.dev[0] = q; g_x.devs = 1;
+        double v[6] = { 0, 0, 1024, 30, -20, -900 };
+        unsigned char m[1] = { 63 };
+        XIDeviceEvent x = { .evtype = XI_ButtonPress, .detail = 1, .sourceid = 9, .event_x = 100.5, .event_y = 50.25, .valuators = { 1, m, v } };
+        x.mods.effective = ControlMask;
+        XGenericEventCookie c = { .evtype = XI_ButtonPress, .data = &x };
+        x_input(&c);
+        IS(next() && e.kind == 1 && e.dev == 1 && e.x == 100.5f && e.y == 50.25f && fabsf(e.p - .5f) < .001f && e.tx == 30 && e.ty == -20 && e.flags == (1 | 8) && fabsf(e.tw - 180) < .1f);
+        double w[1] = { 2048 };
+        m[0] = 4; x.evtype = c.evtype = XI_Motion; x.detail = 0; x.valuators.values = w; x.mods.effective = 0; x.event_x = 101;
+        x_input(&c);
+        IS(next() && e.kind == 2 && e.p == 1 && e.tx == 30 && e.flags == 1 && !next());
+        x.evtype = c.evtype = XI_ButtonRelease; x.detail = 1; m[0] = 0;
+        x_input(&c);
+        IS(next() && e.kind == 3 && e.p == 0 && !next());
+    }
     printf(bad ? "%d failed\n" : "all good\n", bad);
     return bad != 0;
 }

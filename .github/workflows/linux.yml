@@ -24,7 +24,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends clang-19 lld-19 llvm-19 g++ pkg-config libwayland-bin wayland-protocols glslang-tools spirv-cross \
             libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libfreetype-dev libfontconfig-dev libpng-dev libjpeg62-turbo-dev zlib1g-dev \
-            git file squashfs-tools desktop-file-utils curl ca-certificates libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core zenity
+            git file squashfs-tools desktop-file-utils curl ca-certificates libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core zenity \
+            libx11-dev libxi-dev xvfb openbox xdotool
           for t in clang clang++ ld.lld llvm-strip; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
       - uses: actions/checkout@v4
       - name: Blood
@@ -40,7 +41,7 @@ jobs:
         run: |
           /opt/blood/blood test
           g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests
-          clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -o target/linux/hands && target/linux/hands
+          clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -ldl -o target/linux/hands && target/linux/hands
       - name: Package
         run: |
           desktop-file-validate native/linux/drawslop.desktop
@@ -48,6 +49,8 @@ jobs:
           sh native/linux/package.sh "$V" /tmp/runtime
       - name: It draws and exports
         run: sh native/linux/smoke.sh target/linux/pack/drawslop/drawslop target/linux/smoke
+      - name: It works on X11
+        run: sh native/linux/x11_smoke.sh target/linux/pack/drawslop/drawslop
       - uses: actions/upload-artifact@v4
         with:
           name: Drawslop-linux-${{ matrix.arch }}

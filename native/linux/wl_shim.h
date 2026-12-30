@@ -9,11 +9,17 @@ struct wl_display;
 struct wl_surface;
 struct wl_egl_window;
 
+/* Opens the window: on Wayland, or else on X11. All that follows is for either. */
 int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h);
 void    dslx_wl_close(void);
 struct wl_display    *dslx_wl_display(void);
 struct wl_surface    *dslx_wl_surface(void);
 struct wl_egl_window *dslx_wl_egl_window(void);
+/* Whether it is an X11 window, and then what EGL needs of it. */
+int32_t dslx_x_on(void);
+void   *dslx_x_display(void);
+unsigned long dslx_x_window(void);
+unsigned long dslx_x_visual(void);
 void    dslx_wl_resize_egl(uint32_t phys_w, uint32_t phys_h);
 void    dslx_wl_dims(uint32_t *out_phys_w, uint32_t *out_phys_h, float *out_scale);
 int32_t dslx_wl_take_resized(uint32_t *out_phys_w, uint32_t *out_phys_h, float *out_scale);

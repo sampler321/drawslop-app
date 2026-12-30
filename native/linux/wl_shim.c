@@ -5,6 +5,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -162,7 +163,7 @@ static void q_push(DsEv ev) {
     uint32_t t = now_ms();
     if (ev.t) {
         uint32_t ago = (uint32_t)(mono_ns() / 1000000ull) - ev.t;
-        if (ago < 1000 && ago <= t) t -= ago;
+        if (ago < 60000 && ago <= t) t -= ago; /* also when the app was busy for a while: with one time for all, a whole line is a dot */
         if (t < g_wl.last_t) t = g_wl.last_t;
     }
     g_wl.last_t = t;
@@ -270,7 +271,10 @@ static void update_phys_dims(void) {
     }
 }
 
+int32_t dslx_x_on(void);
+static void x_cursor(void);
 static void apply_cursor(void) {
+    if (dslx_x_on()) { x_cursor(); return; }
     if (!g_wl.pointer || !g_wl.pointer_serial) return;
     if (g_wl.cursor_applied_serial == g_wl.pointer_serial &&
         g_wl.cursor_applied_kind == g_wl.cursor_kind) {
@@ -560,6 +564,13 @@ static void pinch_ask(void) {
 }
 
 /* ---- wl_keyboard listener (xkbcommon) ---- */
+/* The letter where that key is on an American keyboard. */
+static uint32_t key_place(uint32_t key) {
+    static const char rows[] = "QWERTYUIOP\0\0\0\0ASDFGHJKL\0\0\0\0\0ZXCVBNM";
+    if (key == KEY_LEFTBRACE) return 219;
+    if (key == KEY_RIGHTBRACE) return 221;
+    return key >= KEY_Q && key <= KEY_M ? (uint32_t)(unsigned char)rows[key - KEY_Q] : 0;
+}
 /* The key as a shortcut. On a keyboard without Latin letters Ctrl+Z is still the key that has Z in one of its other layouts, or where Z is on an American one. */
 static uint32_t key_vk(uint32_t key) {
     const xkb_keycode_t code = (xkb_keycode_t)(key + 8);
@@ -571,10 +582,7 @@ static uint32_t key_vk(uint32_t key) {
         const xkb_keysym_t *v;
         if (xkb_keymap_key_get_syms_by_level(g_wl.xkb_keymap, code, i, 0, &v) == 1 && (vk = xkb_keysym_to_vk(v[0]))) return vk;
     }
-    static const char rows[] = "QWERTYUIOP\0\0\0\0ASDFGHJKL\0\0\0\0\0ZXCVBNM";
-    if (key == KEY_LEFTBRACE) return 219;
-    if (key == KEY_RIGHTBRACE) return 221;
-    return key >= KEY_Q && key <= KEY_M ? (uint32_t)(unsigned char)rows[key - KEY_Q] : 0;
+    return key_place(key);
 }
 static void key_say(uint32_t kind, uint32_t key, uint32_t flags, uint32_t time) {
     DsEv ev = {0};
@@ -1073,8 +1081,18 @@ static const struct wl_registry_listener reg_l = {
     .global_remove = reg_global_remove,
 };
 
-/* ---- Public Wayland C shim API ---- */
-int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h) {
+/* When the held key is due again, if that is sooner. */
+static int until_key(int timeout_ms) {
+    if (!g_wl.rep_at || !timeout_ms) return timeout_ms;
+    const uint64_t n = mono_ns();
+    const int left = n >= g_wl.rep_at ? 0 : (int)((g_wl.rep_at - n + 999999ull) / 1000000ull);
+    return timeout_ms < 0 || left < timeout_ms ? left : timeout_ms;
+}
+
+#include "x11.h"
+
+/* ---- Public C shim API: Wayland, or X11 when there is none ---- */
+static int32_t wl_open_(uint32_t init_w, uint32_t init_h) {
     memset(&g_wl, 0, sizeof(g_wl));
     g_wl.logical_w = init_w > 0 ? (float)init_w : 1280.0f;
     g_wl.logical_h = init_h > 0 ? (float)init_h : 800.0f;
@@ -1140,7 +1158,22 @@ int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h) {
     return 1;
 }
 
+int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h) {
+    /* DS_X11=1: that one, also where there is Wayland. */
+    const char *x = getenv("DS_X11");
+    const int none = !getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET") && !getenv("XDG_RUNTIME_DIR") && getenv("DISPLAY");
+    if (!(x && *x == '1') && !none && wl_open_(init_w, init_h)) return 1;
+    memset(&g_wl, 0, sizeof(g_wl));
+    g_wl.logical_w = init_w > 0 ? (float)init_w : 1280.0f;
+    g_wl.logical_h = init_h > 0 ? (float)init_h : 800.0f;
+    g_wl.t0_ns = mono_ns();
+    if (x_open()) return 1;
+    dslx_wl_close();
+    return 0;
+}
+
 void dslx_wl_close(void) {
+    x_close();
     if (g_wl.frame_cb) wl_callback_destroy(g_wl.frame_cb);
     if (g_wl.xkb_state) xkb_state_unref(g_wl.xkb_state);
     if (g_wl.xkb_keymap) xkb_keymap_unref(g_wl.xkb_keymap);
@@ -1208,11 +1241,12 @@ int32_t dslx_wl_is_open(void) { return g_wl.open; }
 int32_t dslx_wl_is_closing(void) { return g_wl.closing; }
 
 void dslx_wl_set_title(const uint8_t *title, size_t len) {
-    if (!g_wl.xdg_toplevel) return;
+    if (!g_wl.xdg_toplevel && !g_x.on) return;
     char buf[512];
     size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
     if (n > 0 && title) memcpy(buf, title, n);
     buf[n] = '\0';
+    if (g_x.on) { if (g_x.on > 0) x_title(buf); return; }
     xdg_toplevel_set_title(g_wl.xdg_toplevel, buf);
     if (g_wl.display) wl_display_flush(g_wl.display);
 }
@@ -1220,11 +1254,17 @@ void dslx_wl_set_title(const uint8_t *title, size_t len) {
 void dslx_wl_set_cursor(uint32_t kind) {
     if (g_wl.cursor_kind == kind) return;
     g_wl.cursor_kind = kind;
-    apply_cursor();
+    if (g_x.on >= 0) apply_cursor();
+    if (g_x.on > 0) g_x.f.XFlush(g_x.d);
     if (g_wl.display) wl_display_flush(g_wl.display);
 }
 
 int32_t dslx_wl_toggle_fullscreen(void) {
+    if (g_x.on > 0) {
+        g_wl.fullscreen = !g_wl.fullscreen;
+        x_full();
+        return 1;
+    }
     if (!g_wl.xdg_toplevel) return 0;
     g_wl.fullscreen = !g_wl.fullscreen;
     if (g_wl.fullscreen) xdg_toplevel_set_fullscreen(g_wl.xdg_toplevel, NULL);
@@ -1234,6 +1274,7 @@ int32_t dslx_wl_toggle_fullscreen(void) {
 }
 
 static int32_t wl_poll_dispatch_(int timeout_ms, int32_t also_queued) {
+    if (g_x.on) return x_poll(timeout_ms, also_queued);
     if (!g_wl.display) return -1;
     if (wl_display_dispatch_pending(g_wl.display) < 0) {
         g_wl.closing = 1;
@@ -1258,11 +1299,7 @@ static int32_t wl_poll_dispatch_(int timeout_ms, int32_t also_queued) {
     if (g_wl.q_head != g_wl.q_tail && !also_queued) {
         timeout_ms = 0;
     }
-    if (g_wl.rep_at && timeout_ms) {
-        const uint64_t n = mono_ns();
-        const int left = n >= g_wl.rep_at ? 0 : (int)((g_wl.rep_at - n + 999999ull) / 1000000ull);
-        if (timeout_ms < 0 || left < timeout_ms) timeout_ms = left;
-    }
+    timeout_ms = until_key(timeout_ms);
     struct pollfd pfd = { .fd = wl_display_get_fd(g_wl.display), .events = events, .revents = 0 };
     int r = poll(&pfd, 1, timeout_ms);
     if (r < 0) {
@@ -1315,7 +1352,7 @@ static void q_drop_input(void) {
     g_wl.q_tail = to;
 }
 void dslx_wl_idle(void) {
-    if (g_wl.display && wl_poll_dispatch(0) >= 0) q_drop_input();
+    if ((g_wl.display || g_x.on) && wl_poll_dispatch(0) >= 0) q_drop_input();
 }
 
 static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
@@ -1352,5 +1389,8 @@ int32_t dslx_wl_pop_event(DsEv *out) {
     if (!out || g_wl.q_head == g_wl.q_tail) return 0;
     *out = g_wl.q[g_wl.q_head];
     g_wl.q_head = (g_wl.q_head + 1) % EV_CAP;
+    static int hear = -1; /* DS_HEAR=1: writes down all that comes in, for a pen that does odd things */
+    if (hear < 0) hear = getenv("DS_HEAR") != NULL;
+    if (hear) fprintf(stderr, "[drawslop] heard %u from %u.%u flags %u key %u at %.2f %.2f press %.3f tilt %.1f %.1f turn %.2f, %u ms\n", out->kind, out->dev, out->id, out->flags, out->key, out->x, out->y, out->p, out->tx, out->ty, out->tw, out->t);
     return 1;
 }

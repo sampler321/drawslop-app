@@ -7,14 +7,14 @@
 #   - Debian/Ubuntu:
 #       clang lld pkg-config wayland-scanner wayland-protocols glslang-tools spirv-cross
 #       libwayland-dev libxkbcommon-dev libegl-dev libgles-dev
-#       libfreetype-dev libfontconfig-dev libpng-dev libjpeg-dev
+#       libfreetype-dev libfontconfig-dev libpng-dev libjpeg-dev libx11-dev libxi-dev
 #   - Fedora:
 #       clang lld pkgconf-pkg-config wayland-devel wayland-protocols-devel glslang spirv-cross-cli
 #       libxkbcommon-devel mesa-libEGL-devel mesa-libGLES-devel
-#       freetype-devel fontconfig-devel libpng-devel libjpeg-turbo-devel
+#       freetype-devel fontconfig-devel libpng-devel libjpeg-turbo-devel libX11-devel libXi-devel
 #   - Arch:
 #       clang lld pkgconf wayland wayland-protocols glslang spirv-cross
-#       libxkbcommon libglvnd freetype2 fontconfig libpng libjpeg-turbo
+#       libxkbcommon libglvnd freetype2 fontconfig libpng libjpeg-turbo libx11 libxi
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

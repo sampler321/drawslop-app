@@ -136,3 +136,24 @@ test "the log says what was exported and how, and no name" {
     assert out_words(ExportSet { kind: OUT_AI, strokes: true }) == "Illustrator strokes" && out_words(ExportSet { kind: OUT_AI, strokes: false }) == "Illustrator exact look"
     assert out_words(ExportSet { kind: OUT_PNG }) == "PNG" && out_words(ExportSet { kind: OUT_PDF }) == "PDF"
 }
+
+test "placed artwork lands where it can be seen, and what came from here right where it was" {
+    provide { Host, std.sys.Host } {
+        let a = canvas()
+        let (w, h) = (a.doc.w, a.doc.h)
+        for q in [(24.0f32, 24.0f32, 0.5f32), (90000.0, 1000.0, 1.0), (w * 0.5, h * 0.25, 0.5)] {
+            let t = "<svg width='${q.0}' height='${q.1}'><rect width='${q.0}' height='${q.1}' /></svg>"
+            let v = import_svg(t)
+            a.lay_down(t, mut v)
+            let e = bounds(rings(v[0], 0.05))
+            assert e.0.mix(e.1, 0.5).dist(pt(a.doc.x + w * 0.5, a.doc.y + h * 0.5)) < 0.1
+            assert std.f32.abs(fmax((e.1.x - e.0.x) / w, (e.1.y - e.0.y) / h) - q.2) < 0.001
+        }
+        // Made for a page of this size, and written by this app.
+        for t in ["<svg viewBox='10 20 $w $h'><path d='M15 27h9' stroke='red'/></svg>", "<svg$SVG_NAMES viewBox=\"${a.doc.x + 90.0} 7 50 50\"><path d='M${a.doc.x + 5.0} ${a.doc.y + 7.0}h9' stroke='red'/></svg>"] {
+            let v = import_svg(t)
+            a.lay_down(t, mut v)
+            assert v[0].paths[0].a[0].p.dist(pt(a.doc.x + 5.0, a.doc.y + 7.0)) < 0.01 && v[0].brush.size == 1.0
+        }
+    }
+}
