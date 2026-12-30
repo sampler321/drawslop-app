@@ -39,11 +39,30 @@ pub test "a drawing that comes in in steps is the same drawing" {
         let c = App { data: dir.clone() }
         c.sync_dirty()
         c.reset()
+        let _ = try std.sys.Fs.remove("$dir/Drawings/Unreadable.txt")
         let _ = try std.sys.write_text(to, "{\"v\":1,\"doc\":{\"lay")
         c.send_for(to)
         by_hand(mut c)
         c.arrive_step(1.0e9)
         assert !c.arrive.on && ((try std.sys.Fs.read_text("$dir/Drawings/Unreadable.txt")).ok() ?? "").len() > 10
+        // Moved away as it was, whatever is in it, beside the first.
+        let _ = try std.sys.Fs.remove("$dir/Drawings/Unreadable 2.txt")
+        let junk: Vec<u8> = [255, 0, 200, 7, 128, 255, 12]
+        let _ = try std.sys.Fs.write_atomic(to, junk)
+        c.send_for(to)
+        by_hand(mut c)
+        assert !c.arrive.on && ((try std.sys.Fs.read("$dir/Drawings/Unreadable 2.txt")).ok() ?? []) == junk && !((try std.sys.Fs.exists(to)).ok() ?? true)
+        // A damaged letter in a name is no reason to lose the drawing.
+        let raw: Vec<u8> = []
+        for e in std.bytes.of_str(t) { raw.push(e) }
+        let at = t.find("\"name\":\"") ?? 0
+        assert at > 0
+        raw[at + 8] = 255
+        let _ = try std.sys.Fs.write_atomic(to, raw)
+        c.send_for(to)
+        by_hand(mut c)
+        c.arrive_step(1.0e9)
+        assert !c.arrive.on && c.pool.len() == b.pool.len()
     }
 }
 pub test "a drawing from the shelf comes in in steps, and the one that was open is kept" {

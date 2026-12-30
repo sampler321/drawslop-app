@@ -260,3 +260,32 @@ test "a set renamed only in capitals leaves no second file where the disk tells 
         assert a.sets[0] == "Ink" && v.len() == 1 && v[0].name == "Ink.slopbrush"
     }
 }
+test "a drawing that can not be saved is told, tried again, and told when it works" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("nospace")
+        let good = a.data.clone()
+        daub(mut a, 20.0)
+        a.now = 1000.0
+        a.changed = true
+        a.data = "/dev/null/nowhere"
+        a.autosave()
+        assert a.scribe.bad && a.toast.starts_with("Could not save") && a.saved_at == 1000.0
+        a.busy_at = 500.0
+        a.toast = ""
+        a.now = 9000.0
+        assert !a.save_due()
+        a.now = 17000.0
+        assert a.save_due()
+        // Not said over and over.
+        a.autosave()
+        assert a.scribe.bad && a.toast.is_empty()
+        a.now = 62000.0
+        a.autosave()
+        assert a.toast.starts_with("Could not save")
+        a.data = move good
+        a.autosave()
+        assert !a.scribe.bad && a.toast == "Your drawing is saved again"
+        a.now = 99000.0
+        assert !a.save_due()
+    }
+}

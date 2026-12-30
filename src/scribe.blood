@@ -2,8 +2,9 @@
 /// The new file is written next to the old one. The app itself puts it in its place, so an older one that comes in late never replaces a newer one.
 namespace drawslop
 
+/// bad: the last one failed, and told: when that was said.
 /// post: ready to be sent. n: the number of the last one that counts, 0 when what was written since is newer. there: the thread is.
-pub struct Scribe { there: bool = false, post: Option<Save> = .None, n: u64 = 0, last: u64 = 0 }
+pub struct Scribe { there: bool = false, post: Option<Save> = .None, n: u64 = 0, last: u64 = 0, bad: bool = false, told: f32 = -99999.0 }
 pub struct Written { n: u64 = 0, ok: bool = false, ms: f32 = 0.0 }
 
 fn next_to(data: str) -> str { "$data/autosave.new" }
@@ -16,6 +17,20 @@ pub fn write_down(move q: Save) -> Written needs { std.sys.Fs } {
     let ok = keep_file(to, t)
     Written { n: n, ok: ok, ms: ((std.perf.now_ns() - from) / 1000).to_f32() / 1000.0 }
 }
+/// Whoever draws on while nothing can be saved has to know: said at once, and again every minute until it works.
+pub fn App.save_went(mut a: App, ok: bool) {
+    if ok {
+        if a.scribe.bad { a.say("Your drawing is saved again") }
+        a.scribe.bad = false
+        a.scribe.told = -99999.0
+        return
+    }
+    a.scribe.bad = true
+    if a.now - a.scribe.told < 60000.0 { return }
+    a.scribe.told = a.now
+    a.say("Could not save your drawing. There may be no space left")
+    a.toast_t += 6000.0
+}
 /// It has been written.
 pub fn App.written_down(mut a: App, w: Written) needs { std.sys.Fs } {
     if w.n != a.scribe.n { return }
@@ -23,6 +38,7 @@ pub fn App.written_down(mut a: App, w: Written) needs { std.sys.Fs } {
     a.save_ms = w.ms
     if w.ok && (try std.sys.Fs.rename(next_to(a.data), "${a.data}/autosave.slop")).is_ok() {
         a.look.want = a.look.mark == a.look_mark()
+        a.save_went(true)
         return
     }
     // Then in the old way.
@@ -43,7 +59,8 @@ fn App.hand_over(mut a: App, move q: Save) needs { std.sys.Fs } {
         a.scribe.post = .Some(move q)
         return
     }
-    let _ = keep_file("${a.data}/autosave.slop", q.text())
+    let ok = keep_file("${a.data}/autosave.slop", q.text())
+    a.save_went(ok)
 }
 /// The autosave of right now, that need not be there when this returns.
 pub fn App.autosave_soon(mut a: App) needs { std.sys.Fs } {
@@ -81,7 +98,9 @@ pub fn App.save_quietly(mut a: App, calm: bool) -> bool needs { Host, std.sys.Fs
 /// Whether it is time to begin one: as soon as the hand rests. Whoever never rests is saved between two strokes now and then.
 /// A large drawing takes longer to write, so more time goes by between two of them.
 pub fn App.save_due(a: App) -> bool {
-    if !a.changed || a.saving.on || a.data.is_empty() || a.scribe.n > 0 || a.drag != .None || a.down || a.busy_at <= a.saved_at { return false }
+    if !a.changed || a.saving.on || a.data.is_empty() || a.scribe.n > 0 || a.drag != .None || a.down { return false }
     let since = a.now - a.saved_at
+    // One that failed is tried again, also when nothing new was drawn.
+    if a.busy_at <= a.saved_at { return a.scribe.bad && since > 15000.0 }
     since > fmax(4000.0, a.save_ms * 40.0) && a.now - a.busy_at > (if since > 30000.0 { 150.0 } else { 1500.0 })
 }

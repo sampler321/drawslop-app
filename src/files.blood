@@ -25,6 +25,13 @@ priv fn on_android() -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists("/sys
 priv fn write(path: str, text: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.write_atomic(path, text)).is_ok() }
 priv fn read(path: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() }
 
+/// The text of a drawing, also when a few bytes of it are damaged: often only a name suffers.
+pub fn drawn_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(t) { return .Some(t) }
+    let .Some(raw) = (try std.sys.Fs.read(path)).ok() else { return .None }
+    .Some(std.text.from_utf8_lossy(raw))
+}
+
 pub fn App.load_text(mut a: App, text: str) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let .Some(f) = read_doc(text) else { return false }
     if !f.fits_together() { return false }
@@ -102,7 +109,8 @@ pub fn App.autosave(mut a: App) needs { std.sys.Fs } {
     a.saving = Save {}
     a.scribe.post = .None
     a.scribe.n = 0
-    let _ = keep_file("${a.data}/autosave.slop", a.encode(false))
+    let ok = keep_file("${a.data}/autosave.slop", a.encode(false))
+    a.save_went(ok)
     a.saved_at = a.now
 }
 pub fn App.place_svg(mut a: App) needs { Host, std.sys.Fs } {

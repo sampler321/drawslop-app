@@ -208,7 +208,7 @@ fn App.no_home(mut a: App) {
 pub fn App.open_past(mut a: App, name: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if name == a.kept_as { return }
     if a.scribe.there && !a.arrive.on { return a.send_past(name) }
-    let .Some(t) = (try std.sys.Fs.read_text(a.file_of(name, false))).ok() else { return a.say("Could not read that drawing") }
+    let .Some(t) = drawn_text(a.file_of(name, false)) else { return a.say("Could not read that drawing") }
     if !a.set_aside() { return }
     if !a.load_text(t) { return a.say("Could not read that drawing") }
     a.opening = true
@@ -284,7 +284,7 @@ fn App.open_file(mut a: App, from: str, copy: bool) needs { Host, std.sys.Fs, st
         a.leave_home()
         return a.open_past(stem_of(p))
     }
-    let .Some(t) = (try std.sys.Fs.read_text(p)).ok() else { return a.say("Could not read that file") }
+    let .Some(t) = drawn_text(p) else { return a.say("Could not read that file") }
     if !a.set_aside() { return }
     if !a.load_text(t) { return a.say("That is not a Drawslop document") }
     a.opening = true

@@ -4,7 +4,7 @@ namespace drawslop
 
 /// Work for the other thread, and what comes back.
 pub enum Job { Write { q: Save }, Keep { q: Save, to: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Library { path: str, data: str } }
-pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, text: str, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Opened { c: Crate } }
+pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Opened { c: Crate } }
 /// on: a drawing is on its way. all: its strokes, meshes: as triangles, at: how many of them are in place. oven: tips and papers still being made, trays: made and not put down yet.
 /// long: what may take minutes, for a thread that nothing else waits for. libs: brush libraries still being opened.
 /// mine: what the brush in hand asked for and is not here yet. small: the same for the lists of brushes.
@@ -22,12 +22,10 @@ pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
             .Kept { ok: keep_file(to, k.text()) }
         }
         .Read { path } => {
-            let t = (try std.sys.Fs.read_text(path)).ok() ?? ""
+            let t = drawn_text(path) ?? ""
             let f = read_doc(t)
             let n = t.len()
-            // The text only goes back when nothing could be made of it.
-            if f.is_some() { t = "" }
-            .Got { f: move f, text: move t, n: n }
+            .Got { f: move f, n: n }
         }
         .Shape_ { f, l, art } => {
             let doc = move f
@@ -57,7 +55,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
     match move r {
         .Wrote { w } => a.written_down(w)
         .Kept { ok } => a.aside_done(ok)
-        .Got { f, text, n } => {
+        .Got { f, n } => {
             let good = false
             // Handed on whole: copying a large drawing takes longer than a frame.
             if move f is .Some(d) { if d.fits_together() {
@@ -70,7 +68,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
             } }
             if !good {
                 a.arrive.on = false
-                if a.arrive.past.is_empty() { a.unreadable(text) } else {
+                if a.arrive.past.is_empty() { a.unreadable() } else {
                     // The one that was open is on the shelf.
                     a.arrive.past = ""
                     a.doc = Doc { layers: a.doc.layers.clone() }
@@ -148,11 +146,20 @@ pub fn App.unload_step(mut a: App) needs { Host, std.sys.Fs } {
     a.frames = 3
 }
 /// Keeps a drawing that can't be read instead of writing over it.
-pub fn App.unreadable(mut a: App, t: str) needs { std.sys.Fs } {
-    if t.len() <= 2 { return }
+pub fn App.unreadable(mut a: App) needs { std.sys.Fs } {
+    let from = "${a.data}/autosave.slop"
+    if !((try std.sys.Fs.exists(from)).ok() ?? false) { return }
+    // One of nothing at all is no drawing; one that can not even be looked into may well be.
+    if (try std.sys.Fs.read(from)).ok() is .Some(raw) { if raw.len() <= 2 { return } }
     let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
-    let _ = try std.sys.Fs.write_atomic("${a.data}/Drawings/Unreadable.txt", t)
-    a.say("The last drawing could not be read; it is kept in Drawings")
+    // Moved as it is, beside earlier ones.
+    let to = "${a.data}/Drawings/Unreadable.txt"
+    for k in 2..100u64 {
+        if !((try std.sys.Fs.exists(to)).ok() ?? false) { break }
+        to = "${a.data}/Drawings/Unreadable $k.txt"
+    }
+    if (try std.sys.Fs.rename(from, to)).is_ok() { a.say("The last drawing could not be read; it is kept in Drawings") } else { a.say("The last drawing could not be read") }
+    a.toast_t += 6000.0
 }
 /// Whether an event can wait until the drawing is there: the pen that hovers, and another size of the screen.
 pub fn can_wait(e: Ev) -> bool { e.kind == 8 || e.kind == 10 || e.kind == 14 }

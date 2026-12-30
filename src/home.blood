@@ -228,7 +228,7 @@ pub fn App.peek_next(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
 /// Paints a drawing that is not on the canvas, behind the home screen, and keeps that as its preview.
 /// It is a second drawing in every way: the one on the canvas is never touched, its undo steps included.
 fn App.peek(mut a: App, file: str, to: str) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
-    let .Some(t) = (try std.sys.Fs.read_text(file)).ok() else { return false }
+    let .Some(t) = drawn_text(file) else { return false }
     let b = App { data: a.data.clone(), w: a.w, h: a.h, dpi: a.dpi, now: a.now, light: a.light, base_at: a.end, made: a.made, stamp: a.stamp, ink_there: a.ink_there, photo_in: a.photo_in.clone(), photo_ok: a.photo_ok, skin_in: a.skin_in.clone(), sheet_in: a.sheet_in, inks: a.inks }
     swap_kit(mut a, mut b)
     b.ui = a.ui.clone()
