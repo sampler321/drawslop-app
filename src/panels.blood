@@ -729,6 +729,20 @@ priv fn photo_menu(mut a: App) needs { Host, std.sys.Fs } {
         a.busy = true
     }
 }
+/// The small picture of the page is asked for again when anything it shows is another: a layer, how the layers lie over each other, or the page under them.
+fn App.nav_watch(mut a: App) {
+    for k in a.dirty { if k { a.nav_new = true } }
+    if !a.nav { return }
+    let q = a.doc.photo
+    let s = a.doc.sheet
+    let look = "${a.doc.bg.r} ${a.doc.bg.g} ${a.doc.bg.b} ${a.doc.clear} ${a.doc.paper} ${s.kind} ${s.op} ${s.size} ${s.grey} ${q.how} ${q.op} ${q.x} ${q.y} ${q.k} ${a.photo_ok} ${a.doc.x} ${a.doc.y} ${a.doc.w} ${a.doc.h}"
+    for l in a.doc.layers { look = "$look|${l.tex} ${l.visible} ${l.ghost} ${l.clip} ${l.opacity} ${l.blend} ${l.grain} ${l.grain_size} ${l.grain_ink}" }
+    let k = mark_of(look)
+    if k != a.nav_look {
+        a.nav_look = k
+        a.nav_new = true
+    }
+}
 priv fn canvas_menu(mut a: App) needs { Host } {
     if a.paper_open {
         let d = a.dpi

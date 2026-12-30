@@ -162,6 +162,14 @@ struct LState{UINT n;float m[6];bool ok,due;};static LState ls[MAXL]; // due: th
 static bool handHas[MAXL];static float handSheet; // see win/hand.h
 /// What a frame painted, for the log when it was slow: lines, strokes of dabs, dabs laid ahead, strokes that smudge, cuts, settled, layers done, smaller copies.
 struct Did{UINT line=0,stroke=0,dab=0,mix=0,cut=0,settled=0,layer=0,mip=0,wide=0;};static Did did,didProbed;
+/// A finished picture that is shown smaller than it is. Only where these have smaller copies, see texs(): an empty one made the navigator half see-through.
+static void smaller(ID3D11ShaderResourceView*v){
+#ifndef _WIN32
+ if(v)C->GenerateMips(v);
+#else
+ (void)v;
+#endif
+}
 static void sharp(int t){if(ls[t].due&&lyV[t]){did.mip++;ls[t].due=false;C->GenerateMips(lyV[t]);}}
 static struct{int t=-1;UINT at;float m[6];UINT inAt=0,inTo=0;/* strokes with one mask that come one by one: the first of them, and where they end */}job;static bool pending,navOwes=false,dirt[MAXL]; // the screen is not finished yet; only the navigator is not; layers that changed since the navigator was painted
 static uint64_t inkGen; // how often the paint buffers were begun anew
@@ -789,7 +797,7 @@ static float navWide;static void navigator(const DsFrame*f,const DsLayer*l,size_
  if(!navOwes||pending||f->art[2]<=0)return;for(size_t i=0;i<nd;i++)if(d[i].src==1)return;
  UINT nw=std::min(2048u,(UINT)navWide),nh=std::max(1u,std::min(2048u,(UINT)(nw*f->art[3]/f->art[2]+.5f)));DsFrame g=*f;float m[6]={nw/f->art[2],0,-f->art[0]*nw/f->art[2],0,nh/f->art[3],-f->art[1]*nh/f->art[3]};memcpy(g.m,m,24);g.w=(float)nw;g.h=(float)nh;g.grid=0;
  std::vector<DsLayer>v(l,l+nl);for(auto&x:v){bool&q=dirt[x.tex%MAXL];x.dirty=q;if(x.visible)q=false;}
- swapset(nv);std::swap(job,navJob);std::swap(slow,navSlow);inNav=true;if(tw!=nw||th!=nh||!canPaint()/* no memory the last time: tried again */){tw=nw;th=nh;texs();}navI=scene(&g,v.data(),nl,d,nd,false);navOwes=pending;pending=false;inNav=false;std::swap(slow,navSlow);std::swap(job,navJob);swapset(nv);if(!navOwes)navSlow.drop();again(f);}
+ swapset(nv);std::swap(job,navJob);std::swap(slow,navSlow);inNav=true;if(tw!=nw||th!=nh||!canPaint()/* no memory the last time: tried again */){tw=nw;th=nh;texs();}navI=scene(&g,v.data(),nl,d,nd,false);smaller(acV[navI]);navOwes=pending;pending=false;inNav=false;std::swap(slow,navSlow);std::swap(job,navJob);swapset(nv);if(!navOwes)navSlow.drop();again(f);}
 #ifdef _WIN32 // the one below that reads while the app waits; win/previews.h stands in front of it
 #define ds_pic picNow
 #endif

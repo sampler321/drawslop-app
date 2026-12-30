@@ -141,7 +141,7 @@ fn show(mut a: App) needs { Host } {
     }
     if !a.opening { a.hand_parts(mut ls, mut ds) }
     // The navigator shows the whole canvas, so it only needs a redraw when the drawing changes.
-    for k in a.dirty { if k { a.nav_new = true } }
+    a.nav_watch()
     let nav = a.nav && a.nav_new && a.nav_w > 0.0 && (a.now - a.nav_t > 160.0 || a.now < a.nav_t)
     let m = a.view()
     let t = a.theme()

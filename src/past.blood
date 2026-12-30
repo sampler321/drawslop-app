@@ -3,9 +3,9 @@ namespace drawslop
 
 /// Where the drawing on the canvas belongs. Kept inside the autosave, so the two can never get out of step.
 /// name: its file in Drawings. path: a file elsewhere it was opened from or saved to, at: when that file was last written, by the clock of the disk.
-/// changed: Drawings does not have the latest yet. off: the file elsewhere does not.
+/// changed: Drawings does not have the latest yet. off: the file elsewhere does not. layer: the one in use, -1 when nobody said.
 @derive(std.Json)
-pub struct Here { name: str = "", path: str = "", at: i64 = 0, changed: bool = false, off: bool = false }
+pub struct Here { name: str = "", path: str = "", at: i64 = 0, changed: bool = false, off: bool = false, layer: i64 = -1 }
 /// Which drawings belong to a file elsewhere, and when drawings were deleted. Only a memory: without it nothing is lost but the link.
 @derive(std.Json)
 pub struct Link { name: str = "", path: str = "", at: i64 = 0, off: bool = false }
@@ -95,13 +95,15 @@ fn App.keep_link(a: App) needs { std.sys.Fs } {
     if !a.path.is_empty() { t.links.push(Link { name: name, path: a.short_path(a.path), at: a.path_at, off: a.path_off }) }
     a.keep_ties(t)
 }
-pub fn App.here(a: App) -> Here { Here { name: a.kept_as.clone(), path: a.short_path(a.path), at: a.path_at, changed: a.stale(), off: a.path_off } }
+pub fn App.here(a: App) -> Here { Here { name: a.kept_as.clone(), path: a.short_path(a.path), at: a.path_at, changed: a.stale(), off: a.path_off, layer: a.cur.to_i64() } }
 pub fn App.back_here(mut a: App, h: Here) needs { std.sys.Fs } {
     a.kept_as = h.name.clone()
     a.path = a.long_path(h.path)
     a.path_at = h.at
     a.path_off = h.off
     a.changed = h.changed
+    // The layer that was drawn on.
+    if h.layer >= 0 && h.layer < a.doc.layers.len().to_i64() { a.cur = h.layer.to_u64() }
     // A drawing on the shelf that is newer than the autosave was written just before the app stopped: this one gets a place of its own then.
     if h.changed && !h.name.is_empty() && written(a.file_of(h.name, false)) > written("${a.data}/autosave.slop") { a.kept_as = "" }
 }

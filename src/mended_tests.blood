@@ -42,3 +42,46 @@ test "the button for a shader of your own is only there where one can be compile
     assert own_shaders(system_of("C:/Users/a/Drawslop")) && own_shaders(system_of("/Users/a/Drawslop")) && own_shaders(ON_IPAD)
     assert !own_shaders(system_of("/data/user/0/x")) && !own_shaders(system_of("/home/a/drawslop"))
 }
+test "after closing the app the same layer is in use" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = "${test_room()}/same-layer"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let a = pile()
+        a.data = dir.clone()
+        a.cur = 1
+        a.autosave()
+        let t = (try std.sys.Fs.read_text("$dir/autosave.slop")).ok() ?? ""
+        let b = App { data: dir.clone() }
+        b.sync_dirty()
+        assert b.load_text(t) && b.doc.layers.len() == 3 && b.cur == 1
+        // A file that goes elsewhere says nothing about it, and opens on its highest layer as before.
+        let c = App { data: dir.clone() }
+        c.sync_dirty()
+        assert c.load_text(a.encode(true)) && c.cur == 2
+        // One that names a layer it does not have.
+        assert c.load_text(t.replace("\"layer\":1", "\"layer\":7")) && c.cur == 2
+    }
+}
+test "the small picture of the page follows the page and the layers" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pile()
+        a.nav = true
+        a.nav_watch()
+        for i in 0..6u64 {
+            a.dirty = Vec.filled(a.dirty.len(), false)
+            a.nav_new = false
+            a.nav_watch()
+            assert !a.nav_new
+            match i {
+                0 => a.doc.clear = true
+                1 => a.doc.bg = rgb(0x2a2c33)
+                2 => a.doc.paper = 0.9
+                3 => a.doc.layers[1].opacity = 0.5
+                4 => a.doc.layers[2].visible = false
+                _ => a.doc.photo.x += 3.0
+            }
+            a.nav_watch()
+            assert a.nav_new
+        }
+    }
+}

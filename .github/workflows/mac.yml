@@ -23,6 +23,10 @@ jobs:
           BLOOD=/tmp/blood/blood native/mac/build.sh
       - name: It draws and exports in its window
         run: native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke
+      - name: The Intel part does too
+        run: |
+          softwareupdate --install-rosetta --agree-to-license
+          ARCH=x86_64 native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke-intel
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -30,6 +34,7 @@ jobs:
           path: |
             target/mac/Drawslop-mac.zip
             target/mac/smoke/*
+            target/mac/smoke-intel/*
   release:
     if: startsWith(github.ref, 'refs/tags/mac-v')
     needs: build
