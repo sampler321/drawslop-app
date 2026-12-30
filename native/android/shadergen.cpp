@@ -15,9 +15,15 @@ static std::string fit(std::string s){auto rep=[&](const std::string&a,const std
 static void out(const char*name,const char*entry,const char*stage,const std::string&s){std::string f=dir+"/"+name+"."+entry+"."+stage+".hlsl";FILE*h=fopen(f.c_str(),"w");std::string t=fit(s);fwrite(t.data(),1,t.size(),h);fclose(h);}
 int main(int,char**v){dir=v[1];std::string cm=HLSL_COMMON,mn=cm+HLSL_CUSTOM_DEFAULT+HLSL_MAIN,cp=cm+HLSL_BLEND+HLSL_COMP,s=cm+HLSL_BLEND+HLSL_DAB;
  for(auto e:{"vs","vsfan"})out("x",e,"vert",mn);for(auto e:{"ps","psnull"})out("x",e,"frag",mn);
- for(auto e:{"vsq","vsui"})out("x",e,"vert",cp);for(auto e:{"pscomp","psart","psrim","pscopy","psui","psthumb","pswarp","psphoto","pssheet","psburn","psload"})out("x",e,"frag",cp);
- for(auto e:{"vsdab","vscov","vsmix"})out("x",e,"vert",s);
- for(int i=0;i<2;i++)for(auto e:{"psdab","pscov","pscovb","psmix"})out(i?"1":"0",e,"frag",std::string("#define ISPS ")+(i?"true\n":"false\n")+s);
+ for(auto e:{"vsq","vsui"})out("x",e,"vert",cp);for(auto e:{"pscomp","pslay","psart","psrim","pscopy","psui","psthumb","pswarp","psphoto","pssheet","psburn","psload","psstill"})out("x",e,"frag",cp);
+ for(auto e:{"vscov","vsmix"})out("x",e,"vert",s);
+ // All dabs of a stroke have the same rows: a tablet gets them as constants (ownRows() in host_win.cpp) instead of reading them from the table for every dot of every dab. own[6] is
+ // where the stroke lies in its paper, `snug` how much of its square the tip fills (see TIGHT), with the half dot its rim takes at any zoom.
+ std::string w=s;auto own=[&](const std::string&a,const std::string&b){for(size_t i=0;(i=w.find(a,i))!=std::string::npos;i+=b.size())w.replace(i,a.size(),b);};
+ own("shapes[i.s+(D.seed<-5?3:5)]","own[6]");for(const char*q:{"shapes[i.s+","shapes[v.s+","shapes[id+"})own(q,"own[");own("shapes[v.s]","own[0]");own("shapes[id]","own[0]");own("shapes[(uint)(k2.x+.5)+4]","own[4]");
+ for(const char*q:{"pa.Load(p)","pm.Load(p)","qa.Load(p)","qm.Load(p)"})own(q,std::string(q,8)+"p+int3(k3.xy,0))"); // it may lie elsewhere in the paint buffers, see bunch.h
+ w="#define TIGHT(D) min(1,snug.xy+.6/float2(R,R*rn))\ncbuffer Own:register(b2){Shape own[7];float4 snug;};\n"+w;{const size_t i=w.find("cbuffer Own"),j=w.find("struct Shape"),k=j==std::string::npos?j:w.find("};",j);if(k==std::string::npos)return 1;const std::string c=w.substr(i,w.find('\n',i)+1-i);w.insert(k+2,"\n"+c);w.erase(i,c.size());}
+ out("x","vsdab","vert",w);for(int i=0;i<2;i++){const std::string d=std::string("#define ISPS ")+(i?"true\n":"false\n");for(auto e:{"psdab","pscov","pscovb"})out(i?"1":"0",e,"frag",d+w);out(i?"1":"0","psmix","frag",d+s);}
  // The same as in dabSetup() of host_win.cpp, whose own text never gets here: a tablet may cut half numbers off, and smudged paint would lose its colour.
  static const char NEAREST[]="uint4 nearest16(float4 c){uint4 h=f32tof16(c);float4 a=c-f16tof32(h),b=f16tof32(h+1)-c;return h+uint4(a>b||(a==b&&(h&1)!=0));}\n#define f32tof16 nearest16\n";
  // OpenGL ES 3.2 promises four storage buffers for one shader, and four together with the pictures it writes: with five no mixing brush and no smudge laid any paint on such a tablet.

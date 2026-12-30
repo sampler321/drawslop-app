@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Drawslop
+GenericName=Vector drawing
+Comment=Draw and paint; every stroke stays an editable path
+Exec=drawslop %f
+Icon=drawslop
+Terminal=false
+Categories=Graphics;VectorGraphics;2DGraphics;
+MimeType=application/x-drawslop;image/svg+xml;
+StartupWMClass=drawslop
+Keywords=draw;paint;sketch;brush;pen;tablet;

@@ -1,0 +1,124 @@
+// Tests of the parts of the Linux side that need no window: pictures, names of files, one running copy per folder.
+// g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests
+#include <cstdarg>
+#include <cstdint>
+#include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <cassert>
+#include <cmath>
+#include <map>
+#include <string>
+#include <time.h>
+#include <vector>
+typedef unsigned UINT; typedef uint16_t UINT16;
+#define API extern "C"
+#define NO_GRAPHICS
+extern "C" {
+#include "host.h"
+}
+static void logf(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); }
+static double tick() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static std::string wide(const uint8_t *p, size_t n) { return std::string((const char *)p, n); }
+static int64_t out(const std::string &s, uint8_t *o, size_t n) { if (s.size() > n) return 0; memcpy(o, s.data(), s.size()); return (int64_t)s.size(); }
+static FILE *script; static void *D, *C;
+static void dslx_wl_idle() {}
+#include "linux/images.h"
+#include "linux/files.h"
+static int bad;
+#define IS(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); bad++; } } while (0)
+
+static void put(const std::string &p, const std::string &b) { FILE *f = fopen(p.c_str(), "wb"); fwrite(b.data(), 1, b.size(), f); fclose(f); }
+static std::string low(uint32_t v, int n) { std::string s; for (int i = 0; i < n; i++) s += i < 4 ? (char)(v >> 8 * i & 255) : 0; return s; }
+static std::string bmp(int w, int h, int bits, const std::string &extra, const std::string &px, uint32_t how = 0, uint32_t colours = 0) {
+  return "BM" + low(0, 8) + low(54 + (uint32_t)extra.size(), 4) + low(40, 4) + low((uint32_t)w, 4) + low((uint32_t)h, 4) + low(1, 2) + low((uint32_t)bits, 2) + low(how, 4) + low(0, 12) + low(colours, 4) + low(0, 4) + extra + px;
+}
+static std::vector<uint8_t> read(const std::string &b, int &w, int &h) { put("t.pic", b); return linuxDecode("t.pic", 4096, 0, w, h); }
+static bool dot(const std::vector<uint8_t> &v, int at, int r, int g, int b, int a) { const uint8_t *p = &v[(size_t)at * 4]; return p[0] == r && p[1] == g && p[2] == b && p[3] == a; }
+
+static void pictures() {
+  int w, h;
+  // Two by two, 24 bits, from the bottom up: below red green, above blue white. This is what bmp_of() in src/contents.blood writes.
+  auto v = read(bmp(2, 2, 24, "", std::string("\0\0\xff\0\xff\0\0\0" "\xff\0\0\xff\xff\xff\0\0", 16)), w, h);
+  IS(w == 2 && h == 2 && dot(v, 0, 0, 0, 255, 255) && dot(v, 1, 255, 255, 255, 255) && dot(v, 2, 255, 0, 0, 255) && dot(v, 3, 0, 255, 0, 255));
+  v = read(bmp(2, -2, 24, "", std::string("\0\0\xff\0\xff\0\0\0" "\xff\0\0\xff\xff\xff\0\0", 16)), w, h); // from the top down
+  IS(w == 2 && h == 2 && dot(v, 0, 255, 0, 0, 255) && dot(v, 2, 0, 0, 255, 255));
+  v = read(bmp(3, 1, 1, std::string("\x01\x02\x03\0\xff\xff\xff\0", 8), std::string("\xa0\0\0\0", 4)), w, h); // black and white: 1 0 1
+  IS(w == 3 && dot(v, 0, 255, 255, 255, 255) && dot(v, 1, 3, 2, 1, 255) && dot(v, 2, 255, 255, 255, 255));
+  v = read(bmp(1, 1, 32, "", std::string("\x0a\x14\x1e\0", 4)), w, h); // the fourth byte says nothing here
+  IS(w == 1 && dot(v, 0, 30, 20, 10, 255));
+  v = read(bmp(1, 1, 32, low(0xff, 4) + low(0xff00, 4) + low(0xff0000, 4), std::string("\x0a\x14\x1e\0", 4), 3), w, h); // red first
+  IS(w == 1 && dot(v, 0, 10, 20, 30, 255));
+  // Broken or lying ones are refused.
+  IS(read(bmp(2, 2, 24, "", "short"), w, h).empty());
+  IS(read(bmp(16000, 16000, 24, "", ""), w, h).empty());
+  IS(read(bmp(0, 1, 24, "", "1234"), w, h).empty());
+  IS(read(bmp(1, (int)0x80000000, 24, "", "1234"), w, h).empty());
+  IS(read(bmp(8, 1, 8, "", "12345678", 0, 256), w, h).empty());
+  IS(read(bmp(1, 1, 24, "", "1234").substr(0, 53), w, h).empty());
+  { std::string b = bmp(1, 1, 24, "", "1234"); b[10] = b[11] = b[12] = b[13] = '\xff'; IS(read(b, w, h).empty()); }
+  { std::string b = bmp(1, 1, 24, "", "1234"); b[14] = b[15] = b[16] = b[17] = '\xff'; IS(read(b, w, h).empty()); }
+
+  // PNG and JPG there and back.
+  std::vector<uint8_t> px((size_t)40 * 20 * 4, 255);
+  for (int y = 0; y < 20; y++) for (int x = 0; x < 20; x++) px[(size_t)(y * 40 + x) * 4 + 1] = px[(size_t)(y * 40 + x) * 4 + 2] = 0; // the left half red
+  IS(linuxWriteImage("t.png", px.data(), 40, 20, 160, 300, 0)); v = linuxDecode("t.png", 4096, 0, w, h); IS(w == 40 && h == 20 && v == px);
+  IS(linuxWriteImage("t.jpg", px.data(), 40, 20, 160, 300, .95f)); v = linuxDecode("t.jpg", 4096, 0, w, h); IS(w == 40 && h == 20 && v.size() == px.size() && v[4 * 5] > 240 && v[4 * 5 + 1] < 20 && v[4 * 35 + 1] > 240);
+  IS(!linuxWriteImage("no/such/folder/t.png", px.data(), 40, 20, 160, 300, 0));
+  // A photo that says which side is up: 6 is a quarter turn. And one whose number points outside the file: that read 4 GB further on.
+  FILE *f = fopen("t.jpg", "rb"); std::string j(1 << 16, 0); j.resize(fread(&j[0], 1, j.size(), f)); fclose(f);
+  auto turned = [&](uint32_t at) { std::string e = std::string("Exif\0\0II*\0", 10) + low(at, 4) + low(1, 2) + low(0x112, 2) + low(3, 2) + low(1, 4) + low(6, 4) + low(0, 4); return j.substr(0, 2) + "\xff\xe1" + (char)((e.size() + 2) >> 8) + (char)((e.size() + 2) & 255) + e + j.substr(2); };
+  v = read(turned(8), w, h); IS(w == 20 && h == 40);
+  for (uint32_t at : {0xfffffffeu, 0xffffffffu, 0xfffffff0u, 0x7fffffffu, 27u, 1000u}) { v = read(turned(at), w, h); IS(w == 40 && h == 20); }
+  // A small file that says it is 65000 by 65000.
+  { size_t k = j.find("\xff\xc0"); IS(k != std::string::npos); std::string b = j; b[k + 5] = b[k + 7] = '\xfd'; b[k + 6] = b[k + 8] = '\xe8'; const double t = tick(); IS(read(b, w, h).empty() && tick() - t < 500); }
+  // Whatever is cut off or changed in it, it is read or refused, never more. The sanitizers watch.
+  const std::string all[] = {turned(8), bmp(5, 5, 4, std::string(64, 'x'), std::string(40, 'y')), bmp(4, 4, 32, low(0xff, 4) + low(0xff00, 4) + low(0xff0000, 4), std::string(64, 'z'), 3)};
+  uint32_t r = 1; for (auto &b : all) for (int i = 0; i < 1500; i++) { std::string c = b; for (int k = 0; k < 3; k++) { r = r * 1664525 + 1013904223; c[(r >> 8) % std::min<size_t>(c.size(), 200)] = (char)(r >> 24); } if (i % 5 == 0) c.resize((r >> 4) % c.size()); linuxDecodeBmp((const uint8_t *)c.data(), c.size(), v, w, h); linuxDecodeJpeg((const uint8_t *)c.data(), c.size(), v, w, h); }
+}
+
+/// Stands in for zenity: each start takes the next line of `says` (how it ends, and what it prints), and writes down what it was asked.
+static void fake(const std::string &says) { put("says", says); put("heard", ""); put("bin/zenity", "#!/bin/sh\necho \"$*\" >> heard\nread -r code what < says\nsed -i 1d says\n[ -n \"$what\" ] && echo \"$what\"\nexit $code\n"); chmod("bin/zenity", 0755); }
+static std::string heard() { std::string s(1 << 14, 0); FILE *f = fopen("heard", "rb"); s.resize(fread(&s[0], 1, s.size(), f)); fclose(f); return s; }
+static std::string dialog(uint32_t k, const std::string &name) { uint8_t b[1024] = {}; memcpy(b, name.data(), name.size()); const int64_t n = ds_dialog(k, b, sizeof b); return wide(b, n > 0 ? (size_t)n : 0); }
+static size_t count(const std::string &s, const std::string &x) { size_t n = 0; for (size_t i = 0; (i = s.find(x, i)) != std::string::npos; i++) n++; return n; }
+static void names() {
+  mkdir("bin", 0755); char *c = getcwd(nullptr, 0); const std::string at = c; free(c); setenv("PATH", (at + "/bin:" + getenv("PATH")).c_str(), 1);
+  put("foo.slop", "a drawing");
+  fake("0 " + at + "/new\n"); IS(dialog(0, "x") == at + "/new.slop" && count(heard(), "--question") == 0); // nothing there: not asked
+  fake("0 " + at + "/foo.slop\n"); IS(dialog(0, "x") == at + "/foo.slop" && count(heard(), "--question") == 0); // the file window asked already
+  fake("0 " + at + "/foo\n0\n"); IS(dialog(0, "x") == at + "/foo.slop" && count(heard(), "--question") == 1); // asked, and replaced
+  fake("0 " + at + "/foo\n1\n0 " + at + "/bar\n"); IS(dialog(0, "x") == at + "/bar.slop" && count(heard(), "--file-selection") == 2 && count(heard(), "--filename=" + at + "/foo.slop") == 1); // no: back to the file window
+  fake("0 " + at + "/foo\n1\n1\n"); IS(dialog(0, "x").empty()); // no, and then nothing at all
+  fake("1\n"); IS(dialog(0, "x").empty());
+  fake("0 " + at + "/foo\n"); IS(dialog(1, "") == at + "/foo"); // opening asks nothing
+  fake("0 " + at + "/a\n"); IS(dialog(9, "x") == at + "/a.jpg"); fake("0 " + at + "/a.jpeg\n"); IS(dialog(9, "x") == at + "/a.jpeg");
+  for (const char *x : {"tif", "gif", "webp"}) { fake("1\n"); dialog(5, ""); IS(heard().find(x) == std::string::npos); }
+}
+
+static void one() {
+  char *c = getcwd(nullptr, 0); const std::string at = c; free(c);
+  home = at + "/data"; mkdir("data", 0755); mkdir("data/Drawings", 0755); put("data/Drawings/own.slop", "x"); put("with space.slop", "x");
+  symlink("data", "link"); uint8_t b[1024];
+  IS(firstOne()); IS(ds_opened(b, sizeof b) == 0);
+  // The copies are started as programs of their own: a lock belongs to one that is open, and this one holds it.
+  auto second = [&](const std::string &args) { return system(("./self second " + args).c_str()); };
+  auto next = [&] { usleep(310000); const int64_t n = ds_opened(b, sizeof b); return wide(b, n > 0 ? (size_t)n : 0); };
+  auto told = [&](const std::string &args, const std::vector<std::string> &want) {
+    std::thread t([&] { IS(second(args) == 256); }); std::vector<std::string> got; for (int i = 0; i < 6; i++) { auto s = next(); if (!s.empty()) got.push_back(s); } t.join(); IS(got == want); };
+  told("\"with space.slop\"", {at + "/with space.slop"});
+  told("", {});
+  told("link/Drawings/own.slop", {home + "/Drawings/own.slop"}); // its own drawing, by another way
+  told("missing.slop says \"with space.slop\" data", {at + "/with space.slop"});
+  { const double t = tick(); IS(second("--soon") == 256); IS(tick() - t > 900); } // nobody listens: it gives up, and leaves nothing behind
+  IS(next().empty());
+}
+
+int main(int n, char **v) {
+  if (n > 1 && !strcmp(v[1], "second")) { home = "data"; char *c = getcwd(nullptr, 0); home = std::string(c) + "/data"; free(c); return firstOne(n > 2 && !strcmp(v[2], "--soon") ? 1000 : 10000) ? 0 : 1; }
+  char d[] = "/tmp/drawslop-tests-XXXXXX"; const std::string me = linuxReal("/proc/self/exe"); if (!mkdtemp(d) || chdir(d) || symlink(me.c_str(), "self")) return 2;
+  pictures(); names(); one();
+  printf(bad ? "%d failed, see %s\n" : "all good\n", bad, d);
+  if (!bad) { const std::string rm = std::string("rm -r ") + d; if (system(rm.c_str())) return 2; }
+  return bad != 0;
+}

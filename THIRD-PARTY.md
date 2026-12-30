@@ -122,3 +122,9 @@ authorization of the copyright holder.
 - Windows: the C++ runtime of Visual Studio is linked in, under Microsoft's terms for it. The installer is made with NSIS (zlib/libpng licence).
 - Android: `libc++` of the NDK is linked in (Apache License 2.0 with LLVM exceptions). Shaders are translated with glslang and SPIRV-Cross; neither is in the app.
 - iPad: only what Apple's systems bring.
+
+## In the Linux version
+
+The window, pen, font and file code in `native/linux/` was first written by [cinderflaer](https://github.com/cinderflaer) and is under the licence of the project.
+
+The released programs hold libpng, libjpeg-turbo and zlib; their texts are in the folder `licenses` next to the program. This software is based in part on the work of the Independent JPEG Group. The AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime), MIT License. Everything else (Wayland, OpenGL ES, xkbcommon, FreeType, Fontconfig) is the one of your system.

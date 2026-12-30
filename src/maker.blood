@@ -16,6 +16,41 @@ fn shape_part(s: Shape, c: P, k: f32) -> Vec<Part> {
     }
     out
 }
+/// The texture that artwork is painted with, when all of it has the same; nothing for plain paint, and for what is made of two colours.
+fn texture_of(shapes: Vec<Shape>) -> Option<Look> {
+    let o: Option<Look> = .None
+    for s in shapes {
+        if s.wipe || !s.tex.is_empty() || s.fill && s.grad.kind > 0 { return .None }
+        for k in 0..2u64 {
+            if k == 0 && !s.fill || k == 1 && (!s.stroke || s.brush.mode == MODE_DAB || s.brush.mode == MODE_OIL || s.brush.mode == MODE_WATER) { continue }
+            let l = if k == 0 { s.flook } else { s.brush.look }
+            if l.mat == 0 && l.soft <= 0.001 && l.rough <= 0.001 || l.mat == 7 || l.mat == 8 || l.mat == 13 { return .None }
+            if o is .Some(q) { if std.json.encode(q) != std.json.encode(l) { return .None } }
+            o = .Some(l)
+        }
+        if s.stroke && (s.brush.mode == MODE_DAB || s.brush.mode == MODE_OIL || s.brush.mode == MODE_WATER) { return .None }
+    }
+    o
+}
+/// Artwork with a texture: copies of it along the stroke, or one stretched along it, in that texture. False when it has none that a brush can have.
+pub fn App.texture_brush(mut a: App, shapes: Vec<Shape>, name: str) -> bool needs { std.tasks.Tasks } {
+    let .Some(look) = texture_of(shapes) else { return false }
+    let v = paintbits(shapes, 0.1)
+    let all: Vec<Vec<P>> = []
+    for b in v { for r in b.rs { all.push(r.clone()) } }
+    if all.len() == 0 { return false }
+    let e = bounds(all)
+    let w = e.1.x - e.0.x
+    let h = e.1.y - e.0.y
+    if w < 0.01 || h < 0.01 { return false }
+    let long = w > h * 2.2
+    let size = clampf(if long { h } else { fmax(w, h) }, 12.0, 160.0)
+    let t = a.take_art(colour_art(v, e.0.mix(e.1, 0.5), w, h, name))
+    // A small copy has a small texture.
+    look.scale = look.scale * (if long { h } else { fmax(w, h) }) / size
+    a.new_preset(name, if long { Brush { size: size, min_size: 0.5, mode: MODE_ART, tip: t, spacing: 0.0, smooth: 0.45, look: look } } else { Brush { size: size, min_size: 0.5, mode: MODE_STAMP, tip: t, spacing: 0.9, smooth: 0.4, look: look } })
+    true
+}
 /// Turns artwork into a new brush in Mine: a tip that is stamped, a stroke that is stretched, or a repeating pattern.
 pub fn App.brush_from(mut a: App, shapes: Vec<Shape>, mode: u64, name: str) -> bool needs { std.tasks.Tasks } {
     let all: Vec<Vec<P>> = []

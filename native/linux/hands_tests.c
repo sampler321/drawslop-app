@@ -1,0 +1,85 @@
+/* What pen, fingers and keys become, without a desktop: the listeners of wl_shim.c are called as Wayland would.
+   clang -Inative -Itarget/linux/wl native/linux/hands_tests.c target/linux/c_obj/[!wh]*-protocol.o $(pkg-config --cflags --libs wayland-client wayland-egl wayland-cursor xkbcommon) -lm -o target/linux/hands && target/linux/hands */
+#include "linux/wl_shim.c"
+#include <stdio.h>
+static int bad;
+#define IS(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); bad++; } } while (0)
+#define F(x) wl_fixed_from_double(x)
+static DsEv e;
+static int next(void) { memset(&e, 0, sizeof e); return dslx_wl_pop_event(&e); }
+
+int main(void) {
+    g_wl.scale = 2;
+    /* The system takes three fingers away, one of which had gone already. */
+    touch_down(0, 0, 1, 1, 0, 0, F(10), F(20));
+    touch_down(0, 0, 1, 1, 0, 1, F(30), F(40));
+    touch_down(0, 0, 1, 1, 0, 5, F(50), F(60));
+    touch_up(0, 0, 1, 1, 1);
+    for (int i = 0; i < 4; i++) IS(next());
+    touch_cancel(0, 0);
+    IS(next() && e.kind == 11 && e.dev == 2 && e.id == 1 && e.flags == 128 && e.x == 20 && e.y == 40);
+    IS(next() && e.kind == 11 && e.dev == 2 && e.id == 6 && e.flags == 128 && e.x == 100);
+    IS(!next());
+    touch_down(0, 0, 1, 1, 0, 0, F(1), F(1));
+    IS(next() && e.kind == 1 && e.id == 1);
+    touch_up(0, 0, 1, 1, 0);
+    IS(next() && e.kind == 3 && !next());
+
+    /* A pen that knows how hard it is pressed: nothing is nothing. One that does not gets the middle. */
+    struct pen_tool pen = {0}, stick = {0};
+    tool_cap(&pen, 0, ZWP_TABLET_TOOL_V2_CAPABILITY_TILT);
+    IS(!pen.has_pressure);
+    tool_cap(&pen, 0, ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE);
+    struct pen_tool *t[2] = {&pen, &stick};
+    for (int i = 0; i < 2; i++) {
+        tool_prox_in(t[i], 0, 1, 0, 0);
+        tool_motion(t[i], 0, F(5), F(6)); tool_frame(t[i], 0, 1);
+        IS(next() && e.kind == 10 && e.dev == 1 && e.x == 10 && e.p == 0);
+        tool_down(t[i], 0, 1); if (!i) tool_pressure(t[i], 0, 65535); tool_frame(t[i], 0, 2);
+        IS(next() && e.kind == 1 && e.p == (i ? .5f : 1));
+        tool_motion(t[i], 0, F(7), F(6)); if (!i) tool_pressure(t[i], 0, 0); tool_frame(t[i], 0, 3);
+        IS(next() && e.kind == 2 && e.p == (i ? .5f : 0));
+        tool_up(t[i], 0); tool_frame(t[i], 0, 4);
+        IS(next() && e.kind == 3 && !next());
+        tool_prox_out(t[i], 0);
+        IS(next() && e.kind == 14 && !next());
+    }
+
+    /* Space is held while the window loses the keyboard: it goes up. Shift let go before the key: the key goes up as what it went down as. */
+    g_wl.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    g_wl.xkb_keymap = xkb_keymap_new_from_names(g_wl.xkb_ctx, 0, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    IS(g_wl.xkb_keymap != 0);
+    if (g_wl.xkb_keymap) {
+        g_wl.xkb_state = xkb_state_new(g_wl.xkb_keymap);
+        kb_key(0, 0, 1, 1, KEY_SPACE, 1);
+        IS(next() && e.kind == 5 && e.key == 32); IS(next() && e.kind == 13 && e.key == 32);
+        kb_leave(0, 0, 1, 0);
+        IS(next() && e.kind == 6 && e.key == 32 && !next());
+        kb_key(0, 0, 1, 1, KEY_1, 1);
+        IS(next() && e.kind == 5 && e.key == '1'); IS(next() && e.kind == 13);
+        kb_modifiers(0, 0, 1, 1 << xkb_keymap_mod_get_index(g_wl.xkb_keymap, XKB_MOD_NAME_SHIFT), 0, 0, 0);
+        kb_key(0, 0, 1, 1, KEY_1, 0);
+        IS(next() && e.kind == 6 && e.key == '1' && !next());
+        kb_leave(0, 0, 1, 0);
+        IS(!next());
+    }
+
+    /* What is clicked while a file window is open is not for the page; that the window should close is. */
+    ptr_button(0, 0, 1, 1, BTN_LEFT, 1);
+    ptr_motion(0, 0, 1, F(3), F(3));
+    ptr_button(0, 0, 1, 1, BTN_LEFT, 0);
+    xdg_toplevel_close(0, 0);
+    q_drop_input();
+    IS(next() && e.kind == 3); IS(next() && e.kind == 9 && !next());
+
+    /* Points that are read at once keep the times at which they were made. */
+    now_ms(); usleep(60000);
+    { const uint32_t n = (uint32_t)(mono_ns() / 1000000ull);
+      for (uint32_t i = 0; i < 4; i++) touch_motion(0, 0, n - 40 + i * 10, 0, F(i), F(1));
+      uint32_t was = 0;
+      for (int i = 0; i < 4; i++) { IS(next()); if (i) IS(e.t - was == 10); was = e.t; } }
+    touch_motion(0, 0, 5, 0, F(1), F(1)); /* another clock */
+    IS(next() && now_ms() - e.t < 50);
+    printf(bad ? "%d failed\n" : "all good\n", bad);
+    return bad != 0;
+}

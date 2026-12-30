@@ -1,0 +1,34 @@
+/// What every frame has to know of each stroke, remembered per layer until something on that layer changes. A drawing of four thousand strokes was looked
+/// through from end to end three times a frame, a few milliseconds on a tablet, while the pen only added to the newest one.
+namespace drawslop
+
+/// made, items: what it was gathered from. wet: it has watercolour. tied: something on it is held by a mask. ds: its draws, unless it is wet.
+pub struct Calm { ok: bool = false, tex: u64 = 0, made: u32 = 0, items: Vec<u64> = [], wet: bool = false, tied: bool = false, ds: Vec<GDraw> = [] }
+
+/// Whether what is remembered of layer k still holds. Whatever changes a stroke gives it a new version or a new number, or has its layer painted again.
+fn App.calm(a: App, k: u64) -> bool {
+    if k >= a.calms.len() || k >= a.doc.layers.len() { return false }
+    let tex = a.doc.layers[k].tex % 64
+    a.calms[k].ok && a.calms[k].made == a.made && a.calms[k].tex == tex && !a.dirty[tex] && a.calms[k].items == a.doc.layers[k].items
+}
+/// Whether nothing in the whole drawing is held by a mask, as far as that is remembered.
+fn App.none_tied(a: App) -> bool {
+    for k in 0..a.doc.layers.len() { if !a.calm(k) || a.calms[k].tied { return false } }
+    true
+}
+/// The draws of layer k, all of it as it lies there: no stroke in the hand, no wet paint under the pen, no group with its own ground.
+fn App.calm_draws(mut a: App, k: u64, mut ds: Vec<GDraw>) {
+    if !a.calm(k) {
+        let c = Calm { ok: true, tex: a.doc.layers[k].tex % 64, made: a.made, items: a.doc.layers[k].items.clone() }
+        for i in c.items {
+            let e: view Shape = a.pool[i].sh
+            if is_wet(e) { c.wet = true }
+            if e.tied > 0 { c.tied = true }
+        }
+        if !c.wet { a.item_draws(k, c.items, false, .None, mut c.ds) }
+        while a.calms.len() <= k { a.calms.push(Calm {}) }
+        a.calms[k] = move c
+    }
+    // Where wet paint lies changes with the stroke that is laid in it.
+    if a.calms[k].wet { a.item_draws(k, a.doc.layers[k].items, false, .None, mut ds) } else { ds.append_copy(a.calms[k].ds) }
+}

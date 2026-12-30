@@ -1,0 +1,1145 @@
+#define _GNU_SOURCE
+#include "wl_shim.h"
+
+#include <errno.h>
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <wayland-client.h>
+#include <wayland-cursor.h>
+#include <wayland-egl.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "xdg-shell-client-protocol.h"
+#include "tablet-v2-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
+
+#define EV_CAP 2048
+#define MAX_TABLET_TOOLS 16
+#define MAX_TOUCH_POINTS 16
+#define KEYS 768
+
+struct pen_tool {
+    struct zwp_tablet_tool_v2 *tool;
+    int32_t is_eraser;
+    int32_t has_pressure;
+};
+
+struct touch_pt {
+    int32_t active;
+    int32_t id;
+    float x, y;
+};
+
+static struct {
+    struct wl_display *display;
+    struct wl_registry *registry;
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    struct wl_touch *touch;
+    struct wl_surface *surface;
+    struct wl_egl_window *egl_window;
+    struct xdg_wm_base *xdg_wm_base;
+    struct xdg_surface *xdg_surface;
+    struct xdg_toplevel *xdg_toplevel;
+    struct wp_viewporter *viewporter;
+    struct wp_viewport *viewport;
+    struct wp_fractional_scale_manager_v1 *frac_mgr;
+    struct wp_fractional_scale_v1 *frac_scale;
+    struct zwp_tablet_manager_v2 *tablet_mgr;
+    struct zwp_tablet_seat_v2 *tablet_seat;
+    struct pen_tool tools[MAX_TABLET_TOOLS];
+
+    struct wl_cursor_theme *cursor_theme;
+    struct wl_surface *cursor_surface;
+    uint32_t pointer_serial;
+    uint32_t cursor_kind;
+    uint32_t cursor_applied_serial;
+    uint32_t cursor_applied_kind;
+    int32_t cursor_theme_scale;
+
+    struct xkb_context *xkb_ctx;
+    struct xkb_keymap *xkb_keymap;
+    struct xkb_state *xkb_state;
+    uint32_t mods;
+    uint32_t held[KEYS]; /* what each key that is down was said to be */
+    struct wl_callback *frame_cb;
+
+    float logical_w, logical_h;
+    float scale;
+    uint32_t phys_w, phys_h;
+    uint32_t egl_w, egl_h;
+    int32_t configured;
+    int32_t resized;
+    int32_t fullscreen;
+    int32_t closing;
+    int32_t open;
+
+    /* Pointer state */
+    float ptr_x, ptr_y;
+    uint32_t ptr_buttons;
+    uint32_t ptr_down_flags;
+    uint32_t last_ptr_kind;
+    float last_ptr_x, last_ptr_y;
+    uint32_t last_ev_t;
+
+    /* Tablet stylus state */
+    int32_t pen_in_prox;
+    int32_t pen_down;
+    uint32_t pen_barrel;
+    uint32_t pen_pending_kind;
+    float pen_x, pen_y, pen_p, pen_tx, pen_ty, pen_tw;
+    int32_t pen_dirty;
+
+    /* Touch state */
+    struct touch_pt touches[MAX_TOUCH_POINTS];
+
+    /* Ring buffer */
+    DsEv q[EV_CAP];
+    uint32_t q_head;
+    uint32_t q_tail;
+    uint64_t t0_ns;
+    uint32_t last_t;
+} g_wl;
+
+static uint64_t mono_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static uint32_t now_ms(void) {
+    uint64_t n = mono_ns();
+    if (g_wl.t0_ns == 0) g_wl.t0_ns = n;
+    return (uint32_t)((n - g_wl.t0_ns) / 1000000ull);
+}
+
+static void q_push_raw(DsEv ev) {
+    /* Coalesce consecutive mouse hover-only events so stale hover never piles up. */
+    if (ev.kind == 10 && ev.dev == 0 && g_wl.q_head != g_wl.q_tail) {
+        uint32_t prev = (g_wl.q_tail + EV_CAP - 1) % EV_CAP;
+        if (g_wl.q[prev].kind == 10 && g_wl.q[prev].dev == 0) {
+            g_wl.q[prev] = ev;
+            return;
+        }
+    }
+    uint32_t next = (g_wl.q_tail + 1) % EV_CAP;
+    if (next == g_wl.q_head) {
+        g_wl.q_head = (g_wl.q_head + 1) % EV_CAP;
+    }
+    g_wl.q[g_wl.q_tail] = ev;
+    g_wl.q_tail = next;
+}
+
+static void q_push(DsEv ev) {
+    /* When it happened, not when it was read: several points of a pen come at once, and with one time for all a line is smoothed wrongly.
+       Desktops count on the clock mono_ns() reads; a time that does not fit that is left alone. */
+    uint32_t t = now_ms();
+    if (ev.t) {
+        uint32_t ago = (uint32_t)(mono_ns() / 1000000ull) - ev.t;
+        if (ago < 1000 && ago <= t) t -= ago;
+        if (t < g_wl.last_t) t = g_wl.last_t;
+    }
+    g_wl.last_t = t;
+    if (ev.dev == 0 && (ev.kind == 1 || ev.kind == 2 || ev.kind == 3)) {
+        if (t <= g_wl.last_ev_t) t = g_wl.last_ev_t + 1;
+        /* mouseWay parity: emit final move before release if pointer moved since last sample. */
+        if (ev.kind == 3 && (g_wl.last_ptr_kind == 1 || g_wl.last_ptr_kind == 2) &&
+            (ev.x != g_wl.last_ptr_x || ev.y != g_wl.last_ptr_y)) {
+            DsEv mv = ev;
+            mv.kind = 2;
+            mv.t = t;
+            q_push_raw(mv);
+            t += 1;
+        }
+        g_wl.last_ev_t = t;
+        g_wl.last_ptr_kind = ev.kind;
+        g_wl.last_ptr_x = ev.x;
+        g_wl.last_ptr_y = ev.y;
+    }
+    ev.t = t;
+    q_push_raw(ev);
+}
+
+static uint32_t xkb_keysym_to_vk(xkb_keysym_t sym) {
+    if (sym >= XKB_KEY_a && sym <= XKB_KEY_z) return (uint32_t)(sym - 32);
+    if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) return (uint32_t)sym;
+    if (sym >= XKB_KEY_0 && sym <= XKB_KEY_9) return (uint32_t)sym;
+    switch (sym) {
+        case XKB_KEY_space:        return 32;
+        case XKB_KEY_bracketleft:
+        case XKB_KEY_braceleft:    return 219; /* VK_OEM_4 */
+        case XKB_KEY_bracketright:
+        case XKB_KEY_braceright:   return 221; /* VK_OEM_6 */
+        case XKB_KEY_BackSpace:    return 8;
+        case XKB_KEY_Tab:
+        case XKB_KEY_ISO_Left_Tab: return 9;
+        case XKB_KEY_Return:
+        case XKB_KEY_KP_Enter:     return 13;
+        case XKB_KEY_Escape:       return 27;
+        case XKB_KEY_Delete:
+        case XKB_KEY_KP_Delete:    return 46;
+        case XKB_KEY_Left:
+        case XKB_KEY_KP_Left:      return 37;
+        case XKB_KEY_Up:
+        case XKB_KEY_KP_Up:        return 38;
+        case XKB_KEY_Right:
+        case XKB_KEY_KP_Right:     return 39;
+        case XKB_KEY_Down:
+        case XKB_KEY_KP_Down:      return 40;
+        case XKB_KEY_Home:
+        case XKB_KEY_KP_Home:      return 36;
+        case XKB_KEY_End:
+        case XKB_KEY_KP_End:       return 35;
+        case XKB_KEY_F1:           return 112;
+        case XKB_KEY_F2:           return 113;
+        case XKB_KEY_F3:           return 114;
+        case XKB_KEY_F4:           return 115;
+        case XKB_KEY_F5:           return 116;
+        case XKB_KEY_F6:           return 117;
+        case XKB_KEY_F7:           return 118;
+        case XKB_KEY_F8:           return 119;
+        case XKB_KEY_F9:           return 120;
+        case XKB_KEY_F10:          return 121;
+        case XKB_KEY_F11:          return 122;
+        case XKB_KEY_F12:          return 123;
+        case XKB_KEY_Shift_L:
+        case XKB_KEY_Shift_R:      return 16;
+        case XKB_KEY_Control_L:
+        case XKB_KEY_Control_R:    return 17;
+        case XKB_KEY_Alt_L:
+        case XKB_KEY_Alt_R:        return 18;
+        default:                   return 0;
+    }
+}
+
+static void update_phys_dims(void) {
+    float sc = g_wl.scale > 0.25f ? g_wl.scale : 1.0f;
+    float fpw = floorf(g_wl.logical_w * sc + 0.5f);
+    float fph = floorf(g_wl.logical_h * sc + 0.5f);
+    if (fpw < 64.0f) fpw = 64.0f;
+    if (fph < 64.0f) fph = 64.0f;
+    uint32_t pw = (uint32_t)fpw;
+    uint32_t ph = (uint32_t)fph;
+    if (pw != g_wl.phys_w || ph != g_wl.phys_h) {
+        g_wl.phys_w = pw;
+        g_wl.phys_h = ph;
+        g_wl.resized = 1;
+        if (g_wl.viewport && g_wl.logical_w >= 1.0f && g_wl.logical_h >= 1.0f) {
+            wp_viewport_set_destination(g_wl.viewport, (int32_t)g_wl.logical_w, (int32_t)g_wl.logical_h);
+        } else if (g_wl.surface) {
+            int32_t isc = (int32_t)floorf(sc + 0.5f);
+            if (isc < 1) isc = 1;
+            wl_surface_set_buffer_scale(g_wl.surface, isc);
+        }
+        if (g_wl.egl_window && (pw != g_wl.egl_w || ph != g_wl.egl_h)) {
+            wl_egl_window_resize(g_wl.egl_window, (int)pw, (int)ph, 0, 0);
+            g_wl.egl_w = pw;
+            g_wl.egl_h = ph;
+        }
+        DsEv ev = {0};
+        ev.kind = 8;
+        ev.x = (float)pw;
+        ev.y = (float)ph;
+        q_push(ev);
+    }
+}
+
+static void apply_cursor(void) {
+    if (!g_wl.pointer || !g_wl.pointer_serial) return;
+    if (g_wl.cursor_applied_serial == g_wl.pointer_serial &&
+        g_wl.cursor_applied_kind == g_wl.cursor_kind) {
+        return;
+    }
+    g_wl.cursor_applied_serial = g_wl.pointer_serial;
+    g_wl.cursor_applied_kind = g_wl.cursor_kind;
+
+    if (g_wl.cursor_kind == 1) {
+        wl_pointer_set_cursor(g_wl.pointer, g_wl.pointer_serial, NULL, 0, 0);
+        return;
+    }
+    int32_t isc = (int32_t)floorf((g_wl.scale > 0.25f ? g_wl.scale : 1.0f) + 0.5f);
+    if (isc < 1) isc = 1;
+    if (g_wl.cursor_theme && g_wl.cursor_theme_scale != isc) {
+        wl_cursor_theme_destroy(g_wl.cursor_theme);
+        g_wl.cursor_theme = NULL;
+    }
+    if (!g_wl.cursor_theme && g_wl.shm) {
+        g_wl.cursor_theme = wl_cursor_theme_load(NULL, 24 * isc, g_wl.shm);
+        g_wl.cursor_theme_scale = isc;
+    }
+    if (!g_wl.cursor_surface && g_wl.compositor) {
+        g_wl.cursor_surface = wl_compositor_create_surface(g_wl.compositor);
+    }
+    if (!g_wl.cursor_theme || !g_wl.cursor_surface) return;
+
+    const char *names[3] = {"left_ptr", "default", NULL};
+    if (g_wl.cursor_kind == 2) { names[0] = "fleur"; names[1] = "move"; names[2] = "grabbing"; }
+    else if (g_wl.cursor_kind == 3) { names[0] = "hand2"; names[1] = "pointer"; names[2] = "left_ptr"; }
+    else if (g_wl.cursor_kind == 4) { names[0] = "crosshair"; names[1] = "cross"; names[2] = "left_ptr"; }
+
+    struct wl_cursor *cur = NULL;
+    for (int i = 0; i < 3 && names[i] && !cur; i++) {
+        cur = wl_cursor_theme_get_cursor(g_wl.cursor_theme, names[i]);
+    }
+    if (!cur || cur->image_count == 0) return;
+    struct wl_cursor_image *img = cur->images[0];
+    struct wl_buffer *buf = wl_cursor_image_get_buffer(img);
+    if (!buf) return;
+    wl_surface_set_buffer_scale(g_wl.cursor_surface, isc);
+    wl_surface_attach(g_wl.cursor_surface, buf, 0, 0);
+    wl_surface_damage(g_wl.cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
+    wl_surface_commit(g_wl.cursor_surface);
+    wl_pointer_set_cursor(g_wl.pointer, g_wl.pointer_serial, g_wl.cursor_surface,
+                          (int32_t)img->hotspot_x / isc, (int32_t)img->hotspot_y / isc);
+}
+
+/* ---- xdg-shell listeners ---- */
+static void xdg_wm_base_ping(void *data, struct xdg_wm_base *wm, uint32_t serial) {
+    (void)data;
+    xdg_wm_base_pong(wm, serial);
+}
+static const struct xdg_wm_base_listener xdg_wm_base_l = { .ping = xdg_wm_base_ping };
+
+static void xdg_surface_configure(void *data, struct xdg_surface *surf, uint32_t serial) {
+    (void)data;
+    xdg_surface_ack_configure(surf, serial);
+    g_wl.configured = 1;
+    update_phys_dims();
+    if (g_wl.surface) wl_surface_commit(g_wl.surface);
+}
+static const struct xdg_surface_listener xdg_surface_l = { .configure = xdg_surface_configure };
+
+static void xdg_toplevel_configure(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h, struct wl_array *states) {
+    (void)data; (void)tl;
+    if (w > 0 && h > 0) {
+        g_wl.logical_w = (float)w;
+        g_wl.logical_h = (float)h;
+    }
+    if (states) {
+        int32_t fs = 0;
+        uint32_t *st;
+        wl_array_for_each(st, states) {
+            if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) fs = 1;
+        }
+        g_wl.fullscreen = fs;
+    }
+}
+static void xdg_toplevel_close(void *data, struct xdg_toplevel *tl) {
+    (void)data; (void)tl;
+    g_wl.closing = 1;
+    DsEv ev = {0};
+    ev.kind = 9;
+    q_push(ev);
+}
+#ifdef XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION
+static void xdg_toplevel_configure_bounds(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h) {
+    (void)data; (void)tl; (void)w; (void)h;
+}
+#endif
+#ifdef XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION
+static void xdg_toplevel_wm_caps(void *data, struct xdg_toplevel *tl, struct wl_array *caps) {
+    (void)data; (void)tl; (void)caps;
+}
+#endif
+static const struct xdg_toplevel_listener xdg_toplevel_l = {
+    .configure = xdg_toplevel_configure,
+    .close = xdg_toplevel_close,
+#ifdef XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION
+    .configure_bounds = xdg_toplevel_configure_bounds,
+#endif
+#ifdef XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION
+    .wm_capabilities = xdg_toplevel_wm_caps,
+#endif
+};
+
+/* ---- fractional-scale-v1 listener ---- */
+static void frac_preferred_scale(void *data, struct wp_fractional_scale_v1 *fs, uint32_t scale) {
+    (void)data; (void)fs;
+    if (scale > 0) {
+        g_wl.scale = (float)scale / 120.0f;
+        update_phys_dims();
+    }
+}
+static const struct wp_fractional_scale_v1_listener frac_scale_l = {
+    .preferred_scale = frac_preferred_scale,
+};
+
+/* ---- wl_pointer listener ---- */
+static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t sx, wl_fixed_t sy) {
+    (void)data; (void)p; (void)s;
+    g_wl.pointer_serial = serial;
+    g_wl.ptr_x = (float)wl_fixed_to_double(sx) * g_wl.scale;
+    g_wl.ptr_y = (float)wl_fixed_to_double(sy) * g_wl.scale;
+    apply_cursor();
+}
+static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+    (void)data; (void)p; (void)serial; (void)s;
+    if (!g_wl.ptr_buttons) {
+        DsEv ev = {0};
+        ev.kind = 14;
+        ev.dev = 0;
+        ev.id = 1;
+        q_push(ev);
+    }
+}
+static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
+    (void)data; (void)p;
+    g_wl.ptr_x = (float)wl_fixed_to_double(sx) * g_wl.scale;
+    g_wl.ptr_y = (float)wl_fixed_to_double(sy) * g_wl.scale;
+    DsEv ev = {0};
+    ev.kind = g_wl.ptr_buttons ? 2 : 10;
+    ev.dev = 0;
+    ev.id = 1;
+    ev.flags = (g_wl.ptr_buttons ? g_wl.ptr_down_flags : 0) | g_wl.mods;
+    ev.t = time;
+    ev.x = g_wl.ptr_x;
+    ev.y = g_wl.ptr_y;
+    ev.p = 0.5f;
+    q_push(ev);
+}
+static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
+    (void)data; (void)p; (void)serial;
+    uint32_t bit = 0, flag = 0;
+    if (button == BTN_LEFT) { bit = 1; flag = 0; }
+    else if (button == BTN_RIGHT) { bit = 2; flag = 2; }
+    else if (button == BTN_MIDDLE) { bit = 4; flag = 4; }
+    else return;
+
+    int was_any = g_wl.ptr_buttons != 0;
+    if (state) g_wl.ptr_buttons |= bit;
+    else g_wl.ptr_buttons &= ~bit;
+    int now_any = g_wl.ptr_buttons != 0;
+
+    DsEv ev = {0};
+    ev.dev = 0;
+    ev.id = 1;
+    ev.t = time;
+    ev.x = g_wl.ptr_x;
+    ev.y = g_wl.ptr_y;
+    ev.p = 0.5f;
+    if (state && !was_any) {
+        g_wl.ptr_down_flags = flag;
+        ev.kind = 1;
+        ev.flags = flag | g_wl.mods;
+        q_push(ev);
+    } else if (!state && !now_any) {
+        ev.kind = 3;
+        ev.flags = g_wl.ptr_down_flags | g_wl.mods;
+        g_wl.ptr_down_flags = 0;
+        q_push(ev);
+    }
+}
+static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+    (void)data; (void)p;
+    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+    DsEv ev = {0};
+    ev.kind = 4;
+    ev.dev = 0;
+    ev.id = 1;
+    ev.flags = g_wl.mods;
+    ev.t = time;
+    ev.x = g_wl.ptr_x;
+    ev.y = g_wl.ptr_y;
+    ev.p = (float)(-wl_fixed_to_double(value) / 15.0);
+    q_push(ev);
+}
+static void ptr_frame(void *data, struct wl_pointer *p) { (void)data; (void)p; }
+static void ptr_axis_source(void *data, struct wl_pointer *p, uint32_t s) { (void)data; (void)p; (void)s; }
+static void ptr_axis_stop(void *data, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)data; (void)p; (void)t; (void)a; }
+static void ptr_axis_discrete(void *data, struct wl_pointer *p, uint32_t a, int32_t d) { (void)data; (void)p; (void)a; (void)d; }
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+static void ptr_axis_value120(void *data, struct wl_pointer *p, uint32_t a, int32_t v) { (void)data; (void)p; (void)a; (void)v; }
+#endif
+#ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
+static void ptr_axis_rel_dir(void *data, struct wl_pointer *p, uint32_t a, uint32_t d) { (void)data; (void)p; (void)a; (void)d; }
+#endif
+
+static const struct wl_pointer_listener ptr_l = {
+    .enter = ptr_enter,
+    .leave = ptr_leave,
+    .motion = ptr_motion,
+    .button = ptr_button,
+    .axis = ptr_axis,
+    .frame = ptr_frame,
+    .axis_source = ptr_axis_source,
+    .axis_stop = ptr_axis_stop,
+    .axis_discrete = ptr_axis_discrete,
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+    .axis_value120 = ptr_axis_value120,
+#endif
+#ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
+    .axis_relative_direction = ptr_axis_rel_dir,
+#endif
+};
+
+/* ---- wl_keyboard listener (xkbcommon) ---- */
+static void kb_keymap(void *data, struct wl_keyboard *kb, uint32_t format, int32_t fd, uint32_t size) {
+    (void)data; (void)kb;
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+        if (fd >= 0) close(fd);
+        return;
+    }
+    char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) return;
+    if (!g_wl.xkb_ctx) g_wl.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (g_wl.xkb_state) { xkb_state_unref(g_wl.xkb_state); g_wl.xkb_state = NULL; }
+    if (g_wl.xkb_keymap) { xkb_keymap_unref(g_wl.xkb_keymap); g_wl.xkb_keymap = NULL; }
+    if (g_wl.xkb_ctx) {
+        g_wl.xkb_keymap = xkb_keymap_new_from_string(
+            g_wl.xkb_ctx, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    }
+    munmap(map, size);
+    if (g_wl.xkb_keymap) g_wl.xkb_state = xkb_state_new(g_wl.xkb_keymap);
+}
+static void kb_enter(void *data, struct wl_keyboard *kb, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
+    (void)data; (void)kb; (void)serial; (void)s; (void)keys;
+}
+static void kb_leave(void *data, struct wl_keyboard *kb, uint32_t serial, struct wl_surface *s) {
+    (void)data; (void)kb; (void)serial; (void)s;
+    g_wl.mods = 0;
+    /* Nobody says any more when they are let go: Space would hold the page for ever. */
+    for (uint32_t i = 0; i < KEYS; i++) {
+        if (!g_wl.held[i]) continue;
+        DsEv ev = {0};
+        ev.kind = 6;
+        ev.key = g_wl.held[i];
+        g_wl.held[i] = 0;
+        q_push(ev);
+    }
+}
+static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+    (void)data; (void)kb; (void)serial;
+    if (!g_wl.xkb_state) return;
+    xkb_keycode_t xkb_code = (xkb_keycode_t)(key + 8);
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(g_wl.xkb_state, xkb_code);
+    uint32_t vk = xkb_keysym_to_vk(sym);
+    if (key < KEYS) {
+        /* A key goes up as what it went down as, also when Shift changed in between. */
+        if (state == WL_KEYBOARD_KEY_STATE_PRESSED) g_wl.held[key] = vk;
+        else { vk = g_wl.held[key]; g_wl.held[key] = 0; }
+    }
+    if (vk != 0) {
+        DsEv ev = {0};
+        ev.kind = (state == WL_KEYBOARD_KEY_STATE_PRESSED) ? 5u : 6u;
+        ev.flags = g_wl.mods;
+        ev.key = vk;
+        ev.t = time;
+        q_push(ev);
+    }
+
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED && !(g_wl.mods & 8)) {
+        uint32_t ch = xkb_state_key_get_utf32(g_wl.xkb_state, xkb_code);
+        if ((ch >= 32 && ch != 127) || ch == 8 || ch == 13 || ch == 27) {
+            DsEv cev = {0};
+            cev.kind = 13;
+            cev.flags = g_wl.mods;
+            cev.key = ch;
+            cev.t = time;
+            q_push(cev);
+        }
+    }
+}
+static void kb_modifiers(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {
+    (void)data; (void)kb; (void)serial;
+    if (!g_wl.xkb_state) return;
+    xkb_state_update_mask(g_wl.xkb_state, dep, lat, lock, 0, 0, group);
+    uint32_t m = 0;
+    if (xkb_state_mod_name_is_active(g_wl.xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= 8;
+    if (xkb_state_mod_name_is_active(g_wl.xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= 16;
+    if (xkb_state_mod_name_is_active(g_wl.xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= 32;
+    g_wl.mods = m;
+}
+static void kb_repeat_info(void *data, struct wl_keyboard *kb, int32_t rate, int32_t delay) {
+    (void)data; (void)kb; (void)rate; (void)delay;
+}
+static const struct wl_keyboard_listener kb_l = {
+    .keymap = kb_keymap,
+    .enter = kb_enter,
+    .leave = kb_leave,
+    .key = kb_key,
+    .modifiers = kb_modifiers,
+    .repeat_info = kb_repeat_info,
+};
+
+/* ---- wl_touch listener ---- */
+static void touch_set(int32_t id, float x, float y) {
+    int free_idx = -1;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        if (g_wl.touches[i].active && g_wl.touches[i].id == id) {
+            g_wl.touches[i].x = x;
+            g_wl.touches[i].y = y;
+            return;
+        }
+        if (!g_wl.touches[i].active && free_idx < 0) free_idx = i;
+    }
+    if (free_idx >= 0) {
+        g_wl.touches[free_idx].active = 1;
+        g_wl.touches[free_idx].id = id;
+        g_wl.touches[free_idx].x = x;
+        g_wl.touches[free_idx].y = y;
+    }
+}
+
+static void touch_take(int32_t id, float *out_x, float *out_y) {
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        if (g_wl.touches[i].active && g_wl.touches[i].id == id) {
+            *out_x = g_wl.touches[i].x;
+            *out_y = g_wl.touches[i].y;
+            g_wl.touches[i].active = 0;
+            return;
+        }
+    }
+}
+
+static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)data; (void)t; (void)serial; (void)s;
+    float fx = (float)wl_fixed_to_double(x) * g_wl.scale;
+    float fy = (float)wl_fixed_to_double(y) * g_wl.scale;
+    touch_set(id, fx, fy);
+    DsEv ev = {0};
+    ev.kind = 1; ev.dev = 2; ev.id = (uint32_t)(id + 1); ev.flags = g_wl.mods; ev.t = time;
+    ev.x = fx;
+    ev.y = fy;
+    ev.p = 0.5f;
+    q_push(ev);
+}
+static void touch_up(void *data, struct wl_touch *t, uint32_t serial, uint32_t time, int32_t id) {
+    (void)data; (void)t; (void)serial;
+    float fx = 0.0f, fy = 0.0f;
+    touch_take(id, &fx, &fy);
+    DsEv ev = {0};
+    ev.kind = 3; ev.dev = 2; ev.id = (uint32_t)(id + 1); ev.flags = g_wl.mods; ev.t = time;
+    ev.x = fx;
+    ev.y = fy;
+    ev.p = 0.5f;
+    q_push(ev);
+}
+static void touch_motion(void *data, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)data; (void)t;
+    float fx = (float)wl_fixed_to_double(x) * g_wl.scale;
+    float fy = (float)wl_fixed_to_double(y) * g_wl.scale;
+    touch_set(id, fx, fy);
+    DsEv ev = {0};
+    ev.kind = 2; ev.dev = 2; ev.id = (uint32_t)(id + 1); ev.flags = g_wl.mods; ev.t = time;
+    ev.x = fx;
+    ev.y = fy;
+    ev.p = 0.5f;
+    q_push(ev);
+}
+static void touch_frame(void *data, struct wl_touch *t) { (void)data; (void)t; }
+static void touch_cancel(void *data, struct wl_touch *t) {
+    (void)data; (void)t;
+    /* Every finger that is down, by the number it came with, or the app goes on believing in it. */
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        if (!g_wl.touches[i].active) continue;
+        DsEv ev = {0};
+        ev.kind = 11; ev.dev = 2; ev.id = (uint32_t)(g_wl.touches[i].id + 1); ev.flags = 128;
+        ev.x = g_wl.touches[i].x;
+        ev.y = g_wl.touches[i].y;
+        g_wl.touches[i].active = 0;
+        q_push(ev);
+    }
+}
+static void touch_shape(void *data, struct wl_touch *t, int32_t id, wl_fixed_t maj, wl_fixed_t min) { (void)data; (void)t; (void)id; (void)maj; (void)min; }
+static void touch_orient(void *data, struct wl_touch *t, int32_t id, wl_fixed_t o) { (void)data; (void)t; (void)id; (void)o; }
+
+static const struct wl_touch_listener touch_l = {
+    .down = touch_down,
+    .up = touch_up,
+    .motion = touch_motion,
+    .frame = touch_frame,
+    .cancel = touch_cancel,
+    .shape = touch_shape,
+    .orientation = touch_orient,
+};
+
+/* ---- tablet-v2 stylus listener (pressure, tilt, rotation, eraser, barrel) ---- */
+static void tool_type(void *data, struct zwp_tablet_tool_v2 *tool, uint32_t type) {
+    (void)tool;
+    struct pen_tool *pt = (struct pen_tool *)data;
+    if (pt) pt->is_eraser = (type == ZWP_TABLET_TOOL_V2_TYPE_ERASER) ? 1 : 0;
+}
+static void tool_hw_serial(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+static void tool_hw_id(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+static void tool_cap(void *d, struct zwp_tablet_tool_v2 *t, uint32_t c) {
+    (void)t;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && c == ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE) pt->has_pressure = 1;
+}
+static void tool_done(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; }
+static void tool_removed(void *d, struct zwp_tablet_tool_v2 *t) {
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && pt->tool == t) {
+        pt->tool = NULL;
+        pt->is_eraser = 0;
+    }
+    if (t) zwp_tablet_tool_v2_destroy(t);
+}
+static void tool_prox_in(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, struct zwp_tablet_v2 *tab, struct wl_surface *s) {
+    (void)d; (void)t; (void)serial; (void)tab; (void)s;
+    g_wl.pen_in_prox = 1;
+    g_wl.pen_p = 0.0f;
+}
+static void tool_prox_out(void *d, struct zwp_tablet_tool_v2 *t) {
+    (void)d; (void)t;
+    g_wl.pen_in_prox = 0;
+    g_wl.pen_down = 0;
+    g_wl.pen_barrel = 0;
+    DsEv ev = {0};
+    ev.kind = 14; ev.dev = 1; ev.id = 1;
+    q_push(ev);
+}
+static void tool_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial) {
+    (void)d; (void)t; (void)serial;
+    g_wl.pen_down = 1;
+    g_wl.pen_pending_kind = 1;
+    g_wl.pen_dirty = 1;
+}
+static void tool_up(void *d, struct zwp_tablet_tool_v2 *t) {
+    (void)d; (void)t;
+    g_wl.pen_down = 0;
+    g_wl.pen_pending_kind = 3;
+    g_wl.pen_dirty = 1;
+}
+static void tool_motion(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t;
+    g_wl.pen_x = (float)wl_fixed_to_double(x) * g_wl.scale;
+    g_wl.pen_y = (float)wl_fixed_to_double(y) * g_wl.scale;
+    g_wl.pen_dirty = 1;
+}
+static void tool_pressure(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p) {
+    (void)d; (void)t;
+    g_wl.pen_p = (float)p / 65535.0f;
+    g_wl.pen_dirty = 1;
+}
+static void tool_distance(void *d, struct zwp_tablet_tool_v2 *t, uint32_t dist) { (void)d; (void)t; (void)dist; }
+static void tool_tilt(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t tx, wl_fixed_t ty) {
+    (void)d; (void)t;
+    g_wl.pen_tx = (float)wl_fixed_to_double(tx);
+    g_wl.pen_ty = (float)wl_fixed_to_double(ty);
+    g_wl.pen_dirty = 1;
+}
+static void tool_rotation(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t rot) {
+    (void)d; (void)t;
+    g_wl.pen_tw = (float)wl_fixed_to_double(rot);
+    g_wl.pen_dirty = 1;
+}
+static void tool_slider(void *d, struct zwp_tablet_tool_v2 *t, int32_t pos) { (void)d; (void)t; (void)pos; }
+static void tool_wheel(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t deg, int32_t clicks) { (void)d; (void)t; (void)deg; (void)clicks; }
+static void tool_button(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, uint32_t button, uint32_t state) {
+    (void)d; (void)t; (void)serial;
+    if (button == BTN_STYLUS || button == BTN_STYLUS2) {
+        g_wl.pen_barrel = state ? 2u : 0u;
+    }
+}
+static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
+    (void)t;
+    if (!g_wl.pen_dirty) return;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    int32_t is_eraser = pt ? pt->is_eraser : 0;
+    DsEv ev = {0};
+    ev.kind = g_wl.pen_pending_kind ? g_wl.pen_pending_kind : (g_wl.pen_down ? 2u : 10u);
+    ev.dev = 1;
+    ev.id = 1;
+    ev.flags = (is_eraser ? 1u : 0u) | g_wl.pen_barrel | g_wl.mods;
+    ev.t = time;
+    ev.x = g_wl.pen_x;
+    ev.y = g_wl.pen_y;
+    /* No pressure at all is a line that runs out thin; only a pen that can not tell gets the middle. */
+    ev.p = g_wl.pen_down ? (pt && pt->has_pressure ? g_wl.pen_p : 0.5f) : 0.0f;
+    ev.tx = g_wl.pen_tx;
+    ev.ty = g_wl.pen_ty;
+    ev.tw = g_wl.pen_tw;
+    g_wl.pen_pending_kind = 0;
+    g_wl.pen_dirty = 0;
+    q_push(ev);
+}
+
+static const struct zwp_tablet_tool_v2_listener tool_l = {
+    .type = tool_type,
+    .hardware_serial = tool_hw_serial,
+    .hardware_id_wacom = tool_hw_id,
+    .capability = tool_cap,
+    .done = tool_done,
+    .removed = tool_removed,
+    .proximity_in = tool_prox_in,
+    .proximity_out = tool_prox_out,
+    .down = tool_down,
+    .up = tool_up,
+    .motion = tool_motion,
+    .pressure = tool_pressure,
+    .distance = tool_distance,
+    .tilt = tool_tilt,
+    .rotation = tool_rotation,
+    .slider = tool_slider,
+    .wheel = tool_wheel,
+    .button = tool_button,
+    .frame = tool_frame,
+};
+
+static void tseat_tablet_added(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_v2 *tab) {
+    (void)d; (void)s;
+    if (tab) zwp_tablet_v2_destroy(tab);
+}
+static void tseat_tool_added(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_tool_v2 *tool) {
+    (void)d; (void)s;
+    if (!tool) return;
+    for (int i = 0; i < MAX_TABLET_TOOLS; i++) {
+        if (!g_wl.tools[i].tool) {
+            g_wl.tools[i].tool = tool;
+            g_wl.tools[i].is_eraser = 0;
+            g_wl.tools[i].has_pressure = 0;
+            zwp_tablet_tool_v2_add_listener(tool, &tool_l, &g_wl.tools[i]);
+            return;
+        }
+    }
+    zwp_tablet_tool_v2_destroy(tool);
+}
+static void tseat_pad_added(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_pad_v2 *pad) {
+    (void)d; (void)s;
+    if (pad) zwp_tablet_pad_v2_destroy(pad);
+}
+static const struct zwp_tablet_seat_v2_listener tablet_seat_l = {
+    .tablet_added = tseat_tablet_added,
+    .tool_added = tseat_tool_added,
+    .pad_added = tseat_pad_added,
+};
+
+/* ---- wl_seat & wl_registry ---- */
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+    (void)data;
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !g_wl.pointer) {
+        g_wl.pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(g_wl.pointer, &ptr_l, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && g_wl.pointer) {
+        wl_pointer_destroy(g_wl.pointer);
+        g_wl.pointer = NULL;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !g_wl.keyboard) {
+        g_wl.keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(g_wl.keyboard, &kb_l, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && g_wl.keyboard) {
+        wl_keyboard_destroy(g_wl.keyboard);
+        g_wl.keyboard = NULL;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !g_wl.touch) {
+        g_wl.touch = wl_seat_get_touch(seat);
+        wl_touch_add_listener(g_wl.touch, &touch_l, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && g_wl.touch) {
+        wl_touch_destroy(g_wl.touch);
+        g_wl.touch = NULL;
+    }
+}
+static void seat_name(void *data, struct wl_seat *seat, const char *name) { (void)data; (void)seat; (void)name; }
+static const struct wl_seat_listener seat_l = {
+    .capabilities = seat_capabilities,
+    .name = seat_name,
+};
+
+static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
+    (void)data;
+    if (strcmp(iface, wl_compositor_interface.name) == 0) {
+        uint32_t v = version < 4 ? version : 4;
+        g_wl.compositor = wl_registry_bind(reg, name, &wl_compositor_interface, v);
+    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+        g_wl.shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        uint32_t v = version < 2 ? version : 2;
+        g_wl.xdg_wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, v);
+        xdg_wm_base_add_listener(g_wl.xdg_wm_base, &xdg_wm_base_l, NULL);
+    } else if (strcmp(iface, wl_seat_interface.name) == 0) {
+        uint32_t v = version < 5 ? version : 5;
+        g_wl.seat = wl_registry_bind(reg, name, &wl_seat_interface, v);
+        wl_seat_add_listener(g_wl.seat, &seat_l, NULL);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
+        g_wl.viewporter = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+        g_wl.frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(iface, zwp_tablet_manager_v2_interface.name) == 0) {
+        g_wl.tablet_mgr = wl_registry_bind(reg, name, &zwp_tablet_manager_v2_interface, 1);
+    }
+}
+static void reg_global_remove(void *data, struct wl_registry *reg, uint32_t name) { (void)data; (void)reg; (void)name; }
+static const struct wl_registry_listener reg_l = {
+    .global = reg_global,
+    .global_remove = reg_global_remove,
+};
+
+/* ---- Public Wayland C shim API ---- */
+int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h) {
+    memset(&g_wl, 0, sizeof(g_wl));
+    g_wl.logical_w = init_w > 0 ? (float)init_w : 1280.0f;
+    g_wl.logical_h = init_h > 0 ? (float)init_h : 800.0f;
+    g_wl.scale = 1.0f;
+    g_wl.t0_ns = mono_ns();
+
+    g_wl.display = wl_display_connect(NULL);
+    if (!g_wl.display) return 0;
+
+    g_wl.registry = wl_display_get_registry(g_wl.display);
+    wl_registry_add_listener(g_wl.registry, &reg_l, NULL);
+    wl_display_roundtrip(g_wl.display);
+
+    if (!g_wl.compositor || !g_wl.xdg_wm_base) {
+        dslx_wl_close();
+        return 0;
+    }
+
+    g_wl.surface = wl_compositor_create_surface(g_wl.compositor);
+    if (!g_wl.surface) {
+        dslx_wl_close();
+        return 0;
+    }
+
+    if (g_wl.viewporter) {
+        g_wl.viewport = wp_viewporter_get_viewport(g_wl.viewporter, g_wl.surface);
+    }
+    if (g_wl.frac_mgr) {
+        g_wl.frac_scale = wp_fractional_scale_manager_v1_get_fractional_scale(g_wl.frac_mgr, g_wl.surface);
+        wp_fractional_scale_v1_add_listener(g_wl.frac_scale, &frac_scale_l, NULL);
+    }
+    if (g_wl.tablet_mgr && g_wl.seat) {
+        g_wl.tablet_seat = zwp_tablet_manager_v2_get_tablet_seat(g_wl.tablet_mgr, g_wl.seat);
+        zwp_tablet_seat_v2_add_listener(g_wl.tablet_seat, &tablet_seat_l, NULL);
+    }
+
+    g_wl.xdg_surface = xdg_wm_base_get_xdg_surface(g_wl.xdg_wm_base, g_wl.surface);
+    xdg_surface_add_listener(g_wl.xdg_surface, &xdg_surface_l, NULL);
+    g_wl.xdg_toplevel = xdg_surface_get_toplevel(g_wl.xdg_surface);
+    xdg_toplevel_add_listener(g_wl.xdg_toplevel, &xdg_toplevel_l, NULL);
+    xdg_toplevel_set_title(g_wl.xdg_toplevel, "Drawslop");
+    xdg_toplevel_set_app_id(g_wl.xdg_toplevel, "drawslop");
+    xdg_toplevel_set_min_size(g_wl.xdg_toplevel, 600, 600);
+    wl_surface_commit(g_wl.surface);
+
+    wl_display_roundtrip(g_wl.display);
+    update_phys_dims();
+
+    g_wl.egl_window = wl_egl_window_create(g_wl.surface, (int)g_wl.phys_w, (int)g_wl.phys_h);
+    if (!g_wl.egl_window) {
+        dslx_wl_close();
+        return 0;
+    }
+    g_wl.egl_w = g_wl.phys_w;
+    g_wl.egl_h = g_wl.phys_h;
+    g_wl.resized = 0;
+    g_wl.open = 1;
+    return 1;
+}
+
+void dslx_wl_close(void) {
+    if (g_wl.frame_cb) wl_callback_destroy(g_wl.frame_cb);
+    if (g_wl.xkb_state) xkb_state_unref(g_wl.xkb_state);
+    if (g_wl.xkb_keymap) xkb_keymap_unref(g_wl.xkb_keymap);
+    if (g_wl.xkb_ctx) xkb_context_unref(g_wl.xkb_ctx);
+    if (g_wl.cursor_theme) wl_cursor_theme_destroy(g_wl.cursor_theme);
+    if (g_wl.cursor_surface) wl_surface_destroy(g_wl.cursor_surface);
+    for (int i = 0; i < MAX_TABLET_TOOLS; i++) {
+        if (g_wl.tools[i].tool) zwp_tablet_tool_v2_destroy(g_wl.tools[i].tool);
+    }
+    if (g_wl.tablet_seat) zwp_tablet_seat_v2_destroy(g_wl.tablet_seat);
+    if (g_wl.tablet_mgr) zwp_tablet_manager_v2_destroy(g_wl.tablet_mgr);
+    if (g_wl.pointer) wl_pointer_destroy(g_wl.pointer);
+    if (g_wl.keyboard) wl_keyboard_destroy(g_wl.keyboard);
+    if (g_wl.touch) wl_touch_destroy(g_wl.touch);
+    if (g_wl.seat) wl_seat_destroy(g_wl.seat);
+    if (g_wl.xdg_toplevel) xdg_toplevel_destroy(g_wl.xdg_toplevel);
+    if (g_wl.xdg_surface) xdg_surface_destroy(g_wl.xdg_surface);
+    if (g_wl.xdg_wm_base) xdg_wm_base_destroy(g_wl.xdg_wm_base);
+    if (g_wl.frac_scale) wp_fractional_scale_v1_destroy(g_wl.frac_scale);
+    if (g_wl.frac_mgr) wp_fractional_scale_manager_v1_destroy(g_wl.frac_mgr);
+    if (g_wl.viewport) wp_viewport_destroy(g_wl.viewport);
+    if (g_wl.viewporter) wp_viewporter_destroy(g_wl.viewporter);
+    if (g_wl.egl_window) wl_egl_window_destroy(g_wl.egl_window);
+    if (g_wl.surface) wl_surface_destroy(g_wl.surface);
+    if (g_wl.shm) wl_shm_destroy(g_wl.shm);
+    if (g_wl.compositor) wl_compositor_destroy(g_wl.compositor);
+    if (g_wl.registry) wl_registry_destroy(g_wl.registry);
+    if (g_wl.display) wl_display_disconnect(g_wl.display);
+    memset(&g_wl, 0, sizeof(g_wl));
+}
+
+struct wl_display *dslx_wl_display(void) { return g_wl.display; }
+struct wl_surface *dslx_wl_surface(void) { return g_wl.surface; }
+struct wl_egl_window *dslx_wl_egl_window(void) { return g_wl.egl_window; }
+
+void dslx_wl_resize_egl(uint32_t phys_w, uint32_t phys_h) {
+    if (!g_wl.egl_window) return;
+    if (phys_w < 1) phys_w = 1;
+    if (phys_h < 1) phys_h = 1;
+    if (phys_w != g_wl.egl_w || phys_h != g_wl.egl_h) {
+        wl_egl_window_resize(g_wl.egl_window, (int)phys_w, (int)phys_h, 0, 0);
+        g_wl.egl_w = phys_w;
+        g_wl.egl_h = phys_h;
+    }
+}
+
+void dslx_wl_dims(uint32_t *out_phys_w, uint32_t *out_phys_h, float *out_scale) {
+    if (out_phys_w) *out_phys_w = g_wl.phys_w > 0 ? g_wl.phys_w : 1280u;
+    if (out_phys_h) *out_phys_h = g_wl.phys_h > 0 ? g_wl.phys_h : 800u;
+    if (out_scale) *out_scale = g_wl.scale > 0.0f ? g_wl.scale : 1.0f;
+}
+
+int32_t dslx_wl_take_resized(uint32_t *out_phys_w, uint32_t *out_phys_h, float *out_scale) {
+    if (!g_wl.resized) return 0;
+    g_wl.resized = 0;
+    dslx_wl_dims(out_phys_w, out_phys_h, out_scale);
+    return 1;
+}
+
+int32_t dslx_wl_is_open(void) { return g_wl.open; }
+int32_t dslx_wl_is_closing(void) { return g_wl.closing; }
+
+void dslx_wl_set_title(const uint8_t *title, size_t len) {
+    if (!g_wl.xdg_toplevel) return;
+    char buf[512];
+    size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
+    if (n > 0 && title) memcpy(buf, title, n);
+    buf[n] = '\0';
+    xdg_toplevel_set_title(g_wl.xdg_toplevel, buf);
+    if (g_wl.display) wl_display_flush(g_wl.display);
+}
+
+void dslx_wl_set_cursor(uint32_t kind) {
+    if (g_wl.cursor_kind == kind) return;
+    g_wl.cursor_kind = kind;
+    apply_cursor();
+    if (g_wl.display) wl_display_flush(g_wl.display);
+}
+
+int32_t dslx_wl_toggle_fullscreen(void) {
+    if (!g_wl.xdg_toplevel) return 0;
+    g_wl.fullscreen = !g_wl.fullscreen;
+    if (g_wl.fullscreen) xdg_toplevel_set_fullscreen(g_wl.xdg_toplevel, NULL);
+    else xdg_toplevel_unset_fullscreen(g_wl.xdg_toplevel);
+    if (g_wl.display) wl_display_flush(g_wl.display);
+    return 1;
+}
+
+static int32_t wl_poll_dispatch_(int timeout_ms, int32_t also_queued) {
+    if (!g_wl.display) return -1;
+    if (wl_display_dispatch_pending(g_wl.display) < 0) {
+        g_wl.closing = 1;
+        return -1;
+    }
+    while (wl_display_prepare_read(g_wl.display) != 0) {
+        if (wl_display_dispatch_pending(g_wl.display) < 0) {
+            g_wl.closing = 1;
+            return -1;
+        }
+    }
+    short events = POLLIN;
+    if (wl_display_flush(g_wl.display) < 0) {
+        if (errno == EAGAIN) {
+            events |= POLLOUT;
+        } else {
+            wl_display_cancel_read(g_wl.display);
+            g_wl.closing = 1;
+            return -1;
+        }
+    }
+    if (g_wl.q_head != g_wl.q_tail && !also_queued) {
+        timeout_ms = 0;
+    }
+    struct pollfd pfd = { .fd = wl_display_get_fd(g_wl.display), .events = events, .revents = 0 };
+    int r = poll(&pfd, 1, timeout_ms);
+    if (r < 0) {
+        wl_display_cancel_read(g_wl.display);
+        if (errno == EINTR) return 0;
+        g_wl.closing = 1;
+        return -1;
+    }
+    if (r > 0 && (pfd.revents & POLLOUT)) {
+        if (wl_display_flush(g_wl.display) < 0 && errno != EAGAIN) {
+            wl_display_cancel_read(g_wl.display);
+            g_wl.closing = 1;
+            return -1;
+        }
+    }
+    if (r > 0 && (pfd.revents & POLLIN)) {
+        if (wl_display_read_events(g_wl.display) < 0) {
+            g_wl.closing = 1;
+            return -1;
+        }
+        int dispatched;
+        do {
+            dispatched = wl_display_dispatch_pending(g_wl.display);
+            if (dispatched < 0) {
+                g_wl.closing = 1;
+                return -1;
+            }
+        } while (dispatched > 0);
+    } else {
+        wl_display_cancel_read(g_wl.display);
+        if (r > 0 && (pfd.revents & (POLLERR | POLLHUP))) {
+            g_wl.closing = 1;
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int32_t wl_poll_dispatch(int timeout_ms) { return wl_poll_dispatch_(timeout_ms, 0); }
+
+static void q_drop_input(void) {
+    uint32_t to = g_wl.q_head;
+    for (uint32_t i = g_wl.q_head; i != g_wl.q_tail; i = (i + 1) % EV_CAP) {
+        uint32_t k = g_wl.q[i].kind;
+        if (k == 1 || k == 2 || k == 4 || k == 5 || k == 10 || k == 13) continue;
+        g_wl.q[to] = g_wl.q[i];
+        to = (to + 1) % EV_CAP;
+    }
+    g_wl.q_tail = to;
+}
+void dslx_wl_idle(void) {
+    if (g_wl.display && wl_poll_dispatch(0) >= 0) q_drop_input();
+}
+
+static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
+    (void)data; (void)time;
+    if (g_wl.frame_cb == cb) g_wl.frame_cb = NULL;
+    wl_callback_destroy(cb);
+}
+static const struct wl_callback_listener frame_l = { .done = frame_done };
+
+void dslx_wl_frame_ask(void) {
+    if (!g_wl.surface || g_wl.frame_cb) return;
+    g_wl.frame_cb = wl_surface_frame(g_wl.surface); /* goes along with the next picture */
+    if (g_wl.frame_cb) wl_callback_add_listener(g_wl.frame_cb, &frame_l, NULL);
+}
+void dslx_wl_frame_wait(uint32_t most_ms) {
+    const uint64_t until = mono_ns() + (uint64_t)most_ms * 1000000ull;
+    while (g_wl.frame_cb) {
+        const uint64_t n = mono_ns();
+        if (n >= until || wl_poll_dispatch_((int)((until - n + 999999ull) / 1000000ull), 1) < 0) return;
+    }
+}
+
+int32_t dslx_wl_pump(uint32_t wait_ms) {
+    return wl_poll_dispatch((int)wait_ms);
+}
+
+int32_t dslx_wl_peek(void) {
+    if (g_wl.q_head != g_wl.q_tail) return 1;
+    if (wl_poll_dispatch(0) < 0) return -1;
+    return (g_wl.q_head != g_wl.q_tail) ? 1 : 0;
+}
+
+int32_t dslx_wl_pop_event(DsEv *out) {
+    if (!out || g_wl.q_head == g_wl.q_tail) return 0;
+    *out = g_wl.q[g_wl.q_head];
+    g_wl.q_head = (g_wl.q_head + 1) % EV_CAP;
+    return 1;
+}

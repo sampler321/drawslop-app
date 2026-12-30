@@ -7,10 +7,10 @@ pub enum Job { Write { q: Save }, Keep { q: Save, to: str }, Read { path: str },
 pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, text: str, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Opened { c: Crate } }
 /// on: a drawing is on its way. all: its strokes, meshes: as triangles, at: how many of them are in place. oven: tips and papers still being made, trays: made and not put down yet.
 /// long: what may take minutes, for a thread that nothing else waits for. libs: brush libraries still being opened.
-/// mine: what the brush in hand asked for and is not here yet.
+/// mine: what the brush in hand asked for and is not here yet. small: the same for the lists of brushes.
 /// past: the drawing from the shelf it is; empty for the autosave.
 /// keeping: the drawing on the canvas is being written to its own file, had: the name it had before.
-pub struct Arrive { on: bool = false, past: str = "", keeping: bool = false, had: str = "", f: FileDoc = FileDoc {}, all: Vec<Shape> = [], meshes: Vec<Worked> = [], shaped: bool = false, at: u64 = 0, oven: u64 = 0, mine: Vec<Want> = [], trays: Vec<(Batter, Baked)> = [], jobs: Vec<Job> = [], long: Vec<Job> = [], libs: u64 = 0, crates: Vec<Crate> = [] }
+pub struct Arrive { on: bool = false, past: str = "", keeping: bool = false, had: str = "", f: FileDoc = FileDoc {}, all: Vec<Shape> = [], meshes: Vec<Worked> = [], shaped: bool = false, at: u64 = 0, oven: u64 = 0, mine: Vec<Want> = [], small: Vec<Want> = [], trays: Vec<(Batter, Baked)> = [], jobs: Vec<Job> = [], long: Vec<Job> = [], libs: u64 = 0, crates: Vec<Crate> = [] }
 const PLACE_MS: f32 = 3.0
 
 /// The other thread: whatever it is given, one after the other, itself on every core that is free.
@@ -108,7 +108,10 @@ pub fn App.arrive_step(mut a: App, ms: f32) needs { Host, std.sys.Fs, std.tasks.
         a.serve(q.0, q.1)
         Host.info(mut clock)
     }
-    if a.arrive.oven == 0 && a.arrive.trays.len() == 0 { a.arrive.mine.clear() }
+    if a.arrive.oven == 0 && a.arrive.trays.len() == 0 {
+        a.arrive.mine.clear()
+        a.arrive.small.clear()
+    }
     if !a.arrive.on || !a.arrive.shaped { return }
     while a.arrive.at < a.arrive.all.len() && clock.ms < until {
         let i = a.arrive.at

@@ -5,7 +5,7 @@ int32_t ds_open(void){return 0;} void ds_info(DsInfo*i){memset(i,0,sizeof *i);i-
 int64_t ds_peek(DsEv*e,size_t n){(void)e;(void)n;return 0;}
 int64_t ds_pump(DsEv*e,size_t n,uint32_t w){(void)e;(void)n;(void)w;return -1;}
 void ds_glyphs(DsGlyph*g,size_t n){for(size_t i=0;i<n;i++){memset(&g[i],0,sizeof *g);g[i].adv=7;}}
-int32_t ds_verts(uint64_t o,const DsVtx*v,size_t n){(void)o;(void)v;(void)n;return 1;}
+int32_t ds_verts(uint64_t o,const DsVtx*v,size_t n,uint32_t keep){(void)o;(void)v;(void)n;(void)keep;return 1;}
 int32_t ds_hands(void){return 0;}
 void ds_run(uint32_t s,uint32_t f,const DsVtx*v,size_t n){(void)s;(void)f;(void)v;(void)n;}
 void ds_shapes(const DsShape*s,size_t n){(void)s;(void)n;}
@@ -22,7 +22,7 @@ int64_t ds_shader(const uint8_t*s,size_t n,uint8_t*e,size_t m){(void)s;(void)n;(
 void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;} int64_t ds_datadir(uint8_t*o,size_t n){(void)o;(void)n;return 0;}
 uint64_t ds_mtime(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
 void ds_cursor(uint32_t k){(void)k;} void ds_typing(uint32_t k){(void)k;} int32_t ds_fullscreen(void){return 0;} void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
-int32_t ds_tile(uint32_t k,uint32_t i,const uint8_t*p,size_t n){(void)k;(void)i;(void)p;(void)n;return 1;} int32_t ds_water(uint32_t s,uint32_t w,uint32_t h,uint32_t a,uint32_t b,uint32_t c,uint32_t d,const uint8_t*p,size_t n){(void)s;(void)w;(void)h;(void)a;(void)b;(void)c;(void)d;(void)p;(void)n;return 1;} int32_t ds_image(uint32_t k,const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)k;(void)p;(void)n;(void)o;(void)m;return 0;}
+int32_t ds_tile(uint32_t k,uint32_t i,uint32_t w,uint32_t h,const uint8_t*p,size_t n){(void)k;(void)i;(void)w;(void)h;(void)p;(void)n;return 1;} int32_t ds_water(uint32_t s,uint32_t w,uint32_t h,uint32_t a,uint32_t b,uint32_t c,uint32_t d,const uint8_t*p,size_t n){(void)s;(void)w;(void)h;(void)a;(void)b;(void)c;(void)d;(void)p;(void)n;return 1;} int32_t ds_image(uint32_t k,const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)k;(void)p;(void)n;(void)o;(void)m;return 0;}
 
 int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)p;(void)n;(void)o;(void)m;return 0;}
 int32_t ds_sheet(uint32_t w,uint32_t h,const uint8_t*p,size_t n){(void)w;(void)h;(void)p;(void)n;return 1;}
