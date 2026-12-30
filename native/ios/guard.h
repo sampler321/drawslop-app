@@ -30,13 +30,10 @@ static void startLog(){
 // ---- command buffers
 /// How many shaded pixels the chip does in a millisecond, learned from what it did so far. An iPad of 2017 does some 70 thousand with a heavy brush,
 /// a new Mac a hundred times that. DS_SPEED says it for tests, which must come out the same every time.
-static std::atomic<float>speed{
-#if TARGET_OS_IPHONE
- 1.5e5f
-#else
- 0
-#endif
-};
+/// Not on a Mac, which gets the same work every time. DS_LEARN=1, for tests: there too. On GitHub's Macs it took the chip for far slower than it is, and nothing got
+/// smoother for sure; it needs a real one to be judged.
+static const bool learns=TARGET_OS_IPHONE||getenv("DS_LEARN");
+static std::atomic<float>speed{learns?TARGET_OS_IPHONE?1.5e5f:1e6f:0.f};
 static const float fixedSpeed=getenv("DS_SPEED")?atof(getenv("DS_SPEED")):0;
 static float pace(){return fixedSpeed>0?fixedSpeed:speed.load();} // 0: as fast as can be
 /// What a frame costs before any paint: laying the layers over each other, the interface. Counted as paint it made the chip look four times slower than
@@ -44,7 +41,7 @@ static float pace(){return fixedSpeed>0?fixedSpeed:speed.load();} // 0: as fast 
 static std::atomic<float>restMs{4};
 /// No chip is taken for faster than its kind can be. Work that is mostly cut away before it is painted takes hardly any time: an iPad of 2017 thought itself ten
 /// times as fast after half an hour of that, gave the chip far too much of the next drawing at once, and that hung for five seconds.
-static float mostSpeed(){static const float v=[D supportsFamily:MTLGPUFamilyApple7]?2e7f:[D supportsFamily:MTLGPUFamilyApple5]?2e6f:4.5e5f;return v;}
+static float mostSpeed(){static const float v=!TARGET_OS_IPHONE?2e7f:[D supportsFamily:MTLGPUFamilyApple7]?2e7f:[D supportsFamily:MTLGPUFamilyApple5]?2e6f:4.5e5f;return v;}
 /// Something new to paint, or the chip failed: begin with care, it learns again within a second.
 static void careful(bool failed){float v=speed;if(v>0)speed=std::min(v,failed?8e4f:2e5f);}
 static void learn(float px,double ms){
@@ -52,11 +49,9 @@ static void learn(float px,double ms){
  // DS_WOBBLE=12, for tests: a chip whose speed is told now slow, now fast, as an iPad's was on 27 Dec, turning after so many pieces of work. Not with DS_SPEED.
  static const int turn=getenv("DS_WOBBLE")?std::max(1,atoi(getenv("DS_WOBBLE"))):0;static std::atomic<int>n{0};if(turn&&px>1e6f)speed=(n++/turn)%2?2.1e6f:6.8e5f;
 #endif
- if(px<2e5f&&ms>.2){float o=restMs;restMs=std::clamp(o+((float)ms-o)*((float)ms<o?.3f:.03f),.2f,12.f);}if(px<1e6f||ms<1)return;ms=std::max(ms-restMs*.9,ms*.3);
-#if TARGET_OS_IPHONE
+ if(px<2e5f&&ms>.2){float o=restMs;restMs=std::clamp(o+((float)ms-o)*((float)ms<o?.3f:.03f),.2f,12.f);}if(px<1e6f||ms<1)return;ms=std::max(ms-restMs*.9,ms*.3);if(!learns)return;
  float v=std::clamp((float)(px/ms),2e4f,mostSpeed()),o=speed;speed=v<o&&ms>50?v:o+(v-o)*(v<o?.35f:.12f); // slower at once, faster with care
  static std::atomic<double>told{-1e9};double t=CACurrentMediaTime();if(t-told>120){told=t;char b[120];snprintf(b,sizeof b,"pace: %.0f thousand brush pixels a millisecond (last: %.1fM in %.0f ms)",speed/1e3,px/1e6,ms);trouble(b);}
-#endif
 }
 /// Rough shaded pixels in one command buffer: far more than an ordinary frame, far less than what the system cuts off. Less after each failure in a row.
 static float slice(){static const float most=

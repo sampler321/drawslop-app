@@ -103,7 +103,7 @@ PKG_LIBS=$(pkg-config --libs $PKGS)
 # this is made with, and there it did not start. For package.sh.
 LINK_STD=
 if [ -n "${PORTABLE:-}" ]; then
-    LINK_STD="-static-libstdc++ -static-libgcc"
+    LINK_STD="-static-libstdc++" # not -static-libgcc: every system has that one, and the part that finds its way after an error would ask for a C library of 2022
     PKG_LIBS="-Wl,--exclude-libs,ALL -Wl,-Bstatic -lpng16 -ljpeg -lz -Wl,-Bdynamic $(pkg-config --libs wayland-client wayland-egl wayland-cursor egl glesv2 xkbcommon freetype2 fontconfig)"
 fi
 
@@ -117,6 +117,8 @@ done
 # shellcheck disable=SC2086
 "$CC" -O2 -fPIC -Wall -Wextra $PKG_CFLAGS -I"$ROOT/native" -I"$WL_OUT" \
     -c "$ROOT/native/linux/wl_shim.c" -o "$C_OBJ/wl_shim.o"
+rm -f "$C_OBJ/older.o"
+[ -z "${PORTABLE:-}" ] || "$CC" -O2 -fPIC -Wall -c "$ROOT/native/linux/older.c" -o "$C_OBJ/older.o"
 # shellcheck disable=SC2086
 "$CXX" -std=c++17 -O2 -fPIC -Wno-missing-field-initializers "-DDS_VERSION=\"${VERSION:-}\"" $PKG_CFLAGS \
     -I"$SHADERS" -I"$WL_OUT" -I"$ROOT/native" \

@@ -548,7 +548,12 @@ static const float BUDGET=getenv("DS_SLOW")?8e6f/atof(getenv("DS_SLOW")):8e6f; /
 static bool asHand; // scene() is at a part of a layer that is in the hand, see hand.h
 /// What one frame may do besides what is under the pen.
 /// With the hand off the screen a frame may take a little longer: what is still blurred gets sharp sooner.
-static float budget(bool pen){float v=pace();return v>0?std::clamp(v*(pen?1.5f:nowms()-lastEv>250?22.f:9.f),pen?5e4f:3e5f,8e6f):BUDGET*(pen?1:8);}
+#if TARGET_OS_IPHONE
+static const float MOST=8e6f;
+#else
+static const float MOST=6.4e7f; // a new Mac does this in one frame
+#endif
+static float budget(bool pen){float v=pace();return v>0?std::clamp(v*(pen?1.5f:nowms()-lastEv>250?22.f:9.f),pen?5e4f:3e5f,fixedSpeed>0?8e6f:MOST):BUDGET*(pen?1:8);}
 static Half*halfOf(const Set&s){return &s==baseSet?&half[6]:asHand?&half[4]:&s==&M?&half[0]:&s==&N?&half[1]:&s==&K?&half[2]:&s==&A?&half[3]:&s==pieces?&half[5]:nullptr;}
 /// Layers as they looked a moment ago: undo and redo then swap a picture instead of painting a layer again. Told apart by everything that is on them.
 struct Past{id<MTLTexture>t;uint64_t key;std::vector<Item>it;size_t n;uint64_t used;};static std::vector<Past>past;static uint64_t pastNo;

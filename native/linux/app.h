@@ -257,6 +257,13 @@ static void noGraphics() {
 }
 
 static double inFrame() { return 0; }
+/// How long the screen the window is on shows one picture, in ms.
+static double screenMs() {
+ const int m = headless ? 0 : dslx_wl_mhz();
+ static int said = -1;
+ if (m != said) { said = m; logf("screen %.1f Hz%s", m / 1e3, m ? "" : " (not known, taken for 60)"); }
+ return m >= 24000 ? 1e6 / m : 1000. / 60;
+}
 
 /// In step with the screen, as android/beat.h: after a picture was handed over the app waits for the next one to be due before it asks where the pen is.
 /// A window that can't be seen is never due: then it goes on after 60 ms.
@@ -268,6 +275,7 @@ static void inStep() {
   if (was) { glClientWaitSync(was, GL_SYNC_FLUSH_COMMANDS_BIT, 60000000); glDeleteSync(was); }
   was = now;
  }
+ screenMs(); // says so in the log when it is another one
  dslx_wl_frame_wait(60);
  dslx_wl_frame_ask();
  screenWait += tick() - t;

@@ -23,6 +23,8 @@ unsigned long dslx_x_visual(void);
 void    dslx_wl_resize_egl(uint32_t phys_w, uint32_t phys_h);
 void    dslx_wl_dims(uint32_t *out_phys_w, uint32_t *out_phys_h, float *out_scale);
 int32_t dslx_wl_take_resized(uint32_t *out_phys_w, uint32_t *out_phys_h, float *out_scale);
+/* How many thousandths of a picture a second the screen shows that the window is on, 0 when nobody says. */
+int32_t dslx_wl_mhz(void);
 int32_t dslx_wl_is_open(void);
 int32_t dslx_wl_is_closing(void);
 void    dslx_wl_set_title(const uint8_t *title, size_t len);

@@ -8,7 +8,7 @@ Drawslop's reading and writing of brush and drawing files of other programs is i
 
 ## In the finished Linux app: the C++ library of GCC
 
-Parts of libstdc++ and libgcc are inside the downloads for Linux. They come under the GNU General Public License, version 3, with the GCC Runtime Library Exception, version 3.1, which lets a program that uses them go under its own terms. Copyright © Free Software Foundation, Inc. The source: <https://gcc.gnu.org>.
+Parts of libstdc++ are inside the downloads for Linux. They come under the GNU General Public License, version 3, with the GCC Runtime Library Exception, version 3.1, which lets a program that uses them go under its own terms. Copyright © Free Software Foundation, Inc. The source: <https://gcc.gnu.org>.
 
 ## In the finished app: Blood
 

@@ -106,8 +106,11 @@ API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min
 API int32_t ds_open(void){@autoreleasepool{if(!gpu()){onMain(^{NSAlert*a=[NSAlert new];a.messageText=@"Drawslop could not start its graphics";a.informativeText=@"Your drawings are safe. Restart the Mac and try again. If that does not help, there is more about it in graphics.txt in the folder Drawslop.";[a runModal];exit(1);});for(;;)sleep(1000);}return 1;}}
 // Tests: a script that plays in the window.
 static std::mutex sm;static NSString*snapTo;static dispatch_semaphore_t snapped;
+/// For `stat` in a script: how many pictures there were, and how long the longest pauses between two of them.
+static std::mutex gapM;static std::vector<float>gapV;
+static void gaps(){if(!tests)return;static double was;const double t=CACurrentMediaTime();std::lock_guard<std::mutex>g(gapM);if(was&&t-was<.4)gapV.push_back((float)((t-was)*1000));was=t;}
 static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep((useconds_t)(ms*1000));continue;}
-  if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);fflush(stdout);ms_=m;px_=x;continue;}
+  if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);{std::lock_guard<std::mutex>g(gapM);std::sort(gapV.begin(),gapV.end());if(size_t k=gapV.size())printf("GAPS %s: %zu pictures, usual %.1f ms, of ten the slowest %.1f, longest %.1f; speed %.2f\n",w,k,gapV[k/2],gapV[k*9/10],gapV[k-1],pace()/1e6);gapV.clear();}fflush(stdout);ms_=m;px_=x;continue;}
   if(sscanf(b,"snap %399s",w)==1){{std::lock_guard<std::mutex>g(sm);snapTo=@(w);}dispatch_semaphore_signal(wake);dispatch_semaphore_wait(snapped,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC));continue;}
   if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
  fclose(f);printf("SCRIPT done\n");fflush(stdout);say(9);}
@@ -116,7 +119,7 @@ API int64_t ds_peek(DsEv*o,size_t n){onlyBar=true;std::lock_guard<std::mutex>g(q
 API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  // Another screen with other pixels: the letters are made anew, the app notices by itself.
  if(float d=newDpi.exchange(0);d>0&&d!=dpi){finish();dpi=d;fonts();force_=true;}
- if(shown){shown=false;while(!dispatch_semaphore_wait(tick,DISPATCH_TIME_NOW)){}dispatch_semaphore_wait(tick,dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC));
+ if(shown){shown=false;gaps();while(!dispatch_semaphore_wait(tick,DISPATCH_TIME_NOW)){}dispatch_semaphore_wait(tick,dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC));
   if(!begun&&!dispatch_semaphore_wait(inflight,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC)))dispatch_semaphore_signal(inflight);}
  const double from=CACurrentMediaTime();static double lull;static bool rested;
  for(;;){snapNow();{std::lock_guard<std::mutex>g(qm);if(!Q.empty()){lull=0;rested=false;while(!dispatch_semaphore_wait(wake,DISPATCH_TIME_NOW)){}size_t k=std::min(n,Q.size());for(size_t i=0;i<k;i++)if(Q[i].kind==8){cw=Q[i].x;ch=Q[i].y;}memcpy(o,Q.data(),k*sizeof(DsEv));Q.erase(Q.begin(),Q.begin()+k);return(int64_t)k;}}

@@ -6,6 +6,8 @@ V=${1:?package.sh VERSION RUNTIME}; RT=${2:?package.sh VERSION RUNTIME}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); L="$ROOT/native/linux"; T="$ROOT/target/linux"; A=$(uname -m)
 [ -x "$T/drawslop" ] || { echo "build it first: PORTABLE=1 native/linux/build.sh" >&2; exit 1; }
 if ldd "$T/drawslop" | grep -E 'libjpeg|libstdc|not found'; then echo "not made with PORTABLE=1, or a library is missing" >&2; exit 1; fi
+# Red Hat 9 has version 2.34 of the C library: with anything newer in it the app does not start there.
+n=$(LC_ALL=C grep -aoE 'GLIBC_2\.[0-9]+' "$T/drawslop" | sort -Vu | tail -1); [ "${n#GLIBC_2.}" -le 34 ] || { echo "needs $n: too new for older systems" >&2; exit 1; }
 rm -rf "$T/pack" "$T/out"; P="$T/pack/drawslop"; D="$T/pack/AppDir"; mkdir -p "$P/licenses" "$D/usr/bin" "$T/out"
 "${STRIP:-llvm-strip}" --strip-all -o "$P/drawslop" "$T/drawslop"; chmod 755 "$P/drawslop"
 cp "$L/drawslop.desktop" "$L/drawslop.xml" "$L/install.sh" "$P/"; chmod 755 "$P/install.sh"

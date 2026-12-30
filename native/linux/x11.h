@@ -71,6 +71,21 @@ static int x_load(void) {
     return 1;
 }
 
+/* What the screen shows a second, in thousandths. Asked once: with several screens X11 tells the rate of the first. */
+static int32_t x_mhz(void) {
+    static int32_t v = -1;
+    if (v >= 0 || g_x.on != 1) return v > 0 ? v : 0;
+    v = 0;
+    void *l = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+    if (!l) return 0;
+    void *(*ask)(Display *, Window) = NULL; short (*rate)(void *) = NULL; void (*drop)(void *) = NULL;
+    *(void **)&ask = dlsym(l, "XRRGetScreenInfo"); *(void **)&rate = dlsym(l, "XRRConfigCurrentRate"); *(void **)&drop = dlsym(l, "XRRFreeScreenConfigInfo");
+    void *c = ask && rate && drop ? ask(g_x.d, RootWindow(g_x.d, DefaultScreen(g_x.d))) : NULL;
+    if (c) { v = rate(c) * 1000; drop(c); }
+    if (v < 0) v = 0;
+    return v; /* the library stays: X calls it when the connection ends */
+}
+
 /* ---- what is plugged in */
 static struct x_dev *x_dev(int id) {
     for (int i = 0; i < g_x.devs; i++) if (g_x.dev[i].id == id) return &g_x.dev[i];

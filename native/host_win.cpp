@@ -524,14 +524,11 @@ static const float LEAST=3e6f,IDLE=20; // a tablet's chip is slower than any of 
 #else
 static const float LEAST=6e6f,IDLE=12;
 #endif
+static double screenMs(); // how long the screen shows one picture; each system has its own
 /// So long may the brushes take in a frame. A screen that shows 144 pictures a second is over with one before 9 ms are.
-static float aimMs(){
-#ifdef _WIN32
- return script?9.f:(float)std::clamp(screenMs()*.54,3.,9.);
-#else
- return 9;
-#endif
-}
+/// DS_HZ=144, for tests: as if the screen did so many; without it a test takes it for 60, wherever it runs.
+/// What every frame needs besides (`idleMs`) has to fit in as well: where it does not, the picture takes two turns of the screen anyway, and gets the work of two.
+static float aimMs(){static const double hz=script&&getenv("DS_HZ")?std::max(24.,atof(getenv("DS_HZ"))):60;const double one=script?1000/hz:screenMs(),room=one*.9-idleMs;return one>16||room<3?9:(float)std::clamp(std::min(one*.54,room),3.,9.);}
 static void tune(float ms){if(ms>12)if(ms>40){const Did&q=didProbed;logf("slow frame, chip %.0f ms: %.1fM of %.1fM; lines %u (over %u K dots), strokes %u, dabs ahead %u, smudges %u, cuts %u, settled %u, layers done %u, smaller copies %u",ms,probed/1e6,share/1e6,q.line,q.wide,q.stroke,q.dab,q.mix,q.cut,q.settled,q.layer,q.mip);}if(ms<=0)return;if(probed<share*.05f){idleMs+=(std::min(ms,IDLE)-idleMs)*.3f;return;}if(probed>share*.4f)share*=std::clamp(probed/std::max(ms-idleMs,1.f)*aimMs()/share,.5f,1.3f),share=std::clamp(share,LEAST,1e8f);}
 /// Only this part of the picture is being painted, see win/part.h: what stays clear of it is left out.
 static bool partly=false;static D3D11_RECT part;static bool inPart(const D3D11_RECT&r){return !partly||(r.left<part.right&&r.right>part.left&&r.top<part.bottom&&r.bottom>part.top);}

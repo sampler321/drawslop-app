@@ -24,6 +24,7 @@
 #include "viewporter-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 
+#define SCREENS 12
 #define EV_CAP 2048
 #define MAX_TABLET_TOOLS 16
 #define MAX_TOUCH_POINTS 16
@@ -90,6 +91,7 @@ static struct {
     uint64_t rep_at; /* when it says it next, 0: nothing is held */
     int32_t rep_rate, rep_wait; /* as the desktop has it: times a second, and how long before the first; the first is 0 until it was told */
     struct wl_callback *frame_cb;
+    struct screen { struct wl_output *out; uint32_t name; int32_t mhz; int on; } screens[SCREENS]; /* mhz: thousandths of a picture a second; on: the window is on it */
 
     float logical_w, logical_h;
     float scale;
@@ -1049,6 +1051,22 @@ static const struct wl_seat_listener seat_l = {
     .name = seat_name,
 };
 
+/* ---- the screens: how many pictures a second each one shows */
+static void out_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sub, const char *make, const char *model, int32_t turn) {
+    (void)data; (void)o; (void)x; (void)y; (void)w; (void)h; (void)sub; (void)make; (void)model; (void)turn;
+}
+static void out_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t mhz) {
+    (void)o; (void)w; (void)h;
+    if (flags & WL_OUTPUT_MODE_CURRENT) ((struct screen *)data)->mhz = mhz;
+}
+static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode };
+static void surface_on(struct wl_output *o, int on) {
+    for (int i = 0; i < SCREENS; i++) if (o && g_wl.screens[i].out == o) g_wl.screens[i].on = on;
+}
+static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 1); }
+static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 0); }
+static const struct wl_surface_listener surface_l = { .enter = surface_enter, .leave = surface_leave };
+
 static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
     (void)data;
     if (strcmp(iface, wl_compositor_interface.name) == 0) {
@@ -1075,9 +1093,23 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
     } else if (strcmp(iface, zwp_pointer_gestures_v1_interface.name) == 0) {
         g_wl.gestures = wl_registry_bind(reg, name, &zwp_pointer_gestures_v1_interface, 1);
         pinch_ask();
+    } else if (strcmp(iface, wl_output_interface.name) == 0) {
+        for (int i = 0; i < SCREENS; i++) {
+            struct screen *s = &g_wl.screens[i];
+            if (s->out) continue;
+            *s = (struct screen){ .out = wl_registry_bind(reg, name, &wl_output_interface, 1), .name = name };
+            wl_output_add_listener(s->out, &out_l, s);
+            break;
+        }
     }
 }
-static void reg_global_remove(void *data, struct wl_registry *reg, uint32_t name) { (void)data; (void)reg; (void)name; }
+static void reg_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
+    (void)data; (void)reg;
+    for (int i = 0; i < SCREENS; i++) if (g_wl.screens[i].out && g_wl.screens[i].name == name) {
+        wl_output_destroy(g_wl.screens[i].out);
+        g_wl.screens[i] = (struct screen){ 0 };
+    }
+}
 static const struct wl_registry_listener reg_l = {
     .global = reg_global,
     .global_remove = reg_global_remove,
@@ -1118,6 +1150,7 @@ static int32_t wl_open_(uint32_t init_w, uint32_t init_h) {
         dslx_wl_close();
         return 0;
     }
+    wl_surface_add_listener(g_wl.surface, &surface_l, NULL);
 
     if (g_wl.viewporter) {
         g_wl.viewport = wp_viewporter_get_viewport(g_wl.viewporter, g_wl.surface);
@@ -1204,6 +1237,7 @@ void dslx_wl_close(void) {
     if (g_wl.viewporter) wp_viewporter_destroy(g_wl.viewporter);
     if (g_wl.egl_window) wl_egl_window_destroy(g_wl.egl_window);
     if (g_wl.surface) wl_surface_destroy(g_wl.surface);
+    for (int i = 0; i < SCREENS; i++) if (g_wl.screens[i].out) wl_output_destroy(g_wl.screens[i].out);
     if (g_wl.shm) wl_shm_destroy(g_wl.shm);
     if (g_wl.compositor) wl_compositor_destroy(g_wl.compositor);
     if (g_wl.registry) wl_registry_destroy(g_wl.registry);
@@ -1211,6 +1245,16 @@ void dslx_wl_close(void) {
     memset(&g_wl, 0, sizeof(g_wl));
 }
 
+int32_t dslx_wl_mhz(void) {
+    if (g_x.on) return x_mhz();
+    int32_t here = 0, any = 0;
+    for (int i = 0; i < SCREENS; i++) if (g_wl.screens[i].out) {
+        const int32_t m = g_wl.screens[i].mhz;
+        if (m > any) any = m;
+        if (g_wl.screens[i].on && m > here) here = m;
+    }
+    return here ? here : any;
+}
 struct wl_display *dslx_wl_display(void) { return g_wl.display; }
 struct wl_surface *dslx_wl_surface(void) { return g_wl.surface; }
 struct wl_egl_window *dslx_wl_egl_window(void) { return g_wl.egl_window; }
