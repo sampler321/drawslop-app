@@ -70,6 +70,7 @@ pub extern service Host {
     fn typing(on: u32) = "ds_typing"
     fn title(t: [u8]) = "ds_title"
     fn left() -> u32 = "ds_left"
+    fn leave() = "ds_leave"
     fn exporting(on: u32) = "ds_exporting"
     fn export_log(what: [u8], path: [u8]) = "ds_export_log"
     fn doing(what: [u8]) = "ds_doing"

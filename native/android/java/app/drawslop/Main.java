@@ -108,7 +108,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override public void onLowMemory() { super.onLowMemory(); away(5); }
     /** Higher levels are for apps that are off the screen: this one saved when it left. */
     @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN) away(5); }
-    @Override public void onBackPressed() { if (view.typing) { typing(0); key(13, 27, 0); } else key(5, 27, 0); }
+    @Override public void onBackPressed() { if (view.typing) { typing(0); key(13, 27, 0); } else key(5, 1000 /* K_BACK in src/back.blood */, 0); }
+    /** Back with nothing left to close: the app goes to the background, nothing ends. */
+    void leave() { runOnUiThread(() -> moveTaskToBack(true)); }
     @Override public void surfaceCreated(SurfaceHolder h) {}
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int t) { fastest(h.getSurface()); window(h.getSurface(), w, t, scale(w, t)); }
     @Override public void surfaceDestroyed(SurfaceHolder h) { if (now == this) window(null, 0, 0, 0); }
@@ -160,8 +162,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             v[n * 5 + 4] = (float) Math.toDegrees(Math.atan2(Math.cos(dir) * r, z));
             t[n] = at < 0 ? e.getEventTime() : e.getHistoricalEventTime(at);
         }
+        /** One finger on a touchpad moves a pointer as a mouse does, though Android calls it a finger. Two that pinch are fingers. */
+        boolean pad(MotionEvent e) { return e.isFromSource(InputDevice.SOURCE_MOUSE) && e.getPointerCount() == 1 && e.getClassification() != 5 /* a pinch */; }
         void send(MotionEvent e, int kind, int p) {
-            int tool = e.getToolType(p), dev = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? 1 : tool == MotionEvent.TOOL_TYPE_MOUSE ? 0 : 2, i = dev * 32 + (e.getPointerId(p) & 31);
+            int tool = e.getToolType(p), dev = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? 1 : tool == MotionEvent.TOOL_TYPE_MOUSE || pad(e) ? 0 : 2, i = dev * 32 + (e.getPointerId(p) & 31);
             // The first of its kind on the glass: one that is still counted from before was lifted without a word.
             if (kind == 1 && e.getActionMasked() == MotionEvent.ACTION_DOWN) { put(e, p, -1, 0); for (int k = dev * 32; k < dev * 32 + 32; k++) if (down[k]) { down[k] = false; points(11, dev, ids[k], 0, v, t, 1); } }
             if (kind == 11 && !down[i]) return; // Android takes back a touch it never told of: with pen and finger together it does that for the new one
@@ -184,6 +188,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         @Override protected void onLayout(boolean c, int l, int t, int r, int b) { super.onLayout(c, l, t, r, b); sides(); }
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked(), p = e.getActionIndex();
+            // Two fingers that slide over a touchpad come as one finger on the screen (Android 14): they are its wheel.
+            if (e.getClassification() == 3 /* CLASSIFICATION_TWO_FINGER_SWIPE */ && e.getPointerCount() == 1) {
+                if (a == MotionEvent.ACTION_MOVE) wheel(e, (e.getY() - slid) / (64 * getResources().getDisplayMetrics().density));
+                slid = e.getY(); return true;
+            }
             if (a == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
             // The caret may move: what was typed so far stands.
             if (a == MotionEvent.ACTION_DOWN) stands();
@@ -197,8 +206,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         @Override public boolean onHoverEvent(MotionEvent e) { if (e.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) points(14, 0, 1, 0, v, t, 1); else if (!touched(e.getEventTime())) send(e, 10, 0); /* else the touches tell where it is */ return true; }
         @Override public boolean onGenericMotionEvent(MotionEvent e) {
             if (e.getActionMasked() != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(e);
-            v[0] = e.getX(); v[1] = e.getY(); v[2] = e.getAxisValue(MotionEvent.AXIS_VSCROLL); v[3] = v[4] = 0; t[0] = e.getEventTime(); points(4, 0, 1, mods(e.getMetaState()), v, t, 1); return true;
+            wheel(e, e.getAxisValue(MotionEvent.AXIS_VSCROLL)); return true;
         }
+        float slid;
+        void wheel(MotionEvent e, float by) { v[0] = e.getX(); v[1] = e.getY(); v[2] = by; v[3] = v[4] = 0; t[0] = e.getEventTime(); points(4, 0, 1, mods(e.getMetaState()), v, t, 1); }
         int vk(int c) {
             if (c >= KeyEvent.KEYCODE_A && c <= KeyEvent.KEYCODE_Z) return 65 + c - KeyEvent.KEYCODE_A;
             if (c >= KeyEvent.KEYCODE_0 && c <= KeyEvent.KEYCODE_9) return 48 + c - KeyEvent.KEYCODE_0;
@@ -222,6 +233,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             Main.this.key(13, u, 0);
         }
         @Override public boolean onKeyDown(int c, KeyEvent e) {
+            // The numbers at the side write numbers, also with Num Lock off: nothing shows on a tablet that it is off.
+            if (typing && (mods(e.getMetaState()) & 8) == 0 && (c >= KeyEvent.KEYCODE_NUMPAD_0 && c <= KeyEvent.KEYCODE_NUMPAD_9 || c == KeyEvent.KEYCODE_NUMPAD_DOT)) { stands(); accent = 0; Main.this.key(13, c == KeyEvent.KEYCODE_NUMPAD_DOT ? '.' : 48 + c - KeyEvent.KEYCODE_NUMPAD_0, 0); return true; }
             int k = vk(c); boolean sign = typing && (mods(e.getMetaState()) & 8) == 0 && e.getUnicodeChar() != 0;
             // ; ' / and the numbers at the side are no shortcuts, but they do write.
             if (k == 0) { if (!sign) return super.onKeyDown(c, e); stands(); letter(e); return true; }

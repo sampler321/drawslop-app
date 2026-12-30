@@ -1,0 +1,31 @@
+#!/bin/bash
+# emu_smoke.sh APK FOLDER : on GitHub, puts the app on an Android 16 tablet that this computer plays, draws, goes back, opens it again. Pictures and the log go to FOLDER.
+# Drawslop needs OpenGL ES 3.2, which the emulator only has with Google's ANGLE inside, told to show it, on Mesa's software chip.
+set -u
+A=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); export ANDROID_AVD_HOME=$W/avd; mkdir -p "$ANDROID_AVD_HOME"
+B=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1); keytool -genkeypair -keystore "$W/k" -storepass try123 -alias a -keyalg RSA -validity 99 -dname CN=t 2>/dev/null
+"$B/apksigner" sign --ks "$W/k" --ks-pass pass:try123 --out "$W/a.apk" "$A" || exit 1
+S=$ANDROID_HOME/cmdline-tools/latest/bin; I="system-images;android-36;google_apis;x86_64"; yes | "$S/sdkmanager" emulator platform-tools "$I" > /dev/null
+echo no | "$S/avdmanager" create avd -n t -k "$I" -d pixel_c > /dev/null; export PATH=$ANDROID_HOME/platform-tools:$PATH
+"$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu lavapipe -feature GuestAngle,GLESDynamicVersion -memory 4096 > "$O/emulator.log" 2>&1 &
+timeout 200 adb wait-for-device || { tail -20 "$O/emulator.log"; exit 1; }
+for i in $(seq 1 100); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+adb root > /dev/null; sleep 4; adb wait-for-device; adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell setprop debug.angle.feature_overrides_enabled exposeES32ForTesting:exposeNonConformantExtensionsAndVersions
+timeout 120 adb install "$W/a.apk" || exit 1; adb logcat -c
+bad=0; say() { echo "$1"; [ "$2" = ok ] || bad=1; }
+pid() { adb shell pidof app.drawslop | tr -d '\r'; }
+front() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -q app.drawslop; }
+snap() { adb exec-out screencap -p > "$O/$1.png"; }
+open() { adb shell am start -n app.drawslop/.Main > /dev/null; }
+open; for i in $(seq 1 30); do adb logcat -d | grep -q 'drawslop: first picture' && break; sleep 2; done; sleep 12; P=$(pid)
+[ -n "$P" ] && say "it runs" ok || say "it does not run" no
+snap 1-start
+for y in 500 800 1100; do adb shell input stylus swipe 700 $y 1700 $((y + 200)) 900; sleep 1; done; sleep 4; snap 2-drawn
+cmp -s "$O/1-start.png" "$O/2-drawn.png" && say "nothing was drawn" no || say "it draws" ok
+adb shell input keyevent KEYCODE_BACK; sleep 5; snap 3-back; front && say "Back: still here, on the home page" ok || say "Back left the app at once" no
+adb shell input keyevent KEYCODE_BACK; sleep 5; snap 4-left; front && say "Back on the home page did not leave" no || say "Back again leaves" ok
+[ "$(pid)" = "$P" ] && say "it was the same process all along" ok || say "the app ended: $P, now $(pid)" no
+adb shell am force-stop app.drawslop; sleep 2; open; sleep 20; snap 5-again; [ -n "$(pid)" ] && say "it opens again" ok || say "it does not open again" no
+adb logcat -d > "$O/log.txt"; grep -E ' [IWEF] drawslop|FATAL|F DEBUG  ' "$O/log.txt" | cut -c1-240 | tail -50
+adb emu kill > /dev/null 2>&1; [ $bad = 0 ] && echo "ALL OK"; exit $bad

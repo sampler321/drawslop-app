@@ -31,7 +31,7 @@ int32_t ds_pic(uint32_t s,const uint8_t*p,size_t n){(void)s;(void)p;(void)n;retu
 int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){(void)p;(void)n;(void)d;(void)m;return -1;}
 int32_t ds_look(uint32_t x,uint32_t y,uint32_t r,float*o,size_t n){(void)x;(void)y;(void)r;(void)o;(void)n;return 0;}
 int32_t ds_photo(const uint8_t*p,size_t n,float*s,size_t m){(void)p;(void)n;(void)s;(void)m;return 0;}
-uint32_t ds_left(void){return 0;}
+uint32_t ds_left(void){return 0;} void ds_leave(void){}
 void ds_exporting(uint32_t o){(void)o;}
 float ds_painted(void){return 1;}
 void ds_doing(const uint8_t*p,size_t n){(void)p;(void)n;}

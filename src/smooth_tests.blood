@@ -119,3 +119,27 @@ test "soft grain between two strengths stays a mesh" {
     let z = strength_skin(s, [32, 32, 800, 800], Cover {}, false)
     assert z.even.len() == 0 && z.base.len() > 0
 }
+
+test "a square that is hardly painted gives the same meshes and outlines as all of it looked at" {
+    // A blot in each corner, the middle and across a border between two meshes: with the rest cut off, and with one speck far away that keeps all of it.
+    for p in [pt(60.0, 60.0), pt(740.0, 90.0), pt(420.0, 400.0), pt(288.0, 700.0)] {
+        let s = Shot { px: Vec.filled(832 * 832 * 4, 0), w: 832, h: 832, x: 92.0, y: 188.0, k: 8.0 }
+        for y in 0..832u64 { for x in 0..832u64 {
+            let d = p.dist(pt(x.to_f32(), y.to_f32()))
+            if d > 26.0 { continue }
+            let a = clampf((26.0 - d) * 40.0, 0.0, 255.0)
+            let i = (y * 832 + x) * 4
+            for m in 0..3u64 { s.px[i + m] = (a * (if (x / 9 + m) % 3 == 0 { 0.9 } else { 0.35 })).to_u8() }
+            s.px[i + 3] = a.to_u8()
+        } }
+        let b: [u64; 4] = [32, 32, 800, 800]
+        let q = painted_part(alphas_of(s), 832, 832, b)
+        assert (q[2] - q[0]) * (q[3] - q[1]) < 832 * 832 && (q[2] - q[0]) % PATCH == 64
+        let t = strength_skin(s, b, Cover {}, false)
+        let u = colour_skin(s, b, Cover {})
+        assert t.x == 92.0 && t.y == 188.0 && u.x == 92.0
+        // Without its even part and its rim it is what the whole gives: the same square asked for with a rim that does not fit is never cut.
+        let v = strength_skin(s, [32, 32, 800, 799], Cover {}, false)
+        assert t.clip == v.clip && t.even == v.even
+    }
+}

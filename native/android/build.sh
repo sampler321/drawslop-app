@@ -29,7 +29,7 @@ ls $O/ir | grep '\.ll$' | xargs -P ${JOBS:-8} -n1 sh -c 'F="$O/ir/$0"; [ "$0" = 
 touch $O/done; fi
 wait $SH
 mkdir -p $W/apk/lib/$ABI; L=$W/apk/lib/$ABI/libdrawslop.so
-"$BIN/${TRIPLE}30-clang++" -std=c++17 -O2 -fPIC -w -Wno-missing-field-initializers $CPU $MAP -I$W/sh -shared -o $L -x c++ native/host_win.cpp -x none $O/obj/*.o -static-libstdc++ -Wl,--no-undefined -Wl,--gc-sections -Wl,-z,max-page-size=16384 -Wl,-soname,libdrawslop.so -lEGL -lGLESv3 -landroid -llog -lm
+"$BIN/${TRIPLE}30-clang++" -std=c++17 -O2 -fPIC -w -Wno-missing-field-initializers $CPU $MAP -I$W/sh -shared -o $L -x c++ native/host_win.cpp -x none $O/obj/*.o -static-libstdc++ -Wl,--no-undefined -Wl,--wrap=uname -Wl,--gc-sections -Wl,-z,max-page-size=16384 -Wl,-soname,libdrawslop.so -lEGL -lGLESv3 -landroid -llog -lm
 # The names of its parts stay here, to read a crash with; they are not in the app.
 if [ -n "$RELEASE" ]; then mkdir -p $B/symbols; cp $L $B/symbols/libdrawslop-${VERSION:-0}-$ABI.so; "$BIN/llvm-strip" --strip-all -R .comment $L; fi
 done

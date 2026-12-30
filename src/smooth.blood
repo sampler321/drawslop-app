@@ -23,7 +23,61 @@ const PAST: u64 = 4
 pub struct Skin { x: f32 = 0.0, y: f32 = 0.0, even: Vec<u8> = [], base: Vec<u8> = [], over: Vec<u8> = [], clip: Vec<u8> = [], base_at: [i64; 4] = [0, 0, 0, 0], over_at: [i64; 4] = [0, 0, 0, 0] }
 pub fn Skin.is_empty(s: Skin) -> bool { s.base.len() == 0 && s.over.len() == 0 && s.even.len() == 0 }
 /// `n` values for each pixel, and how much each pixel counts.
-struct Field { v: Vec<u8> = [], n: u64 = 1, wt: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
+/// fx, fy: where it lies in its square, when only the part with paint is looked at, and b: the square without its rim, counted from there.
+struct Field { v: Vec<u8> = [], n: u64 = 1, wt: Vec<u8> = [], w: u64 = 0, h: u64 = 0, fx: u64 = 0, fy: u64 = 0, b: [u64; 4] = [0, 0, 0, 0] }
+/// How far the paint has to stay from where a square is cut: everything that is worked out for a pixel looks less far. The furthest is a colour, which goes
+/// on for 49 pixels past its paint (share_out).
+const CUT_FREE: u64 = 56
+/// The part of a square that has paint, in whole meshes and with the usual rim: left, top, right, bottom. Most squares are far from full, and all that is
+/// done here is done for every pixel.
+fn painted_part(a: Vec<u8>, w: u64, h: u64, b: [u64; 4]) -> [u64; 4] {
+    let all: [u64; 4] = [0, 0, w, h]
+    let r = b[0]
+    if r != b[1] || b[2] + r != w || b[3] + r != h || (b[2] - r) % PATCH != 0 || (b[3] - r) % PATCH != 0 { return all }
+    let x0 = w
+    let x1: u64 = 0
+    let y0 = h
+    let y1: u64 = 0
+    for y in 0..h {
+        let l = y * w
+        let x: u64 = 0
+        while x < w {
+            if x + 16 <= w && !std.simd.u8x16.load_slice(a, l + x).in_range(1, 255).any() {
+                x += 16
+                continue
+            }
+            if a[l + x] > 0 {
+                if x < x0 { x0 = x }
+                if x > x1 { x1 = x }
+                if y < y0 { y0 = y }
+                y1 = y
+            }
+            x += 1
+        }
+    }
+    if x0 > x1 { return all }
+    let p = cells_of(x0, x1, r, (b[2] - r) / PATCH)
+    let q = cells_of(y0, y1, r, (b[3] - r) / PATCH)
+    [p.0 * PATCH, q.0 * PATCH, p.1 * PATCH + r * 2, q.1 * PATCH + r * 2]
+}
+/// The first of the meshes that are needed, and the one after the last.
+fn cells_of(lo: u64, hi: u64, r: u64, n: u64) -> (u64, u64) {
+    let a: u64 = 0
+    while a + 1 < n && lo >= PATCH * (a + 1) + CUT_FREE { a += 1 }
+    let b = n
+    while b > a + 1 && hi + CUT_FREE < PATCH * (b - 1) + r * 2 { b -= 1 }
+    (a, b)
+}
+/// The square without its rim, counted from the part; past the part where it goes on there.
+fn from_part(b: [u64; 4], c: [u64; 4]) -> [u64; 4] { [if b[0] > c[0] { b[0] - c[0] } else { 0 }, if b[1] > c[1] { b[1] - c[1] } else { 0 }, b[2] - c[0], b[3] - c[1]] }
+/// That part of a picture. Of the strengths alone when `bare`.
+fn Shot.part(s: Shot, c: [u64; 4], bare: bool) -> Shot {
+    let w = c[2] - c[0]
+    let o = Shot { w: w, h: c[3] - c[1], x: s.x + c[0].to_f32() / s.k, y: s.y + c[1].to_f32() / s.k, k: s.k }
+    if bare { return o }
+    for y in c[1]..c[3] { for e in s.px[(y * s.w + c[0]) * 4..(y * s.w + c[2]) * 4] { o.px.push(e) } }
+    o
+}
 
 /// The least or the most within `r` to every side.
 fn reach_out(a: Vec<u8>, w: u64, h: u64, r: u64, most: bool) -> Vec<u8> {
@@ -110,9 +164,10 @@ const TELLS: [[i64; 4]; 6] = [[77, 128, 51, 0], [154, 51, 51, 0], [51, 51, 154, 
 /// The one of these that misses the fewest borders in this square. Squares need not take the same: each draws only within itself.
 fn telling(f: Field) -> Vec<u8> {
     let lost: [u64; 6] = [0, 0, 0, 0, 0, 0]
-    let y: u64 = 2
+    // One in three, the same ones however much of the square is there.
+    let y = 2 + (3 - f.fy % 3) % 3
     while y < f.h {
-        let x: u64 = 2
+        let x = 2 + (3 - f.fx % 3) % 3
         while x < f.w {
             let i = y * f.w + x
             x += 3
@@ -215,6 +270,34 @@ fn edges_of(f: Field, least: i64) -> Edges {
     e.far = move far
     e
 }
+/// One part of so many, in 2^20ths, rounded up: a sum of at most eight bytes shared out with it is right to the last one.
+const PARTS_OF: [u32; 9] = [0, 1048576, 524288, 349526, 262144, 209716, 174763, 149797, 131072]
+@inline fn side_share(sum: u32, c: u64) -> u8 { (((sum + (c / 2).to_u32()) * PARTS_OF[c]) >> 20).to_u8() }
+/// The mean of those of the eight around pixel j that are nearer than `d`. The pixel itself is not.
+@inline fn mean_near3(mut v: Vec<u8>, far: Vec<u16>, j: u64, w: u64, d: u16) {
+    let r: u32 = 0
+    let g: u32 = 0
+    let b: u32 = 0
+    let c: u64 = 0
+    for z in [j - w - 1, j - w, j - w + 1, j - 1, j + 1, j + w - 1, j + w, j + w + 1] { if far[z] < d {
+        r += v[z * 3].to_u32()
+        g += v[z * 3 + 1].to_u32()
+        b += v[z * 3 + 2].to_u32()
+        c += 1
+    } }
+    v[j * 3] = side_share(r, c)
+    v[j * 3 + 1] = side_share(g, c)
+    v[j * 3 + 2] = side_share(b, c)
+}
+@inline fn mean_near1(mut v: Vec<u8>, far: Vec<u16>, j: u64, w: u64, d: u16) {
+    let r: u32 = 0
+    let c: u64 = 0
+    for z in [j - w - 1, j - w, j - w + 1, j - 1, j + 1, j + w - 1, j + w, j + w + 1] { if far[z] < d {
+        r += v[z].to_u32()
+        c += 1
+    } }
+    v[j] = side_share(r, c)
+}
 /// The paint of one side alone: what is not of it takes what lies nearest.
 fn one_side(f: Field, e: Edges, other: u8) -> Vec<u8> {
     let n = f.w * f.h
@@ -224,40 +307,82 @@ fn one_side(f: Field, e: Edges, other: u8) -> Vec<u8> {
     let far: Vec<u16> = Vec.filled(n, 0)
     let some = false
     let q: Vec<u32> = []
-    for i in 0..n { if f.n > 1 && f.wt[i] < 4 || e.any && (e.side[i] == other && (other == 1 || e.far[i] < BOTH) || e.keen[i] == 1) {
-        far[i] = 65535
+    let open: Vec<u8> = Vec.filled(n, 0)
+    let at: u64 = 0
+    let one = std.simd.u8x16.splat(1)
+    let none = std.simd.u8x16.splat(0)
+    while at + 16 <= n {
+        let o = if f.n > 1 { std.simd.u8x16.select(std.simd.u8x16.load_slice(f.wt, at).in_range(0, 3), one, none) } else { none }
+        if e.any {
+            let s = std.simd.u8x16.select(std.simd.u8x16.load_slice(e.side, at).in_range(other, other), one, none)
+            if other != 1 { s = s.min(std.simd.u8x16.select(std.simd.u8x16.load_slice(e.far, at).in_range(0, BOTH - 1), one, none)) }
+            o = o.max(s).max(std.simd.u8x16.select(std.simd.u8x16.load_slice(e.keen, at).in_range(1, 1), one, none))
+        }
+        if o.in_range(1, 1).any() {
+            some = true
+            o.store_slice(mut open, at)
+        }
+        at += 16
+    }
+    for i in at..n { if f.n > 1 && f.wt[i] < 4 || e.any && (e.side[i] == other && (other == 1 || e.far[i] < BOTH) || e.keen[i] == 1) {
+        open[i] = 1
         some = true
     } }
     if !some { return v }
-    for i in 0..n {
-        if far[i] == 65535 { continue }
-        if i >= f.w && i + f.w < n && far[i - 1] != 65535 && far[i + 1] != 65535 && far[i - f.w] != 65535 && far[i + f.w] != 65535 { continue }
-        let x = i % f.w
-        if x > 0 && far[i - 1] == 65535 || x + 1 < f.w && far[i + 1] == 65535 || i >= f.w && far[i - f.w] == 65535 || i + f.w < n && far[i + f.w] == 65535 { q.push(i.to_u32()) }
+    for i in 0..n { if open[i] == 1 { far[i] = 65535 } }
+    for y in 0..f.h {
+        let l = y * f.w
+        let x: u64 = 0
+        while x < f.w {
+            // Sixteen that are all open, or have nothing open beside them, begin nothing.
+            if x > 0 && x + 17 <= f.w && y > 0 && y + 1 < f.h {
+                let i = l + x
+                let me = std.simd.u8x16.load_slice(open, i)
+                let by = std.simd.u8x16.load_slice(open, i - 1).max(std.simd.u8x16.load_slice(open, i + 1)).max(std.simd.u8x16.load_slice(open, i - f.w)).max(std.simd.u8x16.load_slice(open, i + f.w))
+                let m = by.sat_sub(me).in_range(1, 1).bitmask()
+                if m != 0 { for k in 0..16u64 { if (m >> k.to_u32()) & 1 == 1 { q.push((i + k).to_u32()) } } }
+                x += 16
+                continue
+            }
+            let i = l + x
+            x += 1
+            if open[i] == 1 { continue }
+            let c = x - 1
+            if c > 0 && open[i - 1] == 1 || c + 1 < f.w && open[i + 1] == 1 || y > 0 && open[i - f.w] == 1 || y + 1 < f.h && open[i + f.w] == 1 { q.push(i.to_u32()) }
+        }
     }
+    let w = f.w
+    let n1 = f.n
     let k: u64 = 0
     while k < q.len() {
         let i = q[k].to_u64()
         k += 1
-        let x = i % f.w
-        let y = i / f.w
+        let x = i % w
+        let y = i / w
+        let d1 = if far[i] < 60000 { far[i] + 1 } else { far[i] }
+        // Two away from every border: all that is looked at is there, whichever way it goes.
+        let inner = x > 1 && x + 2 < w && y > 1 && y + 2 < f.h
         for d in 0..4u64 {
-            if d == 0 && x == 0 || d == 1 && x + 1 == f.w || d == 2 && y == 0 || d == 3 && y + 1 == f.h { continue }
-            let j = if d == 0 { i - 1 } else { if d == 1 { i + 1 } else { if d == 2 { i - f.w } else { i + f.w } } }
+            if !inner && (d == 0 && x == 0 || d == 1 && x + 1 == w || d == 2 && y == 0 || d == 3 && y + 1 == f.h) { continue }
+            let j = if d == 0 { i - 1 } else { if d == 1 { i + 1 } else { if d == 2 { i - w } else { i + w } } }
             if far[j] != 65535 { continue }
-            far[j] = if far[i] < 60000 { far[i] + 1 } else { far[i] }
+            far[j] = d1
             // The mean of all around it that is known by now and as near.
-            let sum: [u64; 3] = [0, 0, 0]
-            let c: u64 = 0
-            let u = j % f.w
-            let t = j / f.w
-            for b in (if t > 0 { t - 1 } else { 0 })..(if t + 2 < f.h { t + 2 } else { f.h }) { for a in (if u > 0 { u - 1 } else { 0 })..(if u + 2 < f.w { u + 2 } else { f.w }) {
-                let z = b * f.w + a
-                if z == j || far[z] >= far[j] { continue }
-                for m in 0..f.n { sum[m] += v[z * f.n + m].to_u64() }
-                c += 1
-            } }
-            for m in 0..f.n { v[j * f.n + m] = ((sum[m] + c / 2) / c).to_u8() }
+            if inner {
+                if n1 == 3 { mean_near3(mut v, far, j, w, d1) } else { mean_near1(mut v, far, j, w, d1) }
+            } else {
+                let sum: [u64; 3] = [0, 0, 0]
+                let c: u64 = 0
+                let u = j % w
+                let t = j / w
+                for b in (if t > 0 { t - 1 } else { 0 })..(if t + 2 < f.h { t + 2 } else { f.h }) { for a in (if u > 0 { u - 1 } else { 0 })..(if u + 2 < w { u + 2 } else { w }) {
+                    let z = b * w + a
+                    if z == j || far[z] >= far[j] { continue }
+                    for m in 0..n1 { sum[m] += v[z * n1 + m].to_u64() }
+                    c += 1
+                } }
+                for m in 0..n1 { v[j * n1 + m] = ((sum[m] + c / 2) / c).to_u8() }
+            }
             q.push(j.to_u32())
         }
     }
@@ -267,13 +392,35 @@ fn one_side(f: Field, e: Edges, other: u8) -> Vec<u8> {
 struct Sums { s: Vec<u32> = [], w: u64 = 0, h: u64 = 0, n: u64 = 1 }
 fn sums_of(v: Vec<u8>, w: u64, h: u64, n: u64) -> Sums {
     let o = Sums { s: Vec.filled((w + 1) * (h + 1) * n, 0), w: w, h: h, n: n }
-    for y in 0..h { for m in 0..n {
-        let row: u32 = 0
-        for x in 0..w {
-            row += v[(y * w + x) * n + m].to_u32()
-            o.s[((y + 1) * (w + 1) + x + 1) * n + m] = o.s[(y * (w + 1) + x + 1) * n + m] + row
+    let line = (w + 1) * n
+    for y in 0..h {
+        let from = y * w * n
+        let up = y * line + n
+        let to = up + line
+        if n == 3 {
+            let r: u32 = 0
+            let g: u32 = 0
+            let b: u32 = 0
+            let k: u64 = 0
+            while k < w * 3 {
+                r += v[from + k].to_u32()
+                g += v[from + k + 1].to_u32()
+                b += v[from + k + 2].to_u32()
+                o.s[to + k] = o.s[up + k] + r
+                o.s[to + k + 1] = o.s[up + k + 1] + g
+                o.s[to + k + 2] = o.s[up + k + 2] + b
+                k += 3
+            }
+            continue
         }
-    } }
+        for m in 0..n {
+            let row: u32 = 0
+            for x in 0..w {
+                row += v[from + x * n + m].to_u32()
+                o.s[to + x * n + m] = o.s[up + x * n + m] + row
+            }
+        }
+    }
     o
 }
 /// The mean of `r` pixels to every side of a corner between pixels.
@@ -399,10 +546,38 @@ fn put_corner(mut o: Vec<u8>, v: i64, wide: bool) {
 @inline fn lesser(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
 @inline fn greater(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
 fn packed(v: Vec<u8>) -> Vec<u8> { if v.len() == 0 { [] } else { std.compress.deflate.deflate_zlib(v) } }
+/// Marks what the mesh over (high) or under an edge has to be right for.
+fn edge_seen(mut see: Vec<u8>, e: Edges, high: bool) {
+    let n = see.len()
+    let one = std.simd.u8x16.splat(1)
+    let none = std.simd.u8x16.splat(0)
+    let x: u64 = 0
+    while x + 16 <= n {
+        let v = std.simd.u8x16.load_slice(see, x)
+        let up = std.simd.u8x16.load_slice(e.side, x).in_range(2, 2)
+        v = if high { std.simd.u8x16.select(up, one, v) } else { v.sat_sub(std.simd.u8x16.select(up, std.simd.u8x16.select(std.simd.u8x16.load_slice(e.far, x).in_range(0, BOTH - 1), one, none), none)) }
+        std.simd.u8x16.select(std.simd.u8x16.load_slice(e.keen, x).in_range(1, 1), one, v).store_slice(mut see, x)
+        x += 16
+    }
+    for i in x..n {
+        if high { if e.side[i] == 2 { see[i] = 1 } } else { if e.side[i] == 2 && e.far[i] < BOTH { see[i] = 0 } }
+        if e.keen[i] == 1 { see[i] = 1 }
+    }
+}
+/// Marks what is marked in the other as well. Marks are 1, or nothing.
+fn marks_added(mut see: Vec<u8>, t: Vec<u8>) {
+    let one = std.simd.u8x16.splat(1)
+    let x: u64 = 0
+    while x + 16 <= see.len() {
+        std.simd.u8x16.load_slice(see, x).max(std.simd.u8x16.load_slice(t, x).min(one)).store_slice(mut see, x)
+        x += 16
+    }
+    for i in x..see.len() { if t[i] > 0 { see[i] = 1 } }
+}
 /// A picture of `s`'s size as meshes, for the patches from `x0`, `y0` to `x1`, `y1` in its pixels. `least`: the smallest crisp step that gets an outline.
 fn skin_of(f: Field, s: Shot, x0: u64, y0: u64, x1: u64, y1: u64, least: i64, cv: Cover, less: bool, only: Vec<u8>) -> Skin {
     let wide = cv.wide()
-    let o = Skin { x: s.x, y: s.y }
+    let o = Skin { x: s.x - f.fx.to_f32() / s.k, y: s.y - f.fy.to_f32() / s.k }
     let n = f.w * f.h
     let e = edges_of(f, least)
     let px = std.f32.round((s.x - cv.from.x) * MESH_K.to_f32()).to_i64()
@@ -411,14 +586,11 @@ fn skin_of(f: Field, s: Shot, x0: u64, y0: u64, x1: u64, y1: u64, least: i64, cv
         if high && !e.any { continue }
         let v = one_side(f, e, if high { 1 } else { 2 })
         let see: Vec<u8> = Vec.filled(n, if high { 0 } else { 1 })
-        if e.any { for i in 0..n {
-            if high { if e.side[i] == 2 { see[i] = 1 } } else { if e.side[i] == 2 && e.far[i] < BOTH { see[i] = 0 } }
-            if e.keen[i] == 1 { see[i] = 1 }
-        } }
+        if e.any { edge_seen(mut see, e, high) }
         // The outline is drawn as a smooth line and may run a little beside its pixels: there has to be paint there too.
         if e.any {
             let t = reach_out(see, f.w, f.h, 2, true)
-            for i in 0..n { if t[i] > 0 { see[i] = 1 } }
+            marks_added(mut see, t)
         }
         let u = sums_of(v, f.w, f.h, f.n)
         let q = Mesher { v: move v, n: f.n, wt: f.wt.clone(), see: move see, only: only.clone(), w: f.w, h: f.h, s: move u, px: px, py: py, wide: wide, less: less }
@@ -438,8 +610,8 @@ fn skin_of(f: Field, s: Shot, x0: u64, y0: u64, x1: u64, y1: u64, least: i64, cv
         }
         if q.o.len() == 0 { continue }
         let on: Vec<u8> = Vec.filled((f.w + 2) * (f.h + 2), 0)
-        for j in (if y0 > PAST { y0 - PAST } else { 0 })..(if y1 + PAST < f.h { y1 + PAST } else { f.h }) {
-            for i in (if x0 > PAST { x0 - PAST } else { 0 })..(if x1 + PAST < f.w { x1 + PAST } else { f.w }) {
+        for j in (if f.b[1] > PAST { f.b[1] - PAST } else { 0 })..(if f.b[3] + PAST < f.h { f.b[3] + PAST } else { f.h }) {
+            for i in (if f.b[0] > PAST { f.b[0] - PAST } else { 0 })..(if f.b[2] + PAST < f.w { f.b[2] + PAST } else { f.w }) {
                 if e.side[j * f.w + i] == 2 { on[(j + 1) * (f.w + 2) + i + 1] = 1 }
             }
         }
@@ -449,7 +621,7 @@ fn skin_of(f: Field, s: Shot, x0: u64, y0: u64, x1: u64, y1: u64, least: i64, cv
             let near = reach_out(only, l, f.h / PATCH_LEAST, 1, true)
             for j in 0..f.h { for i in 0..f.w { if near[j / PATCH_LEAST * l + i / PATCH_LEAST] == 0 { on[(j + 1) * (f.w + 2) + i + 1] = 0 } } }
         }
-        let r = borders(Fieldmap { on: move on, w: f.w, h: f.h, at: 127.5 }, e.run, s, Tinted {}, 1.0)
+        let r = borders(Fieldmap { on: move on, w: f.w, h: f.h, at: 127.5, fx: f.fx, fy: f.fy }, e.run, s, Tinted {}, 1.0)
         if r.ends.len() == 0 { continue }
         let w = std.bytes.Bytes.new()
         put_outline(mut w, r, LINE_M, 0.25, (0.0, 0.0))
@@ -462,25 +634,44 @@ fn skin_of(f: Field, s: Shot, x0: u64, y0: u64, x1: u64, y1: u64, least: i64, cv
 /// Meshes for all of it, or only where even paint does not say it all, to lie over that.
 fn skin_with(e: Option<Evened>, f: Field, s: Shot, b: [u64; 4], least: i64, c: Cover, less: bool) -> Skin {
     let .Some(q) = e else { return skin_of(f, s, b[0], b[1], b[2], b[3], least, c, less, []) }
-    let o = if q.more { skin_of(f, s, b[0], b[1], b[2], b[3], least, c, less, q.only) } else { Skin { x: s.x, y: s.y } }
+    let o = if q.more { skin_of(f, s, b[0], b[1], b[2], b[3], least, c, less, q.only) } else { Skin { x: s.x - f.fx.to_f32() / s.k, y: s.y - f.fy.to_f32() / s.k } }
     o.even = q.o.clone()
     o
 }
 /// How strong the paint of a picture is.
 fn strength_skin(s: Shot, b: [u64; 4], c: Cover, less: bool) -> Skin {
-    let n = s.w * s.h
-    let f = Field { v: Vec.filled(n, 0), wt: Vec.filled(n, 255), w: s.w, h: s.h }
+    let a = alphas_of(s)
     let any = false
-    for i in 0..n {
-        f.v[i] = s.px[i * 4 + 3]
-        if f.v[i] > 0 { any = true }
-    }
+    for e in a { if e > 0 {
+        any = true
+        break
+    } }
     if !any { return Skin {} }
-    let e = even_strengths(f, s, b, less)
+    let q = painted_part(a, s.w, s.h, b)
+    let z = s.part(q, true)
+    let n = z.w * z.h
+    let f = Field { wt: Vec.filled(n, 255), w: z.w, h: z.h, fx: q[0], fy: q[1], b: from_part(b, q) }
+    if n == a.len() { f.v = move a } else { for y in q[1]..q[3] { for e in a[y * s.w + q[0]..y * s.w + q[2]] { f.v.push(e) } } }
+    let e = even_strengths(f, z, less)
     // A patch with nothing in it is left out, but the last of an edge still counts.
     let t = reach_out(f.v, f.w, f.h, 1, true)
     for i in 0..n { if t[i] == 0 { f.wt[i] = 0 } }
-    skin_with(e, f, s, b, 8, c, less)
+    skin_with(e, f, z, [b[0], b[1], z.w - b[0], z.h - b[1]], 8, c, less)
+}
+/// How strong every pixel is.
+fn alphas_of(s: Shot) -> Vec<u8> {
+    let n = s.w * s.h
+    let o: Vec<u8> = Vec.filled(n, 0)
+    let k = [std.simd.u8x16.from_array([3, 7, 11, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]), std.simd.u8x16.from_array([255, 255, 255, 255, 3, 7, 11, 15, 255, 255, 255, 255, 255, 255, 255, 255]), std.simd.u8x16.from_array([255, 255, 255, 255, 255, 255, 255, 255, 3, 7, 11, 15, 255, 255, 255, 255]), std.simd.u8x16.from_array([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 3, 7, 11, 15])]
+    let x: u64 = 0
+    while x + 16 <= n {
+        let v = std.simd.u8x16.load_slice(s.px, x * 4).swizzle(k[0])
+        for q in 1..4u64 { v = v.max(std.simd.u8x16.load_slice(s.px, x * 4 + q * 16).swizzle(k[q])) }
+        v.store_slice(mut o, x)
+        x += 16
+    }
+    for i in x..n { o[i] = s.px[i * 4 + 3] }
+    o
 }
 fn colours_of(s: Shot) -> Field {
     let n = s.w * s.h
@@ -489,6 +680,10 @@ fn colours_of(s: Shot) -> Field {
         let a = s.px[i * 4 + 3].to_u64()
         f.wt[i] = a.to_u8()
         if a == 0 { continue }
+        if a == 255 {
+            for m in 0..3u64 { f.v[i * 3 + m] = s.px[i * 4 + m] }
+            continue
+        }
         for m in 0..3u64 {
             let c = (s.px[i * 4 + m].to_u64() * 255 + a / 2) / a
             f.v[i * 3 + m] = (if c > 255 { 255 } else { c }).to_u8()
@@ -497,16 +692,25 @@ fn colours_of(s: Shot) -> Field {
     f
 }
 /// Its colours, as if it were solid all over.
-fn colour_skin(s: Shot, b: [u64; 4], cv: Cover) -> Skin {
+fn colour_skin(whole: Shot, b: [u64; 4], cv: Cover) -> Skin {
+    let q = painted_part(alphas_of(whole), whole.w, whole.h, b)
+    let s = whole.part(q, false)
     let n = s.w * s.h
     let f = colours_of(s)
+    f.fx = q[0]
+    f.fy = q[1]
+    f.b = from_part(b, q)
     let z = s.clone()
     calm(mut z, 2, 8)
-    let e = even_colours(colours_of(z), z, b)
+    let g = colours_of(z)
+    g.fx = f.fx
+    g.fy = f.fy
+    g.b = f.b
+    let e = even_colours(g, z, b, whole.w, whole.h)
     // Colour lies a little past the paint, so none of its own border shows.
     let t = reach_out(f.wt, f.w, f.h, 2, true)
     for i in 0..n { if f.wt[i] == 0 && t[i] > 0 { f.wt[i] = 1 } }
-    skin_with(e, f, s, b, 12, cv, false)
+    skin_with(e, f, s, [b[0], b[1], s.w - b[0], s.h - b[1]], 12, cv, false)
 }
 /// Bytes in one band of a patch. `n`: values in a corner.
 fn band(n: u64, wide: bool) -> u64 { (SIDE + 1) * 2 * (n + (if wide { 7u64 } else { 5 })) }

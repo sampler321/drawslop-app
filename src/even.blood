@@ -47,6 +47,50 @@ fn NearOnes.of(mut m: NearOnes, v: Vec<u8>, i: u64, n: u64, pal: Vec<Col>) -> (u
     }
     r
 }
+/// One of the values of every pixel, twice; where there is too little paint to tell, `lo` and `hi` stay what they are.
+fn plane_into(mut lo: Vec<u8>, mut hi: Vec<u8>, f: Field, m: u64, read: u8) {
+    let all = f.w * f.h
+    let x: u64 = 0
+    if f.n == 1 || f.n == 3 {
+        // Which of 48 bytes in a row are wanted: those of the first, the second and the third sixteen, each put where they belong.
+        let at: [[u8; 16]; 3] = [[255; 16]; 3]
+        for i in 0..16u64 { at[(i * 3 + m) / 16][i] = ((i * 3 + m) % 16).to_u8() }
+        let a = std.simd.u8x16.from_array(at[0])
+        let b = std.simd.u8x16.from_array(at[1])
+        let c = std.simd.u8x16.from_array(at[2])
+        while x + 16 <= all {
+            let v = if f.n == 1 { std.simd.u8x16.load_slice(f.v, x) } else {
+                std.simd.u8x16.load_slice(f.v, x * 3).swizzle(a).max(std.simd.u8x16.load_slice(f.v, x * 3 + 16).swizzle(b)).max(std.simd.u8x16.load_slice(f.v, x * 3 + 32).swizzle(c))
+            }
+            let on = std.simd.u8x16.load_slice(f.wt, x).in_range(read, 255)
+            std.simd.u8x16.select(on, v, std.simd.u8x16.load_slice(lo, x)).store_slice(mut lo, x)
+            std.simd.u8x16.select(on, v, std.simd.u8x16.load_slice(hi, x)).store_slice(mut hi, x)
+            x += 16
+        }
+    }
+    for i in x..all { if f.wt[i] >= read {
+        lo[i] = f.v[i * f.n + m]
+        hi[i] = lo[i]
+    } }
+}
+/// How many pixels have at least so much, and how many of those are calm.
+fn counted(told: Vec<u8>, calm: Vec<u8>, floor: u8) -> (u64, u64) {
+    let there: u64 = 0
+    let even: u64 = 0
+    let x: u64 = 0
+    while x + 16 <= told.len() {
+        let on = std.simd.u8x16.select(std.simd.u8x16.load_slice(told, x).in_range(floor, 255), std.simd.u8x16.splat(1), std.simd.u8x16.splat(0))
+        there += on.reduce_add().to_u64()
+        even += on.min(std.simd.u8x16.load_slice(calm, x)).reduce_add().to_u64()
+        x += 16
+    }
+    for i in x..told.len() {
+        if told[i] < floor { continue }
+        there += 1
+        if calm[i] == 1 { even += 1 }
+    }
+    (there, even)
+}
 /// The few values that make up a field, or .None when paint runs from one into another: that needs a mesh.
 fn few_of(f: Field, s: Shot) -> Option<Few> {
     let all = f.w * f.h
@@ -59,10 +103,7 @@ fn few_of(f: Field, s: Shot) -> Option<Few> {
     for m in 0..n {
         let lo: Vec<u8> = Vec.filled(all, 255)
         let hi: Vec<u8> = Vec.filled(all, 0)
-        for i in 0..all { if f.wt[i] >= read {
-            lo[i] = f.v[i * n + m]
-            hi[i] = lo[i]
-        } }
+        plane_into(mut lo, mut hi, f, m, read)
         lo = reach_out(lo, f.w, f.h, 1, false)
         hi = reach_out(hi, f.w, f.h, 1, true)
         let x: u64 = 0
@@ -79,13 +120,9 @@ fn few_of(f: Field, s: Shot) -> Option<Few> {
         }
     }
     // How much of the paint is even at all. In grain next to nothing is: that is known before anything is counted value by value.
-    let there: u64 = 0
-    let even: u64 = 0
-    for i in 0..all {
-        if (if n == 1 { f.v[i] < 3 } else { f.wt[i] < read }) { continue }
-        there += 1
-        if calm[i] == 1 { even += 1 }
-    }
+    let c = if n == 1 { counted(f.v, calm, 3) } else { counted(f.wt, calm, read) }
+    let there = c.0
+    let even = c.1
     if even == 0 || n == 1 && even * 5 < there { return .None }
     let many: Map<u64, u64> = Map.new()
     let last: u64 = 1u64 << 40
@@ -137,11 +174,28 @@ fn few_of(f: Field, s: Shot) -> Option<Few> {
     }
     // Where calm paint changes from one value to the next there is no border but a slope. Among many borders a few of those are only noise.
     let steps: u64 = 0
-    for y in 0..f.h - 1 { for x in 0..f.w - 1 {
-        let i = y * f.w + x
-        if calm[i] == 0 || lab[i] == NOTHING { continue }
-        for j in [i + 1, i + f.w] { if calm[j] == 1 && lab[j] != NOTHING && lab[j] != lab[i] { steps += 1 } }
-    } }
+    let one = std.simd.u8x16.splat(1)
+    let none = std.simd.u8x16.splat(0)
+    for y in 0..f.h - 1 {
+        let x: u64 = 0
+        while x + 1 < f.w {
+            let i = y * f.w + x
+            if x + 17 <= f.w {
+                let a = std.simd.u8x16.load_slice(lab, i)
+                let on = std.simd.u8x16.select(a.in_range(0, 254), std.simd.u8x16.load_slice(calm, i), none)
+                for j in [i + 1, i + f.w] {
+                    let b = std.simd.u8x16.load_slice(lab, j)
+                    let other = std.simd.u8x16.select(b.in_range(0, 254), std.simd.u8x16.load_slice(calm, j), none)
+                    steps += a.sat_sub(b).max(b.sat_sub(a)).min(one).min(on).min(other).reduce_add().to_u64()
+                }
+                x += 16
+                continue
+            }
+            x += 1
+            if calm[i] == 0 || lab[i] == NOTHING { continue }
+            for j in [i + 1, i + f.w] { if calm[j] == 1 && lab[j] != NOTHING && lab[j] != lab[i] { steps += 1 } }
+        }
+    }
     let busy = (there - even).to_f64() / there.to_f64()
     if steps.to_f64() > even.to_f64() * (0.0002 + 0.08 * busy) || off.to_f64() > even.to_f64() * (0.02 + 0.7 * busy) { return .None }
     let o = Few {}
@@ -153,13 +207,29 @@ fn few_of(f: Field, s: Shot) -> Option<Few> {
     }
     // Paint that is none of the values has to lie on a border between two.
     let edge: Vec<u8> = Vec.filled(all, 0)
-    for y in 0..f.h - 1 { for x in 0..f.w - 1 {
-        let i = y * f.w + x
-        for j in [i + 1, i + f.w] { if lab[j] != lab[i] {
-            edge[i] = 1
-            edge[j] = 1
-        } }
-    } }
+    for y in 0..f.h - 1 {
+        let x: u64 = 0
+        while x + 1 < f.w {
+            let i = y * f.w + x
+            if x + 17 <= f.w {
+                let a = std.simd.u8x16.load_slice(lab, i)
+                for j in [i + 1, i + f.w] {
+                    let b = std.simd.u8x16.load_slice(lab, j)
+                    let d = a.sat_sub(b).max(b.sat_sub(a)).min(one)
+                    if !d.in_range(1, 1).any() { continue }
+                    std.simd.u8x16.load_slice(edge, i).max(d).store_slice(mut edge, i)
+                    std.simd.u8x16.load_slice(edge, j).max(d).store_slice(mut edge, j)
+                }
+                x += 16
+                continue
+            }
+            x += 1
+            for j in [i + 1, i + f.w] { if lab[j] != lab[i] {
+                edge[i] = 1
+                edge[j] = 1
+            } }
+        }
+    }
     let by = reach_out(edge, f.w, f.h, 1, true)
     edge = reach_out(edge, f.w, f.h, 2, true)
     let bad: u64 = 0
@@ -326,7 +396,12 @@ fn strengths_of(f: Field, level: Vec<u8>) -> Vec<u8> {
     let own: Vec<u8> = Vec.filled(all, 0)
     for k in 0..v.len() {
         let on: Vec<u8> = Vec.filled(all, 0)
-        for i in 0..all { if o[i].to_u64() == k && hi[i].to_i64() - lo[i].to_i64() <= 24 { on[i] = 1 } }
+        let some = false
+        for i in 0..all { if o[i].to_u64() == k && hi[i].to_i64() - lo[i].to_i64() <= 24 {
+            on[i] = 1
+            some = true
+        } }
+        if !some { continue }
         let by = reach_out(on, f.w, f.h, 3, true)
         on = reach_out(by, f.w, f.h, 5, true)
         for i in 0..all {
@@ -348,16 +423,20 @@ fn strengths_of(f: Field, level: Vec<u8>) -> Vec<u8> {
     o
 }
 /// The strengths of a square as outlines in greys, each a little under the stronger ones beside it. Counted from the corner of its picture.
-fn even_strengths(f: Field, s: Shot, b: [u64; 4], less: bool) -> Option<Evened> {
+fn even_strengths(f: Field, s: Shot, less: bool) -> Option<Evened> {
     let .Some(q) = few_of(f, s) else { return .None }
     let o = std.bytes.Bytes.new()
     let lev = strengths_of(f, q.level)
-    let goes = drawn(lev, f.w, f.h, b)
+    let goes = drawn(lev, f.w, f.h, f.b)
+    let met: Vec<bool> = Vec.filled(256, false)
+    for e in lev { met[e.to_u64()] = true }
     for g in q.level {
+        // Nothing of it is there, so no outline either.
+        if !met[g.to_u64()] { continue }
         let own: Vec<u8> = Vec.filled(f.w * f.h, 0)
         for i in 0..own.len() { if lev[i] == g { own[i] = 1 } }
         let near = reach_out(own, f.w, f.h, 2, true)
-        let z = Fieldmap { on: Vec.filled((f.w + 2) * (f.h + 2), 0), w: f.w, h: f.h, lev: lev.clone() }
+        let z = Fieldmap { on: Vec.filled((f.w + 2) * (f.h + 2), 0), w: f.w, h: f.h, lev: lev.clone(), fx: f.fx, fy: f.fy }
         for y in 0..f.h { for x in 0..f.w { if near[y * f.w + x] == 1 && lev[y * f.w + x] >= g && goes[y * f.w + x] == 1 { z.on[(y + 1) * (f.w + 2) + x + 1] = 1 } } }
         let r = borders(z, f.v, s, Tinted {}, 0.5)
         if r.ends.len() == 0 { continue }
@@ -412,21 +491,22 @@ fn put_lines(mut o: std.bytes.Bytes, r: Rings) {
     }
 }
 /// The colours of a square, each reaching a little under those after it. The commonest lies under all of it, so nothing is ever open.
-fn even_colours(f: Field, s: Shot, b: [u64; 4]) -> Option<Evened> {
+/// b: the square without its rim, ww, hh: all of it, also where nothing is and `f` has nothing of it.
+fn even_colours(f: Field, s: Shot, b: [u64; 4], ww: u64, hh: u64) -> Option<Evened> {
     let .Some(q) = few_of(f, s) else { return .None }
     let o = std.bytes.Bytes.new()
     put_col(mut o, q.pal[0])
     for v in [b[0], b[1], b[2] - b[0], b[3] - b[1]] { put_n(mut o, (v.to_f32() * LINE_M).to_f64()) }
     o.push_str("re f\n")
     // Past the square only where it is what is seen: under others it would shine through where both end in the middle of a pixel.
-    let goes = drawn(q.lab, f.w, f.h, b)
-    let on: Vec<u8> = Vec.filled((f.w + 2) * (f.h + 2), 0)
+    let goes = drawn(q.lab, f.w, f.h, f.b)
+    let on: Vec<u8> = Vec.filled((ww + 2) * (hh + 2), 0)
+    for y in b[1]..b[3] { for x in b[0]..b[2] { on[(y + 1) * (ww + 2) + x + 1] = 1 } }
     for y in 0..f.h { for x in 0..f.w {
         let i = y * f.w + x
-        let inner = x >= b[0] && x < b[2] && y >= b[1] && y < b[3]
-        if inner || q.lab[i] == 0 && goes[i] == 1 { on[(y + 1) * (f.w + 2) + x + 1] = 1 }
+        if q.lab[i] == 0 && goes[i] == 1 { on[(y + f.fy + 1) * (ww + 2) + x + f.fx + 1] = 1 }
     } }
-    let whole = borders(Fieldmap { on: move on, w: f.w, h: f.h }, Vec.filled(f.w * f.h, 0), s, Tinted {}, 1.0)
+    let whole = borders(Fieldmap { on: move on, w: ww, h: hh }, Vec.filled(ww * hh, 0), Shot { w: ww, h: hh }, Tinted {}, 1.0)
     if whole.ends.len() > 0 {
         put_lines(mut o, whole)
         o.push_str("f\n")
@@ -439,6 +519,8 @@ fn even_colours(f: Field, s: Shot, b: [u64; 4]) -> Option<Evened> {
             let .Some(z) = colour_field(t, f.w, f.h, k.to_u8(), 4.0, true) else { continue }
             // Stronger paint reaches a hair over the weaker beside it, or that would show dark where this outline and the one of the strengths are not quite one.
             z.lean = 0.35
+            z.fx = f.fx
+            z.fy = f.fy
             let r = borders(z, f.wt, s, t, 1.5)
             if r.ends.len() == 0 { continue }
             put_col(mut o, t.pal[k])

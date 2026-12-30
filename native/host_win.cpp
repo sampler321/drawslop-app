@@ -382,6 +382,9 @@ static const size_t CELLS=3u<<20;static const int BASES=3;static uint64_t stampB
 #ifndef _WIN32
 static bool exporting; // see ds_exporting()
 API uint32_t ds_left(void);
+#ifndef __ANDROID__
+API void ds_leave(void){} // only a tablet with a back button has that
+#endif
 /// As carryMax() of the iPad: it goes with the room there is, and an export, which goes over the same smudges again and again, may keep more when that is little.
 static size_t carryMax(){const size_t most=(size_t)512<<20,l=ds_left();return !l?most:exporting&&l>350?(size_t)320<<20:std::clamp<size_t>(l<<18,(size_t)144<<20,exporting?(size_t)320<<20:most);}
 /// What one picture needs may be more than that. Not for a file: all its smudges are in one picture, and twice as much could be too much for the tablet.

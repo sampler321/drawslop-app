@@ -4,6 +4,7 @@
 #include <android/native_window_jni.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <atomic>
 #include <condition_variable>
@@ -11,6 +12,9 @@
 #include <thread>
 #define J(r,n) extern "C" JNIEXPORT r JNICALL Java_app_drawslop_Main_##n
 extern "C" int blood_main(int,char**,char**);extern char**environ;
+/// This app is for ARM only, also on a computer that is something else and only plays one (an emulator, a Chromebook with an Intel chip). There uname() tells of the
+/// computer, and Blood would wait for its threads with a call of the wrong processor: Android ends the app for that.
+extern "C" int __real_uname(struct utsname*);extern "C" int __wrap_uname(struct utsname*u){const int r=__real_uname(u);if(!r)strcpy(u->machine,"aarch64");return r;}
 static JavaVM*vm;static jobject me,nextMe;static jclass Me;static JNIEnv*E;/* of the app's own thread */static std::mutex mu;static std::condition_variable cv;static std::vector<DsEv>inbox;static std::string docs,handedIn;
 static ANativeWindow*win,*nextWin;static bool winDue,winDone,running/* the app thread has its first window */;static bool asleep;static UINT nextW,nextH;static float nextDpi;static EGLSurface eP;static std::atomic<bool>typing_{false};
 static void post(const DsEv&e){{std::lock_guard<std::mutex>g(mu);inbox.push_back(e);}cv.notify_all();}
@@ -105,7 +109,7 @@ API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(mu);std::
 API int64_t ds_datadir(uint8_t*o,size_t n){if(!getenv("DS_SCRIPT")){boxStart(docs,!asleep);return out(docs,o,n);}std::string t=docs+"/bench";mkdir(t.c_str(),0700);if(!getenv("DS_KEEP"))unlink((t+"/autosave.slop").c_str());boxStart(t,!asleep);return out(t,o,n);}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){std::string d=wide(p,n),r;std::vector<std::string>v;if(DIR*h=opendir(d.c_str())){while(dirent*e=readdir(h)){struct stat s;std::string f=e->d_name;if(f[0]!='.'&&!::stat((d+"/"+f).c_str(),&s)&&S_ISREG(s.st_mode))v.push_back(f);}closedir(h);}std::sort(v.begin(),v.end());for(auto&f:v)r+=f+"\n";return out(r,o,m);}
 API uint64_t ds_mtime(const uint8_t*p,size_t n){struct stat s;if(::stat(wide(p,n).c_str(),&s))return 0;return(uint64_t)s.st_mtim.tv_sec*1000000000ull+(uint64_t)s.st_mtim.tv_nsec;}
-API void ds_cursor(uint32_t k){(void)k;}API int32_t ds_fullscreen(void){return 0;}API void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
+API void ds_cursor(uint32_t k){(void)k;}API void ds_leave(void){static jmethodID m=E->GetMethodID(Me,"leave","()V");E->CallVoidMethod(me,m);threw();}API int32_t ds_fullscreen(void){return 0;}API void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
 API void ds_typing(uint32_t on){typing_=on!=0;static jmethodID m=E->GetMethodID(Me,"typing","(I)V");E->CallVoidMethod(me,m,(jint)on);threw();}
 // ---- called by Java, on its own thread
 J(void,start)(JNIEnv*e,jobject o,jstring dir,jfloat scale,jstring play,jboolean keep){boxSystem();if(keep){setenv("DS_KEEP","1",1);setenv("DS_SIZE","2224x1668x2",1);}e->GetJavaVM(&vm);const char*c=e->GetStringUTFChars(dir,0);docs=c;e->ReleaseStringUTFChars(dir,c);if(play){c=e->GetStringUTFChars(play,0);setenv("DS_SCRIPT",c,1);e->ReleaseStringUTFChars(play,c);}dpi=scale;me=e->NewGlobalRef(o);Me=(jclass)e->NewGlobalRef(e->GetObjectClass(o));

@@ -946,6 +946,7 @@ static std::atomic<bool>typing_{false};
 static void titled(NSString*s);
 #else
 API void ds_cursor(uint32_t k){(void)k;}
+API void ds_leave(void){} // only a tablet with a back button has that
 API int32_t ds_fullscreen(void){return 0;} // an app always has the whole screen here: the button hides the interface instead
 #endif
 static void memStat(const char*n);static void partSays(const std::string&s);

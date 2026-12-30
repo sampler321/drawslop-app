@@ -1559,6 +1559,10 @@ priv fn circle_event(mut a: App, e: Ev) -> bool {
 /// Handles one event. Returns true when the interface must run before the next one.
 pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.late.on && e.kind != 10 && e.kind != 14 { a.late_step(-1.0) }
+    if e.kind == 5 && e.key == K_BACK {
+        a.back(e)
+        return true
+    }
     if a.merge_event(e) || a.svg_event(e) || a.pour_event(e) { return false }
     if a.home.on { return a.home_event(e) }
     a.shift = (e.flags & 16) != 0

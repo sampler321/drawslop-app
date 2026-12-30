@@ -1,0 +1,64 @@
+namespace drawslop
+
+priv fn back_page() -> App needs { Host } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.w = 1112.0
+    a.h = 834.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a
+}
+priv fn back_press(mut a: App, key: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } { let _ = a.event(Ev { kind: 5, key: key }) }
+priv fn back_line(mut a: App, id: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let _ = a.event(Ev { kind: 1, x: 400.0, y: 400.0, p: 0.5, dev: 1, id: id })
+    for i in 1..30u64 { let _ = a.event(Ev { kind: 2, x: 400.0 + i.to_f32() * 5.0, y: 400.0, p: 0.5, dev: 1, id: id, t: i.to_u32() * 8 }) }
+}
+test "back closes one thing at a time, and then goes home" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_page()
+        back_line(mut a, 7)
+        // Not while the pen draws.
+        back_press(mut a, K_BACK)
+        assert a.drag == .Ink && !a.home.on
+        let _ = a.event(Ev { kind: 3, x: 545.0, y: 400.0, dev: 1, id: 7, t: 400 })
+        assert a.doc.layers[0].items.len() == 1
+        a.tool = .Select
+        a.sel = a.doc.layers[0].items.clone()
+        a.studio = true
+        a.pop = .Canvas
+        back_press(mut a, K_BACK)
+        assert a.pop == .None && a.studio && a.sel.len() == 1 && !a.home.on
+        back_press(mut a, K_BACK)
+        assert !a.studio && a.sel.len() == 1 && !a.home.on
+        back_press(mut a, K_BACK)
+        assert a.sel.len() == 0 && !a.home.on
+        a.zen = true
+        back_press(mut a, K_BACK)
+        assert !a.zen && !a.home.on
+        back_press(mut a, K_BACK)
+        assert a.home.on && a.doc.layers[0].items.len() == 1
+    }
+}
+test "back on the home page closes what is open there and stays there, Escape goes to the drawing as ever" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_page()
+        back_press(mut a, K_BACK)
+        assert a.home.on
+        a.home.asks = 1
+        back_press(mut a, K_BACK)
+        assert a.home.on && a.home.asks == 0
+        // Leaving is the system's business: the app stays as it is.
+        back_press(mut a, K_BACK)
+        assert a.home.on
+        back_press(mut a, 27)
+        assert !a.home.on
+        // Escape with nothing open does nothing.
+        back_press(mut a, 27)
+        assert !a.home.on
+    }
+}

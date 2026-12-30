@@ -25,7 +25,8 @@ pub struct ShotCut { x: u64 = 0, y: u64 = 0, w: u64 = 0, px: Vec<u8> = [] }
 /// What is being outlined: pixels marked in `on` (one spare pixel all around). Where the line runs between two
 /// pixels comes from the strengths in `a` around `at`, or for colours from how close each is to the two colours. `lean`: how far, in pixels,
 /// a colour goes out over weaker paint, and stays away from stronger. `nest`: a colour and all after it, see shades.blood. `lev`: the strength each pixel was given, with the line halfway between two.
-struct Fieldmap { on: Vec<u8> = [], w: u64 = 0, h: u64 = 0, at: f32 = 127.5, own: u8 = 0, colours: bool = false, open: bool = false, ox: u64 = 0, oy: u64 = 0, lean: f32 = 0.0, lev: Vec<u8> = [], nest: bool = false }
+/// fx, fy: where the picture itself lies in a larger one that is left out because nothing is in the rest of it; places are counted there.
+struct Fieldmap { on: Vec<u8> = [], w: u64 = 0, h: u64 = 0, at: f32 = 127.5, own: u8 = 0, colours: bool = false, open: bool = false, ox: u64 = 0, oy: u64 = 0, lean: f32 = 0.0, lev: Vec<u8> = [], nest: bool = false, fx: u64 = 0, fy: u64 = 0 }
 /// Labels of a coloured picture, 255 where there is nothing.
 struct Tinted { lab: Vec<u8> = [], pal: Vec<Col> = [], box: Vec<u64> = [] }
 const NOTHING: u8 = 255
@@ -87,8 +88,8 @@ fn walk(mut out: Vec<P>, mut seen: Vec<u8>, f: Fieldmap, a: Vec<u8>, step: [i64;
         let u = a[(y - 1) * f.w + x - 1].to_f32()
         let v = if nx == 0 || ny == 0 || nx > f.w || ny > f.h { 0.0 } else { a[(ny - 1) * f.w + nx - 1].to_f32() }
         let c = if u - v < 0.001 { 0.5 } else { clampf((u - f.at) / (u - v), 0.02, 0.98) }
-        let ex = x.to_f32() - 0.5
-        let ey = y.to_f32() - 0.5
+        let ex = (x + f.fx).to_f32() - 0.5
+        let ey = (y + f.fy).to_f32() - 0.5
         let at = if d == 0 { pt(ex + c, ey) } else { if d == 1 { pt(ex, ey + c) } else { if d == 2 { pt(ex - c, ey) } else { pt(ex, ey - c) } } }
         if !first { sum += (last.x * at.y - last.y * at.x).to_f64() }
         first = false
@@ -140,7 +141,7 @@ fn borders_to(f: Fieldmap, a: Vec<u8>, s: Shot, t: Tinted, least: f32, most: u64
                 let q = (p.to_i64() + step[d]).to_u64()
                 if d == 0 { seen[p] = 1 }
                 let c = crossing(f, a, s, t, p, q)
-                let e = pt((p % w + f.ox).to_f32() - 0.5, (p / w + f.oy).to_f32() - 0.5)
+                let e = pt((p % w + f.ox + f.fx).to_f32() - 0.5, (p / w + f.oy + f.fy).to_f32() - 0.5)
                 let at = match d {
                     0 => pt(e.x + c, e.y)
                     1 => pt(e.x, e.y + c)
@@ -789,7 +790,7 @@ fn calm(mut s: Shot, reach: u64, most: i64) {
                         x += 4
                         continue
                     }
-                    for k in 0..4u64 { calmed(mut s.px, old, c + k * 4, step, reach, reach, most) }
+                    if reach < 4 && most < 255 { calmed4(mut s.px, old, c, step, reach, most.to_u8()) } else { for k in 0..4u64 { calmed(mut s.px, old, c + k * 4, step, reach, reach, most) } }
                     x += 4
                     continue
                 }
@@ -832,6 +833,37 @@ fn calm(mut s: Shot, reach: u64, most: i64) {
     to[c + 1] = ((sg + k / 2) / k).to_u8()
     to[c + 2] = ((sb + k / 2) / k).to_u8()
     to[c + 3] = ((sa + k / 2) / k).to_u8()
+}
+/// The same for four pixels side by side that have all there is to look at. A pixel looks one way until something differs more than `most`.
+fn calmed4(mut to: Vec<u8>, old: Vec<u8>, c: u64, step: u64, reach: u64, most: u8) {
+    let me = std.simd.u8x16.load_slice(old, c)
+    let none = std.simd.u8x16.splat(0)
+    let one = std.simd.u8x16.splat(1)
+    let full = std.simd.u8x16.splat(255)
+    let pairs = std.simd.u8x16.from_array([1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14])
+    let halves = std.simd.u8x16.from_array([2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13])
+    let sum = std.simd.i16x16.widen_u8(me)
+    let n = one
+    for side in 0..2u64 {
+        let on = full
+        for q in 1..=reach {
+            let v = std.simd.u8x16.load_slice(old, if side == 0 { c - q * step } else { c + q * step })
+            let off = std.simd.u8x16.select(v.sat_sub(me).max(me.sat_sub(v)).in_range(most + 1, 255), full, none)
+            // One value of a pixel that is too far off is enough for all four.
+            off = off.max(off.swizzle(pairs))
+            off = off.max(off.swizzle(halves))
+            on = on.sat_sub(off)
+            sum = sum + std.simd.i16x16.widen_u8(on.min(v))
+            n = n.wrapping_add(on.min(one))
+        }
+    }
+    let s = sum.to_array()
+    let k = n.to_array()
+    for p in 0..4u64 {
+        if old[c + p * 4 + 3] == 0 { continue }
+        let u = k[p * 4].to_u64()
+        for m in 0..4u64 { to[c + p * 4 + m] = side_share(s[p * 4 + m].to_u32(), u) }
+    }
 }
 /// Writes a painted piece as shapes. `id` names it in the file, `style` goes on its group.
 pub fn put_shot(mut o: std.bytes.Bytes, s: Shot, d: Detail, id: str, style: str) -> u64 { put_shot_as(mut o, s, d, id, style, false) }

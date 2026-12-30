@@ -201,26 +201,41 @@ pub fn solid_shape(s: Shape) -> Shape {
     Shape { paths: out, fill: true, stroke: false, fc: s.sc }
 }
 /// A square of a layer whose clean shapes go in as themselves (`base`): what has to be cut out of those, and the paint that lies over them.
+/// Whether sixteen pixels are the same in both, from this byte on.
+@inline fn same_sixteen(a: Vec<u8>, b: Vec<u8>, at: u64) -> bool {
+    let d = std.simd.u8x16.splat(0)
+    for k in 0..4u64 {
+        let p = std.simd.u8x16.load_slice(a, at + k * 16)
+        let q = std.simd.u8x16.load_slice(b, at + k * 16)
+        d = d.max(p.sat_sub(q)).max(q.sat_sub(p))
+    }
+    !d.in_range(1, 255).any()
+}
 fn square_over(s: Shot, u: Shot, c: Cover) -> PdfTile {
     let n = s.w * s.h
     // Where paint of another colour lies, or more than the shapes have: there it is outlined as it is seen.
     // So it is where paint is half gone: a border between the two ways never runs through see-through paint, where both would show.
     let other: Vec<u8> = Vec.filled(n, 0)
     let any = false
-    let seen: Vec<u8> = Vec.filled(n, 0)
-    for i in 0..n { seen[i] = s.px[i * 4 + 3] }
-    let soft = crisped(seen, s.w, s.h)
-    for i in 0..n {
+    let soft = crisped(alphas_of(s), s.w, s.h)
+    let i: u64 = 0
+    while i < n {
+        // Most of it is the shapes themselves, or nothing at all: sixteen that are just what lies under them, with no soft edge there, are passed.
+        if i + 16 <= n && !std.simd.u8x16.load_slice(soft, i).in_range(11, 241).any() && same_sixteen(s.px, u.px, i * 4) {
+            i += 16
+            continue
+        }
         let z = i * 4
+        i += 1
         let t = s.px[z + 3].to_i64()
         let b = u.px[z + 3].to_i64()
         if t < 3 && b < 3 { continue }
-        let bad = t > b + 7 || (soft[i] > 10 && soft[i] < 242)
+        let bad = t > b + 7 || (soft[i - 1] > 10 && soft[i - 1] < 242)
         if !bad && t > 24 { for j in 0..3u64 {
             let e = s.px[z + j].to_i64() * 255 / t - (if b > 0 { u.px[z + j].to_i64() * 255 / b } else { 0 })
             if (e > 9 || e < -9) && (e * t / 255 > 7 || e * t / 255 < -7) { bad = true }
         } }
-        if bad { other[i] = 1 }
+        if bad { other[i - 1] = 1 }
     }
     // Lone pixels along an edge are no paint.
     let core = shrunk(other, s.w, s.h, 1)
@@ -236,7 +251,14 @@ fn square_over(s: Shot, u: Shot, c: Cover) -> PdfTile {
     let deep = if any { shrunk(over, s.w, s.h, 3) } else { core }
     let cut = Shot { px: Vec.filled(n * 4, 0), w: s.w, h: s.h, x: s.x, y: s.y, k: s.k }
     let some = false
-    for i in 0..n {
+    let g: u64 = 0
+    while g < n {
+        if g + 16 <= n && !std.simd.u8x16.load_slice(deep, g).in_range(1, 1).any() && same_sixteen(s.px, u.px, g * 4) {
+            g += 16
+            continue
+        }
+        let i = g
+        g += 1
         let b = u.px[i * 4 + 3].to_i64()
         if b < 6 && deep[i] != 1 { continue }
         let q = s.px[i * 4 + 3].to_i64()
@@ -247,46 +269,31 @@ fn square_over(s: Shot, u: Shot, c: Cover) -> PdfTile {
     }
     // What is cut away at the very edge of a shape is cut a little past it too, or a hairline of the edge would stay.
     if some { for _ in 0..3u64 {
-        let was = cut.clone()
-        for y in 1..s.h - 1 { for x in 1..s.w - 1 {
-            let i = y * s.w + x
-            if was.px[i * 4 + 3] > 0 || u.px[i * 4 + 3] > 250 { continue }
-            let m = was.px[i * 4 - 1]
-            for j in [i + 1, i - s.w, i + s.w] { if was.px[j * 4 + 3] > m { m = was.px[j * 4 + 3] } }
-            if m > 40 { cut.px[i * 4 + 3] = m }
-        } }
+        let was = alphas_of(cut)
+        // Only beside what is cut already.
+        let by = reach_out(was, s.w, s.h, 1, true)
+        for y in 1..s.h - 1 {
+            let x: u64 = 1
+            while x < s.w - 1 {
+                let i = y * s.w + x
+                if x + 17 <= s.w && !std.simd.u8x16.load_slice(by, i).in_range(41, 255).any() {
+                    x += 16
+                    continue
+                }
+                x += 1
+                if was[i] > 0 || u.px[i * 4 + 3] > 250 { continue }
+                let m = was[i - 1]
+                for j in [i + 1, i - s.w, i + s.w] { if was[j] > m { m = was[j] } }
+                if m > 40 { cut.px[i * 4 + 3] = m }
+            }
+        }
     } }
     if some { t.cuts = strength_skin(cut, inner(cut), c, true) }
     t
 }
-fn grown(a: Vec<u8>, w: u64, h: u64, r: u64) -> Vec<u8> { spun(a, w, h, r, 1) }
-fn shrunk(a: Vec<u8>, w: u64, h: u64, r: u64) -> Vec<u8> { spun(a, w, h, r, 0) }
-/// Every pixel that has `what` within `r` to the side or above and below becomes that too.
-fn spun(a: Vec<u8>, w: u64, h: u64, r: u64, what: u8) -> Vec<u8> {
-    let v = a.clone()
-    for along in [true, false] {
-        let was = v.clone()
-        let lines = if along { h } else { w }
-        let n = if along { w } else { h }
-        let step = if along { 1u64 } else { w }
-        for l in 0..lines {
-            let from = if along { l * w } else { l }
-            let last: i64 = -100000
-            for i in 0..n {
-                if was[from + i * step] == what { last = i.to_i64() }
-                if i.to_i64() - last <= r.to_i64() { v[from + i * step] = what }
-            }
-            last = 100000000
-            let i = n
-            while i > 0 {
-                i -= 1
-                if was[from + i * step] == what { last = i.to_i64() }
-                if last - i.to_i64() <= r.to_i64() { v[from + i * step] = what }
-            }
-        }
-    }
-    v
-}
+/// Marks, 1 or nothing: also what has one within `r` to the side or above and below; or only what has none missing there.
+fn grown(a: Vec<u8>, w: u64, h: u64, r: u64) -> Vec<u8> { reach_out(a, w, h, r, true) }
+fn shrunk(a: Vec<u8>, w: u64, h: u64, r: u64) -> Vec<u8> { reach_out(a, w, h, r, false) }
 /// What was painted of a square, as meshes. Nothing when nothing is there.
 pub fn square_from(s: Shot, c: Cover) -> PdfTile {
     let b = inner(s)

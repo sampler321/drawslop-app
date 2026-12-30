@@ -350,7 +350,7 @@ pub fn App.svg_event(mut a: App, e: Ev) -> bool needs { Host } {
 /// Whether this is the button of the panel, or the key for it.
 fn App.stops(a: App, e: Ev) -> bool {
     let z = a.job.stop
-    e.kind == 1 && e.x >= z.x && e.y >= z.y && e.x < z.x + z.w && e.y < z.y + z.h || e.kind == 5 && (e.key == 27 || e.key == 13 && !a.job.on)
+    e.kind == 1 && e.x >= z.x && e.y >= z.y && e.x < z.x + z.w && e.y < z.y + z.h || e.kind == 5 && (e.key == 27 || e.key == K_BACK || e.key == 13 && !a.job.on)
 }
 fn App.export_ends(mut a: App) needs { Host } {
     if a.job.on {
