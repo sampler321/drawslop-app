@@ -80,6 +80,21 @@ jobs:
       - run: |
           mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try
           docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -c '${{ matrix.get }} > /tmp/get.log 2>&1 || { tail -20 /tmp/get.log; exit 1; }; sh native/linux/smoke.sh try/drawslop/drawslop smoke'
+  # A heavy drawing in this version and in the last one that is out, by turns. A release does not wait for it: look here before it is published.
+  speed:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Drawslop-linux-x86_64, path: in }
+      - run: |
+          sudo apt-get update > /dev/null; sudo apt-get install -y --no-install-recommends libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core > /dev/null
+          last=$(gh release list -L 60 --json tagName,isDraft -q '[.[]|select(.isDraft==false)|.tagName|select(startswith("linux-v"))][0]'); echo "against $last"
+          mkdir old new; gh release download "$last" -p Drawslop-x86_64.tar.gz -D old; tar xzf old/Drawslop-x86_64.tar.gz -C old; tar xzf $(find in -name Drawslop-x86_64.tar.gz) -C new
+          python3 native/speed/compare.py old/drawslop/drawslop new/drawslop/drawslop 3
+        env: { GH_TOKEN: "${{ github.token }}" }
   release:
     if: startsWith(github.ref, 'refs/tags/linux-v')
     needs: build

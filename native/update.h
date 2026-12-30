@@ -14,6 +14,17 @@
 #ifndef UPD_PAGE
 #define UPD_PAGE "https://drawslop.pages.dev"
 #endif
+#if defined(_WIN32)
+#define UPD_LINE "win"
+#elif defined(DRAWSLOP_MAC)
+#define UPD_LINE "mac"
+#elif defined(__APPLE__)
+#define UPD_LINE "ipad"
+#elif defined(__aarch64__)
+#define UPD_LINE "linux-aarch64"
+#else
+#define UPD_LINE "linux-x86_64"
+#endif
 // 0 nothing yet, 1 asking, 2 known, 3 coming in, 4 it is there, 5 no answer, 6 it did not come in
 static std::atomic<int> updState{0};
 static std::mutex updLock;
@@ -40,7 +51,7 @@ static void updAsk() {
   updState = 1;
   std::thread([] {
     std::string text; UpdLine l; const std::string k = updKind();
-    const bool ok = updGet(updList(), "", &text) && updRead(text, k.empty() ? "any" : k, l);
+    const bool ok = updGet(updList(), "", &text) && (k.empty() ? updRead(text, UPD_LINE, l) || updRead(text, "any", l) : updRead(text, k, l)); // one that can't replace itself still only hears of what there is for its own system
     { std::lock_guard<std::mutex> g(updLock); if (ok) updNew = l; }
     updState = ok ? 2 : 5;
   }).detach();
