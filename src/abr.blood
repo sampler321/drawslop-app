@@ -50,7 +50,7 @@ fn Cut.wide(mut c: Cut) -> str {
         if q == 0 { continue }
         if q >= 0xD800 && q < 0xDC00 {
             // Signs outside the first 65536 come as two halves.
-            let w = 0x10000 + ((q - 0xD800) << 10) + ((c.num(2) - 0xDC00) & 1023)
+            let w = 0x10000 + ((q - 0xD800) << 10) + (c.num(2) & 1023)
             v.push((240 | (w >> 18)).to_u8())
             v.push((128 | ((w >> 12) & 63)).to_u8())
             v.push((128 | ((w >> 6) & 63)).to_u8())
@@ -138,7 +138,10 @@ fn Tree.get(t: Tree, i: u64, key: str) -> u64 {
 }
 fn Tree.f(t: Tree, i: u64, key: str, other: f32) -> f32 {
     let k = t.get(i, key)
-    if k == 0 { other } else { t.v[k].n.to_f32() }
+    if k == 0 { return other }
+    // In a damaged file it can be anything, also no number at all.
+    let v = t.v[k].n
+    if v > -1.0e7 && v < 1.0e7 { v.to_f32() } else { other }
 }
 fn Tree.on(t: Tree, i: u64, key: str) -> bool { t.f(i, key, 0.0) > 0.5 }
 fn Tree.s(t: Tree, i: u64, key: str) -> str {
@@ -214,7 +217,7 @@ struct Raw1 { name: str = "", b: Brush = Brush {}, tip: str = "", tip2: str = ""
 
 /// The shape of one tip. Returns the picture it uses, empty for a round one.
 fn tip_of(t: Tree, i: u64, mut m: Tip, mut o: PsTip) -> (str, f32) {
-    let size = t.f(i, "Dmtr", 10.0)
+    let size = clampf(t.f(i, "Dmtr", 10.0), 0.1, 10000.0)
     m.angle = t.f(i, "Angl", 0.0) * 0.017453293
     // Flat brushes with no roundness at all still draw a thin line.
     m.round = clampf(t.f(i, "Rndn", 100.0) / 100.0, fmin(2.0 / fmax(size, 1.0), 1.0), 1.0)
@@ -232,15 +235,15 @@ fn tip_of(t: Tree, i: u64, mut m: Tip, mut o: PsTip) -> (str, f32) {
 /// Bristle, spray and shaped crayon tips have no picture in the file, only settings. This names the picture to draw for
 /// one; empty means a plain round tip will do.
 fn made_tip(t: Tree, i: u64) -> str {
-    let shape = t.f(i, "Shp ", 0.0).to_u64()
-    if t.v[i].s == "dBrush" { return "~b|$shape|${(t.f(i, "Dnst", 0.3) * 100.0 + 0.5).to_u64()}|${(t.f(i, "thickness", 0.01) * 100.0 + 0.5).to_u64()}" }
+    let shape = clampf(t.f(i, "Shp ", 0.0), 0.0, 99.0).to_u64()
+    if t.v[i].s == "dBrush" { return "~b|$shape|${(clampf(t.f(i, "Dnst", 0.3), 0.0, 100.0) * 100.0 + 0.5).to_u64()}|${(clampf(t.f(i, "thickness", 0.01), 0.0, 100.0) * 100.0 + 0.5).to_u64()}" }
     if t.v[i].s != "dTips" { return "" }
     if t.f(i, "dtipsType", 0.0) > 0.5 { return "" }
     if shape == 3 || shape == 4 { "~s|$shape|0|0" } else { "" }
 }
 /// How wide those tips really draw, with no pressure and with full pressure, as shares of their size. Measured in Photoshop 2026.
 fn own_width(t: Tree, i: u64, size: f32, mut p: Ps, mut m: Tip, mut o: PsTip) {
-    let shape = t.f(i, "Shp ", 0.0).to_u64()
+    let shape = clampf(t.f(i, "Shp ", 0.0), 0.0, 99.0).to_u64()
     if t.v[i].s == "dBrush" {
         // The drawn bristles cover half the tip.
         match shape {
@@ -501,8 +504,10 @@ fn folders(t: Tree, root: u64) -> Vec<str> {
 /// Unpacks Photoshop's run-length rows into 8-bit grey.
 fn rows_of(mut c: Cut, w: u64, h: u64, deep: u64) -> Vec<u8> {
     let packed = c.byte() != 0
-    let out: Vec<u8> = Vec.filled(w * h, 0)
     let per = deep / 8
+    // Even the emptiest picture takes a pair of bytes for every 128 of a row: a damaged file can claim any size.
+    if c.bad || w * h * per / 128 > c.b.len() - c.at { return [] }
+    let out: Vec<u8> = Vec.filled(w * h, 0)
     if w == 0 || h == 0 || per == 0 { return out }
     if !packed {
         if c.at + w * h * per > c.b.len() { return [] }
@@ -568,6 +573,9 @@ fn put_away(data: str, name: str, px: Vec<u8>, w: u64, h: u64, nw: u64, nh: u64)
 pub struct AbrSet { name: str = "", presets: Vec<Preset> = [] }
 pub struct AbrKit { sets: Vec<AbrSet> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], lost: u64 = 0, same: u64 = 0, other: u64 = 0, partly: u64 = 0, notes: str = "", why: str = "" }
 fn chunk(fd: std.os.Fd, at: u64, n: u64) -> Cut needs { std.sys.Fs } {
+    // What a damaged file says about lengths can be more than there is memory.
+    let size = (try std.sys.Fs.size(fd)).ok() ?? 0
+    if at > size || n > size - at { return Cut { bad: true } }
     let b = (try std.sys.Fs.read_exact_at(fd, at, n)).ok() ?? []
     let bad = b.len() != n
     Cut { b: move b, bad: bad }
@@ -626,7 +634,9 @@ pub fn abr_import(path: str, data: str) -> AbrKit needs { std.sys.Fs, std.tasks.
             continue
         }
         let k = c.chars(4)
-        let n = c.num(4)
+        // No further than the file goes.
+        let says = c.num(4)
+        let n = if says < size - at - 12 { says } else { size - at - 12 }
         match k {
             "samp" => samp = (at + 12, n)
             "patt" => patt = (at + 12, n)

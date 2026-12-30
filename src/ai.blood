@@ -160,9 +160,11 @@ pub fn ai_arts(d: [u8]) -> Vec<AiArt> {
         let .Some(end) = at_of(d, k, "%AI8_EndBrushPattern") else { break }
         let .Some(o) = at_of(d, k, "(") else { break }
         let at = o
-        let n = latin(ps_str(d, mut at))
-        out.push(AiArt { name: n, from: at, to: end })
         k = end
+        // In a damaged file the name can be missing, or go on past the end of its artwork.
+        if o >= end { continue }
+        let n = latin(ps_str(d[..end], mut at))
+        out.push(AiArt { name: n, from: at, to: end })
     }
     out
 }
@@ -241,7 +243,7 @@ pub fn ai_draw(d: [u8]) -> AiDraw {
         while k < d.len() && d[k] > 32 && d[k] != '(' && d[k] != ')' && d[k] != '[' && d[k] != ']' && d[k] != '/' { k += 1 }
         let w = d[s..k]
         if word_num(w) is .Some(v) {
-            st.push(v)
+            st.push(clampf(v, -1.0e7, 1.0e7))
             continue
         }
         let n = st.len()
@@ -303,6 +305,7 @@ pub fn ai_draw(d: [u8]) -> AiDraw {
                             q.a.push(Anchor { i: r[j * 3 + 2], ..corner_at(r[j * 3 + 3]) })
                         }
                         for g in outline(Shape { paths: [move q], brush: Brush { size: width, min_size: 1.0 } }) {
+                            if g.len() == 0 { continue }
                             let h: Vec<P> = [g[0]]
                             for j in 1..g.len() { h.append_copy([g[j - 1], g[j], g[j]]) }
                             v.push(move h)

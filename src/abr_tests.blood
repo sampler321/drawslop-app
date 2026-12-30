@@ -313,5 +313,26 @@ test "a Photoshop library: broken files are turned down, not guessed at" {
         // Letters outside the first 65536 are stored as two halves.
         let c = Cut { b: [0, 0, 0, 3, 0xD8, 0x3C, 0xDF, 0x3F, 0, 0] }
         assert c.wide().len() == 4
+        // The first half with something else after it ended the app.
+        let c = Cut { b: [0, 0, 0, 2, 0xD8, 0x3C, 0, 0x41] }
+        assert c.wide().len() == 4
+        // A picture that says it is far larger than the file is.
+        let c = Cut { b: [1, 0, 2, 0, 2, 0, 0] }
+        assert rows_of(mut c, 20000, 20000, 8).len() == 0
+        // Bytes changed all over: whatever is left of it comes in or is turned down.
+        let s: u64 = 4711
+        for i in 0..80 {
+            let part = whole.clone()
+            for _ in 0..(1 + i % 5) {
+                s = (s * 1103515245 + 12345) % 2147483648
+                let at = part.len() - 1 - (s / 8) % (part.len() / 2)
+                s = (s * 1103515245 + 12345) % 2147483648
+                part[at] = (match (s / 64) % 4 { 0 => 0, 1 => 255, 2 => 127, _ => (s / 1024) % 256 }).to_u8()
+            }
+            let _ = try std.sys.Fs.write_atomic(path, part)
+            let k = abr_import(path, "")
+            for s in k.sets { for q in s.presets { assert q.b.dab.main.tip < USER_TIP + k.tips.len() && q.b.size > 0.0 } }
+        }
+        let _ = try std.sys.Fs.remove(path)
     }
 }

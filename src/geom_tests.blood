@@ -75,6 +75,63 @@ test "svg import reads groups, colours and transforms" {
     assert v[0].fill && near(v[0].fc.r, 1.0, 0.01) && near(v[0].paths[0].a[0].p.x, 10.0, 0.01)
     assert v[1].stroke && !v[1].fill && near(v[1].brush.size, 2.0, 0.01)
 }
+test "svg import reads what Illustrator and Inkscape write" {
+    // Colours by class, one of them told twice, and a group that is hidden.
+    let v = import_svg("<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><style>\n .a, .b { fill: #f00; }\n .b { fill: none; stroke: #00f; stroke-width: 3px }\n .h{display:none}</style></defs><rect class=\"a\" width=\"5\" height=\"5\"/><path class=\"b\" d=\"M0 0L4 4\"/><g class=\"h\"><path d=\"M0 0L4 4\"/></g><circle r=\"3\" class=\"a\" style=\"fill:gray\"/></svg>")
+    assert v.len() == 3
+    assert v[0].fill && near(v[0].fc.r, 1.0, 0.01) && near(v[0].fc.g, 0.0, 0.01)
+    assert !v[1].fill && v[1].stroke && near(v[1].sc.b, 1.0, 0.01) && near(v[1].brush.size, 3.0, 0.01)
+    assert near(v[2].fc.r, 0.5, 0.01)
+    // Inkscape goes to the next line after the name of a tag. What is only a pattern is not drawn.
+    let v = import_svg("<svg\n  width=\"9\"><g\n   transform=\"translate(10,20)\"\n   id=\"layer1\"><pattern id=\"p\"><rect width=\"2\" height=\"2\"/></pattern><rect\n  id=\"Ł\"\n  width=\"8\" height=\"6\" rx=\"2\"/></g><rect width=\"1\" height=\"1\"/></svg>")
+    assert v.len() == 2
+    let a = total(rings(v[0], 0.02))
+    // A round corner takes r * r * (1 - pi / 4) away.
+    assert near(a, 48.0 - 4.0 * 4.0 * 0.2146, 0.3) && v[0].paths[0].a.len() == 8
+    assert near(v[0].paths[0].a[0].p.x, 12.0, 0.01) && near(v[0].paths[0].a[0].p.y, 20.0, 0.01) && near(v[1].paths[0].a[0].p.x, 0.0, 0.01)
+    // Gradients, told after what wears them, one that borrows its colours, and one across the shape's own box.
+    let v = import_svg("<svg viewBox='0 0 200 100'><rect width='100%' height='100%' fill='url(#a)'/><g transform='translate(10 0)'><rect x='10' y='20' width='40' height='30' style='fill:url(#b);fill-opacity:.5'/></g><circle r='1mm' fill='url(#none) red'/><linearGradient id='a' gradientUnits='userSpaceOnUse' x1='0' x2='50%' y1='0' y2='0'><stop offset='0' stop-color='#f00'/><stop offset='50%' stop-color='#0f0' stop-opacity='.5'/><stop offset='1' stop-color='#00f'/></linearGradient><radialGradient id='b' xlink:href='#a' gradientUnits='objectBoundingBox'/></svg>")
+    assert v.len() == 3
+    assert v[0].grad.kind == G_LINE && v[0].grad.stops.len() == 3 && near(v[0].grad.b.x, 100.0, 0.01) && near(v[0].grad.stops[1].at, 0.5, 0.01) && near(v[0].grad.stops[1].c.a, 0.5, 0.01)
+    assert near(v[0].paths[0].a[2].p.x, 200.0, 0.01) && near(v[0].paths[0].a[2].p.y, 100.0, 0.01)
+    let g = v[1].grad.clone()
+    assert g.kind == G_ROUND && g.stops.len() == 3 && near(v[1].fc.a, 0.5, 0.01)
+    assert near(g.a.x, 40.0, 0.01) && near(g.a.y, 35.0, 0.01) && near(g.b.x, 60.0, 0.01) && near(g.c.y, 50.0, 0.01)
+    assert v[2].grad.kind == 0 && near(v[2].fc.r, 1.0, 0.01)
+    // What this app writes comes back as it was.
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg>")
+    for q in v { put_shape(mut o, q) }
+    o.push_str("</svg>")
+    let w = import_svg(std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move o)))
+    assert w.len() == 3
+    for k in 0..2u64 { assert w[k].grad.kind == v[k].grad.kind && w[k].grad.a.dist(v[k].grad.a) < 0.02 && w[k].grad.b.dist(v[k].grad.b) < 0.02 && w[k].grad.stops.len() == 3 && near(w[k].fc.a, v[k].fc.a, 0.01) }
+    // Used again, in its own place and colour, and one that uses itself ends.
+    let v = import_svg("<svg><defs><g id='t'><path d='M0 0L5 0L5 5Z'/></g></defs><symbol id='s'><use href='#t'/><use href='#t' x='50'/></symbol><use href='#s' x='10' y='20' fill='#00f'/><use href='#t'/><g id='u'><use href='#u'/></g></svg>")
+    assert v.len() == 3
+    assert near(v[1].paths[0].a[0].p.x, 60.0, 0.01) && near(v[1].paths[0].a[0].p.y, 20.0, 0.01) && near(v[1].fc.b, 1.0, 0.01) && near(v[2].fc.b, 0.0, 0.01)
+    // Two rings that run the same way are one, and one the other way round is a hole; a line keeps its middle.
+    let v = import_svg("<svg><path d='M0 0H40V40H0zM20 20H60V60H20z'/><path d='M0 0H40V40H0zM10 10V30H30V10z' stroke='red'/><path fill-rule='evenodd' d='M0 0H40V40H0zM10 10H30V30H10z'/><path d='M0 0H40V40H0zM10 10H30V30H10z' stroke='#0f0'/></svg>")
+    assert v.len() == 5 && v[0].paths.len() == 1 && near(total(rings(v[0], 0.02)), 2800.0, 1.0)
+    assert v[1].paths.len() == 2 && v[1].stroke && v[2].paths.len() == 2 && v[3].paths.len() == 1 && !v[3].stroke && v[4].paths.len() == 2 && !v[4].fill
+    // Damaged ones are read as far as they go.
+    let whole = "<svg><style>.a{fill:#f00}</style><g transform='translate(10 20) rotate(30) scale(2,1.5) skewX(5)' opacity='.5'><path class='a' d='M10,10 L 100-50.5.5 h20v-3 C1 2 3 4 5 6 S7 8 9 10 Q1 2 3 4T5 6 A25 26 -30 0 1 50 -25 a1,1 0 01 1,1z m5 5l1e2 3e-1'/><rect x='5' width='70' height='40' rx='6'/><circle cx='30' r='20' fill='Ł'/></g><use href='#q' x='4'/><rect id='q' width='50%' height='9' fill='url(#g)'/><radialGradient id='g' r='40%'><stop/><stop offset='.5' stop-color='#fff'/></radialGradient><polygon points='1,2 30,40 50 60'/></svg>"
+    let s: u64 = 4711
+    let some: u64 = 0
+    for i in 0..600 {
+        let part: Vec<u8> = []
+        for c in std.bytes.of_str(whole) { part.push(c) }
+        for _ in 0..(1 + i % 6) {
+            s = (s * 1103515245 + 12345) % 2147483648
+            let at = (s / 8) % part.len()
+            s = (s * 1103515245 + 12345) % 2147483648
+            part[at] = (match (s / 64) % 8 { 0 => 57, 1 => 45, 2 => 32, 3 => 101, 4 => 39, 5 => 62, 6 => 46, _ => (s / 1024) % 256 }).to_u8()
+        }
+        if i % 11 == 0 { part.truncate((s / 8) % part.len()) }
+        if import_svg(std.text.from_utf8_lossy(part)).len() > 0 { some += 1 }
+    }
+    assert some > 300
+}
 
 priv fn loop_at(t: f32) -> P {
     let a = t * 31.0

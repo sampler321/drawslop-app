@@ -154,3 +154,20 @@ test "a mixing dab keeps its row next to its wetness, and a brush runs out of pa
     assert paint_left(d, 3000.0, 30.0) == 0.0
     assert paint_left(Dab { tool: 2 }, 3000.0, 30.0) == 1.0
 }
+test "a damaged Illustrator library is read as far as it goes" {
+    let whole = ai_text(AI_SAMPLE) ?? []
+    let s: u64 = 4711
+    let some: u64 = 0
+    for i in 0..400 {
+        let part = whole.clone()
+        for _ in 0..(1 + i % 6) {
+            s = (s * 1103515245 + 12345) % 2147483648
+            let at = (s / 8) % part.len()
+            s = (s * 1103515245 + 12345) % 2147483648
+            part[at] = (match (s / 64) % 6 { 0 => 57, 1 => 45, 2 => 32, 3 => 10, 4 => 48, _ => (s / 1024) % 256 }).to_u8()
+        }
+        if i % 9 == 0 { part.truncate((s / 8) % part.len()) }
+        if ai_import(part).presets.len() > 0 { some += 1 }
+    }
+    assert some > 200
+}

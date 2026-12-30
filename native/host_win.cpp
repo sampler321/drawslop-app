@@ -495,7 +495,7 @@ static void mixStroke(const DsFrame*f,const DsDraw*d,size_t q,const D3D11_RECT&r
 // The mixing stroke under the pen: dabs that have settled are carried out for good, in the simulation and in a fine copy of the layer.
 // m: so many are worked out; laid: so many lie on the picture for good: a dab blends what is carried in two steps, so it has to wait for the second. missed: a guess at which
 // dabs stay was wrong, or a long end of the stroke still moves: from now on only those that are known to stay are worked out for good. As on the iPad.
-// ahead: the dabs that may still change are worked out as well, from a copy of all that is settled, and anew for every picture. Without that they only showed what the last settled one
+// ahead: the dabs that may still change are worked out as well, from what is settled, which is put back after that, and anew for every picture. Without that they only showed what the last settled one
 // carried: a wide brush pushed the paint along as it was, and it became something else when the pen was lifted. last: how far what is settled goes.
 struct LiveMix{Sim sim;Carry c;Cells was_[5];size_t wasN=0;bool ahead=false;int last=-1;~LiveMix(){for(auto&q:was_)q.drop();}
  std::vector<Cells*>parts_(){
@@ -504,10 +504,11 @@ struct LiveMix{Sim sim;Carry c;Cells was_[5];size_t wasN=0;bool ahead=false;int 
 #else
   return{&sim.cv,&sim.un,&sim.f[0],&sim.f[1],&sim.seen};}
 #endif
- /// Puts a copy of what is settled aside. False: there is no room for it.
- bool aside(){if(((size_t)sim.w+8)*(sim.h+8)>(4u<<20))return false;auto p=parts_();if(wasN!=sim.cells){wasN=0;for(size_t i=0;i<p.size();i++){D3D11_BUFFER_DESC e;p[i]->b->GetDesc(&e);if(!was_[i].make(e.ByteWidth/e.StructureByteStride,e.StructureByteStride))return false;}wasN=sim.cells;}
-  const size_t n=((size_t)sim.w+8)*(sim.h+8);for(size_t i=0;i<p.size();i++){D3D11_BUFFER_DESC e;p[i]->b->GetDesc(&e);const D3D11_BOX x={0,0,0,(UINT)std::min<size_t>(e.ByteWidth,i==2||i==3?e.ByteWidth:n*e.StructureByteStride),1,1};C->CopySubresourceRegion(was_[i].b,0,0,0,0,p[i]->b,0,&x);}return true;}
- void back(){auto p=parts_();for(size_t i=0;i<p.size();i++)std::swap(*p[i],was_[i]);}
+ /// Puts a copy of what is settled aside, of the rows from `y0` to `y1` of the canvas: only there do steps `v` change it. False: there is no room for it.
+ size_t from=0,many=0;bool aside(const std::vector<Step>&v,float sg){float a=1e9f,b=-1e9f;for(auto&q:v){a=std::min(a,q.v.y);b=std::max(b,q.v.y);}const int y0=std::clamp((int)floorf(a*sg)-c.N/2-2-sim.y,0,sim.h),y1=std::clamp((int)ceilf(b*sg)+c.N/2+2-sim.y,y0,sim.h);from=(size_t)y0*sim.w;many=(size_t)(y1-y0)*sim.w;if(!many||many>(4u<<20))return false;
+  auto p=parts_();const bool more=many>wasN;for(size_t i=0;i<p.size();i++){D3D11_BUFFER_DESC e;p[i]->b->GetDesc(&e);const bool all=i==2||i==3;if(all?!was_[i].b:more)if(!was_[i].make(all?e.ByteWidth/e.StructureByteStride:(UINT)(many+many/2),e.StructureByteStride)){wasN=0;return false;}}if(more)wasN=many+many/2;move(false);return true;}
+ void back(){move(true);}
+ void move(bool home){auto p=parts_();for(size_t i=0;i<p.size();i++){D3D11_BUFFER_DESC e;p[i]->b->GetDesc(&e);const bool all=i==2||i==3;const UINT z=e.StructureByteStride,at=all?0:(UINT)from*z,n=all?e.ByteWidth:(UINT)many*z;const D3D11_BOX x={home?0:at,0,0,(home?0:at)+n,1,1};C->CopySubresourceRegion(home?p[i]->b:was_[i].b,0,home?at:0,0,0,home?was_[i].b:p[i]->b,0,&x);}}
  std::vector<DsVtx>was;size_t m=0,laid=0,guard=3;bool missed=false;uint32_t row=~0u;uint64_t look=0;float sg=0;std::shared_ptr<Base>base;};static std::vector<std::unique_ptr<LiveMix>>lm;static Fine lmA;static UINT lmW,lmH;static uint64_t lmKey,lmGen;static std::vector<std::pair<uint32_t,size_t>>sureAt; // of the runs in this frame: where each starts, and how many of it stay
 static bool same(const DsVtx&a,const DsVtx&b,float tol){if(!memcmp(&a,&b,sizeof a))return true;if(fabsf(a.x-b.x)>tol||fabsf(a.y-b.y)>tol||fabsf(a.w-b.w)>tol||fabsf(a.u-b.u)>.01f||fabsf(a.v-b.v)>.01f||fabsf(a.t-b.t)>tol*4||((a.s^b.s)&0xfffff))return false;int x=(int)a.a,y=(int)b.a;for(int i=0;i<3;i++){if(abs((x&255)-(y&255))>2)return false;x>>=8;y>>=8;}return true;}
 #ifndef _WIN32
@@ -542,7 +543,7 @@ static bool liveMixes(const DsFrame*f,const DsDraw*d,size_t k,size_t b,const flo
    a.base=underPen(d,k,a.sg,u,was,ly);again(f);if(!a.base||!a.sim.prep(u[0],u[1],std::min(8192,u[2]-u[0]),std::min(8192,u[3]-u[1])))continue;fresh=true;st.clear();steps(v,to,0,st,parts(row));a.c.last=-1;}
   a.c.N=N;a.c.cols=4096/N;int need=std::min(8192,((int)v[cnt-1].t/a.c.cols+1)*N);if(!a.c.t||a.c.h<need||a.c.w!=a.c.cols*N){Carry t;if(!t.make(a.c.cols*N,std::min(8192,need*2)))continue;if(a.c.t&&!fresh)C->CopySubresourceRegion(t.t,0,0,0,0,a.c.t,0,0);std::swap(t.t,a.c.t);std::swap(t.v,a.c.v);std::swap(t.u,a.c.u);std::swap(t.w,a.c.w);std::swap(t.h,a.c.h);}
   ID3D11ShaderResourceView*sees=a.base->set.lyV[0];if(fresh&&(d[q].more&2)){sees=met(*a.base,d,q);again(f);}if(!st.empty())simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,fresh);a.last=a.c.last;a.m=to;size_t up=to;while(up>a.laid&&(int)v[up-1].t>=a.c.last)up--;if(up>a.laid){mixDabs(lmA.r,all,vbL,d[q].start+(UINT)a.laid,(UINT)(up-a.laid),row,a.c);a.laid=up;}
-  st.clear();steps(v,cnt,to,st,parts(row));if(const size_t most=(4u<<20)/((size_t)N*N);st.size()>most)st.resize(most);if(!st.empty()&&a.aside()){const int flip=a.sim.flip;simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back();a.sim.flip=flip;}a.ahead=true;}
+  st.clear();steps(v,cnt,to,st,parts(row));if(const size_t most=(4u<<20)/((size_t)N*N);st.size()>most)st.resize(most);if(!st.empty()&&a.aside(st,a.sg)){const int flip=a.sim.flip;simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back();a.sim.flip=flip;}a.ahead=true;}
  bool few=false;
 #ifndef _WIN32
  if(spot){const D3D11_RECT none={(LONG)tw,(LONG)th,0,0};D3D11_RECT now=none,r=lmWas.box;j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){const DsVtx*v=liveV.data()+d[q].start;dabsReach(f->m,v,lm[j]->laid,d[q].count,now);dabsReach(f->m,v,std::min(laid0[j],lm[j]->laid),d[q].count,r);j++;}

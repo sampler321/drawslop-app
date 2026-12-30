@@ -401,14 +401,15 @@ static void mixStroke(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,id
  auto a=pass(p->c);a.renderTargetWidth=w;a.renderTargetHeight=h;id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:a];shift(e,1,to,r.x0,r.y0);Con z=c;z.k[2]-=r.x0;z.k[6]-=r.y0;z.k[8]=p->w;z.k[9]=p->h;z.k[10]=1.f/p->w;z.k[11]=1.f/p->h;[e setViewport:MTLViewport{0,0,(double)p->w,(double)p->h,0,1}];[e setScissorRect:MTLScissorRect{0,0,(NSUInteger)w,(NSUInteger)h}];mixDabs(e,1,vbS,x.start,x.count,x.row&0x3fffffff,z,*k);[e endEncoding];
  a=pass(to);a.colorAttachments[0].loadAction=MTLLoadActionLoad;e=[cmd() renderCommandEncoderWithDescriptor:a];[e setScissorRect:rect(r)];shift(e,0,p->c,-r.x0,-r.y0);[e endEncoding];}
 // The mixing stroke under the pen: dabs that have settled are carried out for good, in the simulation and in a fine copy of the layer.
-// ahead: the dabs that may still change are worked out as well, from a copy (`kept`) of all that is settled, and anew for every picture. Without that they only showed what the last
+// ahead: the dabs that may still change are worked out as well, from what is settled, which is put back after that (`kept`), and anew for every picture. Without that they only showed what the last
 // settled one carried: a wide brush pushed the paint along as it was, and it became something else when the pen was lifted. last: how far what is settled goes.
 struct LiveMix{Sim sim,kept;bool ahead=false;int last=-1;
- /// Puts a copy of what is settled aside. False: there is no room for it.
- bool aside(){const size_t n=((size_t)sim.w+8)*(sim.h+8);if(n>(4u<<20)||n>sim.cells)return false;if(kept.cells!=sim.cells){kept.cells=sim.cells;kept.cv=room(sim.cells*8);kept.un=room(sim.cells*8);kept.seen=room(sim.cells*4);}for(auto&f:kept.f)if(!f)f=room(64*64*16);
-  if(!kept.cv||!kept.un||!kept.seen||!kept.f[0]||!kept.f[1]){kept=Sim{};return false;}id<MTLBlitCommandEncoder>z=[cmd() blitCommandEncoder];auto copy=[&](id<MTLBuffer>from,id<MTLBuffer>to,size_t b){[z copyFromBuffer:from sourceOffset:0 toBuffer:to destinationOffset:0 size:b];};
-  copy(sim.cv,kept.cv,n*8);copy(sim.un,kept.un,n*8);copy(sim.seen,kept.seen,n*4);for(int i=0;i<2;i++)copy(sim.f[i],kept.f[i],64*64*16);[z endEncoding];return true;}
- void back(int flip){std::swap(sim.cv,kept.cv);std::swap(sim.un,kept.un);std::swap(sim.seen,kept.seen);for(int i=0;i<2;i++)std::swap(sim.f[i],kept.f[i]);sim.flip=flip;}
+ /// Puts a copy of what is settled aside, of the rows of the canvas that steps `v` change. False: there is no room for it.
+ size_t from=0,many=0;bool aside(const std::vector<Step>&v,float sg){float a=1e9f,b=-1e9f;for(auto&q:v){a=std::min(a,q.v.y);b=std::max(b,q.v.y);}const int y0=std::clamp((int)floorf(a*sg)-c.N/2-2-sim.y,0,sim.h),y1=std::clamp((int)ceilf(b*sg)+c.N/2+2-sim.y,y0,sim.h);from=(size_t)y0*sim.w;many=(size_t)(y1-y0)*sim.w;if(!many||many>(4u<<20))return false;
+  if(many>kept.cells){kept.cells=many+many/2;kept.cv=room(kept.cells*8);kept.un=room(kept.cells*8);kept.seen=room(kept.cells*4);}for(auto&f:kept.f)if(!f)f=room(64*64*16);if(!kept.cv||!kept.un||!kept.seen||!kept.f[0]||!kept.f[1]){kept=Sim{};return false;}move(false);return true;}
+ void back(int flip){move(true);sim.flip=flip;}
+ void move(bool home){id<MTLBlitCommandEncoder>z=[cmd() blitCommandEncoder];auto copy=[&](id<MTLBuffer>s,id<MTLBuffer>k,size_t at,size_t n){[z copyFromBuffer:home?k:s sourceOffset:home?0:at toBuffer:home?s:k destinationOffset:home?at:0 size:n];};
+  copy(sim.cv,kept.cv,from*8,many*8);copy(sim.un,kept.un,from*8,many*8);copy(sim.seen,kept.seen,from*4,many*4);for(int i=0;i<2;i++)copy(sim.f[i],kept.f[i],0,64*64*16);[z endEncoding];}
  Carry c;std::vector<DsVtx>was;size_t m=0,laid=0,guard=3;bool missed=false; /* missed: a guess at which dabs stay was wrong, or a long end of the stroke still moves: from now on only those that are known to are worked out for good */ /* m: so many are worked out; laid: so many lie on the picture for good. A dab blends what is carried in two steps, so it has to wait for the second */uint32_t row=~0u;uint64_t look=0;float sg=0,bb[4];std::shared_ptr<Base>base;};static std::vector<LiveMix>lm;static id<MTLTexture>lmAcc;static uint64_t lmKey;
 #include "blend_live.h"
 static void liveMixes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t k,size_t b,id<MTLTexture>to,const float*warpK,id<MTLTexture>ly){
@@ -440,7 +441,7 @@ static void liveMixes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t k,si
   const id<MTLTexture>sees=fresh?met(*a.base,d,q):a.base->t;work+=st.size()*std::max(500.f,(float)N*N);if(!st.empty())simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,fresh);
   a.last=a.c.last;a.m=to_;size_t up=to_;while(up>a.laid&&(int)v[up-1].t>=a.c.last)up--;if(up>a.laid){
   auto r=pass(lmAcc);r.colorAttachments[0].loadAction=MTLLoadActionLoad;id<MTLRenderCommandEncoder>en=[cmd() renderCommandEncoderWithDescriptor:r];{size_t o=d[q].start+a.laid;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(v+a.laid,up-a.laid,o);mixDabs(en,1,vb,o,up-a.laid,row,c,a.c);}[en endEncoding];a.laid=up;}
-  st.clear();steps(v,cnt,to_,st,parts(row));if(const size_t most=(4u<<20)/((size_t)N*N);st.size()>most)st.resize(most);if(!st.empty()&&a.aside()){const int flip=a.sim.flip;work+=st.size()*std::max(500.f,(float)N*N);simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back(flip);}a.ahead=true;}
+  st.clear();steps(v,cnt,to_,st,parts(row));if(const size_t most=(4u<<20)/((size_t)N*N);st.size()>most)st.resize(most);if(!st.empty()&&a.aside(st,a.sg)){const int flip=a.sim.flip;work+=st.size()*std::max(500.f,(float)N*N);simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back(flip);}a.ahead=true;}
  id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:pass(to)];shift(e,0,lmAcc,0,0);j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){LiveMix&a=lm[j++];if(a.c.last>=0&&a.laid<d[q].count){size_t o=d[q].start+a.laid;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(dabsOf(d[q])+a.laid,d[q].count-a.laid,o);mixDabs(e,0,vb,o,d[q].count-a.laid,d[q].row&0x3fffffff,c,a.c);}}[e endEncoding];}
 
 // ---- layers

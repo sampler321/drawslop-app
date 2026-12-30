@@ -34,10 +34,17 @@ priv fn number(s: str, mut k: Scan) -> f32 {
     }
     if k.i + 1 < s.len() && (s.byte(k.i) == 'e' || s.byte(k.i) == 'E') && is_num(s.byte(k.i + 1)) {
         k.i += 1
-        let e = number(s, mut k)
-        v = v * std.f64.pow(10.0, e.to_f64())
+        let less = s.byte(k.i) == '-'
+        if less || s.byte(k.i) == '+' { k.i += 1 }
+        let e: f64 = 0.0
+        while k.i < s.len() && s.byte(k.i) >= '0' && s.byte(k.i) <= '9' {
+            if e < 1000.0 { e = e * 10.0 + (s.byte(k.i) - '0').to_f64() }
+            k.i += 1
+        }
+        v = v * std.f64.pow(10.0, if less { 0.0 - e } else { e })
     }
-    let r = v.to_f32()
+    // A damaged file can hold anything here; what is no number at all is not less either.
+    let r = if v < 1.0e9 { v.to_f32() } else { 1.0e9 }
     if neg { 0.0 - r } else { r }
 }
 priv fn flag(s: str, mut k: Scan) -> bool {
@@ -84,6 +91,7 @@ priv fn arc_to(mut q: Path, a: P, rx0: f32, ry0: f32, rot: f32, large: bool, swe
     let d = t1 - t0
     if sweep && d < 0.0 { d += 6.2831853 }
     if !sweep && d > 0.0 { d -= 6.2831853 }
+    if !(d > -7.0 && d < 7.0) { return line_to(mut q, b) }
     let n = std.f32.ceil(std.f32.abs(d) / 1.58).to_u64()
     let m = Mat { a: c * rx, b: s * rx, c: 0.0 - s * ry, d: c * ry, e: c * cx - s * cy + (a.x + b.x) * 0.5, f: s * cx + c * cy + (a.y + b.y) * 0.5 }
     let st = d / n.to_f32()
@@ -112,7 +120,7 @@ pub fn parse_path(s: str) -> Vec<Path> {
         if !is_num(c) {
             cmd = c
             k.i += 1
-        } else { if prev == ' ' && cmd != 'M' && cmd != 'm' { break } }
+        } else { if cmd == 'Z' || cmd == 'z' || (prev == ' ' && cmd != 'M' && cmd != 'm') { break } } // a number after the end of a ring belongs to nothing
         let rel = cmd >= 'a'
         let o = if rel { cur } else { pt(0.0, 0.0) }
         let up = if rel { cmd - 32 } else { cmd }
@@ -180,7 +188,12 @@ pub fn parse_path(s: str) -> Vec<Path> {
 }
 
 // ---- Artwork import
+/// What a style says counts before what the tag says itself.
 priv fn attr(tag: str, name: str) -> Option<str> {
+    if tag.contains(":") { if svg_told(tag, name, ':') is .Some(v) { return .Some(v) } }
+    svg_told(tag, name, '=')
+}
+priv fn svg_told(tag: str, name: str, by: u8) -> Option<str> {
     let at: u64 = 0
     while true {
         let i = tag.find_from(name, at) ?? tag.len()
@@ -189,9 +202,10 @@ priv fn attr(tag: str, name: str) -> Option<str> {
         at = e
         if i == 0 || e + 1 >= tag.len() { continue }
         let b = tag.byte(i - 1)
-        if (b == ' ' || b == '\n' || b == '\t' || b == '\r' || b == ';' || b == '"' || b == '\'') && (tag.byte(e) == '=' || tag.byte(e) == ':') {
-            let css = tag.byte(e) == ':'
+        if (b == ' ' || b == '\n' || b == '\t' || b == '\r' || b == ';' || b == '"' || b == '\'') && tag.byte(e) == by {
+            let css = by == ':'
             let q = tag.byte(e + 1)
+            if !css && q != '"' && q != '\'' { continue }
             let from = if css { e + 1 } else { e + 2 }
             let to = from
             while to < tag.len() {
@@ -208,10 +222,18 @@ priv fn num_attr(tag: str, name: str, d: f32) -> f32 {
     match attr(tag, name) {
         .Some(v) => {
             let k = Scan {}
-            number(v, mut k)
+            let n = number(v, mut k)
+            let unit = v[k.i..]
+            n * (if unit.starts_with("mm") { 3.7795276 } else { if unit.starts_with("pt") { 1.3333334 } else { if unit.starts_with("cm") { 37.795277 } else { if unit.starts_with("in") { 96.0 } else { if unit.starts_with("pc") { 16.0 } else { 1.0 } } } } })
         }
         .None => d
     }
+}
+/// The same where a part of `all` may be meant.
+priv fn part_attr(tag: str, name: str, d: f32, all: f32) -> f32 {
+    let n = num_attr(tag, name, d)
+    if attr(tag, name) is .Some(v) { if v.ends_with("%") { return n * 0.01 * all } }
+    n
 }
 priv fn hex(c: u8) -> u32 {
     if c >= '0' && c <= '9' { (c - '0').to_u32() } else { if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 } else { 0 } } }
@@ -221,25 +243,50 @@ priv fn color(v: str) -> Option<Col> {
     if v.starts_with("#") && v.len() >= 7 {
         let n: u32 = 0
         for i in 1..7u64 { n = n * 16 + hex(v.byte(i)) }
-        return .Some(rgb(n))
+        return .Some(if v.len() >= 9 { rgb(n).fade((hex(v.byte(7)) * 16 + hex(v.byte(8))).to_f32() / 255.0) } else { rgb(n) })
     }
     if v.starts_with("#") && v.len() >= 4 {
         let n: u32 = 0
         for i in 1..4u64 { n = n * 256 + hex(v.byte(i)) * 17 }
         return .Some(rgb(n))
     }
-    if v.starts_with("rgb(") {
-        let k = Scan { i: 4 }
-        let r = number(v, mut k)
-        let g = number(v, mut k)
-        let b = number(v, mut k)
-        return .Some(Col { r: r / 255.0, g: g / 255.0, b: b / 255.0 })
+    if v.starts_with("rgb") {
+        // Three numbers up to 255 or in percent, and how solid, with commas or a slash.
+        let k = Scan { i: (v.find("(") ?? v.len()) + 1 }
+        let n: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+        for i in 0..4u64 {
+            while k.i < v.len() && !is_num(v.byte(k.i)) { k.i += 1 }
+            if k.i >= v.len() { break }
+            n[i] = number(v, mut k)
+            let part = k.i < v.len() && v.byte(k.i) == '%'
+            n[i] = clampf(if part { n[i] * 0.01 } else { if i < 3 { n[i] / 255.0 } else { n[i] } }, 0.0, 1.0)
+        }
+        return .Some(Col { r: n[0], g: n[1], b: n[2], a: n[3] })
     }
-    if v == "white" { return .Some(rgb(0xffffff)) }
-    if v == "red" { return .Some(rgb(0xff0000)) }
-    if v == "blue" { return .Some(rgb(0x0000ff)) }
-    if v == "green" { return .Some(rgb(0x008000)) }
-    .Some(rgb(0))
+    .Some(rgb(match v {
+        "white" => 0xffffff
+        "red" => 0xff0000
+        "blue" => 0x0000ff
+        "green" => 0x008000
+        "gray" | "grey" => 0x808080
+        "silver" => 0xc0c0c0
+        "lightgray" | "lightgrey" => 0xd3d3d3
+        "darkgray" | "darkgrey" => 0xa9a9a9
+        "yellow" => 0xffff00
+        "orange" => 0xffa500
+        "gold" => 0xffd700
+        "brown" => 0xa52a2a
+        "pink" => 0xffc0cb
+        "purple" => 0x800080
+        "magenta" | "fuchsia" => 0xff00ff
+        "cyan" | "aqua" => 0x00ffff
+        "lime" => 0x00ff00
+        "navy" => 0x000080
+        "teal" => 0x008080
+        "maroon" => 0x800000
+        "olive" => 0x808000
+        _ => 0
+    }))
 }
 priv fn transform(v: str) -> Mat {
     let m = Mat {}
@@ -257,13 +304,17 @@ priv fn transform(v: str) -> Mat {
             n.push(number(v, mut k))
             if k.i == was { break }
         }
+        // Something else than a number: what comes after it is not to be guessed.
+        if k.i < v.len() && v.byte(k.i) != ')' { break }
         i = k.i + 1
         let c = n.len()
         if c == 0 { continue }
         let t = if name.ends_with("matrix") && c >= 6 { Mat { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] } } else {
             if name.ends_with("translate") { Mat.shift(n[0], if c > 1 { n[1] } else { 0.0 }) } else {
                 if name.ends_with("scale") { Mat { a: n[0], d: if c > 1 { n[1] } else { n[0] } } } else {
-                    if name.ends_with("rotate") { Mat.turn_at(if c > 2 { pt(n[1], n[2]) } else { pt(0.0, 0.0) }, n[0] * 0.017453293) } else { Mat {} }
+                    if name.ends_with("rotate") { Mat.turn_at(if c > 2 { pt(n[1], n[2]) } else { pt(0.0, 0.0) }, n[0] * 0.017453293) } else {
+                        if name.ends_with("skewX") { Mat { c: std.f32.tan(n[0] * 0.017453293) } } else { if name.ends_with("skewY") { Mat { b: std.f32.tan(n[0] * 0.017453293) } } else { Mat {} } }
+                    }
                 }
             }
         }
@@ -272,57 +323,317 @@ priv fn transform(v: str) -> Mat {
     m
 }
 @derive(Copy)
-struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0 }
+struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0, gone: bool = false, grad: Option<u64> = .None, line: Option<u64> = .None, even: bool = false, fop: f32 = 1.0, sop: f32 = 1.0 }
+/// A gradient as it is told: `tag` holds its numbers, and what it does not say another one may, whose name is `from`.
+priv struct Shades { round: bool = false, tag: str = "", from: str = "", stops: Vec<Shade> = [] }
+/// What is known of the whole file before any of it is drawn. at: where each named thing begins, only when something is used again.
+priv struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
 
-priv fn enter(c: Ctx, tag: str) -> Ctx {
+/// The name in `url(#name)`, or in `#name`.
+priv fn named(v: str) -> str {
+    let i = (v.find("#") ?? v.len()) + 1
+    let e = i
+    while e < v.len() && v.byte(e) != ')' && v.byte(e) != '"' && v.byte(e) != '\'' && v.byte(e) != '&' { e += 1 }
+    if i < v.len() { v[i..e].trim().clone() } else { "" }
+}
+priv fn link_of(tag: str) -> str { named(attr(tag, "xlink:href") ?? attr(tag, "href") ?? "") }
+/// The rest of what a gradient says is found along its links.
+priv fn SvgBook.follow(b: SvgBook, k: u64) -> (Vec<Shade>, str) {
+    let tag = b.shades[k].tag.clone()
+    let stops = b.shades[k].stops.clone()
+    let at = k
+    for _ in 0..8u64 {
+        let .Some(j) = b.by.lookup(b.shades[at].from) else { break }
+        at = j
+        if stops.len() == 0 { stops = b.shades[at].stops.clone() }
+        // What is told first counts.
+        tag = "$tag ${b.shades[at].tag}"
+    }
+    (stops, tag)
+}
+/// One colour that stands for all of it, for what can only have one.
+priv fn mean_of(v: Vec<Shade>) -> Option<Col> {
+    if v.len() == 0 { return .None }
+    let g = Grad { kind: G_LINE, stops: v.clone() }
+    let c = Col { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    for i in 0..9u64 {
+        let q = g.at(i.to_f32() / 8.0)
+        c = Col { r: c.r + q.r / 9.0, g: c.g + q.g / 9.0, b: c.b + q.b / 9.0, a: c.a + q.a / 9.0 }
+    }
+    .Some(c)
+}
+/// The gradient on a shape that lies between `lo` and `hi` before `m` puts it in its place.
+priv fn SvgBook.dress(b: SvgBook, k: u64, lo: P, hi: P, m: Mat) -> Grad {
+    let (stops, tag) = b.follow(k)
+    let page = attr(tag, "gradientUnits") is .Some(u) && u == "userSpaceOnUse"
+    let w = if page { b.w } else { 1.0 }
+    let h = if page { b.h } else { 1.0 }
+    let g = Grad { kind: if b.shades[k].round { G_ROUND } else { G_LINE }, stops: move stops }
+    if b.shades[k].round {
+        g.a = pt(part_attr(tag, "cx", w * 0.5, w), part_attr(tag, "cy", h * 0.5, h))
+        let r = part_attr(tag, "r", (w + h) * 0.25, (w + h) * 0.5)
+        g.b = pt(g.a.x + r, g.a.y)
+        g.c = pt(g.a.x, g.a.y + r)
+    } else {
+        g.a = pt(part_attr(tag, "x1", 0.0, w), part_attr(tag, "y1", 0.0, h))
+        g.b = pt(part_attr(tag, "x2", w, w), part_attr(tag, "y2", 0.0, h))
+        g.c = g.a
+    }
+    let t = if attr(tag, "gradientTransform") is .Some(v) { transform(v) } else { Mat {} }
+    if !page { t = t.then(Mat { a: hi.x - lo.x, d: hi.y - lo.y, e: lo.x, f: lo.y }) }
+    g.map(t.then(m))
+    // One colour, or no way to go: the plain colour does.
+    if sane(g.a) && sane(g.b) && sane(g.c) && g.stops.len() > 1 && g.a.dist(g.b) > 0.0001 { g } else { Grad {} }
+}
+fn sane(p: P) -> bool { std.f32.abs(p.x) + std.f32.abs(p.y) < 1.0e9 }
+
+priv fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
     let n = c
     if attr(tag, "transform") is .Some(v) { n.m = transform(v).then(c.m) }
-    if attr(tag, "fill") is .Some(v) { if !v.starts_with("url") { n.fill = color(v) } }
-    if attr(tag, "stroke") is .Some(v) { if !v.starts_with("url") { n.stroke = color(v) } }
+    if attr(tag, "fill") is .Some(v) { if v != "inherit" {
+        n.grad = .None
+        if v.starts_with("url") {
+            // A pattern, or nothing that is there: the colour told after it, or none.
+            n.fill = .None
+            if b.by.lookup(named(v)) is .Some(k) {
+                n.fill = mean_of(b.follow(k).0)
+                if n.fill.is_some() { n.grad = .Some(k) }
+            } else {
+                let i = (v.find(")") ?? v.len()) + 1
+                if i < v.len() { n.fill = color(v[i..].trim()) }
+            }
+        } else { n.fill = color(v) }
+    } }
+    if attr(tag, "stroke") is .Some(v) { if v != "inherit" {
+        n.line = .None
+        if v.starts_with("url") {
+            n.stroke = .None
+            if b.by.lookup(named(v)) is .Some(k) {
+                n.stroke = mean_of(b.follow(k).0)
+                if n.stroke.is_some() { n.line = .Some(k) }
+            }
+        } else { n.stroke = color(v) }
+    } }
+    if attr(tag, "fill-rule") is .Some(v) { n.even = v == "evenodd" }
+    n.fop = part_attr(tag, "fill-opacity", c.fop, 1.0)
+    n.sop = part_attr(tag, "stroke-opacity", c.sop, 1.0)
     n.w = num_attr(tag, "stroke-width", c.w)
-    n.op = c.op * num_attr(tag, "opacity", 1.0)
+    n.op = c.op * part_attr(tag, "opacity", 1.0, 1.0)
+    if attr(tag, "display") is .Some(v) { if v == "none" { n.gone = true } }
     n
 }
+/// One rule of a style sheet: `.name`, `#name` or the name of a tag, and what it sets.
+priv struct Rule { name: str = "", body: str = "" }
+priv fn rules_of(sheet: str, mut to: Vec<Rule>) {
+    let css = sheet.replace("<![CDATA[", "")
+    let i: u64 = 0
+    while i < css.len() {
+        let o = css.find_from("{", i) ?? css.len()
+        let e = css.find_from("}", o) ?? css.len()
+        if e >= css.len() { break }
+        let body = css[o + 1..e].trim().clone()
+        let names = css[i..o].trim().clone()
+        for q in names.split(",") { to.push(Rule { name: q.trim().clone(), body: body.clone() }) }
+        i = e + 1
+    }
+}
+/// The tag with what the style sheet says about it at its end: what it says itself comes first and counts.
+priv fn by_rules(tag: str, rules: Vec<Rule>) -> str {
+    if rules.len() == 0 { return tag.clone() }
+    let mine: Vec<str> = []
+    if attr(tag, "class") is .Some(v) { for w in v.split(" ") { if !w.is_empty() { mine.push(".$w") } } }
+    if attr(tag, "id") is .Some(v) { mine.push("#$v") }
+    let out = tag.clone()
+    // The last rule wins, and the first that is found is taken.
+    for k in 0..rules.len() {
+        let q = rules[rules.len() - 1 - k]
+        let on = is_tag(tag, q.name)
+        for m in mine { if m == q.name { on = true } }
+        if on { out = "$out;${q.body}" }
+    }
+    out
+}
+/// Whether that is the tag's name: Inkscape goes on to the next line right after it.
+priv fn is_tag(tag: str, name: str) -> bool {
+    if name.is_empty() || !tag.starts_with(name) { return false }
+    tag.len() == name.len() || tag.byte(name.len()) <= 32 || tag.byte(name.len()) == '/'
+}
+/// What is in these is only used from elsewhere.
+const SET_APART: [str; 6] = ["defs", "clipPath", "mask", "symbol", "pattern", "marker"]
 pub fn import_svg(s: str) -> Vec<Shape> {
     let out: Vec<Shape> = []
-    let stack: Vec<Ctx> = [Ctx {}]
+    let b = book_of(s)
+    b.walk(s, 0, s.len(), Ctx {}, 0, mut out)
+    out
+}
+/// The colours, the gradients and the names. A gradient may well come after what wears it.
+priv fn book_of(s: str) -> SvgBook {
+    let b = SvgBook { by: Map.new(), at: Map.new() }
     let i: u64 = 0
-    let hide: u64 = 0
+    while i < s.len() {
+        let at = s.find_from("<style", i) ?? s.len()
+        let o = s.find_from(">", at) ?? s.len()
+        if o >= s.len() { break }
+        let e = s.find_from("</", o) ?? s.len()
+        if s.byte(o - 1) != '/' { rules_of(s[o + 1..e], mut b.rules) }
+        i = o + 1
+    }
+    let again = s.contains("<use")
+    let sized = false
+    // The gradient whose colours are being told.
+    let now: Option<u64> = .None
+    i = 0
     while i < s.len() {
         let lt = s.find_from("<", i) ?? s.len()
-        if lt >= s.len() { break }
+        let gt = s.find_from(">", lt) ?? s.len()
+        if gt >= s.len() { break }
+        if s[lt..].starts_with("<!--") {
+            i = (s.find_from("-->", lt) ?? s.len()) + 3
+            continue
+        }
+        i = gt + 1
+        let tag = s[lt + 1..gt]
+        if tag.starts_with("/") {
+            if tag.ends_with("Gradient") { now = .None }
+            continue
+        }
+        if !sized && is_tag(tag, "svg") {
+            sized = true
+            b.w = num_attr(tag, "width", 100.0)
+            b.h = num_attr(tag, "height", 100.0)
+            if attr(tag, "viewBox") is .Some(v) {
+                let k = Scan {}
+                let _ = number(v, mut k)
+                let _ = number(v, mut k)
+                b.w = number(v, mut k)
+                b.h = number(v, mut k)
+            }
+        }
+        let line = is_tag(tag, "linearGradient")
+        if line || is_tag(tag, "radialGradient") {
+            let id = attr(tag, "id") ?? ""
+            b.by.insert(id.clone(), b.shades.len())
+            if !tag.ends_with("/") { now = .Some(b.shades.len()) }
+            b.shades.push(Shades { round: !line, tag: tag.clone(), from: link_of(tag) })
+            continue
+        }
+        if now is .Some(k) { if is_tag(tag, "stop") {
+            let own = tag.clone()
+            let t = by_rules(own, b.rules)
+            let c = color(attr(t, "stop-color") ?? "black") ?? Col { a: 0.0 }
+            let was = if b.shades[k].stops.len() > 0 { b.shades[k].stops[b.shades[k].stops.len() - 1].at } else { 0.0 }
+            b.shades[k].stops.push(Shade { at: fmax(clampf(part_attr(t, "offset", 0.0, 1.0), 0.0, 1.0), was), c: c.fade(clampf(part_attr(t, "stop-opacity", 1.0, 1.0), 0.0, 1.0)) })
+            continue
+        } }
+        if again { if attr(tag, "id") is .Some(id) { b.at.insert(id.clone(), lt) } }
+    }
+    b
+}
+/// Where the thing ends that begins at `at`.
+priv fn end_of(s: str, at: u64) -> u64 {
+    let gt = s.find_from(">", at) ?? s.len()
+    if gt >= s.len() || s.byte(gt - 1) == '/' { return if gt < s.len() { gt + 1 } else { s.len() } }
+    let e = at + 1
+    while e < gt && s.byte(e) > 32 { e += 1 }
+    let name = s[at + 1..e]
+    let deep: u64 = 1
+    let i = gt + 1
+    while i < s.len() {
+        let lt = s.find_from("<", i) ?? s.len()
+        let gt = s.find_from(">", lt) ?? s.len()
+        if gt >= s.len() { break }
+        i = gt + 1
+        let t = s[lt + 1..gt]
+        if t.starts_with("/") { if is_tag(t[1..], name) { deep -= 1 } } else { if is_tag(t, name) && !t.ends_with("/") { deep += 1 } }
+        if deep == 0 { return i }
+    }
+    s.len()
+}
+/// Draws what stands between two places of the file. deep: how many times it was sent on from elsewhere.
+priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64, mut out: Vec<Shape>) {
+    let stack: Vec<Ctx> = [base]
+    let i = from
+    let hide: u64 = 0
+    while i < to {
+        let lt = s.find_from("<", i) ?? s.len()
+        if lt >= to { break }
+        if deep > 0 {
+            // Things that use each other could go on for ever.
+            if b.left == 0 { break }
+            b.left -= 1
+        }
         if s[lt..].starts_with("<!--") {
             i = (s.find_from("-->", lt) ?? s.len()) + 3
             continue
         }
         let gt = s.find_from(">", lt) ?? s.len()
         if gt >= s.len() { break }
-        let tag = s[lt + 1..gt]
+        let tag = s[lt + 1..gt].clone()
         i = gt + 1
         let solo = tag.ends_with("/")
         if tag.starts_with("/") {
-            if tag.starts_with("/defs") || tag.starts_with("/clipPath") || tag.starts_with("/mask") || tag.starts_with("/symbol") { if hide > 0 { hide -= 1 } }
-            if (tag.starts_with("/g") || tag.starts_with("/svg")) && stack.len() > 1 { stack.truncate(stack.len() - 1) }
+            let name = tag[1..]
+            for q in SET_APART { if is_tag(name, q) && hide > 0 { hide -= 1 } }
+            if (is_tag(name, "g") || is_tag(name, "svg")) && stack.len() > 1 { stack.truncate(stack.len() - 1) }
             continue
         }
-        if tag.starts_with("defs") || tag.starts_with("clipPath") || tag.starts_with("mask") || tag.starts_with("symbol") {
+        if is_tag(tag, "style") {
+            if !solo {
+                let e = s.find_from("</", i) ?? s.len()
+                i = e
+            }
+            continue
+        }
+        let apart = false
+        for q in SET_APART { if is_tag(tag, q) && !(deep > 0 && lt == from) { apart = true } }
+        if apart {
             if !solo { hide += 1 }
             continue
         }
-        let c = enter(stack[stack.len() - 1], tag)
-        if tag.starts_with("g ") || tag == "g" || tag.starts_with("svg") {
+        tag = by_rules(tag, b.rules)
+        let c = b.enter(stack[stack.len() - 1], tag)
+        if is_tag(tag, "g") || tag == "g" || is_tag(tag, "svg") {
             if !solo { stack.push(c) }
             continue
         }
-        if hide > 0 { continue }
+        if hide > 0 || c.gone { continue }
+        if is_tag(tag, "use") {
+            if deep < 8 { if b.at.lookup(link_of(tag)) is .Some(at) {
+                let c = c
+                c.m = Mat.shift(part_attr(tag, "x", 0.0, b.w), part_attr(tag, "y", 0.0, b.h)).then(c.m)
+                b.walk(s, at, end_of(s, at), c, deep + 1, mut out)
+            } }
+            continue
+        }
         let ps: Vec<Path> = []
         if tag.starts_with("path") { if attr(tag, "d") is .Some(d) { ps = parse_path(d) } }
         if tag.starts_with("rect") {
-            let x = num_attr(tag, "x", 0.0)
-            let y = num_attr(tag, "y", 0.0)
-            let w = num_attr(tag, "width", 0.0)
-            let h = num_attr(tag, "height", 0.0)
-            ps.push(poly_path([pt(x, y), pt(x + w, y), pt(x + w, y + h), pt(x, y + h)]))
+            let x = part_attr(tag, "x", 0.0, b.w)
+            let y = part_attr(tag, "y", 0.0, b.h)
+            let w = part_attr(tag, "width", 0.0, b.w)
+            let h = part_attr(tag, "height", 0.0, b.h)
+            // With one of the two given the other is the same; more than half a side is half of it.
+            let rx = num_attr(tag, "rx", num_attr(tag, "ry", 0.0))
+            let ry = fmin(num_attr(tag, "ry", rx), h * 0.5)
+            rx = fmin(rx, w * 0.5)
+            if rx > 0.001 && ry > 0.001 {
+                let q = Path {}
+                q.a.push(corner_at(pt(x + rx, y)))
+                if w - rx * 2.0 > 0.001 { line_to(mut q, pt(x + w - rx, y)) }
+                arc_to(mut q, pt(x + w - rx, y), rx, ry, 0.0, false, true, pt(x + w, y + ry))
+                if h - ry * 2.0 > 0.001 { line_to(mut q, pt(x + w, y + h - ry)) }
+                arc_to(mut q, pt(x + w, y + h - ry), rx, ry, 0.0, false, true, pt(x + w - rx, y + h))
+                if w - rx * 2.0 > 0.001 { line_to(mut q, pt(x + rx, y + h)) }
+                arc_to(mut q, pt(x + rx, y + h), rx, ry, 0.0, false, true, pt(x, y + h - ry))
+                if h - ry * 2.0 > 0.001 { line_to(mut q, pt(x, y + ry)) }
+                arc_to(mut q, pt(x, y + ry), rx, ry, 0.0, false, true, pt(x + rx, y))
+                // It ends where it began: that is one point.
+                let n = q.a.len()
+                q.a[0].i = q.a[n - 1].i
+                q.a.truncate(n - 1)
+                q.closed = true
+                ps.push(move q)
+            } else { ps.push(poly_path([pt(x, y), pt(x + w, y), pt(x + w, y + h), pt(x, y + h)])) }
         }
         if tag.starts_with("circle") {
             let r = num_attr(tag, "r", 0.0)
@@ -338,17 +649,50 @@ pub fn import_svg(s: str) -> Vec<Shape> {
             }
         }
         if ps.len() == 0 { continue }
+        let g = Grad {}
+        let along = Grad {}
+        if c.grad.is_some() || c.line.is_some() {
+            let e = bounds(rings(Shape { paths: ps.clone() }, 0.05))
+            if c.grad is .Some(n) { g = b.dress(n, e.0, e.1, c.m) }
+            if c.line is .Some(n) { along = b.dress(n, e.0, e.1, c.m) }
+        }
         for q in mut ps { q.map(c.m) }
         let k = std.f32.sqrt(std.f32.abs(c.m.a * c.m.d - c.m.b * c.m.c))
+        if !(k < 1.0e6) || !(std.f32.abs(c.m.e) + std.f32.abs(c.m.f) < 1.0e9) { continue }
+        // With a gradient only how far it lets through is told apart.
         let f = c.fill ?? Col {}
-        let t = c.stroke ?? Col {}
-        out.push(Shape {
-            paths: move ps, fill: c.fill.is_some(), fc: f.fade(c.op * num_attr(tag, "fill-opacity", 1.0))
-            stroke: c.stroke.is_some(), sc: t.fade(c.op * num_attr(tag, "stroke-opacity", 1.0))
-            brush: Brush { size: c.w * k, min_size: 1.0 }
-        })
+        if g.kind > 0 { f.a = 1.0 }
+        let all = Shape { paths: move ps, fill: c.fill.is_some(), fc: f.fade(c.op * c.fop), grad: move g, stroke: c.stroke.is_some(), sc: (c.stroke ?? Col {}).fade(c.op * c.sop), brush: Brush { size: c.w * k, min_size: 1.0 } }
+        // What winds around a place twice the same way is inside there, unless told otherwise. Here every second time is a hole.
+        if all.fill && !c.even { if svg_wound(all.paths) is .Some(v) {
+            if all.stroke {
+                out.push(Shape { paths: move v, stroke: false, ..all.clone() })
+                all.fill = false
+                all.grad = Grad {}
+            } else { all.paths = move v }
+        } }
+        // A line in many colours comes in as its outline.
+        if all.stroke && along.kind > 0 && all.brush.size > 0.001 && all.brush.size < 100000.0 {
+            let way = solid_paths(Shape { fill: false, ..all.clone() })
+            if all.fill { out.push(Shape { stroke: false, ..all.clone() }) }
+            out.push(Shape { paths: move way, fill: true, fc: Col { a: 1.0, ..all.sc }.fade(c.op * c.sop), grad: move along, stroke: false })
+            continue
+        }
+        out.push(move all)
     }
-    out
+}
+/// The same paint as outlines in which every second ring is a hole, when these are not that already.
+priv fn svg_wound(ps: Vec<Path>) -> Option<Vec<Path>> {
+    let n: u64 = 0
+    for q in ps {
+        n += q.a.len()
+        for e in q.a { if !(sane(e.p) && sane(e.i) && sane(e.o)) { return .None } }
+    }
+    if n < 4 || n > 20000 { return .None }
+    let v = combine_paths(ps, [], .Unite, false)
+    let m: u64 = 0
+    for q in v { m += q.a.len() }
+    if v.len() == 0 || (v.len() == ps.len() && m == n) { .None } else { .Some(v) }
 }
 
 // ---- Export
