@@ -568,10 +568,22 @@ static int32_t fileOut(const std::string&path,ID3D11Texture2D*from,UINT w,UINT h
 #else
 struct BunchTo{BunchTo(const DsDraw*,size_t){}};
 #endif
+static void grow(D3D11_RECT&r,LONG p);
+/// While this is there only what lies in the outline of the strokes q to e, which take the box `r`, is painted, copied and cleared, see Fence in android/d3d.h. `none`: that is out of sight.
+#ifndef _WIN32
+struct Fenced{bool none=false,mine=false;D3D11_RECT in={};Fenced(const float*m,const DsDraw*d,size_t q,size_t e,D3D11_RECT r){static const bool off=getenv("DS_PAINTALL");if(off)return;for(size_t i=q;i<e;i++)if(d[i].kind==7||d[i].kind==9)return; // these look around
+  const DsDraw&k=d[maskAt(d,q)];D3D11_RECT v;const int is=ringBox(m,k,v);if(is){if(is<0){none=true;return;}r={std::max(r.left,v.left-3),std::max(r.top,v.top-3),std::min(r.right,v.right+3),std::min(r.bottom,v.bottom+3)};}
+  none=r.right<=r.left||r.bottom<=r.top;if(!none){in=r;C->fence.on=msT;by(6);C->fence.from=C->fence.r;int dabs=0;for(size_t i=q;i<e;i++)dabs+=d[i].kind==4;if(!partly&&dabs==1&&old_>=0){partly=mine=true;part=in;}/* only the dabs that reach it; in a file a thin pencil has a wider rim, see screenBox() */}}
+ /// How far around it. More is put back than was painted, and more is copied than either: at the edge of a box a chip may paint some samples of the next dot along, a faint line.
+ void by(LONG p){C->fence.r=in;grow(C->fence.r,p);}
+ ~Fenced(){C->fence.on=0;if(mine)partly=false;}Fenced(const Fenced&)=delete;};
+#else
+struct Fenced{bool none=false;Fenced(const float*,const DsDraw*,size_t,size_t,const D3D11_RECT&){}void by(LONG){}};
+#endif
 static void run(const DsFrame*f,const DsDraw*d,size_t a,size_t b){if(!msR||!dsV)return;const BunchTo to_(d,b);size_t q=a;while(q<b){size_t e=q;if(d[q].kind==8){q++;continue;}if(d[q].kind==GROUND){size_t z=pastGround(d,q,b);ground(f,d,q,z);q=z;continue;}bool in=d[q].more&2;while(e<b&&d[e].kind!=GROUND&&(in?d[e].kind!=8&&(d[e].more&2):!(d[e].more&2)))e++;if(!in){plain(f,d,q,e);q=e;continue;}
   D3D11_RECT r={(LONG)tw,(LONG)th,0,0},v;for(size_t i=q;i<e;i++)if(d[i].count&&screenBox(f->m,d[i].x0,d[i].y0,d[i].x1,d[i].y1,v)){r.left=std::min(r.left,v.left);r.top=std::min(r.top,v.top);r.right=std::max(r.right,v.right);r.bottom=std::max(r.bottom,v.bottom);}
   const int kept_=partly?within(f->m,d,q,e,r):0;if(kept_>0){if(loose)settle();if(kept_==1){plain(f,d,q,e);looseHow=-1;}q=e;continue;} // the outline does not go through what is painted here
-  if(!inPart(r)){if(loose)settle();}else if(r.right>r.left&&r.bottom>r.top){if(loose)settle();Bef*o=before();Hold held(o);plain(f,d,q,e);if(loose)settle();if(o){outside(*o,d[maskAt(d,q)],r);loose=true;looseHow=-1;/* the cut goes through dots: settled before whatever comes next */}}q=e;}}
+  if(!inPart(r)){if(loose)settle();}else if(r.right>r.left&&r.bottom>r.top){if(loose)settle();Fenced only_(f->m,d,q,e,r);if(only_.none){q=e;continue;}Bef*o=before();Hold held(o);only_.by(0);plain(f,d,q,e);if(loose)settle();only_.by(3);if(o){grow(r,3);outside(*o,d[maskAt(d,q)],r);loose=true;looseHow=-1;/* the cut goes through dots: settled before whatever comes next */}}q=e;}}
 static void plain(const DsFrame*f,const DsDraw*d,size_t a,size_t b){D3D11_RECT all={0,0,(LONG)tw,(LONG)th};ID3D11ShaderResourceView*sv[2]={sbv,grainV};bool fresh=true;UINT ref=126/* not counted yet: the marks of what was painted here before, or of an outline that was cut to, are wiped first, or a line would leave out what they cover */,src=99,wrow=~0u,inl=0,zap=0;int pk=-1;
  for(size_t q=a;q<b;q++){const DsDraw&x=d[q];if(!x.count||x.kind==5||x.kind==8)continue;const uint32_t top=x.kind==6&&q+1<b&&d[q+1].kind==2?d[q+1].row:x.row;/* an outline does not say that it rubs out, what fills it does: they stay together */const int how=lines(x)?1+(x.more&3)+(int)(top>>30&1)*4:0;if(loose&&how!=looseHow){settle();fresh=true;pk=-1;src=99;}
   if(x.kind==9){Bef*o=psbn&&grV.size()>255&&grV[255]?before():0;if(!o)continue;const DsShape&s=shp[x.row&RM];float k[16]={s.c1[0],s.c1[1],s.scale,s.angle,s.c1[2],s.c1[3],s.amount,0,0,0,0,0,s.c0[0],s.c0[1],s.c0[2],s.c0[3]};comC(k,16);
@@ -620,6 +632,7 @@ struct Slow{ID3D11Texture2D*t=0;ID3D11RenderTargetView*r=0;UINT w=0,h=0,ms=0;int
  bool keep(){if(!was.t){D3D11_TEXTURE2D_DESC d={tw,th,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};if(FAILED(D->CreateTexture2D(&d,0,&was.t)))return false;D->CreateShaderResourceView(was.t,0,&was.v);was.w=tw;was.h=th;}if(!was.v)return false;ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(0,0,0);C->ResolveSubresource(was.t,0,msT,0,DXGI_FORMAT_R8G8B8A8_UNORM);return true;}};static Slow slow;
 #include "win/group_ahead.h"
 #include "win/part.h"
+#include "win/shift.h"
 #ifndef _WIN32
 static void glideGone();static bool glideLook();static ID3D11PixelShader*psst;static bool behind=false; // see android/glide.h; behind: the layers are painted out of sight, and laid over each other when all are there
 #endif
@@ -642,12 +655,15 @@ struct Quick{Quick(bool){}};
 /// The last picture of a layer with the line under the pen on it: outside of `box` it is the layer as it is, so the next one only has to be made anew there and where the line is now.
 /// For chips that do not have to put a picture away and fetch it again for that; a tablet's are better off with all of it.
 static const bool paintAll=getenv("DS_PAINTALL"); // every frame paints all of the window, to compare with
-static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D3D11_RECT box;}liveLast;
+static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D3D11_RECT box;}liveLast;static struct{int n=0;D3D11_RECT r;}liveNew;/* how many lines under the pen were only painted where they changed in this picture, and where that was */
+#include "android/tip.h"
 static bool liveBox(const DsFrame*f,const DsDraw*d,size_t a,size_t b,D3D11_RECT&o){o={(LONG)tw,(LONG)th,0,0};for(size_t q=a;q<b;q++){const DsDraw&x=d[q];if(!x.count)continue;D3D11_RECT v;if(x.kind==3||x.kind>6)return false;if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v))o={std::min(o.left,v.left-3),std::min(o.top,v.top-3),std::max(o.right,v.right+3),std::max(o.bottom,v.bottom+3)};}
  o={std::max(o.left,(LONG)0),std::max(o.top,(LONG)0),std::min(o.right,(LONG)tw),std::min(o.bottom,(LONG)th)};return o.right>o.left&&o.bottom>o.top;}
-static void liveWas(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){liveLast.t=-1;if(!ex.liveT||!ex.liveV||!lyT[t]||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,liveLast.box))return;liveLast.t=t;memcpy(liveLast.m,f->m,24);liveLast.at=ex.liveT;liveLast.live=ex.liveT->no;liveLast.layer=lyT[t]->no;}
+static void liveWas(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){liveLast.t=-1;if(!ex.liveT||!ex.liveV||!lyT[t]||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,liveLast.box))return;liveLast.t=t;tip.keep(d,a,b);memcpy(liveLast.m,f->m,24);liveLast.at=ex.liveT;liveLast.live=ex.liveT->no;liveLast.layer=lyT[t]->no;}
 static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){auto&w=liveLast;D3D11_RECT now;if(paintAll||w.t!=t||!msT||msT->soft||!msR||!dsV||!ex.liveV||w.at!=ex.liveT||w.live!=ex.liveT->no||!lyT[t]||w.layer!=lyT[t]->no||memcmp(w.m,f->m,24)||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,now))return false;
- const D3D11_RECT was=C->sc,r={std::min(now.left,w.box.left),std::min(now.top,w.box.top),std::max(now.right,w.box.right),std::max(now.bottom,w.box.bottom)};C->RSSetScissorRects(1,&r);begin(lyV[t],f->m,f->m);C->RSSetScissorRects(1,&was);drawRun(f,d,a,b);
+ D3D11_RECT r={std::min(now.left,w.box.left),std::min(now.top,w.box.top),std::max(now.right,w.box.right),std::max(now.bottom,w.box.bottom)},end;const bool few=tip.differs(f->m,d,a,b,end);if(few){r={std::max(r.left,end.left),std::max(r.top,end.top),std::min(r.right,end.right),std::min(r.bottom,end.bottom)};if(r.right<=r.left||r.bottom<=r.top)r={0,0,0,0};liveNew.n++;liveNew.r=r;if(!r.right){w.box=now;tip.keep(d,a,b);return true;}}else liveNew.n=2;
+ const D3D11_RECT was=C->sc;C->RSSetScissorRects(1,&r);begin(lyV[t],f->m,f->m);C->RSSetScissorRects(1,&was);
+ if(few){C->fence.on=msT;C->fence.r=C->fence.from=r;grow(C->fence.from,4);partly=true;part=r;}drawRun(f,d,a,b);if(few){C->fence.on=0;partly=false;}tip.keep(d,a,b);
  C->OMSetRenderTargets(0,0,0);CALM const D3D11_BOX x={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(ex.liveT,0,x.left,x.top,0,msT,0,&x);w.box=now;w.live=ex.liveT->no;return true;}
 #endif
 static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force){const float BUDGET=opening&&!inNav&&liveV.empty()?share*4:mayDo(d,nd);/* a drawing that is being opened may take more of each frame, as on the iPad */if(!canPaint())return 0;auto finish=[](ID3D11Texture2D*t,auto...more){if(t&&msT)::finish(t,more...);}; // for one of them there may have been no memory
@@ -656,6 +672,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  if(toFile||(force&&!inNav))widesGone(); // a file needs the room; and what changed is not looked at below when all is painted anew
  bool moving=!inNav&&!force&&movingOn(f->m);
 #ifndef _WIN32
+ if(!inNav)liveNew.n=0;
  if(behind)moving=false;
 #endif
  HandIn hand(f,l,nl,d,nd,inNav||force||toFile);const float FIRST=hand.most(BUDGET);float left=FIRST;int liveAt=-1;bool liveMixing=false,changed=force;static int livedAt=-1;static float livedM[6];static UINT had[MAXL];int lifted=inNav?-1:livedAt;if(!inNav)livedAt=-1;if(!force)pending=false;
@@ -668,6 +685,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty;
   const bool back=!force&&!inNav&&seenBefore(f,d,a,c,t,dirty_,left,changed);
   bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav)items[t].clear();z.ok=false;same=false;if(job.t==t)job.t=-1;}
+  if(!same&&!force&&!inNav&&!toFile&&!toCome&&!moving&&shifted(f,d,a,c,t))same=changed=true;
   const bool unknown=!force&&(!same||n>z.n)&&unknownMix(d,same?a+z.n:a,c);
   // A piece that goes on where the last one ended.
   if(force&&goOn&&same&&n>=z.n){if(n>z.n){begin(lyV[t],z.m,f->m);drawRun(f,d,a+z.n,c);finish(lyT[t]);z.due=true;z.n=n;}changed=true;}
@@ -711,6 +729,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   // A smudge that was just finished, or came back: it goes on what is there, a bit every frame, and until then its live picture stays.
   else if(n>z.n&&unknown&&slow.ready()){pending=true;resolved(ex.backT,ex.backV);slow.swap();begin(lyV[t],f->m,f->m);slow.swap();job.t=t;job.at=z.n;job.inTo=0;laying.key=0;memcpy(job.m,f->m,24);z.ok=false;if(t==lifted&&ex.liveT&&ex.liveV&&!memcmp(livedM,f->m,24)){std::swap(ex.liveT,lyT[t]);std::swap(ex.liveV,lyV[t]);z.due=true;changed=true;}}
   else if(n>z.n){if(memcmp(z.m,f->m,24))sharp(t);begin(lyV[t],z.m,f->m);drawRun(f,d,a+z.n,c);finish(lyT[t]);changed=true;z.due=true;z.n=n;}
+  if(!inNav&&!force)oweStep(f,d,a,c,t,left,changed);
   if(!inNav&&!force&&z.ok&&z.n==n&&items[t].size()!=n)noteItems(d,a,c,t);
   if(c<b&&memcmp(z.m,f->m,24))sharp(t);
   bool mixing=false;for(UINT q=c;q<b;q++)mixing|=d[q].kind==7;bool cut=false;for(UINT q=c;q<b;q++)cut|=(d[q].more&2)!=0;if(c<b&&!(mixing&&inNav)){Quick quick_(!mixing&&!cut&&!inNav);resolved(ex.liveT,ex.liveV);if(mixing){liveMixing=true;Bef*o=0;if(d[b-1].more&2){begin(lyV[t],z.m,f->m);o=before();}Hold held(o);begin(0,0,0);liveMixes(f,d,c,b,z.m,lyV[t],z.n);if(o){D3D11_RECT w={0,0,(LONG)tw,(LONG)th};outside(*o,d[maskAt(d,b-1)],w);}}else{
@@ -748,6 +767,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  if(!inNav&&!force){D3D11_RECT nb={(LONG)tw,(LONG)th,0,0},v;bool plain_=psly&&(from>0?from==keep:!keep&&!changed&&ex.artK==artK&&(int)(l[0].tex%MAXL)==liveAt/* it is the lowest: only the paper lies under it */)&&liveAt>=0&&ex.artT;for(size_t q=0;q<nd&&plain_;q++)if(d[q].src==1&&d[q].count){const DsDraw&x=d[q];if(x.kind==3||x.kind>6)plain_=false;else if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)){nb.left=std::min(nb.left,v.left-3);nb.top=std::min(nb.top,v.top-3);nb.right=std::max(nb.right,v.right+3);nb.bottom=std::max(nb.bottom,v.bottom+3);}}
   uint32_t bg=0;for(size_t i=0;i<nl&&plain_;i++){if(!l[i].clip)bg=l[i].grain;if(i>=from&&l[i].visible&&l[i].visible!=2&&(l[i].blend||l[i].grain||(l[i].clip&&bg)))plain_=false;}
   if(plain_&&lastLive.k==stackK&&lastLive.t==liveAt&&lastLive.in==acT[0])dmg={std::max((LONG)0,std::min(nb.left,lastLive.r.left)),std::max((LONG)0,std::min(nb.top,lastLive.r.top)),std::min((LONG)tw,std::max(nb.right,lastLive.r.right)),std::min((LONG)th,std::max(nb.bottom,lastLive.r.bottom))};
+  if(memcmp(&dmg,&whole_,sizeof dmg)&&liveNew.n==1)dmg=liveNew.r.right?liveNew.r:D3D11_RECT{0,0,1,1};
   // The same for what is dragged along, see win/hand.h.
   bool held_=psly&&liveAt<0&&handShown&&ex.artT&&ex.artK==artK;bg=0;for(size_t i=0;i<nl&&held_;i++){if(!l[i].clip)bg=l[i].grain;if(l[i].visible&&l[i].visible!=2&&(l[i].blend||l[i].grain||(l[i].clip&&bg)||(wide_[l[i].tex%MAXL].ok&&wide_[l[i].tex%MAXL].show)))held_=false;}
   if(held_&&handOnly&&lastLive.k==stackK&&lastLive.t==-2&&lastLive.in==acT[0])dmg=handNew;

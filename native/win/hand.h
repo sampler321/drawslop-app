@@ -22,7 +22,7 @@ static void handClean(int t){ls[t].ok=false;items[t].clear();wideGone(t);if(job.
 static void handFree(int t){handClean(t);handHas[t]=false;SAFE(lyV[t]);SAFE(lyT[t]);}
 /// Whether what layer `t` shows is still being mended behind it, see win/part.h: then it is not what its strokes are now.
 #ifndef _WIN32
-static bool mending(int t){return mini.t==t;}
+static bool mending(int t){return mini.t==t||owing(t);}
 #else
 static bool mending(int){return false;}
 #endif

@@ -107,6 +107,7 @@ API int32_t ds_open(void){@autoreleasepool{if(!gpu()){onMain(^{NSAlert*a=[NSAler
 // Tests: a script that plays in the window.
 static std::mutex sm;static NSString*snapTo;static dispatch_semaphore_t snapped;
 static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep((useconds_t)(ms*1000));continue;}
+  if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);fflush(stdout);ms_=m;px_=x;continue;}
   if(sscanf(b,"snap %399s",w)==1){{std::lock_guard<std::mutex>g(sm);snapTo=@(w);}dispatch_semaphore_signal(wake);dispatch_semaphore_wait(snapped,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC));continue;}
   if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
  fclose(f);printf("SCRIPT done\n");fflush(stdout);say(9);}

@@ -20,22 +20,26 @@ static const float MEND=3e7f;
 /// A box `r` of layer `t` that is painted anew in a picture of its own, hardly larger, some of it every frame; the layer shows what it was until that is done. Every stroke that is
 /// kept within an outline goes over all of its picture several times: over the whole screen a small cut through a hundred of them took 0.8 s. Moved by whole dots, so it comes out
 /// the same. `was`: what lies on the layer until then.
-static struct Mini{TS set={};int t=-1;UINT at=0,n=0;LONG X=0,Y=0;D3D11_RECT r={};float m[6];ID3D11Texture2D*on=0;std::vector<Item>was;}mini;
+static struct Mini{TS set={};int t=-1;UINT at=0,n=0;LONG X=0,Y=0;D3D11_RECT r={};float m[6];ID3D11Texture2D*on=0;std::vector<Item>was;bool owed=false;/* a strip that came into sight, see win/shift.h */}mini;static void oweDone(int t);
 /// Goes on with it for about `left` pixels.
 static void miniStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left,bool&changed){Mini&w=mini;const auto oj=job;swapset(w.set);
  DsFrame g=*f;g.m[2]-=(float)w.X;g.m[5]-=(float)w.Y;g.w=(float)tw;g.h=(float)th;part={w.r.left-w.X,w.r.top-w.Y,w.r.right-w.X,w.r.bottom-w.Y};partly=true;again(&g);if(w.at)onward();else begin(0,0,0);bool on=false;
  while(a+w.at<c&&(left>0||(on&&holdOn(d,a+w.at,c)))){const UINT q=a+w.at,e=(UINT)portion(d,q,c,g.m,left);drawRun(&g,d,q,e);w.at=e-a;on=true;}
  const bool done=a+w.at>=c;if(done){finish(ex.backT);D3D11_BOX b={(UINT)part.left,(UINT)part.top,0,(UINT)part.right,(UINT)part.bottom,1};C->CopySubresourceRegion(w.on,0,w.r.left,w.r.top,0,ex.backT,0,&b);}
- partly=false;swapset(w.set);job=oj;again(f);if(done){ls[w.t].due=changed=true;w.t=-1;w.was.clear();}else pending=true;}
+ partly=false;swapset(w.set);job=oj;again(f);if(done){ls[w.t].due=changed=true;const int t=w.t;w.t=-1;w.was.clear();if(w.owed)oweDone(t);}else pending=true;}
 /// Begins with it. False: not possible, or it would not be less than all of the layer.
-static bool miniBegin(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,const D3D11_RECT&r){if(mini.t>=0&&mini.t!=t)return false;
- LONG p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==7||x.kind==9||x.kind==GROUND)return false;
-  if(x.kind==4){if(x.row>>31)return false;p=std::max(p,16+(LONG)ceilf(std::max(0.f,shp[(x.row&RM)+2].c1[3])*sqrtf(fabsf(f->m[0]*f->m[4]-f->m[1]*f->m[3]))*.2f));}}
- p+=2;const LONG X=std::max<LONG>(0,r.left-p),Y=std::max<LONG>(0,r.top-p);const UINT w=std::min<UINT>(tw,(UINT)(std::min<LONG>(tw,r.right+p)-X+255)&~255u),h=std::min<UINT>(th,(UINT)(std::min<LONG>(th,r.bottom+p)-Y+255)&~255u);if((float)w*h>tw*(float)th*.5f)return false;
+static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RECT&r,LONG&p,LONG*X=0,LONG*Y=0,UINT*w=0,UINT*h=0);
+static bool miniBegin(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,const D3D11_RECT&r){if(mini.t>=0&&mini.t!=t)return false;LONG p,X,Y;UINT w,h;if(!miniFits(f,d,a,c,r,p,&X,&Y,&w,&h))return false;
  const auto oj=job;swapset(mini.set);if(tw!=w||th!=h||!msR||!dsV){tw=w;th=h;drop();texs(false);}resolved(ex.backT,ex.backV);const bool ok=msR&&dsV&&ex.backT&&ex.backV;swapset(mini.set);job=oj;if(!ok)return false;
- mini.t=t;mini.at=0;mini.n=c-a;mini.X=X;mini.Y=Y;mini.r=r;memcpy(mini.m,f->m,24);mini.on=lyT[t];mini.was=items[t];return true;}
+ mini.t=t;mini.at=0;mini.n=c-a;mini.X=X;mini.Y=Y;mini.r=r;memcpy(mini.m,f->m,24);mini.on=lyT[t];mini.was=items[t];mini.owed=false;return true;}
+/// Whether it can be done, and in what box: `p` more than what is wanted on all sides.
+static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RECT&r,LONG&p,LONG*oX,LONG*oY,UINT*ow,UINT*oh){
+ p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==7||x.kind==9||x.kind==GROUND)return false;
+  if(x.kind==4){if(x.row>>31)return false;p=std::max(p,16+(LONG)ceilf(std::max(0.f,shp[(x.row&RM)+2].c1[3])*sqrtf(fabsf(f->m[0]*f->m[4]-f->m[1]*f->m[3]))*.2f));}}
+ p+=2;const LONG X=std::max<LONG>(0,r.left-p),Y=std::max<LONG>(0,r.top-p);const UINT w=std::min<UINT>(tw,(UINT)(std::min<LONG>(tw,r.right+p)-X+255)&~255u),h=std::min<UINT>(th,(UINT)(std::min<LONG>(th,r.bottom+p)-Y+255)&~255u);if((float)w*h>tw*(float)th*.5f)return false;if(oX){*oX=X;*oY=Y;*ow=w;*oh=h;}return true;}
 /// Every frame, before anything else is done to layer `t`. True: its picture has to be looked at again, as when the app says that it changed.
 static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dirty,bool all,float&left,bool&changed){Mini&w=mini;if(w.t!=t)return false;LState&z=ls[t];
+ if(w.owed&&(all||dirty||!z.ok||w.on!=lyT[t]||c-a!=w.n||memcmp(w.m,f->m,24))){w.t=-1;return dirty;} // the strip is begun anew, where it lies then
  if(all||!z.ok||w.on!=lyT[t]||items[t].size()!=w.n){w.t=-1;items[t].clear();z.ok=false;return false;}
  if(memcmp(w.m,f->m,24)){w.t=-1;items[t].clear();z.n=0;z.m[2]+=1e-3f;return dirty;}/* the view moved on: what is there goes along until all is painted, and is not kept for later */
  if(dirty||c-a!=w.n){w.t=-1;z.n=(UINT)w.was.size();items[t]=std::move(w.was);return true;}
