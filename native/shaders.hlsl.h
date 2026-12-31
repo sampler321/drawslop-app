@@ -314,7 +314,7 @@ float2 tone(DP i,Shape D){float R=i.k.w,pr=i.k.z,zm=zoomf();Shape ly=shapes[i.s+
 
  [branch]if(D.c0.y>=0){float2 p=D.c1.w>.995?placed(i.wp,ly):i.lp+float2(i.c.w*D.c1.w,0);p=rot(p,D.mat)*D.c0.z/512+frac(D.amount*float2(7.13,3.71));
   h=saturate((grainv(p,D.c1.x>5,gm)-.5)*(1+D.c1.y)+.5+D.c1.z);
-  float dep=D.c0.w,th=dep*(1-(D.c1.x>5?D.c1.x-10:D.c1.x)*pr)+(1-t)*dep*.45,q=max(lerp(.28,.035,D.c1.y)*(ly.soft>.5?lerp(1,.3,smoothstep(.4,.1,gm)):1),.14*min(gm,1.5));
+  float dep=D.c0.w,th=dep*(1-(D.c1.x>5?D.c1.x-10:D.c1.x)*pr)+(1-t)*dep*.45,q=max(lerp(.28,.035,D.c1.y)*(ly.soft>.5?lerp(1,.3,smoothstep(.4,.1,gm)):1),.14*min(shapes[i.s+2].c1.x==4?max(gm,D.c0.z):gm,1.5)); // 4: its two tips meet in a step (dmix), so closer up it keeps the soft grain of 100%, or its faint specks were gone
   t*=lerp(1,smoothstep(th-q,th+q,h+q*.4),saturate(dep*5));}
  return float2(t,h);}
 struct DO{float4 a:SV_Target0;float4 m:SV_Target1;};

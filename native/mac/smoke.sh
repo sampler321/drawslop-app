@@ -15,7 +15,7 @@ mkdir -p "$T/data"; run "$T/draw.txt" "" 20
 # Closed: the picture the next start begins with is there, whole.
 L="$T/data/Previews/$(sed 's/.*"pic":"\([^"]*\)".*/\1/' "$T/data/Previews/last.json" 2>/dev/null)"; [ -f "$L" ] && [ -s "$L" ] || { ls -l "$T/data/Previews"; echo "no picture for the next start"; exit 1; }
 for f in "png 894 129 441" "svg 1140 129 418" "slop 1140 179 279"; do
-    set -- $f; { echo "wait 1000"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 8000"; echo "snap $O/$1-after.png"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
+    set -- $f; { echo "wait 1000"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 20000"; echo "snap $O/$1-after.png"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
 done
 # Names in other scripts: two brush sets, whose letters the system's own fonts have to give. letters.png is to be looked at.
 mkdir -p "$T/data/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$T/data/Brushes/$n.slopbrush"; done

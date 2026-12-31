@@ -22,6 +22,12 @@ def drag(): # everything selected, and moved with the mouse
 def smudge(n=90): # the last of the live brushes takes paint along
     o = tap(410, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + ['1 1 1 0 300 400 0.6']
     return o + ['2 1 1 0 %.1f %.1f 0.7' % (300 + 600 * i / n, 400 + 150 * math.sin(i / 6)) for i in range(1, n + 1)] + ['3 1 1 0 900 400 0', 'wait 1500']
+def pen(a, b, h, n=40): return [f'1 1 7 0 {a[0]} {a[1]} 0.5'] + [f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + h * math.sin(i / 6):.1f} 0.6' for i in range(1, n + 1)] + [f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 60']
+def erase(): return tap(456, 26) + key(27) + pen((300, 420), (900, 420), 60, 60) + pen((350, 250), (800, 600), 40, 60) + ['wait 2500']
+def water(): # lines over watercolour that still runs
+    o = tap(410, 26) + tap(200, 499) + tap(500, 175) + key(27) + pen((300, 300), (560, 420), 40) + pen((330, 420), (600, 300), 50) + tap(410, 26) + tap(200, 279) + tap(500, 253) + key(27)
+    for i in range(4): o += pen((250 + i * 60, 250 + i * 20), (900, 300 + i * 70), 30)
+    return o + ['wait 5000']
 STEPS = {
     'open': [],
     'paint': wave(H * .4) + wave(H * .5) + wave(H * .6) + key(90, 8) + ['wait 1500'],
@@ -29,6 +35,8 @@ STEPS = {
     'zoom': fingers(0, 0, 2.2) + fingers(0, 0, .4),
     'drag all': drag(),
     'smudge': smudge(),
+    'erase': erase(),
+    'water': water(),
 }
 
 CACHE = {} # the shaders the driver has made: kept from one run to the next, as on anybody's computer

@@ -53,7 +53,7 @@ static id<MTLComputePipelineState>pMask;static id<MTLBuffer>vbS,vbL[RING],vbU[RI
 static int ring;static bool begun;static id<MTLTexture>grainT,atlasT;static DsGlyph glyphs[FONTS*95];
 struct Box{int x0,y0,x1,y1;bool empty()const{return x1<=x0||y1<=y0;}};
 // What a layer texture currently shows: how many draws, in which view. over: where it still shows what the pen left there instead of the finished stroke.
-struct Item{uint64_t id;float b[4];bool all=false;/* a smudge or a finish: it changes as a whole */bool mix=false;/* a smudge */};
+struct Item{uint64_t id;float b[4];bool all=false;/* a smudge or a finish: it changes as a whole */bool mix=false;/* a smudge */int pool=-1;uint32_t gen=0;uint64_t dry=0;float at[3]={0,0,0};/* wet paint, see water.h */};
 struct LState{size_t n;float m[6];bool ok;int soft=0; /* soft 1: from the large picture, as good as painted; 2: only until it is painted */bool half=false;bool one=false;int has[5]={0,0,0,0,0}; /* how many of its strokes are in each of its pieces, see cells.h */ int cut=0; /* whether it comes in pieces, said once when it begins to stand in: 1 yes, 2 in one go, 0 not said yet */ int cells=0; /* how many cells of the screen are painted since it was a stand-in, see view.h */ std::vector<Item>it;uint64_t made;Box over={0,0,0,0},over2={0,0,0,0};bool bare=false; /* over: where the picture is not right yet; over2: and there, after that; bare: nothing to see there */};
 /// Whether a layer's picture is newer than its smaller sizes, and what is new in it since the layers were last laid over each other. = true: it was painted anew; in(): only there.
 struct Mip{bool v=false,whole=true;uint32_t gen=1,seen=0,laid=0;Box part={0,0,0,0},ext={0,0,0,0},box={0,0,0,0};float m[6]={};operator bool()const{return v;}void operator=(bool b){v=b;if(b){gen++;whole=true;ext={0,0,0,0};}}
@@ -532,7 +532,8 @@ static void plain(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t
 #endif
    cover(e,o.own?pCovB:pCov,o,c,o.cells.data(),o.cells.size());}[e endEncoding];keep=true;v.clear();unload();}
  if(!keep){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];}}
-static Item item(const DsDraw*d,size_t q){const DsDraw&x=d[q];if(x.kind==7)return{keyOf(d,q),{x.x0,x.y0,x.x1,x.y1},true,true};uint32_t k[5]={x.kind,x.start,x.count,x.row,x.ver};uint64_t h=hash(k,20);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h); /* a mask has no look: row 0 is the brush in hand */
+#include "water.h"
+static Item item(const DsDraw*d,size_t q){const DsDraw&x=d[q];if(x.kind==7)return{keyOf(d,q),{x.x0,x.y0,x.x1,x.y1},true,true};if(x.kind==2||x.kind==6){Item o;if(wetItem(x,o))return o;}uint32_t k[5]={x.kind,x.start,x.count,x.row,x.ver};uint64_t h=hash(k,20);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h); /* a mask has no look: row 0 is the brush in hand */
  return{x.kind==4||x.kind==5?h*31+gens(x.row):h,{x.x0,x.y0,x.x1,x.y1},x.kind==9||x.kind==GROUND};}
 static void note(LState&z,const DsDraw*d,size_t a,size_t k){z.it.resize(std::min(z.it.size(),k-a));for(size_t q=a+z.it.size();q<k;q++)z.it.push_back(item(d,q));z.made=lostN+1;}
 /// The same things in another order: which of them went elsewhere. All others lie as they did, so only where these are anything changed.
@@ -547,7 +548,10 @@ static bool stirred(const std::vector<Item>&was,const std::vector<Item>&now,cons
 #include "rub.h"
 /// What part of the screen differs from the last picture of a layer. False when that can't be told. `rub`: only what lies in there of what changed; `*whole` is then all of it.
 static bool differs(const Set&s,LState&z,const float*m,const DsDraw*d,size_t a,size_t k,Box&o,const float*rub=nullptr,Box*whole=nullptr){Box in={0,0,0,0};if(rub){*whole={0,0,0,0};if(worldBox(m,rub[0],rub[1],rub[2],rub[3],6,s,in))in=grown(in,2);else in={0,0,0,0};}if(z.made!=lostN+1)return false;std::vector<Item>now;now.reserve(k-a);for(size_t q=a;q<k;q++)now.push_back(item(d,q));std::vector<uint64_t>p,q;for(auto&i:z.it)p.push_back(i.id);for(auto&i:now)q.push_back(i.id);std::sort(p.begin(),p.end());std::sort(q.begin(),q.end());o={0,0,0,0};
- auto add=[&](const Item&i,bool all=false){Box r;if(!worldBox(m,i.b[0],i.b[1],i.b[2],i.b[3],4,s,r))return;r=meet(grown(r,4),{0,0,s.w,s.h});if(rub){*whole=join(*whole,r);if((!i.all||(i.mix&&lending))&&!all)r=meet(r,in);}o=join(o,r);};std::vector<uint64_t>u,v;for(auto&i:z.it)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);if(u!=v){std::vector<Item>w;if(!stirred(z.it,now,p,q,w))return false;for(auto&i:w)add(i,true);}z.it=std::move(now);return true;}
+ std::map<uint64_t,uint32_t>wetWas,wetNow;for(auto&i:z.it)if(i.pool>=0)wetWas[i.dry]=i.gen;for(auto&i:now)if(i.pool>=0)wetNow[i.dry]=i.gen;
+ auto add=[&](const Item&i,bool all=false){Box r;if(!worldBox(m,i.b[0],i.b[1],i.b[2],i.b[3],4,s,r))return;r=meet(grown(r,4),{0,0,s.w,s.h});
+  if(i.pool>=0&&!all){auto a=wetWas.find(i.dry),b=wetNow.find(i.dry);float w[4];if(a!=wetWas.end()&&b!=wetNow.end()&&waterBox(i,a->second,b->second,w)){Box v;if(!worldBox(m,w[0],w[1],w[2],w[3],3,s,v))return;r=meet(r,v);if(r.empty())return;}}
+  if(rub){*whole=join(*whole,r);if((!i.all||(i.mix&&lending))&&!all)r=meet(r,in);}o=join(o,r);};std::vector<uint64_t>u,v;for(auto&i:z.it)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);if(u!=v){std::vector<Item>w;if(!stirred(z.it,now,p,q,w))return false;for(auto&i:w)add(i,true);}z.it=std::move(now);return true;}
 /// Whether a stroke stays clear of the part of the screen that is being painted.
 static bool aside(const DsDraw&x,const float*m,const Set&s){if(const Area*g=x.row>>31?nullptr:areaOf(x,m,s))if(g->box.empty()||meet(grown(g->box,2),only).empty())return true;if(only.x1>=(1<<19)||x.src==1)return false;Box r;int p=padOf(x.row,zoom(m))+8;return!worldBox(m,x.x0,x.y0,x.x1,x.y1,p,s,r)||meet(grown(r,p),only).empty();}
 /// Rough GPU work for a draw, in shaded pixels.
@@ -927,6 +931,7 @@ API int32_t ds_look(uint32_t x,uint32_t y,uint32_t r,float*o,size_t n){@autorele
  const uint8_t*q=(const uint8_t*)b.contents;float s[3]={};for(int i=0;i<w*h;i++)for(int k=0;k<3;k++)s[k]+=q[i*4+2-k];for(int k=0;k<3;k++)o[k]=s[k]/(w*h*255.f);return 1;}}
 API int32_t ds_water(uint32_t sl,uint32_t w,uint32_t h,uint32_t x0,uint32_t y0,uint32_t x1,uint32_t y1,const uint8_t*px,size_t n){@autoreleasepool{othersNo++;if(!w||!h||w>8192||h>8192||sl>63||n<(size_t)w*h*4||x1>w||y1>h)return 0;if(poolT.size()<=sl)poolT.resize(sl+1);id<MTLTexture>t=poolT[sl];
  if(!t||t.width!=w||t.height!=h){MTLTextureDescriptor*d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];d.storageMode=MTLStorageModeShared;d.usage=MTLTextureUsageShaderRead;t=[D newTextureWithDescriptor:d];if(!t)return 0;poolT[sl]=t;x0=y0=0;x1=w;y1=h;}
+ rippled(sl,x0,y0,x1,y1);
  // Copied on the GPU's own timeline as well: a frame still being drawn reads this picture.
  if(x1>x0&&y1>y0){size_t c=(size_t)(x1-x0)*4,k=y1-y0;id<MTLBuffer>u=[D newBufferWithLength:c*k options:MTLResourceStorageModeShared];if(!u)return 0;for(size_t y=0;y<k;y++)memcpy((uint8_t*)u.contents+y*c,px+((y0+y)*w+x0)*4,c);
   upload(^{id<MTLBlitCommandEncoder>e=[cmd() blitCommandEncoder];[e copyFromBuffer:u sourceOffset:0 sourceBytesPerRow:c sourceBytesPerImage:c*k sourceSize:MTLSizeMake(x1-x0,k,1)toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(x0,y0,0)];[e endEncoding];});}return 1;}}

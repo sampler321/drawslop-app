@@ -105,7 +105,7 @@ static float ownTap(texture2d<float> g,float2 p,float m){if(!fNEAR)return g.samp
 static float3 ownSides(float2 p){return max(1+float3(dot(p,float2(.9553,.2955)),dot(p,float2(-.7336,.6796)),dot(p,float2(-.2217,-.9751))),0)/3;} // sides()
 fragment DO fown(OP i[[stage_in]],constant Shape*sh[[buffer(2)]],constant float2&z[[buffer(3)]],texture2d<float> tip[[texture(5)]],texture2d<float> gr[[texture(6),function_constant(fGR)]]){constant Shape&D=sh[1];constant Shape&ly=sh[D.seed<-5?3:5];float2 tg=tip.sample(clampS,i.uv*.5+.5,bias(D.angle<0?-1.:0.)).rg;float pr=i.k.z,t=saturate(tg.r*saturate((tg.g-.502)*.125*2*i.k.w*z.y*(D.angle<0?max(1,5/(i.k.w*z.y)):1)+.5)*(1+(D.angle<0?0:D.scale*pr*3))),h=.6;
  if(fGR){float gm=D.c0.z/z.y;float2 p=D.c1.w>.995?placed(i.wp,ly):i.lp+float2(i.t*D.c1.w,0);p=rot(p,D.mat)*D.c0.z/512+fract(D.amount*float2(7.13,3.71));float v=ownTap(gr,p,gm);if(fWARP){float w=smoothstep(.42,.58,noise(p*3.1+9));if(w>0)v=lerp(v,ownTap(gr,rot(p,.61)*1.09+.37,gm),w);}h=saturate((v-.5)*(1+D.c1.y)+.5+D.c1.z);
-  float dep=D.c0.w,th=dep*(1-(D.c1.x>5?D.c1.x-10:D.c1.x)*pr)+(1-t)*dep*.45,q=max(lerp(.28,.035,D.c1.y)*(ly.soft>.5?lerp(1,.3,smoothstep(.4,.1,gm)):1),.14*min(gm,1.5));t*=lerp(1,smoothstep(th-q,th+q,h+q*.4),saturate(dep*5));}
+  float dep=D.c0.w,th=dep*(1-(D.c1.x>5?D.c1.x-10:D.c1.x)*pr)+(1-t)*dep*.45,q=max(lerp(.28,.035,D.c1.y)*(ly.soft>.5?lerp(1,.3,smoothstep(.4,.1,gm)):1),.14*min(sh[2].c1.x==4?max(gm,D.c0.z):gm,1.5));t*=lerp(1,smoothstep(th-q,th+q,h+q*.4),saturate(dep*5));}
  bool on=t>=.002;float r=saturate(t*i.k.x);if(!fGR&&D.angle<0)return on?DO{float4(i.c*r,r),float4(i.k.y,r*ownSides(i.lp))}:DO{0,0};return on?DO{float4(i.c*r,r),float4(i.k.y,r,t*h,1)}:DO{0,0};}
 // Paper for a view so far out that every pixel meets 9 or 16 bits of it: those of papered(), four to a picture.
 struct F4{float4 a[[color(0)]];float4 b[[color(1)]];float4 c[[color(2)]];float4 d[[color(3)]];};
@@ -118,7 +118,7 @@ fragment F4 flaid4(CP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape
 /// The app's own brushes in the tables below.
 static const int OWN=10;
 static uint32_t textHash(const std::string&s,const char*from,const char*to){size_t a=s.find(from),b=s.find(to);uint32_t h=2166136261u;if(a==std::string::npos||b==std::string::npos)return 0;for(;a<b;a++)h=(h^(uint8_t)s[a])*16777619u;return h;}
-static const uint32_t FAST_OF=2038488269u; // native/ios/fast_check.py says when it does not fit any more
+static const uint32_t FAST_OF=1905466900u; // native/ios/fast_check.py says when it does not fit any more
 static bool fastTrue(){static const bool ok=[]{uint32_t h=textHash(HLSL_DAB,"DP vsdab(","struct CP{");if(h!=FAST_OF)fprintf(stderr,"dab.h: the shared dab shader changed (%uu), dabs take the long way\n",h);return h==FAST_OF;}();return ok;}
 static const uint32_t MIX_OF=1277262827u; // the same for vsmix() and psmix()
 static bool mixTrue(){static const bool ok=[]{uint32_t h=textHash(std::string(HLSL_DAB)+"$","DP vsmix(","$");if(h!=MIX_OF)fprintf(stderr,"dab.h: psmix() changed (%uu), mixing brushes take the long way\n",h);return h==MIX_OF;}();return ok;}
