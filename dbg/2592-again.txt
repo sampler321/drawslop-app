@@ -1,0 +1,20 @@
+wait 3000
+5 0 0 0 0 0 0 27
+6 0 0 0 0 0 0 27
+wait 300
+5 0 0 0 0 0 0 27
+6 0 0 0 0 0 0 27
+wait 300
+5 0 0 0 0 0 0 27
+6 0 0 0 0 0 0 27
+wait 300
+5 0 0 0 0 0 0 66
+6 0 0 0 0 0 0 66
+wait 300
+5 0 0 8 0 0 0 48
+6 0 0 8 0 0 0 48
+wait 300
+10 0 1 0 1275 795 0
+wait 7000
+snap /Users/runner/work/drawslop-app/drawslop-app/random/2592-again.png
+wait 1500

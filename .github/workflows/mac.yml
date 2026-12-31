@@ -1,0 +1,19 @@
+name: Mac
+on:
+  push:
+    branches: ["ci/mac-dbg"]
+permissions: { contents: read, actions: read }
+jobs:
+  again:
+    strategy: { fail-fast: false, matrix: { what: [long, 2592] } }
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh run download 53002276362 -n Drawslop-mac -D in; mkdir out; ditto -x -k in/Drawslop-mac.zip out; python3 -m venv v; v/bin/pip -q install pillow
+          v/bin/python dbg/again2.py out/Drawslop.app/Contents/MacOS/Drawslop dbg/${{ matrix.what }}-screen.txt $PWD/shots
+        env: { GH_TOKEN: "${{ github.token }}", MANY: 4 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.what }}", path: shots }
