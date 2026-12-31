@@ -604,7 +604,8 @@ pub struct Wet { ids: Vec<u64> = [], vers: Vec<u32> = [], pool: Pool = Pool {}, 
     // How the picture on the graphics card lies: ahead of the pool while that is away
     cx: i64 = 0, cy: i64 = 0, cw: u64 = 0, ch: u64 = 0 }
 /// A pool on its way to the other thread, with how many ticks it is to run, and on its way back, with the part of its picture that changed.
-pub struct Pond { t: Wet = Wet {}, drops: Vec<Drip> = [], wash: Vec<Wash> = [], col: Col = Col {}, water: f32 = 0.0, flow: f32 = 0.0, size: f32 = 0.0, box: [u64; 4] = [0, 0, 0, 0] }
+/// mine: of the stroke under the pen.
+pub struct Pond { mine: bool = false, t: Wet = Wet {}, drops: Vec<Drip> = [], wash: Vec<Wash> = [], col: Col = Col {}, water: f32 = 0.0, flow: f32 = 0.0, size: f32 = 0.0, box: [u64; 4] = [0, 0, 0, 0] }
 /// What one frame does to the pool: the pieces of line it lays, one row of points for each mirror image, the box they need, and the ticks after that.
 /// They are done in this order wherever that is, so it makes no difference how long the other thread takes.
 pub struct Drip { lines: Vec<Vec<R>> = [], start: bool = false, lo: P = P {}, hi: P = P { x: -1.0 }, due: u64 = 0 }
@@ -786,7 +787,8 @@ fn App.next_drip(mut a: App, later: bool) -> Drip {
     // Up to the nib, not just as far as the smoothing has got: paint that ends up outside the outline is never seen.
     let sure = a.ink.pts.len()
     let ms = a.mirrors()
-    if !later { while a.wash.len() < ms.len() { a.wash.push(Wash {}) } }
+    // Those of a pool that is on the other thread are there with it. One that was given up just now, as the line was held into a shape, begins with new ones: without them the app ended.
+    if !a.wets[w].away { while a.wash.len() < ms.len() { a.wash.push(Wash {}) } }
     let from = a.wet_n
     // Points that stay are only worked out once. While there is one, or the stroke was held into a shape, all of it is taken as it is.
     let one = sure < 2 || a.ink.snapped
@@ -993,7 +995,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                         a.drops.push(Drip { due: due })
                         a.wet_log.push(Drip { due: due })
                     }
-                    if a.drops.len() > 0 && (a.wets[w].pool.left > 0 || a.drops[a.drops.len() - 1].lines.len() > 0) { a.wet_send(w) } else { a.wet_settle() }
+                    if a.drops.len() > 0 && (a.wets[w].pool.left > 0 || a.drops[a.drops.len() - 1].lines.len() > 0) { a.wet_send(w, std.mem.replace(mut a.drops, []), true) } else { a.wet_settle() }
                 }
                 if a.wet_top != l { a.soil(l) }
                 a.wet_hot = w
@@ -1020,8 +1022,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 let go = a.pond_on && !mine && !part && !a.opening
                 if !go || a.wets[w].fresh || a.wets[w].owed { a.send_water(w) }
                 if go && due > 0 {
-                    a.drops = [Drip { due: due }]
-                    a.wet_send(w)
+                    a.wet_send(w, [Drip { due: due }], false)
                 }
                 if !go && !part && due > 0 {
                     if mine { a.wet_log.push(Drip { due: due }) }
@@ -1082,6 +1083,8 @@ fn Wet.moved_picture(mut t: Wet) -> bool {
     t.px = move n
     true
 }
+/// Whether a cell shows what it did: where there is no cover its colour does not count.
+fn same_cell(a: [u8], b: [u8], i: u64, j: u64) -> bool { a[i + 3] == b[j + 3] && (a[i + 3] == 0 || a[i] == b[j] && a[i + 1] == b[j + 1] && a[i + 2] == b[j + 2]) }
 /// Brings the picture up to date; which part of it changed, nothing when x0 is not below x1.
 fn Wet.picture(mut t: Wet, pig: Pig) -> [u64; 4] {
     let gw = t.pool.w
@@ -1113,7 +1116,20 @@ fn Wet.picture(mut t: Wet, pig: Pig) -> [u64; 4] {
         if from >= to { continue }
         from = if from > 2 { from - 2 } else { 0 }
         to = if to + 2 < gw { to + 2 } else { gw }
-        t.pool.pixel_row(pig, mut px, j, from, to)
+        if all { t.pool.pixel_row(pig, mut px, j, from, to) } else {
+            // Running water mostly looks as it did: only what differs counts, or all that lies in a wet pool was painted again for every step.
+            let row = j * gw * 4
+            let was = px.slice(row + from * 4, row + to * 4)
+            t.pool.pixel_row(pig, mut px, j, from, to)
+            let n = to - from
+            let k0: u64 = 0
+            while k0 < n && same_cell(was, px, k0 * 4, row + (from + k0) * 4) { k0 += 1 }
+            if k0 == n { continue }
+            let k1 = n
+            while k1 > k0 + 1 && same_cell(was, px, k1 * 4 - 4, row + (from + k1) * 4 - 4) { k1 -= 1 }
+            to = from + k1
+            from += k0
+        }
         x0 = std.num.min(x0, from)
         x1 = std.num.max(x1, to)
         if y0 == gh { y0 = j }
@@ -1152,6 +1168,8 @@ fn App.show_water(mut a: App, w: u64, box: [u64; 4]) needs { Host } {
         a.wets[w].cw = a.wets[w].w
         a.wets[w].ch = a.wets[w].h
     }
+    // Water that runs without a cell that looks different: nothing has to be painted. All of the layer was, for each of these steps.
+    if b[2] <= b[0] || b[3] <= b[1] { return }
     // Strokes whose water moved count as changed, or only the newest one would be drawn again.
     a.wets[w].rev = (a.wets[w].rev + 1) % 65536
     if b[2] > b[0] { let _ = Host.water(a.wets[w].slot.to_u32(), a.wets[w].w.to_u32(), a.wets[w].h.to_u32(), b[0].to_u32(), b[1].to_u32(), b[2].to_u32(), b[3].to_u32(), a.wets[w].px) }
@@ -1308,16 +1326,19 @@ fn Wet.dab_on(mut t: Wet, d: Drip, c: Col, flow: f32) {
 }
 /// Shows that much of what is kept.
 fn App.show_seen(mut a: App, w: u64, b: [u64; 4]) needs { Host } {
+    if b[2] <= b[0] || b[3] <= b[1] { return }
     a.wets[w].rev = (a.wets[w].rev + 1) % 65536
     if b[2] > b[0] { let _ = Host.water(a.wets[w].slot.to_u32(), a.wets[w].cw.to_u32(), a.wets[w].ch.to_u32(), b[0].to_u32(), b[1].to_u32(), b[2].to_u32(), b[3].to_u32(), a.wets[w].seen) }
 }
 /// Sends it there. What stays knows where the picture on the graphics card lies.
-fn App.wet_send(mut a: App, w: u64) {
+/// Several can be away at once: water that still runs under what was painted since, and the stroke under the pen (`mine`). Only that one has paint in the brush. The others took that along,
+/// and what the pen had laid meanwhile: paint went missing, or the app ended.
+fn App.wet_send(mut a: App, w: u64, move drops: Vec<Drip>, mine: bool) {
     // Counted over the whole of the app: a pool of a drawing that was closed must never be taken for one of the next.
     a.trips += 1
     a.wets[w].trip = a.trips
     a.wets[w].away = true
-    if a.wet_live && a.wets[w].seen.len() == 0 && a.wets[w].px.len() > 0 {
+    if mine && a.wets[w].seen.len() == 0 && a.wets[w].px.len() > 0 {
         let px = std.mem.replace(mut a.wets[w].px, [])
         let _ = a.wets[w].keep_seen(px, [0, 0, 0, 0])
         a.wets[w].px = move px
@@ -1326,7 +1347,7 @@ fn App.wet_send(mut a: App, w: u64) {
     t.pool = std.mem.replace(mut a.wets[w].pool, Pool {})
     t.px = std.mem.replace(mut a.wets[w].px, [])
     let b = a.brush
-    a.ponds.push(Pond { t: move t, drops: std.mem.replace(mut a.drops, []), wash: std.mem.replace(mut a.wash, []), col: a.col, water: b.wet, flow: b.opacity, size: b.size })
+    a.ponds.push(Pond { mine: mine, t: move t, drops: move drops, wash: if mine { std.mem.replace(mut a.wash, []) } else { [] }, col: a.col, water: b.wet, flow: b.opacity, size: b.size })
 }
 /// The pool is back and something else is about to happen: what was waiting for it goes in now.
 pub fn App.wet_settle(mut a: App) {
@@ -1350,7 +1371,7 @@ pub fn App.wet_back(mut a: App, move o: Pond) needs { Host } {
         a.wets[w].cell = t.cell
         a.wets[w].pool = std.mem.replace(mut t.pool, Pool {})
         a.wets[w].px = std.mem.replace(mut t.px, [])
-        a.wash = std.mem.replace(mut o.wash, [])
+        if o.mine { a.wash = std.mem.replace(mut o.wash, []) }
         if a.wets[w].seen.len() > 0 {
             // The real picture, also where fresh paint stood in for it, and over that what the pen has laid since.
             let n = a.wets[w].near

@@ -457,6 +457,8 @@ static uint64_t hash(const void*p,size_t n,uint64_t h=1469598103934665603ull){co
 static uint64_t gens(uint32_t row){const DsShape*q=&shp[row&RM];auto g=[](std::vector<uint32_t>&v,float i){return i>=0&&i<v.size()?v[(size_t)i]:0u;};uint32_t k[6]={g(tipG,q[1].c0[0]),g(grG,q[1].c0[1]),g(tipG,q[3].c0[0]),g(grG,q[3].c0[1]),g(grG,q[1].seed),0};return hash(k,24);}
 static std::vector<uint32_t>poolG; // how often each picture of wet paint has changed: a stroke in it looks new each time. Not so for oils: all share one picture, each
 // keeps its own place in it, and a new one leaves the others as they are. Counted as new, every smudge over them was worked out again after each stroke of oil.
+/// What of a pool changed, the last times: in cells of its picture, see waterBox() in win/part.h.
+struct Ripple{uint32_t gen;int x0,y0,x1,y1;};static std::vector<std::vector<Ripple>>ripples;
 static uint32_t poolGen(const DsShape&s){size_t i=(size_t)(s.follow+.5f);return s.mat<15.5f||s.mat>16.5f||i>=poolG.size()?0:poolG[i];}
 static uint64_t idOf(const DsDraw&x){uint32_t k[4]={x.kind,x.ver,x.count,x.ver?0:x.start};bool dab=x.kind==4||x.kind==5||x.kind==7;uint64_t h=hash(k,16);if(x.kind==10||x.kind==8)return h; /* a group or a mask has no look of its own: row 0 is the brush in hand */ h=hash(&shp[x.row&RM],sizeof(DsShape)*6,h);return dab?h*31+gens(x.row):h+poolGen(shp[x.row&RM]);}
 static uint64_t idAt(const DsDraw*d,size_t q){if(idStamp!=stamp||idFor!=d){idStamp=stamp;idFor=d;idv.clear();}if(idv.size()<=q)idv.resize(q+1,0);if(!idv[q])idv[q]=idOf(d[q])|1;return idv[q];}
@@ -763,7 +765,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   if(hand.on)HandIn::at(t);
   if(!lyV[t]&&!inNav){widesGone();SAFE(lyT[t]);layerTex(t);} // what is shown now goes before what was put aside
   if(l[i].dirty&&!inNav)lendBack();
-  const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty;
+  const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty||(!inNav&&stillNow(t));
   const bool back=!force&&!inNav&&seenBefore(f,d,a,c,t,dirty_,left,changed);
   bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav){items[t].clear();spotGone(t);}z.ok=false;same=false;if(job.t==t)job.t=-1;}
   if(!same&&!force&&!inNav&&!toFile&&!toCome&&!moving&&shifted(f,d,a,c,t))same=changed=true;
@@ -925,7 +927,7 @@ API int32_t ds_look(uint32_t x,uint32_t y,uint32_t r,float*o,size_t n){if(n<3||!
  float s[3]={};for(int j=0;j<h;j++)for(int i=0;i<w;i++)for(int k=0;k<3;k++)s[k]+=((uint8_t*)m.pData)[j*m.RowPitch+i*4+k];C->Unmap(t,0);SAFE(t);for(int k=0;k<3;k++)o[k]=s[k]/(w*h*255.f);return 1;}
 API int32_t ds_water(uint32_t sl,uint32_t w,uint32_t h,uint32_t x0,uint32_t y0,uint32_t x1,uint32_t y1,const uint8_t*px,size_t n){if(!w||!h||w>8192||h>8192||sl>63||n<(size_t)w*h*4||x1>w||y1>h)return 0;if(poolT.size()<=sl){poolT.resize(sl+1,0);poolV.resize(sl+1,0);}
  D3D11_TEXTURE2D_DESC d={};if(poolT[sl])poolT[sl]->GetDesc(&d);if(!poolT[sl]||d.Width!=w||d.Height!=h){SAFE(poolV[sl]);SAFE(poolT[sl]);poolV[sl]=0;poolT[sl]=0;d={w,h,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};if(FAILED(D->CreateTexture2D(&d,0,&poolT[sl])))return 0;D->CreateShaderResourceView(poolT[sl],0,&poolV[sl]);x0=y0=0;x1=w;y1=h;}
- if(poolG.size()<=sl)poolG.resize(sl+1,0);poolG[sl]++;
+ if(poolG.size()<=sl)poolG.resize(sl+1,0);poolG[sl]++;if(ripples.size()<=sl)ripples.resize(sl+1);{auto&v=ripples[sl];if(v.size()>=64)v.erase(v.begin(),v.begin()+32);v.push_back({poolG[sl],(int)x0,(int)y0,(int)x1,(int)y1});}
  if(x1>x0&&y1>y0){D3D11_BOX b={x0,y0,0,x1,y1,1};C->UpdateSubresource(poolT[sl],0,&b,px+((size_t)y0*w+x0)*4,w*4,0);}return 1;}
 /// How much a paper grain differs from place to place, as in host_ios.mm: its smallest copy holds that beside its mean, and close up a pencil needs it (issue 174).
 static uint8_t spreadOf(const uint8_t*px,int w,int h,int c){double all=0;int n=0;for(int k=0;k<400;k++){int X=(int)((k*7919ull)%(uint32_t)std::max(w-16,1)),Y=(int)((k*104729ull)%(uint32_t)std::max(h-16,1)),W=std::min(w,16),H=std::min(h,16);double s=0,q=0;

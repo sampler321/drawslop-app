@@ -388,6 +388,75 @@ priv fn wet_cells(a: App) -> u64 {
     for w in a.wets { for v in w.pool.wet { if v > 0.0 { n += 1 } } }
     n
 }
+test "a line of water held into a shape while its pool is away is poured anew, and does not end the app" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let got: Vec<u64> = []
+    for far in [false, true] {
+        let a = dripping()
+        a.pond_on = far
+        drip(mut a, 0, 90, 1100.0)
+        assert a.wet_away() == far
+        a.ink.snapped = true
+        // One picture of it, and the pen is lifted: the pool that was away is given up, and what waits goes into the one from before the stroke.
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+        assert !a.wet_away()
+        a.wet_settle()
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: 9000 })
+        assert a.pool.len() == 1
+        got.push(wet_cells(a))
+    }
+    assert got.len() == 2 && got[0] > 500 && got[0] == got[1]
+} }
+test "water that still runs under a line takes nothing of the stroke that is painted meanwhile" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let got: Vec<Vec<f32>> = []
+    for far in [false, true] {
+        let a = dripping()
+        a.pond_on = far
+        drip(mut a, 0, 40, 1100.0)
+        while a.ponds.len() > 0 {
+            let o = late_one(mut a)
+            a.wet_back(move o)
+        }
+        a.wet_settle()
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: 7000 })
+        assert a.pool.len() == 1
+        // A line over it: the next stroke has a pool of its own.
+        let k = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 100.0)), corner_at(pt(300.0, 120.0))] }], brush: Brush { size: 3.0 } })
+        assert k == 1
+        // The pool of the pen comes back a frame later than the other one.
+        let both: u64 = 0
+        for k in 0..60 {
+            a.now += 16.0
+            a.stamp += 1
+            let t = k.to_f32() * 0.016
+            let _ = a.event(Ev { kind: if k == 0 { 1 } else { 2 }, dev: 1, id: 7, x: 700.0 + 300.0 * t, y: 900.0 + 60.0 * t, p: 0.6, t: a.now.to_u32() })
+            a.sync_water()
+            if a.ponds.len() > 1 { both += 1 }
+            while a.ponds.len() > (if k % 2 == 0 { 1u64 } else { 0u64 }) {
+                let o = a.ponds.remove(a.ponds.len() - 1) ?? Pond {}
+                o.run(pig_table())
+                a.wet_back(move o)
+            }
+        }
+        while a.ponds.len() > 0 {
+            let o = late_one(mut a)
+            a.wet_back(move o)
+        }
+        a.wet_settle()
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 985.0, y: 956.0, p: 0.0, t: 9000 })
+        assert a.pool.len() == 3 && (both > 5) == far
+        got.push(a.wets[a.wet_i].pool.c.clone())
+    }
+    // Its paint is the same to the last bit.
+    assert got.len() == 2 && got[0].len() == got[1].len()
+    let paint: u64 = 0
+    for k in 0..got[0].len() {
+        assert got[0][k] == got[1][k]
+        if got[0][k] > 0.0 { paint += 1 }
+    }
+    assert paint > 1000
+} }
 test "a stroke of water that ends while its pool is away is whole, and what comes back late is not wanted" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
     let lift = Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: 9000 }
     let one = dripping()

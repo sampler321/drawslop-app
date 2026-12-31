@@ -3,25 +3,36 @@
 // Only for layers that are too much for one frame: the others are painted whole, as ever.
 #pragma once
 /// What is on the picture of a layer, told apart by everything that says how it looks and where it lies.
-struct Item{uint64_t id;float b[4];bool all=false;/* a smudge: it takes paint along, so it changes as a whole */bool mix=false;};static std::vector<Item>items[MAXL];
+struct Item{uint64_t id;float b[4];bool all=false;/* a smudge: it takes paint along, so it changes as a whole */bool mix=false;int pool=-1;uint32_t gen=0;uint64_t dry=0;float at[3]={};/* wet paint: its pool, how often that had changed, what it is besides, and where its cells lie */};static std::vector<Item>items[MAXL];
 static void itemsGone(){for(auto&v:items)v.clear();}
 /// While something is rubbed out the app says where: all that changed lies in that box of the drawing. A line that is cut is another line then, and its whole box was painted
 /// again for every picture, with all that lies in it: in a full layer that was the page, and the eraser lagged. now: said for this frame; any, b: since the layer was last up to
 /// date; bad: something else changed as well. rough, r: what was only painted in part so far. It is painted as a whole once the hand is up, so nothing depends on this in the end.
-struct Spot{bool any=false,bad=false,rough=false;float b[4]={};D3D11_RECT r={};float m[6]={};};static Spot spots[MAXL];static struct{bool on=false,up=false;float b[4]={};}spotNext,spotNow;
+struct Spot{bool any=false,bad=false,rough=false,wet=false;/* wet: what running water changed was painted in part, last at wetAt, and has to be painted as a whole once it is still: where a box ends the rim of a line can be a trace harder. wr: where */double wetAt=0;D3D11_RECT wr={};float b[4]={};D3D11_RECT r={};float m[6]={};};static Spot spots[MAXL];static struct{bool on=false,up=false;float b[4]={};}spotNext,spotNow;
 static void joinBox(bool had,float*o,const float*b){for(int k=0;k<2;k++){o[k]=had?std::min(o[k],b[k]):b[k];o[k+2]=had?std::max(o[k+2],b[k+2]):b[k+2];}}
 /// Nothing: the hand is up. Said, for the last move may come with the same frame.
 API void ds_spot(const float*b,size_t n){if(n<4){spotNext.up=true;return;}joinBox(spotNext.on,spotNext.b,b);spotNext.on=true;}
 static void spotFrame(){spotNow=spotNext;spotNow.on&=!spotNow.up;spotNext.on=spotNext.up=false;}
 /// Whether the picture of layer t (-1: of any) is only right where the eraser was, or shows smudges with the paint they carried before: it is not to be kept for later.
-static bool roughAt(int t){if(t>=0)return spots[t].rough;for(auto&s:spots)if(s.rough)return true;return false;}
+static bool roughAt(int t){if(t>=0)return spots[t].rough||spots[t].wet;for(auto&s:spots)if(s.rough||s.wet)return true;return false;}
+/// Whether the water of layer t has come to rest, and what it changed is to be painted as a whole. Until then the app is kept awake for it.
+static bool stillNow(int t){Spot&s=spots[t];if(!s.wet)return false;if(nowms()-s.wetAt>250)return true;pending=true;return false;}
 static void spotDone(int t){spots[t].any=spots[t].bad=false;}static void spotGone(int t){spots[t]=Spot{};}
-static Item itemOf(const DsDraw*d,size_t q){const DsDraw&x=d[q];Item o={hash(&x,sizeof x,x.kind==7?keyOf(d,q):idAt(d,q)),{x.x0,x.y0,x.x1,x.y1},x.kind==7||x.kind==9||x.kind==GROUND,x.kind==7};return o;}
+static Item itemOf(const DsDraw*d,size_t q){const DsDraw&x=d[q];Item o={hash(&x,sizeof x,x.kind==7?keyOf(d,q):idAt(d,q)),{x.x0,x.y0,x.x1,x.y1},x.kind==7||x.kind==9||x.kind==GROUND,x.kind==7};
+ if(x.kind==2||x.kind==6){const DsShape&s=shp[x.row&RM];if(s.mat>15.5f&&s.mat<16.5f){uint32_t k[sizeof(DsShape)*6/4];memcpy(k,&s,sizeof k);k[offsetof(DsShape,seed)/4]=0;/* only says that the water moved */const uint32_t w[4]={x.kind,x.ver,x.count,x.ver?0:x.start};o.pool=(int)(s.follow+.5f);o.gen=poolGen(s);o.dry=hash(k,sizeof k,hash(w,16,hash(&x.x0,16,x.more|(uint64_t)(x.row&~RM)<<8)));o.at[0]=s.c0[0];o.at[1]=s.c0[1];o.at[2]=s.c0[2];}}
+ return o;}
+/// Where a pool changed between two times, in the drawing. Water runs on for a while after a stroke: with something painted over it all of the layer was painted again each time.
+/// False when that is not known any more.
+static bool waterBox(const Item&i,uint32_t from,uint32_t to,float*o){if(i.pool<0||(size_t)i.pool>=ripples.size())return false;if(from>to)std::swap(from,to);int b[4]={1<<30,1<<30,0,0};uint32_t n=0;for(auto&r:ripples[i.pool])if(r.gen>from&&r.gen<=to){n++;if(r.x1<=r.x0||r.y1<=r.y0)continue;b[0]=std::min(b[0],r.x0);b[1]=std::min(b[1],r.y0);b[2]=std::max(b[2],r.x1);b[3]=std::max(b[3],r.y1);}
+ if(n!=to-from)return false;if(b[2]<=b[0]){for(int k=0;k<4;k++)o[k]=0;return true;}/* the colour of a dot goes by the cells around it as well */for(int k=0;k<4;k++)o[k]=(i.at[k&1]+(float)b[k]+(k<2?-3.f:3.f))*i.at[2];return true;}
 static void grow(D3D11_RECT&r,LONG p){r.left=std::max<LONG>(0,r.left-p);r.top=std::max<LONG>(0,r.top-p);r.right=std::min((LONG)tw,r.right+p);r.bottom=std::min((LONG)th,r.bottom+p);}
 #include "lend.h"
 /// Where the picture with `was` on it differs from one with `now`: empty when nowhere. False when that can't be told, for what stayed has another order.
-static bool differs(const std::vector<Item>&was,const std::vector<Item>&now,const float*m,D3D11_RECT&o,const float*spot=0,D3D11_RECT*whole=0,bool lent=false/* smudges carry what they did */){D3D11_RECT in={};bool seen=true;if(spot){seen=screenBox(m,spot[0],spot[1],spot[2],spot[3],in);if(seen)grow(in,6);*whole={(LONG)tw,(LONG)th,0,0};}std::vector<uint64_t>p,q,u,v;for(auto&i:was)p.push_back(i.id);for(auto&i:now)q.push_back(i.id);std::sort(p.begin(),p.end());std::sort(q.begin(),q.end());o={(LONG)tw,(LONG)th,0,0};
- auto add=[&](const Item&i){D3D11_RECT r;if(!screenBox(m,i.b[0],i.b[1],i.b[2],i.b[3],r))return;grow(r,8);if(spot){*whole={std::min(whole->left,r.left),std::min(whole->top,r.top),std::max(whole->right,r.right),std::max(whole->bottom,r.bottom)};if(!i.all||(i.mix&&lent)){if(!seen)return;r={std::max(r.left,in.left),std::max(r.top,in.top),std::min(r.right,in.right),std::min(r.bottom,in.bottom)};if(r.right<=r.left||r.bottom<=r.top)return;}}o.left=std::min(o.left,r.left);o.top=std::min(o.top,r.top);o.right=std::max(o.right,r.right);o.bottom=std::max(o.bottom,r.bottom);};
+static bool differs(const std::vector<Item>&was,const std::vector<Item>&now,const float*m,D3D11_RECT&o,const float*spot=0,D3D11_RECT*whole=0,bool lent=false/* smudges carry what they did */,bool*wet=0,D3D11_RECT*wetAll=0/* only the water moved in some: all of those */){D3D11_RECT in={};bool seen=true;if(spot){seen=screenBox(m,spot[0],spot[1],spot[2],spot[3],in);if(seen)grow(in,6);*whole={(LONG)tw,(LONG)th,0,0};}std::vector<uint64_t>p,q,u,v;for(auto&i:was)p.push_back(i.id);for(auto&i:now)q.push_back(i.id);std::sort(p.begin(),p.end());std::sort(q.begin(),q.end());o={(LONG)tw,(LONG)th,0,0};
+ std::map<uint64_t,uint32_t>wetWas,wetNow;for(auto&i:was)if(i.pool>=0)wetWas[i.dry]=i.gen;for(auto&i:now)if(i.pool>=0)wetNow[i.dry]=i.gen;
+ auto add=[&](const Item&i){D3D11_RECT r;if(!screenBox(m,i.b[0],i.b[1],i.b[2],i.b[3],r))return;grow(r,8);
+  if(i.pool>=0){auto a=wetWas.find(i.dry),b=wetNow.find(i.dry);float w[4];if(a!=wetWas.end()&&b!=wetNow.end()&&waterBox(i,a->second,b->second,w)){if(wet){*wetAll=*wet?D3D11_RECT{std::min(wetAll->left,r.left),std::min(wetAll->top,r.top),std::max(wetAll->right,r.right),std::max(wetAll->bottom,r.bottom)}:r;*wet=true;}D3D11_RECT v;if(!screenBox(m,w[0],w[1],w[2],w[3],v))return;grow(v,3);r={std::max(r.left,v.left),std::max(r.top,v.top),std::min(r.right,v.right),std::min(r.bottom,v.bottom)};if(r.right<=r.left||r.bottom<=r.top)return;}}
+  if(spot){*whole={std::min(whole->left,r.left),std::min(whole->top,r.top),std::max(whole->right,r.right),std::max(whole->bottom,r.bottom)};if(!i.all||(i.mix&&lent)){if(!seen)return;r={std::max(r.left,in.left),std::max(r.top,in.top),std::min(r.right,in.right),std::min(r.bottom,in.bottom)};if(r.right<=r.left||r.bottom<=r.top)return;}}o.left=std::min(o.left,r.left);o.top=std::min(o.top,r.top);o.right=std::max(o.right,r.right);o.bottom=std::max(o.bottom,r.bottom);};
  for(auto&i:was)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);return u==v;}
 /// Rough work for draw `x` when only that part is painted.
 static float partCost(const DsDraw&x,const float*m){D3D11_RECT r;if(!x.count||x.kind==8||!screenBox(m,x.x0,x.y0,x.x1,x.y1,r)||!inPart(r))return 0;if(x.kind!=4&&x.kind!=5)return drawCost(x,m);const float z=fabsf(m[0]*m[4]-m[1]*m[3]),all=std::max(1.f,(x.x1-x.x0)*(x.y1-x.y0)*z);
@@ -59,11 +70,12 @@ static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dir
 static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,bool&changed){LState&z=ls[t];if(!z.ok||memcmp(z.m,f->m,24)||items[t].size()!=z.n)return false;
  float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}const bool cheap=est<=left;
  float all=est;for(UINT q=a;q<c;q++)if(d[q].kind==8)all+=cutCost();
- std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r,whole;Spot&s=spots[t];
- if(s.rough&&memcmp(s.m,f->m,24))return false;if(spotNow.on){joinBox(s.any,s.b,spotNow.b);s.any=true;}else s.bad=true;const bool part_=s.any&&!s.bad,lent=part_&&lend(d,a,c);
- if(!differs(items[t],now,f->m,r,part_?s.b:0,&whole,lent))return false;auto both=[](D3D11_RECT a,D3D11_RECT b){return D3D11_RECT{std::min(a.left,b.left),std::min(a.top,b.top),std::max(a.right,b.right),std::max(a.bottom,b.bottom)};};
+ std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r,whole,wetAll={};bool wet=false;Spot&s=spots[t];
+ if((s.rough||s.wet)&&memcmp(s.m,f->m,24))return false;if(spotNow.on){joinBox(s.any,s.b,spotNow.b);s.any=true;}else s.bad=true;const bool part_=s.any&&!s.bad,lent=part_&&lend(d,a,c);
+ if(!differs(items[t],now,f->m,r,part_?s.b:0,&whole,lent,&wet,&wetAll))return false;auto both=[](D3D11_RECT a,D3D11_RECT b){return D3D11_RECT{std::min(a.left,b.left),std::min(a.top,b.top),std::max(a.right,b.right),std::max(a.bottom,b.bottom)};};
  if(part_){if(whole.right>whole.left&&whole.bottom>whole.top){s.r=s.rough?both(s.r,whole):whole;s.rough=true;memcpy(s.m,f->m,24);}}else if(s.rough){r=both(r,s.r);s.rough=false;}
- const bool spotty=part_&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
+ if(s.wet&&!wet&&stillNow(t)){r=both(r,s.wr);s.wet=false;}else if(wet&&r.right>r.left&&r.bottom>r.top){s.wr=s.wet?both(s.wr,wetAll):wetAll;s.wet=true;s.wetAt=nowms();memcpy(s.m,f->m,24);pending=true;}
+ const bool spotty=(part_||wet)&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
  if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
  if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
