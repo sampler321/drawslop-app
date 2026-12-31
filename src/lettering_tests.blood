@@ -27,3 +27,20 @@ test "a long name in another script is cut between letters" {
     let s = a.fitted(1, "とても長いレイヤーの名前がここにあります", 120.0)
     assert s.contains("...") && s.starts_with("と") && a.text_w(1, s) <= 120.0
 }
+test "a name in any script fits on a disk, and is cut between letters" {
+    let long = ""
+    for _ in 0..60 { long = "$long${spelled([0x1f58c])}" }
+    assert set_name(long).len() == 200 && safe_name(long).len() == 180
+    assert safe_name("とても長い名前のついた絵がここにありますよねえ本当に長い") == "とても長い名前のついた絵がここにありますよねえ本当に長い"
+}
+test "sixty letters fit in the name of a drawing, whatever they are, and all of them reach the disk" {
+    let a = App {}
+    a.form.go_to(4)
+    for _ in 0..70 { let _ = a.type_form(0x7b46) }
+    assert letters(a.form.name).len() == 60 && safe_name(a.form.name) == a.form.name
+}
+test "a tap in a field asks for the keyboard again, also when it should be there already" {
+    let a = App { typing: true, typed: true }
+    a.write_here()
+    assert a.typing && !a.typed
+}

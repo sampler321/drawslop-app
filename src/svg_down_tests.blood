@@ -95,3 +95,10 @@ test "at the top of an SVG there are only groups with names" {
     }
     assert depth == 0
 }
+test "a damaged number puts no point farther off than any canvas goes" {
+    let v = import_svg("<svg viewBox=\"0 0 100 100\"><path d=\"M1e38 5L-1e999 40l20 3e30z\"/><g transform=\"scale(1e30)\"><path d=\"M1 1L2 3L4 -5z\"/></g></svg>")
+    assert v.len() > 0
+    for s in v { for q in s.paths { for a in q.a { assert near_page(a.p) && near_page(a.i) && near_page(a.o) } } }
+    let w = import_svg("<svg viewBox=\"0 0 100 100\"><path d=\"M1 5L90 40L20 30z\"/></svg>")
+    assert w[0].paths[0].a[1].p.x == 90.0 && w[0].paths[0].a[1].p.y == 40.0
+}

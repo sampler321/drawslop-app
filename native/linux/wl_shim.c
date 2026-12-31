@@ -768,7 +768,7 @@ static const struct zwp_text_input_v3_listener words_l = {
     .done = words_done,
 };
 void dslx_wl_typing(uint32_t on) {
-    if (g_wl.words_want == (int)on) return;
+    if (g_wl.words_want == (int)on && !on) return; /* asked again: it may have been closed */
     g_wl.words_want = (int)on;
     words_say();
 }

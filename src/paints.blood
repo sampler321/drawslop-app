@@ -839,7 +839,7 @@ priv fn App.name_panel(mut a: App) needs { std.sys.Fs } {
     a.text(1, x + 26.0 * d, y + 66.0 * d, if s.is_empty() { a.pal.k.sets[at].name.clone() } else { s.clone() }, if s.is_empty() { t.dim } else { t.ink })
     if (a.now / 500.0).to_u64() % 2 == 0 { a.box(x + 27.0 * d + a.text_w(1, s), y + 55.0 * d, 2.0 * d, 22.0 * d, 1.0 * d, t.on) }
     a.frames = 2
-    if a.tap(357, x + 14.0 * d, y + 44.0 * d, fw, 44.0 * d) { a.typing = true }
+    if a.tap(357, x + 14.0 * d, y + 44.0 * d, fw, 44.0 * d) { a.write_here() }
     // Return, or putting the keyboard away, is done as well.
     if a.btn(358, x + w - 92.0 * d, y + 44.0 * d, 78.0 * d, 44.0 * d, "Done", true) || !a.typing {
         if !s.trim().is_empty() { a.pal.k.sets[at].name = s.trim().clone() }

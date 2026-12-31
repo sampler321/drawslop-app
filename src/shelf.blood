@@ -238,7 +238,7 @@ pub fn App.type_in(mut a: App, c: u32) -> bool {
         _ => {
             if c >= 32 && c < 127 && a.query.len() < 40 { a.query.push_byte(c.to_u8()) }
             // Accents are left out of names and searches alike.
-            if c >= 160 && for_names(c) && a.query.len() < 40 { a.query = "${a.query}${plain(spelled([c]))}" }
+            if c >= 160 && for_names(c) && letters(a.query).len() < 40 { a.query = "${a.query}${plain(spelled([c]))}" }
         }
     }
     a.scroll[0] = 0.0
@@ -399,7 +399,7 @@ priv fn field_of(mut a: App, x: f32, y: f32, w: f32, h: f32) {
         a.text(0, tx, y + h * 0.5, s, t.ink)
         if typing { a.box(tx + a.text_w(0, s) + 1.0 * d, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
     }
-    if a.tap(105, x, y, w, h) { a.typing = true }
+    if a.tap(105, x, y, w, h) { a.write_here() }
     a.reads(105, "Search")
     if !a.query.is_empty() && a.icon_btn(106, I_CLOSE, x + w - h * 0.5, y + h * 0.5, h, false, true) {
         a.query = ""

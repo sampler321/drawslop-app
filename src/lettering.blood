@@ -67,6 +67,11 @@ pub fn App.fetch_letters(mut a: App) needs { Host } {
     }
     if a.frames < 2 { a.frames = 2 }
 }
+/// A field for words was tapped. The system is asked for its keyboard again even when it should be there: somebody may have closed it, and not every system tells.
+pub fn App.write_here(mut a: App) {
+    a.typing = true
+    a.typed = false
+}
 /// Without its last letter, whatever the script.
 pub fn less_one(s: str) -> str {
     let v = letters(s)

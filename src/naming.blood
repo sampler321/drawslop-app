@@ -246,7 +246,7 @@ pub fn App.naming_window(mut a: App) needs { Host, std.sys.Fs } {
         for k in 0..xs.len() { if std.f32.abs(xs[k] - m) < std.f32.abs(xs[best] - m) { best = k } }
         a.naming.caret = best
         a.naming.all = false
-        a.typing = true
+        a.write_here()
     }
     if no { return a.name_done(false) }
     if yes || out { a.name_done(true) }

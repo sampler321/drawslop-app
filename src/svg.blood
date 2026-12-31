@@ -466,6 +466,10 @@ pub fn import_svg(s: str) -> Vec<Shape> {
     b.walk(s, 0, s.len(), Ctx {}, 0, mut out)
     out
 }
+/// Far beyond any canvas. A damaged file can put a point a thousand million dots away, and the line to it took minutes to work out.
+const FAR_OFF: f32 = 200000.0
+fn near_page(p: P) -> bool { std.f32.abs(p.x) <= FAR_OFF && std.f32.abs(p.y) <= FAR_OFF }
+fn reined(p: P) -> P { pt(if p.x == p.x { clampf(p.x, 0.0 - FAR_OFF, FAR_OFF) } else { 0.0 }, if p.y == p.y { clampf(p.y, 0.0 - FAR_OFF, FAR_OFF) } else { 0.0 }) }
 /// What this file shows that does not come in, in words; empty when that is nothing.
 pub fn svg_lost(s: str) -> str {
     let kinds = [("text", "text"), ("image", "pictures"), ("pattern", "patterns"), ("mask", "soft masks"), ("filter", "effects")]
@@ -702,7 +706,16 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
             if c.grad is .Some(n) { g = b.dress(n, e.0, e.1, c.m) }
             if c.line is .Some(n) { along = b.dress(n, e.0, e.1, c.m) }
         }
-        for q in mut ps { q.map(c.m) }
+        for q in mut ps {
+            q.map(c.m)
+            for k in 0..q.a.len() {
+                let e = q.a[k]
+                if near_page(e.p) && near_page(e.i) && near_page(e.o) { continue }
+                q.a[k].p = reined(e.p)
+                q.a[k].i = reined(e.i)
+                q.a[k].o = reined(e.o)
+            }
+        }
         let k = std.f32.sqrt(std.f32.abs(c.m.a * c.m.d - c.m.b * c.m.c))
         if !(k < 1.0e6) || !(std.f32.abs(c.m.e) + std.f32.abs(c.m.f) < 1.0e9) { continue }
         // With a gradient only how far it lets through is told apart.

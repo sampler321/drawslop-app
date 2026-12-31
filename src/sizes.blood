@@ -120,7 +120,7 @@ pub fn App.type_form(mut a: App, c: u32) -> bool {
     a.form.anew = false
     if !rub {
         if k == 4 {
-            if for_names(c) && s.len() < 60 { s = "$s${spelled([tidy_letter(c)])}" }
+            if for_names(c) && letters(s).len() < 60 { s = "$s${spelled([tidy_letter(c)])}" }
         } else {
             let dot = c == 44 || c == 46
             if s.len() < 8 && (c >= 48 && c <= 57 || dot && !s.contains(".")) { s.push_byte(if dot { 46 } else { c.to_u8() }) }
@@ -155,7 +155,7 @@ pub fn App.type_box(mut a: App, id: u64, k: u64, x: f32, y: f32, w: f32, s: str)
     a.text(1, x + 12.0 * d, y + h * 0.5, q, t.ink)
     if on && !a.form.anew { a.box(x + 13.0 * d + tw, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
     if a.tap(id, x, y, w, h) {
-        a.typing = true
+        a.write_here()
         a.form.go_to(k)
     }
 }

@@ -237,6 +237,8 @@ fn App.unload_abr(mut a: App, k: AbrKit, name: str) -> str needs { std.sys.Fs } 
 fn set_name(s: str) -> str {
     let r = s.clone()
     for c in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"] { r = r.replace(c, "-") }
+    // A disk takes 255 bytes for a name with its ending, and a letter can be four of them.
+    if r.len() > 200 { r = cut_text(r, 0, r.floor_char_boundary(200)) }
     r.trim().clone()
 }
 /// A brush file taken apart, with its artwork ready to use.

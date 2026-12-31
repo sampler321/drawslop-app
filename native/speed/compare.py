@@ -19,12 +19,16 @@ def fingers(dx, dy, z=1, n=60):
 def drag(): # everything selected, and moved with the mouse
     o = tap(W / 2 - 93, 26) + key(27) + key(65, 8) + ['wait 600', f'10 0 1 0 {W / 2} {H / 2} 0', f'1 0 1 0 {W / 2} {H / 2} 0.5']
     return o + [f'2 0 1 0 {W / 2 + i * 4} {H / 2 + i * 2} 0.5' for i in range(1, 41)] + [f'3 0 1 0 {W / 2 + 160} {H / 2 + 80} 0', 'wait 2500'] + key(90, 8) + ['wait 2000']
+def smudge(n=90): # the last of the live brushes takes paint along
+    o = tap(410, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + ['1 1 1 0 300 400 0.6']
+    return o + ['2 1 1 0 %.1f %.1f 0.7' % (300 + 600 * i / n, 400 + 150 * math.sin(i / 6)) for i in range(1, n + 1)] + ['3 1 1 0 900 400 0', 'wait 1500']
 STEPS = {
     'open': [],
     'paint': wave(H * .4) + wave(H * .5) + wave(H * .6) + key(90, 8) + ['wait 1500'],
     'move the page': fingers(200, 120) + fingers(-420, -160),
     'zoom': fingers(0, 0, 2.2) + fingers(0, 0, .4),
     'drag all': drag(),
+    'smudge': smudge(),
 }
 
 CACHE = {} # the shaders the driver has made: kept from one run to the next, as on anybody's computer
