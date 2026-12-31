@@ -472,7 +472,9 @@ static void shapes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_
   if((int)x.kind!=pk)[e setDepthStencilState:x.kind==0?dRib:x.kind==1?dFan:x.kind==2?(ins?dIns:dCov):dOff];
   if((int)x.kind!=pk||x.kind==0)[e setStencilReferenceValue:x.kind==0?ref:0];
   {id<MTLRenderPipelineState>p=x.kind==1?pNull:material(rows(),x.row);if(p!=now){[e setRenderPipelineState:p];now=p;}pk=x.kind;if(x.kind!=1)soak(e,x.row);}
-  [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:x.start vertexCount:x.count];}
+  [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:x.start vertexCount:x.count];
+  // Print ink leaves out samples where paper shows, and with them their marks: they are wiped as well, or they would turn the next fill inside out.
+  if(x.kind==2&&fabsf(rows()[x.row&0x3fffffff].mat-18)<.5f){[e setRenderPipelineState:pNull];[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:x.start vertexCount:x.count];now=nil;pk=-1;}}
  if(&s==&M)faultLayer(e);[e endEncoding];}
 #if TARGET_OS_SIMULATOR
 /// The simulator's shaders can't read the pixel they draw over, so they get a copy of the picture so far, as texture 3.

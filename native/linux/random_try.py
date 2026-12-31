@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """random_try.py PROGRAM FOLDER SEED… : a robot works at random with the tools, colours, layers and panels; then the drawing is opened again. The app may not end by itself, and what was on
 the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
-seed does the same again. STEPS: how many things it does in each, 30. What differs is kept in FOLDER, with the drawing and the script."""
+seed does the same again. STEPS: how many things it does in each, 30. BRUSHES=FILE.abr brings those in first and
+paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
 import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g"><stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#33e"/></linearGradient></defs><path d="M20 20h90v60h-90z" fill="url(#g)"/><circle cx="130" cy="120" r="45" fill="#2a7" fill-opacity=".6"/><path d="M10 190C60 90 120 250 190 110" fill="none" stroke="#111" stroke-width="7"/></svg>'
@@ -19,6 +20,10 @@ def script(seed, steps):
         if R.random() < .06: p('wait 900') # held still: it snaps to a clean shape
         p(f'3 {dev} {first} 0 {b[0]:.1f} {b[1]:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
     def brush():
+        if os.environ.get('BRUSHES') and R.random() < .8:
+            tap(410, 26, 300); tap(200, 309, 400)
+            for _ in range(R.choice([0, 0, 1, 2, 5, 9])): p(f'4 0 1 0 500 500 -{R.randint(1, 3)}\nwait 60')
+            p('wait 300'); tap(500, R.choice([175, 253, 331, 409, 487, 565, 640]), 400); return let_go()
         tap(410, 26, 300); tap(200, R.choice([235, 235, 279, 279, 323, 367, 411, 455, 499, 543, 587, 631, 675]), 300); tap(500, R.choice([175, 253, 331, 409, 487]), 300); let_go()
     def colour():
         tap(877, 26, 400); tap(726 + 44 * R.randrange(8), 556 + 44 * R.randrange(3), 200)
@@ -60,6 +65,8 @@ def script(seed, steps):
     def size(): tap(30, R.uniform(190, 370)); 
     def pen(): key(80); [tap(*at()) for _ in range(R.randint(2, 6))]; key(13); let_go(); key(66)
     does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (fill, 3), (shape, 4), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    if os.environ.get('BRUSHES'):
+        does = [d for d in does if d[0] is not place]; tap(410, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
     return '\n'.join(o) + '\n'
@@ -73,7 +80,7 @@ def one(program, folder, seed, steps):
         with open(T + '/place.svg', 'w') as f: f.write(SVG)
         for n, s in (('screen', script(seed, steps) + show(f'{O}-screen.png')), ('again', 'wait 3000\n' + show(f'{O}-again.png'))):
             with open(f'{O}-{n}.txt', 'w') as f: f.write(s)
-            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=f'{O}-{n}.txt', DS_DIALOG=T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=f'{O}-{n}.txt', DS_DIALOG=os.environ.get('BRUSHES') or T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
             with open(f'{O}-{n}.log', 'w') as log:
                 try: r = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 600))).returncode
                 except subprocess.TimeoutExpired: return seed, 'too long', time.time() - t
@@ -85,8 +92,23 @@ def one(program, folder, seed, steps):
         return seed, None if much <= 12 and some <= 600 else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
     finally: shutil.rmtree(T, ignore_errors=True)
 
+def fills(program, folder):
+    """Textured, faint and see-through fills, each with a full one on it: that has to be full. What the first left in the stencil once turned the second inside out."""
+    import gzip
+    T = tempfile.mkdtemp(); os.mkdir(T + '/d'); P = f'{folder}/fills.png'
+    with gzip.open(os.path.dirname(os.path.abspath(__file__)) + '/fills.slop.gz') as a, open(T + '/d/autosave.slop', 'wb') as b: shutil.copyfileobj(a, b)
+    with open(T + '/s', 'w') as f: f.write('wait 5000\n' + show(P))
+    env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+    subprocess.run([program], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200); shutil.rmtree(T, ignore_errors=True)
+    p = Image.open(P).convert('RGB'); full = lambda q: q[0] > 200 and q[1] < 110 and q[2] < 60; bad = 0
+    for i in range(6):
+        x, y = 173 + i % 3 * 336.5, 117.5 + i // 3 * 328 # the corner of each, on a screen of 1280 x 800
+        inside = [p.getpixel((round(x + a), round(y + b))) for a in range(115, 146, 5) for b in range(100, 171, 5)]; outside = [p.getpixel((round(x + a), round(y + b))) for a in (58, 70, 200, 215) for b in range(35, 80, 5)]
+        if not all(map(full, inside)) or any(map(full, outside)): bad += 1
+    print(f'fills on fills: {bad} of 6 wrong' if bad else 'fills on fills: right', flush=True); return bad
+
 if __name__ == '__main__':
-    program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 0
+    program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
         for f in cf.as_completed([x.submit(one, program, folder, int(s), int(os.environ.get('STEPS', 30))) for s in sys.argv[3:]]):
             seed, wrong, took = f.result(); print(f'{seed}: {wrong or "the same"}, {took:.0f} s', flush=True)

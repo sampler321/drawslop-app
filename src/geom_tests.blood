@@ -135,6 +135,9 @@ test "svg import reads what Illustrator and Inkscape write" {
     let v = import_svg("<svg><style>.a{fill:#f00} rect{fill:#00f} g > circle.b , .z{fill:hsl(120 100% 25%)} path.b:hover{fill:red} ellipse.no{fill:red} path{fill:tomato!important}</style><rect class='a' width='9' height='9'/><rect width='9' height='9'/><g><circle class='b' r='9'/><circle r='9' fill='rebeccapurple'/></g><path class='b' d='M0 0h9v9z'/><ellipse class='yes' rx='9' ry='5' fill='HSL(300, 100%, 50%)'/></svg>")
     assert v.len() == 6 && near(v[0].fc.r, 1.0, 0.01) && near(v[1].fc.b, 1.0, 0.01) && near(v[2].fc.g, 0.5, 0.01) && near(v[2].fc.r, 0.0, 0.01)
     assert near(v[3].fc.b, 0.6, 0.01) && near(v[4].fc.g, 0.388, 0.01) && near(v[5].fc.r, 1.0, 0.01) && near(v[5].fc.g, 0.0, 0.01) && near(v[5].fc.b, 1.0, 0.01)
+    // Colours as Figma writes them; and what is only there to throw a shadow is not seen.
+    let v = import_svg("<svg><filter id='f'><feOffset in='SourceAlpha'/></filter><filter id='g'><feGaussianBlur in='SourceGraphic'/></filter><rect width='9' height='9' fill='var(--fill-0, #B88CD9)'/><rect width='9' height='9' filter='url(#f)'/><rect width='9' height='9' fill='var(--a, var(--b, red))' filter='url(#g)'/></svg>")
+    assert v.len() == 2 && near(v[0].fc.r, 0.7216, 0.01) && near(v[1].fc.r, 1.0, 0.01) && near(v[1].fc.g, 0.0, 0.01)
     // Broken lines: ten long, five apart, cut off straight; round ones are longer by a circle; and dots.
     let v = import_svg("<svg fill='none' stroke='#f00' stroke-width='4'><path d='M0 0H40' stroke-dasharray='10 5'/><path d='M0 0H40' stroke-dasharray='10,5' stroke-dashoffset='-5'/><path d='M0 0H10V10' stroke-dasharray='100'/><g stroke-linecap='round'><path d='M0 0H50' stroke-dasharray='0 10'/><path d='M0 0H50'/></g></svg>")
     assert v.len() == 5

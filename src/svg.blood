@@ -261,6 +261,11 @@ const COLOUR_NAMES: [str; 18] = [
 fn hsl_part(l: f32, q: f32, at: f32) -> f32 { l - q * 0.5 + q * clampf(at, 0.0, 1.0) }
 priv fn color(given: str) -> Option<Col> {
     let v = std.text.ascii_lower_str(given.trim())
+    // A colour by a name of the program it comes from, and after the comma what it is: Figma writes them so.
+    if v.starts_with("var(") {
+        let i = (v.find(",") ?? v.len()) + 1
+        return if i < v.len() { color(if v.ends_with(")") { v[i..v.len() - 1] } else { v[i..] }) } else { .Some(rgb(0)) }
+    }
     if v == "none" || v == "transparent" { return .None }
     if v.starts_with("#") && v.len() >= 7 {
         let n: u32 = 0
@@ -584,7 +589,7 @@ priv fn book_of(s: str) -> SvgBook {
         if s.byte(o - 1) != '/' { rules_of(s[o + 1..e], mut b.rules) }
         i = o + 1
     }
-    let again = s.contains("<use") || s.contains("clip-path") || s.contains("<mask")
+    let again = s.contains("<use") || s.contains("clip-path") || s.contains("<mask") || s.contains("<filter")
     let sized = false
     // The gradient whose colours are being told.
     let now: Option<u64> = .None
@@ -722,6 +727,8 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
             continue
         }
         if hide > 0 || c.gone { continue }
+        // A shadow: only that is seen of what it is drawn from. Sketch lays the shape once more under or over it for that, in black.
+        if attr(tag, "filter") is .Some(v) { if b.shadow(s, named(v)) { continue } }
         if is_tag(tag, "use") {
             if deep < 8 { if b.at.lookup(link_of(tag)) is .Some(at) {
                 let c = c
@@ -947,6 +954,12 @@ priv fn dash_ring(v: Vec<P>, way: P, h: f32, cap: u8) -> Option<Path> {
     for i in 0..two.len() { one.push(two[two.len() - 1 - i]) }
     if cap == 1 { for p in half_round(q[0], two[0]) { one.push(p) } }
     .Some(if one.len() < 7 { poly_path(one) } else { ring_path(one, clampf(h * 0.02, 0.005, 0.1)) })
+}
+/// Whether an effect shows nothing of the shape itself.
+priv fn SvgBook.shadow(b: SvgBook, s: str, name: str) -> bool {
+    let .Some(at) = b.at.lookup(name) else { return false }
+    let q = s[at..end_of(s, at)]
+    is_tag(q[1..], "filter") && q.contains("SourceAlpha") && !q.contains("SourceGraphic")
 }
 /// A page within the page, or a symbol: what is in it is laid in its frame, as large as that allows, and shows no further than that.
 priv fn SvgBook.framed(mut b: SvgBook, tag: str, mut c: Ctx) {
