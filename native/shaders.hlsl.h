@@ -104,7 +104,7 @@ float4 ps(P i,out uint cov:SV_Coverage):SV_Target{cov=15;
  float A=saturate(al)*e*s.c0.a*((m==2||m==3||m==4)&&ribbon?lerp(1,pr,.35):pr); // dry media also use pressure as grain depth
  if(i.w<-1){ float d=length(i.uv); float f=max(fwidth(d),1e-4); A*=s.soft>.001?1-smoothstep(1-s.soft,1,d):saturate((1-d)/f+.5); }
  // A dot of a fill that shows nothing is still painted, with nothing: what is left out keeps its mark in the stencil, and the next fill there was turned inside out by it.
- if(A<.012){if(i.w!=0)discard;return float4(0,0,0,0);} return float4(saturate(c)*A,A);}
+ if(A<.012){if(i.w!=0)discard;A=0;} return float4(saturate(c)*A,A);}
 struct FI{float2 pos:POSITION;float2 uv:TEXCOORD0;float w:TEXCOORD2;float2 nx:TEXCOORD5;uint vid:SV_VertexID;}; // an outline edge and its pivot
 P vsfan(FI v){P o=(P)0;float2 p=v.vid==0||v.w<.5?v.uv:v.vid==1?v.pos:v.nx;o.sv=float4(dot(m0.xyz,float3(p,1))*vp.z*2-1,1-dot(m1.xyz,float3(p,1))*vp.w*2,0,1);return o;}
 float4 psnull(P i):SV_Target{return 0;}
