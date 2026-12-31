@@ -63,8 +63,8 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
  if(s.rough&&memcmp(s.m,f->m,24))return false;if(spotNow.on){joinBox(s.any,s.b,spotNow.b);s.any=true;}else s.bad=true;const bool part_=s.any&&!s.bad,lent=part_&&lend(d,a,c);
  if(!differs(items[t],now,f->m,r,part_?s.b:0,&whole,lent))return false;auto both=[](D3D11_RECT a,D3D11_RECT b){return D3D11_RECT{std::min(a.left,b.left),std::min(a.top,b.top),std::max(a.right,b.right),std::max(a.bottom,b.bottom)};};
  if(part_){if(whole.right>whole.left&&whole.bottom>whole.top){s.r=s.rough?both(s.r,whole):whole;s.rough=true;memcpy(s.m,f->m,24);}}else if(s.rough){r=both(r,s.r);s.rough=false;}
- const bool small=part_&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
- if(cheap&&!small&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
+ const bool spotty=part_&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
+ if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
  if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
