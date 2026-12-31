@@ -12,4 +12,7 @@ go() { SIMCTL_CHILD_DS_SCRIPT=$1 SIMCTL_CHILD_DS_KEEP=1 xcrun simctl launch --te
 go draw.txt drawn
 S=$(wc -c < "$H/Documents/bench/autosave.slop" 2>/dev/null || echo 0); echo "kept drawing: $((S)) bytes"; [ $((S)) -gt 1500 ] || { ls -lR "$H/Documents"; echo "the drawing was not kept"; exit 1; }
 xcrun simctl terminate "$D" "$ID" || true; go look.txt again
+# Names in other scripts, with the iPad's own fonts: letters.png is to be looked at. The brush is tapped, which opens the list.
+xcrun simctl terminate "$D" "$ID" || true; mkdir -p "$H/Documents/bench/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$H/Documents/bench/Brushes/$n.slopbrush"; done
+printf 'wait 2500\n1 1 7 0 496 68 0.5\nwait 60\n3 1 7 0 496 68 0\nwait 2500\n' > "$H/Documents/letters.txt"; go letters.txt letters
 cat "$O"/*.log | grep BENCH
