@@ -380,11 +380,11 @@ pub fn App.book_row(mut a: App, i: u64, x: f32, y: f32, w: f32) needs { Host, st
         tx = px + 46.0 * d
         a.group_pic(q, px, y + 6.0 * d, 40.0 * d, h - 12.0 * d)
         let room = end - tx - 4.0 * d
-        a.text(1, tx, mid - 8.0 * d, a.fitted(1, plain(name), room), ink)
+        a.text(1, tx, mid - 8.0 * d, a.fitted(1, name, room), ink)
         let much = if n > 0 && !all { "$n of ${q.items.len()}" } else { how_many(q.items.len(), "") }
         if r.held > 0 { much = "$much, ${a.held_word(r)}" }
         a.text(3, tx, mid + 9.0 * d, a.fitted(3, much, room), ink.fade(0.7))
-        if r.under == 3 { a.line(pt(tx, mid - 0.5 * d), pt(tx + a.text_w(1, a.fitted(1, plain(name), room)), mid - 0.5 * d), 1.2 * d, ink) }
+        if r.under == 3 { a.line(pt(tx, mid - 0.5 * d), pt(tx + a.text_w(1, a.fitted(1, name, room)), mid - 0.5 * d), 1.2 * d, ink) }
     } else {
         let e: view Shape = a.pool[items[r.from]].sh
         let c = Col { a: 1.0, ..(if e.stroke { e.sc } else { e.fc }) }
@@ -406,7 +406,7 @@ pub fn App.book_row(mut a: App, i: u64, x: f32, y: f32, w: f32) needs { Host, st
         let some = if n > 0 && !all { "$n of " } else { "" }
         if !some.is_empty() { say = ", $some${how_many(r.to - r.from, name)}" }
         let room = end - tx - 4.0 * d - a.text_w(3, say)
-        let s = a.fitted(1, plain(name), room)
+        let s = a.fitted(1, name, room)
         let ty = if r.held > 0 { mid - 8.0 * d } else { mid }
         a.text(1, tx, ty, s, ink)
         a.text(3, tx + a.text_w(1, s), ty, say, ink.fade(0.75))
@@ -706,7 +706,7 @@ pub fn App.book_drag(mut a: App, x: f32, y: f32, w: f32, z: Zone) needs { Host }
                 a.dot(pt(lx, y + q.y), 4.0 * d, t.on)
             }
         }
-        let s = a.fitted(1, plain(a.book.title), 150.0 * d)
+        let s = a.fitted(1, a.book.title, 150.0 * d)
         let tw = a.text_w(1, s) + 28.0 * d
         a.shadow(a.mouse.x - tw - 14.0 * d, a.mouse.y - 16.0 * d, tw, 32.0 * d, 9.0 * d)
         a.box(a.mouse.x - tw - 14.0 * d, a.mouse.y - 16.0 * d, tw, 32.0 * d, 9.0 * d, t.on)

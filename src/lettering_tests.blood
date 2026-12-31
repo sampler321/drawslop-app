@@ -1,0 +1,29 @@
+namespace drawslop
+
+test "letters of every script are shown, and a name a Mac took apart is whole again" {
+    assert spelled(on_screen("Łódź")) == "Łódź"
+    assert spelled(on_screen("花とガ")) == "花とガ"
+    assert spelled(on_screen("か${spelled([0x3099])}は${spelled([0x309a])}ウ${spelled([0x3099])}")) == "がぱヴ"
+    assert spelled(on_screen(spelled([0x1112, 0x1161, 0x11ab, 0x1100, 0x1173, 0x11af]))) == "한글"
+    assert spelled(on_screen("e${spelled([0x301])}")) == "e"
+    assert plain("Żółć Кисть 筆") == "Zolc Кисть 筆"
+}
+test "a letter is asked for once, has a width before it is there, and backspace takes a whole one" {
+    provide { Host, std.sys.Host } {
+        let a = App { font: Vec.filled(380, Glyph { adv: 7.0, h: 10.0 }) }
+        assert a.text_w(0, "筆") > 7.0
+        a.text(0, 0.0, 0.0, "筆筆", Col {})
+        assert a.strange.wants.len() == 2
+        a.fetch_letters()
+        assert a.strange.wants.len() == 0 && a.text_w(0, "筆筆") == 18.0
+        a.naming = Naming { what: 1 }
+        for c in [0x7b46u32, 0x43a, 0x1f58c] { let _ = a.name_type(c) }
+        assert spelled(a.naming.v) == "筆к🖌"
+    }
+    assert less_one("ab筆") == "ab" && less_one("") == "" && without_first("筆ab") == "ab"
+}
+test "a long name in another script is cut between letters" {
+    let a = App { font: Vec.filled(380, Glyph { adv: 7.0, h: 10.0 }) }
+    let s = a.fitted(1, "とても長いレイヤーの名前がここにあります", 120.0)
+    assert s.contains("...") && s.starts_with("と") && a.text_w(1, s) <= 120.0
+}

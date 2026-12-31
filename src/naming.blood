@@ -87,7 +87,7 @@ pub fn App.name_type(mut a: App, c: u32) -> bool {
         // The keyboard on the screen was put away: the window stays, to tap Done.
         27 => a.typing = false
         _ => {
-            if c < 32 || c > 126 && c < 192 || c >= 384 { return true }
+            if !for_names(c) { return true }
             if a.naming.all { a.naming.v.clear() }
             if a.naming.v.len() == 0 { k = 0 }
             if a.naming.v.len() < NAME_MOST {

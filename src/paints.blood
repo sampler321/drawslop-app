@@ -852,11 +852,10 @@ priv fn App.name_panel(mut a: App) needs { std.sys.Fs } {
 /// A character for the name.
 pub fn App.type_name(mut a: App, c: u32) -> bool {
     match c {
-        8 | 127 => a.pal.name = cut_text(a.pal.name, 0, if a.pal.name.len() > 0 { a.pal.name.len() - 1 } else { 0 })
+        8 | 127 => a.pal.name = less_one(a.pal.name)
         13 | 10 | 27 => a.typing = false
         _ => {
-            if c >= 32 && c < 127 && a.pal.name.len() < 28 { a.pal.name.push_byte(c.to_u8()) }
-            if c >= 192 && c < 384 && a.pal.name.len() < 28 { a.pal.name = "${a.pal.name}${plain(spelled([c]))}" }
+            if for_names(c) && letters(a.pal.name).len() < 28 { a.pal.name = "${a.pal.name}${spelled([tidy_letter(c)])}" }
         }
     }
     true

@@ -89,7 +89,7 @@ pub fn medium_of(p: Preset, set: str) -> u64 {
     if p.med > 0 && p.med <= 18 { return p.med }
     if p.b.mode == MODE_WATER { return 6 }
     if p.b.mode == MODE_OIL { return 8 }
-    let n = small(short_name(p.name))
+    let n = small(plain(short_name(p.name)))
     for r in RULES {
         if r.starts_with("set:") { continue }
         let q = r.split_once("|") ?? continue

@@ -119,7 +119,7 @@ pub fn App.lay_drag(mut a: App, x: f32, y: f32, w: f32, z: Zone) {
         a.box(x + 10.0 * d, ly - 1.25 * d, w - 20.0 * d, 2.5 * d, 1.2 * d, t.on)
         a.dot(pt(x + 10.0 * d, ly), 4.0 * d, t.on)
         a.clip_off()
-        let s = a.fitted(1, if ids.len() > 1 { "${ids.len()} layers" } else { plain(a.doc.layers[l].name) }, 150.0 * d)
+        let s = a.fitted(1, if ids.len() > 1 { "${ids.len()} layers" } else { a.doc.layers[l].name }, 150.0 * d)
         let tw = a.text_w(1, s) + 28.0 * d
         a.shadow(a.mouse.x - tw - 14.0 * d, a.mouse.y - 16.0 * d, tw, 32.0 * d, 9.0 * d)
         a.box(a.mouse.x - tw - 14.0 * d, a.mouse.y - 16.0 * d, tw, 32.0 * d, 9.0 * d, t.on)

@@ -9,7 +9,13 @@
 #include <string>
 #include <vector>
 
-static bool linuxFontMatch(int weight, std::string &outPath, int &outIndex) {
+// Calibrated pixel sizes matching Windows Segoe UI visual metrics.
+static const float LETTER_PX[FONTS] = {11.5f, 11.5f, 19.0f, 10.0f};
+static const int LETTER_WT[FONTS] = {400, 600, 650, 500};
+static void lettersAgain();
+
+/// The font for text of this weight, or, with a letter, the one that has that letter.
+static bool linuxFontMatch(int weight, std::string &outPath, int &outIndex, uint32_t letter = 0) {
   outPath.clear();
   outIndex = 0;
   if (!FcInit()) return false;
@@ -20,6 +26,8 @@ static bool linuxFontMatch(int weight, std::string &outPath, int &outIndex) {
   else if (weight >= 600) fcWeight = FC_WEIGHT_SEMIBOLD;
   else if (weight >= 500) fcWeight = FC_WEIGHT_MEDIUM;
   FcPatternAddInteger(pat, FC_WEIGHT, fcWeight);
+  FcCharSet *has = letter ? FcCharSetCreate() : nullptr;
+  if (has) { FcCharSetAddChar(has, letter); FcPatternAddCharSet(pat, FC_CHARSET, has); FcCharSetDestroy(has); }
   FcConfigSubstitute(nullptr, pat, FcMatchPattern);
   FcDefaultSubstitute(pat);
   FcResult res = FcResultNoMatch;
@@ -39,12 +47,11 @@ static bool linuxFontMatch(int weight, std::string &outPath, int &outIndex) {
 
 static void fonts() {
   SAFE(atlasV);
-  std::vector<uint8_t> atlas((size_t)AT * AT, 0);
+  std::vector<uint8_t> atlas((size_t)AT * ATH, 0);
   memset(glyphs, 0, sizeof(glyphs));
 
-  // Calibrated pixel sizes matching Windows Segoe UI visual metrics.
-  const float px[FONTS] = {11.5f, 11.5f, 19.0f, 10.0f};
-  const int wt[FONTS] = {400, 600, 650, 500};
+  const float *px = LETTER_PX;
+  const int *wt = LETTER_WT;
   const float scale = dpi > 0.f ? dpi : 1.f;
 
   FT_Library ft = nullptr;
@@ -123,9 +130,9 @@ static void fonts() {
         DsGlyph &g = glyphs[f * 95 + c];
         g = {
             (float)X / (float)AT,
-            (float)Y / (float)AT,
+            (float)Y / (float)ATH,
             (float)(X + pw) / (float)AT,
-            (float)(Y + ph) / (float)AT,
+            (float)(Y + ph) / (float)ATH,
             (float)pw,
             (float)ph,
             -2.f,
@@ -147,7 +154,7 @@ static void fonts() {
   if (ft) FT_Done_FreeType(ft);
 
   if (D) {
-    D3D11_TEXTURE2D_DESC d = {AT, AT, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_TEXTURE2D_DESC d = {AT, ATH, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     D3D11_SUBRESOURCE_DATA sd = {atlas.data(), AT};
     ID3D11Texture2D *t = nullptr;
     if (SUCCEEDED(D->CreateTexture2D(&d, &sd, &t)) && t) {
@@ -155,4 +162,53 @@ static void fonts() {
       SAFE(t);
     }
   }
+  lettersAgain();
+}
+
+/// A letter beyond the plain ones, from whatever font of the system has it. The fonts stay open: names in one script take them all from one or two.
+static bool letterOf(uint32_t c, int f, std::vector<uint8_t> &px, int &w, int &h, float &adv) {
+  static FT_Library ft;
+  static std::vector<std::pair<std::string, FT_Face>> open;
+  if (!ft && FT_Init_FreeType(&ft) != 0) { ft = nullptr; return false; }
+  const float z = LETTER_PX[f] * (dpi > 0.f ? dpi : 1.f);
+  FT_Face main = nullptr, face = nullptr;
+  for (int k = 0; k < 2 && !face; k++) {
+    std::string path;
+    int idx = 0;
+    if (!linuxFontMatch(LETTER_WT[f], path, idx, k ? c : 0)) continue;
+    const std::string key = path + "#" + std::to_string(idx);
+    FT_Face q = nullptr;
+    for (auto &o : open) if (o.first == key) q = o.second;
+    if (!q) {
+      if (FT_New_Face(ft, path.c_str(), (FT_Long)idx, &q) != 0) continue;
+      open.push_back({key, q});
+    }
+    if (FT_Set_Pixel_Sizes(q, 0, (FT_UInt)std::max(1l, lroundf(z))) != 0) continue; // pictures of one size only, as colour fonts have
+    if (!main) main = q;
+    if (FT_Get_Char_Index(q, c)) face = q;
+  }
+  if (!main || !face) return false;
+  // As high as the plain letters, and on their line.
+  int base = std::max(1, (int)lroundf(z * 1.079f));
+  h = std::max(1, (int)ceilf(z * 1.33f));
+  const int asc = (int)((main->size->metrics.ascender + 63) >> 6), desc = (int)((-main->size->metrics.descender + 63) >> 6);
+  if (asc > 0 && asc + std::max(0, desc) > h) h = asc + std::max(0, desc);
+  if (asc > 0) base = std::clamp(asc, 1, std::max(1, h - 1));
+  if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) return false;
+  const FT_GlyphSlot slot = face->glyph;
+  const FT_Bitmap &bm = slot->bitmap;
+  adv = (float)slot->advance.x / 64.f;
+  if (bm.pixel_mode != FT_PIXEL_MODE_GRAY && bm.pixel_mode != FT_PIXEL_MODE_MONO) return false;
+  w = std::max(4, (int)ceilf(adv) + 4);
+  px.assign((size_t)w * h, 0);
+  for (int y = 0; y < (int)bm.rows; y++) {
+    const int dy = base - slot->bitmap_top + y;
+    if (dy < 0 || dy >= h) continue;
+    const uint8_t *row = bm.pitch >= 0 ? bm.buffer + (size_t)y * bm.pitch : bm.buffer + (size_t)(bm.rows - 1 - y) * (size_t)(-bm.pitch);
+    for (int x = 0; x < (int)bm.width; x++) {
+      const int dx = 2 + slot->bitmap_left + x;
+      if (dx >= 0 && dx < w) px[(size_t)dy * w + dx] = bm.pixel_mode == FT_PIXEL_MODE_GRAY ? row[x] : (row[x >> 3] & (0x80u >> (x & 7))) ? 255 : 0;
+    }
+  }
+  return true;
 }

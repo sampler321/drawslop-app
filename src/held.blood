@@ -52,7 +52,7 @@ fn App.held_word(a: App, r: Line) -> str {
     match r.held {
         1 => "Layer: only on paint below"
         2 => "Area: inside an outline"
-        3 => "Mask: ${plain(a.book.words[r.by])}"
+        3 => "Mask: ${a.book.words[r.by]}"
         _ => ""
     }
 }

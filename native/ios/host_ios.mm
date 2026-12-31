@@ -34,7 +34,7 @@
 static std::atomic<float>cwWant{0},chWant{0};static NSCursor*cursor_; // the size of the window, and the pointer over it
 static std::atomic<bool>unseen{false};static const bool tests=getenv("DS_SCRIPT"); // whether the window is hidden behind others
 #endif
-static const int MAXL=64,AT=1024,FONTS=4,RING=2;
+static const int MAXL=64,AT=1024,ATH=2048,FONTS=4,RING=2;
 static const MTLPixelFormat PF=MTLPixelFormatBGRA8Unorm;
 static float cw=2224,ch=1668,dpi=2;static double t0_;static std::atomic<bool>force_{true};static float gpuMs;
 static std::vector<DsEv>Q;static std::mutex qm;static dispatch_semaphore_t wake,tick,inflight;static std::atomic<bool>active{true},pumped{false};
@@ -102,19 +102,29 @@ static id<MTLDepthStencilState>sten(uint32_t rm,uint32_t wm,MTLCompareFunction f
 static void grain(const uint8_t*px,int n){MTLTextureDescriptor*d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:n height:n mipmapped:YES];d.textureType=MTLTextureType2DArray;d.arrayLength=1;d.storageMode=MTLStorageModeShared;d.usage=MTLTextureUsageShaderRead;grainT=[D newTextureWithDescriptor:d];
  [grainT replaceRegion:MTLRegionMake2D(0,0,n,n)mipmapLevel:0 slice:0 withBytes:px bytesPerRow:n*4 bytesPerImage:n*n*4];id<MTLTexture>t=grainT;upload(^{id<MTLBlitCommandEncoder>b=[cmd() blitCommandEncoder];[b generateMipmapsForTexture:t];[b endEncoding];});}
 static void weave(){const int n=256;std::vector<uint8_t>g(n*n*4);srand(1);for(int y=0;y<n;y++)for(int x=0;x<n;x++){int weave=((x/8+y/8)&1)?(x%8)*6:(y%8)*6,v=185+weave-(rand()%40);uint8_t*q=&g[(y*n+x)*4];q[0]=q[1]=q[2]=(uint8_t)std::min(255,std::max(0,v));q[3]=255;}grain(g.data(),n);}
-static void fonts(){std::vector<uint8_t>a(AT*AT);CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();CGContextRef c=CGBitmapContextCreate(a.data(),AT,AT,8,AT,cs,kCGImageAlphaNone);CGColorSpaceRelease(cs);CGContextSetGrayFillColor(c,1,1);CGContextSetShouldSmoothFonts(c,false);
- // Cell height and baseline follow the Windows font, so the interface lays out the same.
- const float px[FONTS]={13,13,21,11},wt[FONTS]={0,.3f,.35f,.23f};int X=2,Y=2;
- for(int f=0;f<FONTS;f++){float z=px[f]*dpi;int H=(int)ceilf(z*1.33f),base=(int)roundf(z*1.079f);
+static const float LETTER_PX[FONTS]={13,13,21,11},LETTER_WT[FONTS]={0,.3f,.35f,.23f};
+static CTFontRef lettering(int f){const float z=LETTER_PX[f]*dpi;
 #if TARGET_OS_IPHONE
-  CTFontRef F=(CTFontRef)CFBridgingRetain([UIFont systemFontOfSize:z weight:wt[f]]);
+ return(CTFontRef)CFBridgingRetain([UIFont systemFontOfSize:z weight:LETTER_WT[f]]);
 #else
-  CTFontRef F=(CTFontRef)CFBridgingRetain([NSFont systemFontOfSize:z weight:wt[f]]);
+ return(CTFontRef)CFBridgingRetain([NSFont systemFontOfSize:z weight:LETTER_WT[f]]);
 #endif
+}
+/// A letter beyond the plain ones: the system itself finds a font that has it.
+static bool letterOf(uint32_t c,int f,std::vector<uint8_t>&px,int&w,int&h,float&adv){UniChar u[2]={(UniChar)c,0};int n=1;if(c>0xffff){u[0]=(UniChar)(0xd800+((c-0x10000)>>10));u[1]=(UniChar)(0xdc00+((c-0x10000)&1023));n=2;}NSString*s=[NSString stringWithCharacters:u length:n];if(!s)return false;const float z=LETTER_PX[f]*dpi;const int base=(int)roundf(z*1.079f);CTFontRef F=lettering(f);
+ NSAttributedString*t=[[NSAttributedString alloc]initWithString:s attributes:@{(id)kCTFontAttributeName:(__bridge id)F,(id)kCTForegroundColorFromContextAttributeName:@YES}];CTLineRef l=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)t);adv=(float)CTLineGetTypographicBounds(l,0,0,0);h=(int)ceilf(z*1.33f);w=std::clamp((int)ceil(adv)+4,4,(int)AT/2);px.assign((size_t)w*h,0);
+ CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();CGContextRef x=CGBitmapContextCreate(px.data(),w,h,8,w,cs,kCGImageAlphaNone);CGColorSpaceRelease(cs);if(x){CGContextSetGrayFillColor(x,1,1);CGContextSetShouldSmoothFonts(x,false);CGContextSetTextPosition(x,2,h-base);CTLineDraw(l,x);CGContextRelease(x);}CFRelease(l);CFRelease(F);return x!=0;}
+static void letterIn(int x,int y,int w,int h,const uint8_t*px){if(atlasT)[atlasT replaceRegion:MTLRegionMake2D(x,y,w,h)mipmapLevel:0 withBytes:px bytesPerRow:w];}
+static void lettersAgain();
+static void fonts(){std::vector<uint8_t>a(AT*ATH);CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();CGContextRef c=CGBitmapContextCreate(a.data(),AT,AT,8,AT,cs,kCGImageAlphaNone);CGColorSpaceRelease(cs);CGContextSetGrayFillColor(c,1,1);CGContextSetShouldSmoothFonts(c,false);
+ // Cell height and baseline follow the Windows font, so the interface lays out the same.
+ int X=2,Y=2;
+ for(int f=0;f<FONTS;f++){float z=LETTER_PX[f]*dpi;int H=(int)ceilf(z*1.33f),base=(int)roundf(z*1.079f);CTFontRef F=lettering(f);
   for(int i=0;i<95;i++){UniChar u=(UniChar)(32+i);CGGlyph g=0;CTFontGetGlyphsForCharacters(F,&u,&g,1);CGSize adv;CTFontGetAdvancesForGlyphs(F,kCTFontOrientationHorizontal,&g,&adv,1);int pw=(int)ceil(adv.width)+4;if(X+pw+2>AT){X=2;Y+=H+3;}
-   CGPoint p={(CGFloat)X+2,(CGFloat)(AT-Y-base)};CTFontDrawGlyphs(F,&g,&p,1,c);glyphs[f*95+i]={(float)X/AT,(float)Y/AT,(float)(X+pw)/AT,(float)(Y+H)/AT,(float)pw,(float)H,-2,0,(float)adv.width};X+=pw+2;}
+   CGPoint p={(CGFloat)X+2,(CGFloat)(AT-Y-base)};CTFontDrawGlyphs(F,&g,&p,1,c);glyphs[f*95+i]={(float)X/AT,(float)Y/ATH,(float)(X+pw)/AT,(float)(Y+H)/ATH,(float)pw,(float)H,-2,0,(float)adv.width};X+=pw+2;}
   X=2;Y+=H+3;CFRelease(F);}
- CGContextRelease(c);MTLTextureDescriptor*d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:AT height:AT mipmapped:NO];d.storageMode=MTLStorageModeShared;atlasT=[D newTextureWithDescriptor:d];[atlasT replaceRegion:MTLRegionMake2D(0,0,AT,AT)mipmapLevel:0 withBytes:a.data()bytesPerRow:AT];}
+ CGContextRelease(c);MTLTextureDescriptor*d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:AT height:ATH mipmapped:NO];d.storageMode=MTLStorageModeShared;atlasT=[D newTextureWithDescriptor:d];[atlasT replaceRegion:MTLRegionMake2D(0,0,AT,ATH)mipmapLevel:0 withBytes:a.data()bytesPerRow:AT];lettersAgain();}
+#include "../letters.h"
 static void leanTargets(MTLRenderPipelineDescriptor*d){d.colorAttachments[0].pixelFormat=MTLPixelFormatR16Float;d.colorAttachments[1].pixelFormat=MTLPixelFormatRG8Unorm;}
 static bool gpu(){D=MTLCreateSystemDefaultDevice();if(!D)return false;CQ=[D newCommandQueue];NSError*e=nil;if(!brush(HLSL_CUSTOM_DEFAULT,nullptr))return false;id<MTLLibrary>l=lib(1,"",&e);if(!l){NSLog(@"shaders: %@",e);return false;}
  pClear=pipe(l,@"vsq",nil,4,false,2,&e);pComp=pipe(l,@"vsq",@"pscomp",1,false,0,&e);pArt=pipe(l,@"vsq",@"psart",1,false,0,&e);pCopy=pipe(l,@"vsq",@"pscopy",4,false,0,&e);pRaw=pipe(l,@"vsq",@"psraw",1,false,0,&e);pOver=pipe(l,@"vsq",@"psraw",1,false,1,&e);pAtop=pipe(l,@"vsq",@"psraw",1,false,4,&e);pPhoto=pipe(l,@"vsq",@"psphoto",1,false,1,&e);pZero=pipe(l,@"vsq",@"pszero",1,false,0,&e);pUi=pipe(l,@"vsui",@"psui",4,true,1,&e);pThumb=pipe(l,@"vsui",@"psthumb",4,true,1,&e);

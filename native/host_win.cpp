@@ -45,7 +45,7 @@ extern "C"{__declspec(dllexport) DWORD NvOptimusEnablement=1;__declspec(dllexpor
 #define LAST C->last=true;
 #define WITH_DS(r) ((r)==msR?dsV:0) // the same target as the strokes that follow: a tablet writes one to memory before it goes on with another
 #endif
-static const int MAXL=64; static const UINT AT=1024; static const int FONTS=4;
+static const int MAXL=64; static const UINT AT=1024,ATH=2048; /* the picture of letters: plain ones above, all others below, see letters.h */ static const int FONTS=4;
 #ifdef _WIN32
 #include "win/spot.h"
 typedef Chip Chip1;
@@ -226,17 +226,27 @@ static void put(ID3D11Buffer*b,const void*p,size_t n){if(!n)return;if(!b){torn=t
 #endif
 #ifdef _WIN32
 // Every letter is drawn Q times as large and brought back: at its own size GDI pulls it onto whole dots, and on a screen at 100% it was another letter.
-static void fonts(){SAFE(atlasV);const int Q=dpi>2?4:8,R=(int)(44*dpi)*Q;BITMAPINFO bi={{sizeof(BITMAPINFOHEADER),R,-R,1,32}};void*bits=0;HDC dc=CreateCompatibleDC(0);HBITMAP bm=CreateDIBSection(dc,&bi,0,&bits,0,0);HGDIOBJ b0=SelectObject(dc,bm);std::vector<uint8_t>a(AT*AT);
- SetTextColor(dc,0xffffff);SetBkMode(dc,TRANSPARENT);float px[FONTS]={13.f,13.f,21.f,11.f};int wt[FONTS]={400,600,650,500};int X=2,Y=2;
- auto font=[&](int f,int q){return CreateFontW(-(int)lroundf(px[f]*dpi*q),0,0,0,wt[f],0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");};
+static const float LETTERS[FONTS]={13.f,13.f,21.f,11.f};static const int WEIGHTS[FONTS]={400,600,650,500};
+static HFONT lettering(int f,int q){return CreateFontW(-(int)lroundf(LETTERS[f]*dpi*q),0,0,0,WEIGHTS[f],0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");}
+static bool letterOf(uint32_t c,int f,std::vector<uint8_t>&px,int&w,int&h,float&adv){const int Q=dpi>2?4:8;HDC dc=CreateCompatibleDC(0);if(!dc)return false;wchar_t s[3]={(wchar_t)c,0,0};int n=1;if(c>0xffff){s[0]=(wchar_t)(0xd800+((c-0x10000)>>10));s[1]=(wchar_t)(0xdc00+((c-0x10000)&1023));n=2;}
+ HFONT hf=lettering(f,1);HGDIOBJ o=SelectObject(dc,hf);TEXTMETRICW tm,big;GetTextMetricsW(dc,&tm);SelectObject(dc,o);DeleteObject(hf);hf=lettering(f,Q);o=SelectObject(dc,hf);GetTextMetricsW(dc,&big);SIZE z={};GetTextExtentPoint32W(dc,s,n,&z);adv=(float)z.cx/Q;h=tm.tmHeight;w=std::min((int)((z.cx+Q-1)/Q)+4,(int)AT/2);const int R=w*Q,B=h*Q;
+ // Windows itself takes a letter this font lacks from one that has it.
+ BITMAPINFO bi={{sizeof(BITMAPINFOHEADER),R,-B,1,32}};void*bits=0;HBITMAP bm=CreateDIBSection(dc,&bi,0,&bits,0,0);if(bm&&bits){HGDIOBJ b0=SelectObject(dc,bm);SetTextColor(dc,0xffffff);SetBkMode(dc,TRANSPARENT);memset(bits,0,(size_t)R*4*B);TextOutW(dc,2*Q,tm.tmAscent*Q-big.tmAscent,s,n);GdiFlush();px.assign((size_t)w*h,0);
+  for(int y=0;y<h;y++)for(int x=0;x<w;x++){unsigned k=0;for(int v=0;v<Q;v++){const uint8_t*r=(const uint8_t*)bits+((size_t)(y*Q+v)*R+x*Q)*4+1;for(int u=0;u<Q;u++)k+=r[u*4];}px[(size_t)y*w+x]=(uint8_t)((k+Q*Q/2)/(Q*Q));}SelectObject(dc,b0);}
+ if(bm)DeleteObject(bm);SelectObject(dc,o);DeleteObject(hf);DeleteDC(dc);return!px.empty();}
+static void lettersAgain();
+static void fonts(){SAFE(atlasV);const int Q=dpi>2?4:8,R=(int)(44*dpi)*Q;BITMAPINFO bi={{sizeof(BITMAPINFOHEADER),R,-R,1,32}};void*bits=0;HDC dc=CreateCompatibleDC(0);HBITMAP bm=CreateDIBSection(dc,&bi,0,&bits,0,0);HGDIOBJ b0=SelectObject(dc,bm);std::vector<uint8_t>a(AT*ATH);
+ SetTextColor(dc,0xffffff);SetBkMode(dc,TRANSPARENT);int X=2,Y=2;const auto font=lettering;
  for(int f=0;f<FONTS;f++){HFONT hf=font(f,1);HGDIOBJ o=SelectObject(dc,hf);TEXTMETRICW tm,big;GetTextMetricsW(dc,&tm);SelectObject(dc,o);DeleteObject(hf);hf=font(f,Q);o=SelectObject(dc,hf);GetTextMetricsW(dc,&big);const int ph=tm.tmHeight,down=tm.tmAscent*Q-big.tmAscent; // the line it stands on is a whole dot, where it was
   for(int c=0;c<95;c++){wchar_t s[2]={(wchar_t)(32+c),0};SIZE z;GetTextExtentPoint32W(dc,s,1,&z);int pw=std::min((z.cx+Q-1)/Q+4,(LONG)R/Q);if(X+pw+2>(int)AT){X=2;Y+=ph+3;}
    if(bits&&Y+ph<(int)AT){memset(bits,0,(size_t)R*4*std::min(R,ph*Q));TextOutW(dc,2*Q,down,s,1);GdiFlush();for(int y=0;y<ph&&(y+1)*Q<=R;y++)for(int x=0;x<pw;x++){unsigned n=0;for(int v=0;v<Q;v++){const uint8_t*r=(const uint8_t*)bits+((size_t)(y*Q+v)*R+x*Q)*4+1;for(int u=0;u<Q;u++)n+=r[u*4];}a[(size_t)(Y+y)*AT+X+x]=(uint8_t)((n+Q*Q/2)/(Q*Q));}}
-   DsGlyph&g=glyphs[f*95+c];g={(float)X/AT,(float)Y/AT,(float)(X+pw)/AT,(float)(Y+ph)/AT,(float)pw,(float)ph,-2,0,(float)z.cx/Q};X+=pw+2;}X=2;Y+=ph+3;SelectObject(dc,o);DeleteObject(hf);}
- SelectObject(dc,b0);D3D11_TEXTURE2D_DESC d={AT,AT,1,1,DXGI_FORMAT_R8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};D3D11_SUBRESOURCE_DATA sd={a.data(),AT};ID3D11Texture2D*t;D->CreateTexture2D(&d,&sd,&t);D->CreateShaderResourceView(t,0,&atlasV);SAFE(t);DeleteObject(bm);DeleteDC(dc);}
+   DsGlyph&g=glyphs[f*95+c];g={(float)X/AT,(float)Y/ATH,(float)(X+pw)/AT,(float)(Y+ph)/ATH,(float)pw,(float)ph,-2,0,(float)z.cx/Q};X+=pw+2;}X=2;Y+=ph+3;SelectObject(dc,o);DeleteObject(hf);}
+ SelectObject(dc,b0);D3D11_TEXTURE2D_DESC d={AT,ATH,1,1,DXGI_FORMAT_R8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};D3D11_SUBRESOURCE_DATA sd={a.data(),AT};ID3D11Texture2D*t;D->CreateTexture2D(&d,&sd,&t);D->CreateShaderResourceView(t,0,&atlasV);SAFE(t);DeleteObject(bm);DeleteDC(dc);lettersAgain();}
 #else
 static void fonts();
 #endif
+static void letterIn(int x,int y,int w,int h,const uint8_t*px){if(!atlasV)return;ID3D11Resource*r=0;atlasV->GetResource(&r);if(!r)return;const D3D11_BOX b={(UINT)x,(UINT)y,0,(UINT)(x+w),(UINT)(y+h),1};C->UpdateSubresource((ID3D11Texture2D*)r,0,&b,px,(UINT)w,0);SAFE(r);}
+#include "letters.h"
 /// Another screen, another size of lettering; the app asks for the new glyphs when it sees the scale change.
 void rescale(float to){if(to==dpi)return;dpi=to;if(D&&SUCCEEDED(D->GetDeviceRemovedReason()))fonts();}
 static void itemsGone(); // another brush shader or paper: what lies on the layers looks new, see win/part.h

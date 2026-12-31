@@ -37,6 +37,8 @@ pub extern service Host {
     fn pump(mut evs: [Ev], wait_ms: u32) -> i64 = "ds_pump"
     fn peek(mut evs: [Ev]) -> i64 = "ds_peek"
     fn glyphs(mut g: [Glyph]) = "ds_glyphs"
+    /// One letter beyond the plain ones, in one of the four letterings. 0: there is no room for more, and all of them have to be asked for again.
+    fn letter(c: u32, f: u32, mut g: [Glyph]) -> i32 = "ds_letter"
     fn verts(at: u64, v: [Vtx], keep: u32) -> i32 = "ds_verts"
     fn hands() -> i32 = "ds_hands"
     fn shapes(s: [GShape]) = "ds_shapes"

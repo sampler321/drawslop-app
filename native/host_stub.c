@@ -4,6 +4,7 @@
 int32_t ds_open(void){return 0;} void ds_info(DsInfo*i){memset(i,0,sizeof *i);i->w=1280;i->h=800;i->scale=1;}
 int64_t ds_peek(DsEv*e,size_t n){(void)e;(void)n;return 0;}
 int64_t ds_pump(DsEv*e,size_t n,uint32_t w){(void)e;(void)n;(void)w;return -1;}
+int32_t ds_letter(uint32_t c,uint32_t f,DsGlyph*g,size_t n){(void)c;(void)f;if(n){memset(g,0,sizeof *g);g->adv=9;}return 1;}
 void ds_glyphs(DsGlyph*g,size_t n){for(size_t i=0;i<n;i++){memset(&g[i],0,sizeof *g);g[i].adv=7;}}
 int32_t ds_verts(uint64_t o,const DsVtx*v,size_t n,uint32_t keep){(void)o;(void)v;(void)n;(void)keep;return 1;}
 int32_t ds_hands(void){return 0;}

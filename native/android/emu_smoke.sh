@@ -32,5 +32,9 @@ adb shell kill -SEGV "$(pid)"; sleep 4; open; sleep 14; snap 6-crashed; N=$(adb 
 [ -n "$N" ] && adb shell cat "$N" | grep -q SIGSEGV && say "the crash is written down" ok || say "no note of the crash" no
 adb shell input tap 2388 62; sleep 2; snap 7-menu; adb shell input tap 2090 872; sleep 5; snap 8-send
 adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -qiE 'chooser|resolver|intentresolver' && say "the note can be sent" ok || say "the note can not be sent" no
+# Names in other scripts, with Android's own fonts: 9-letters.png is to be looked at.
+D=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name autosave.slop 2>/dev/null | head -1 | tr -d '\r'); D=${D%/*}; adb shell am force-stop app.drawslop; adb shell mkdir -p "$D/Brushes"
+i=0; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do i=$((i+1)); echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$W/s$i"; adb push "$W/s$i" "/data/local/tmp/s$i" > /dev/null; adb shell "cp /data/local/tmp/s$i '$D/Brushes/$n.slopbrush'"; done
+adb shell "chown -R \$(stat -c %u:%g '$D') '$D/Brushes'; chmod -R 770 '$D/Brushes'; restorecon -R '$D/Brushes'"; open; sleep 16; adb shell input tap 725 62; sleep 4; snap 9-letters; [ -n "$(pid)" ] && say "it runs with names in other scripts" ok || say "names in other scripts end it" no
 adb logcat -d > "$O/log.txt"; grep -E ' [IWEF] drawslop|FATAL|F DEBUG  ' "$O/log.txt" | cut -c1-240 | tail -50
 adb emu kill > /dev/null 2>&1; [ $bad = 0 ] && echo "ALL OK"; exit $bad

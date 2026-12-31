@@ -610,6 +610,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
     let evs: Vec<Ev> = Vec.filled(512, Ev {})
     let built = false
     while !a.quit {
+        a.fetch_letters()
         let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.opening
         let got = Host.pump(mut evs, if live_now || a.saving.on { 0 } else { 200 })
         if got < 0 { break }
@@ -619,6 +620,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         if info.scale != a.dpi {
             // The window moved to a screen with another scale: its letters come in another size.
             Host.glyphs(mut a.font)
+            a.strange = Strange {}
             a.frames = 3
             a.rescaled(info.scale, info.w, info.h)
         }

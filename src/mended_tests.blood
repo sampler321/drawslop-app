@@ -1,13 +1,13 @@
 namespace drawslop
 
-test "names of drawings and palettes take letters from all over Europe, without their accents" {
+test "names of drawings and palettes take letters from all over Europe, and those of other scripts" {
     provide { Host, std.sys.Host } {
         let a = App {}
         a.form.go_to(4)
         for c in [0x141u32, 0xf3, 0x64, 0x17a, 0x20, 0x17c, 0x15b] { let _ = a.type_form(c) }
-        assert a.form.name == "Lodz zs"
+        assert a.form.name == "Łódź żś"
         for c in [0x17bu32, 0xf3, 0x142, 0x107] { let _ = a.type_name(c) }
-        assert a.pal.name == "Zolc"
+        assert a.pal.name == "Żółć"
     }
 }
 test "a tip or paper that can not be read is a plain one, not that of another brush" {

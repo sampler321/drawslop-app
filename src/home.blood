@@ -397,7 +397,7 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
         if !shown { a.text_mid(3, x + cw * 0.5, y + ph * 0.5, if a.home.dead.contains(name) { "No preview" } else { "..." }, t.dim) }
         let hit = a.tap(6000 + i * 2, x, y, cw, ph)
         let tw = cw - 48.0 * d
-        a.text(1, x + 4.0 * d, y + ph + 17.0 * d, a.fitted(1, plain(name), tw), t.ink)
+        a.text(1, x + 4.0 * d, y + ph + 17.0 * d, a.fitted(1, name, tw), t.ink)
         let left = a.days_left(a.home.ties, name)
         let note = if bin { if left == 1 { "1 day left" } else { "$left days left" } } else { if now { "Open now" } else { when_words(q.at, a.wall, a.zone) } }
         a.text(3, x + 4.0 * d, y + ph + 35.0 * d, note, if now { t.on } else { t.dim })
@@ -457,7 +457,7 @@ fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
             0 => {
                 a.home.asks = 2
                 a.home.done = false
-                a.form.name = plain(name)
+                a.form.name = name
                 a.form.go_to(4)
                 a.typing = true
             }
@@ -481,7 +481,7 @@ fn App.ask_delete(mut a: App) needs { Host, std.sys.Fs } {
     a.panel(x, y, w, h)
     if a.tap(1806, x, y, w, h) {}
     let name = a.home.of.clone()
-    a.text(2, x + 24.0 * d, y + 38.0 * d, a.fitted(2, "Delete ${plain(name)}?", w - 48.0 * d), t.ink)
+    a.text(2, x + 24.0 * d, y + 38.0 * d, a.fitted(2, "Delete ${name}?", w - 48.0 * d), t.ink)
     a.text(0, x + 24.0 * d, y + 72.0 * d, "It goes to Recently deleted. You can put it back for", t.dim)
     a.text(0, x + 24.0 * d, y + 91.0 * d, "30 days, after that it is gone.", t.dim)
     let bw = (w - 58.0 * d) * 0.5
@@ -521,7 +521,7 @@ fn App.ask_name(mut a: App) needs { Host, std.sys.Fs } {
     a.typing = false
     let name = a.home.of.clone()
     // Untouched means unchanged, also where the name has letters this app can't show.
-    if a.form.name != plain(name) { let _ = a.rename_past(name, a.form.name.clone()) }
+    if a.form.name != name { let _ = a.rename_past(name, a.form.name.clone()) }
     a.list_cards()
 }
 fn App.ask_size(mut a: App) needs { Host, std.sys.Fs } {

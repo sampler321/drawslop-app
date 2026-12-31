@@ -365,7 +365,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.thumb(l, x + 18.0 * d + ix, ry + 9.0 * d, 64.0 * d, rh - 18.0 * d)
         let name = a.doc.layers[l].name.clone()
         let ink = if on && !part { rgb(0xffffff) } else { t.ink }
-        a.text(1, x + 92.0 * d + ix, ry + rh * 0.5 - 8.0 * d, a.fitted(1, plain(name), w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix), ink)
+        a.text(1, x + 92.0 * d + ix, ry + rh * 0.5 - 8.0 * d, a.fitted(1, name, w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix), ink)
         let sub = "${BLENDS[a.doc.layers[l].blend % 12]}  ${(a.doc.layers[l].opacity * 100.0).to_u64()}%"
         if a.doc.layers[l].ghost { sub = "Hidden, still clips" }
         if a.doc.layers[l].clip { if a.base_of(l) is .Some(b) {
@@ -373,8 +373,8 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             // As in Photoshop: a bent arrow down to the layer it is clipped to.
             a.bent_arrow(x + 17.0 * d + (if a.book.choose { 26.0 * d } else { 0.0 }), ry + rh * 0.36, ry + rh * 0.74, 7.0 * d, t.on.mix(t.ink, 0.35))
         } }
-        if a.has_clipped(l) { a.line(pt(x + 92.0 * d + ix, ry + rh * 0.5 + 0.5 * d), pt(x + 92.0 * d + ix + a.text_w(1, a.fitted(1, plain(name), w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix)), ry + rh * 0.5 + 0.5 * d), 1.2 * d, ink) }
-        a.text(3, x + 92.0 * d + ix, ry + rh * 0.5 + 9.0 * d, a.fitted(3, plain(sub), w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix), ink.fade(0.7))
+        if a.has_clipped(l) { a.line(pt(x + 92.0 * d + ix, ry + rh * 0.5 + 0.5 * d), pt(x + 92.0 * d + ix + a.text_w(1, a.fitted(1, name, w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix)), ry + rh * 0.5 + 0.5 * d), 1.2 * d, ink) }
+        a.text(3, x + 92.0 * d + ix, ry + rh * 0.5 + 9.0 * d, a.fitted(3, sub, w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix), ink.fade(0.7))
         let ex = x + w - 32.0 * d
         a.icon(if a.doc.layers[l].visible && !a.doc.layers[l].ghost { I_EYE } else { I_EYE_OFF }, ex, ry + rh * 0.5, 18.0 * d, ink.fade(if a.doc.layers[l].visible { 0.9 } else { 0.5 }))
         if a.held(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh, 450.0, 0.0) { a.solo(l) }

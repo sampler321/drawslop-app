@@ -165,7 +165,7 @@ pub fn App.mine_part(mut a: App, x: f32, y: f32, cw: f32, cols: u64, top: f32, b
         if by > bottom || by + ch < top { continue }
         a.box(bx + 3.0 * d, by + 3.0 * d, cw - 6.0 * d, cw - 6.0 * d, 9.0 * d, if a.over(bx, by, cw, ch) && !a.scrolling { t.field } else { t.panel.mix(t.ink, 0.05) })
         a.stamp_ui(MINE_KEY - STAMP_KEY + a.mine[i].id, bx + cw * 0.5, by + cw * 0.5, cw * 0.5 - 8.0 * d, t.ink)
-        a.text_mid(3, bx + cw * 0.5, by + cw + 6.0 * d, a.fitted(3, plain(a.mine[i].name), cw), t.dim)
+        a.text_mid(3, bx + cw * 0.5, by + cw + 6.0 * d, a.fitted(3, a.mine[i].name, cw), t.dim)
         a.icon(I_TRASH, bx + cw - 18.0 * d, by + 18.0 * d, 15.0 * d, if a.sure == a.mine[i].id { rgb(0xf2614a) } else { t.dim })
         if a.tap(4300 + i * 2, bx, by, cw, ch) { pick = .Some(i) }
         if a.tap(4301 + i * 2, bx + cw - 44.0 * d, by, 44.0 * d, 44.0 * d) { gone = a.mine[i].id }

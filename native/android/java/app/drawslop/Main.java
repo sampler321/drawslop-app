@@ -486,6 +486,15 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         return ok;
     }
     /** Four sets of letters in one picture; cells and baseline follow the Windows font, so the interface lays out the same. */
+    /** One letter beyond the plain ones; Android takes it from whatever font has it. o: how wide and high its picture is, and how far it goes on. */
+    static byte[] letter(int code, int f, float dpi, float[] o) {
+        float[] px = {13, 13, 21, 11}; int[] wt = {400, 600, 650, 500}; Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        float z = px[f] * dpi; int h = (int) Math.ceil(z * 1.33f), base = Math.round(z * 1.079f); p.setTextSize(z); p.setTypeface(Typeface.create(Typeface.SANS_SERIF, wt[f], false));
+        String s = new String(Character.toChars(code)); float adv = p.measureText(s); o[2] = adv; if (!p.hasGlyph(s)) return new byte[0];
+        int w = (int) Math.ceil(adv) + 4; Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8); new Canvas(b).drawText(s, 2, base, p);
+        byte[] raw = new byte[b.getRowBytes() * h], v = new byte[w * h]; b.copyPixelsToBuffer(ByteBuffer.wrap(raw)); for (int y = 0; y < h; y++) System.arraycopy(raw, y * b.getRowBytes(), v, y * w, w);
+        o[0] = w; o[1] = h; return v;
+    }
     static byte[] letters(int at, float dpi, float[] g) {
         Bitmap b = Bitmap.createBitmap(at, at, Bitmap.Config.ALPHA_8); Canvas c = new Canvas(b); Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         float[] px = {13, 13, 21, 11}; int[] wt = {400, 600, 650, 500}; int x = 2, y = 2;

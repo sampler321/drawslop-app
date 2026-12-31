@@ -18,7 +18,7 @@ const NUMB: str = "\t"
 
 /// Paint that keeps moving or mixing on the canvas. They have a group of their own, on top.
 pub fn is_live(p: Preset) -> bool { p.group < 5 && (p.b.mode >= MODE_WATER || (p.b.mode == MODE_DAB && p.b.dab.tool == 2) || p.name.starts_with("Live ") && p.b.mode != MODE_RIBBON) }
-/// Letters the interface can draw: accents come off, the rest of the unusual ones become a space.
+/// For searching and sorting: accents come off, letters of other scripts stay.
 pub fn plain(s: str) -> str {
     let o: Vec<u8> = []
     let from = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty"
@@ -43,14 +43,20 @@ pub fn plain(s: str) -> str {
             // Curly quotes and dashes.
             let e = s.byte(i + 1)
             if e == 147 || e == 148 { o.push(45) } else { if e == 152 || e == 153 { o.push(39) } else { if e == 156 || e == 157 { o.push(34) } } }
-        } else { o.push(32) } } }
+        } else {
+            o.push(b)
+            while i < s.len() && s.byte(i) >= 128 && s.byte(i) < 192 {
+                o.push(s.byte(i))
+                i += 1
+            }
+        } } }
         while i < s.len() && s.byte(i) >= 128 && s.byte(i) < 192 { i += 1 }
     }
     std.text.from_utf8(o) ?? ""
 }
 /// The brush's own name. Makers put the set's name in front of every brush, where the list already says it.
 pub fn short_name(s: str) -> str {
-    let q = plain(s)
+    let q = s.clone()
     let p = q.split_once(" - ") ?? return q
     if p.before.len() > 7 && p.after.len() > 1 && (p.before.contains("Brush") || p.before.contains("'s ")) { p.after.clone() } else { q }
 }
@@ -71,21 +77,22 @@ fn cut_text(s: str, from: u64, to: u64) -> str {
 /// Cuts text to a width, in the middle: names that begin alike are told apart by their end.
 pub fn App.fitted(a: App, f: u64, s: str, w: f32) -> str {
     if a.text_w(f, s) <= w { return s.clone() }
-    let n = s.len()
-    if n < 8 { return s.clone() }
+    let v = letters(s)
+    let n = v.len()
+    if n < 3 || n < 8 && !odd(s) { return s.clone() }
     let tails: [u64; 3] = [7, 3, 0]
     for tail in tails {
-        if tail == 7 && n <= 20 { continue }
-        let end = cut_text(s, n - tail, n)
+        if tail == 7 && n <= 20 || tail >= n { continue }
+        let end = spelled(v.slice(n - tail, n))
         let k = n - tail
         while k > 1 {
             k -= 1
-            let q = "${cut_text(s, 0, k).trim()}...${end.trim()}"
+            let q = "${spelled(v.slice(0, k)).trim()}...${end.trim()}"
             // With little room more letters of its beginning say more than its end.
             if a.text_w(f, q) <= w && (k > 2 || tail == 0) { return q }
         }
     }
-    cut_text(s, 0, 2)
+    spelled(v.slice(0, 2))
 }
 
 // ---- What it remembers
@@ -214,7 +221,7 @@ pub fn App.type_in(mut a: App, c: u32) -> bool {
     match c {
         8 | 127 => {
             let n = a.query.len()
-            if n > 0 { a.query = cut_text(a.query, 0, n - 1) }
+            if n > 0 { a.query = less_one(a.query) }
         }
         13 | 10 => {
             // Return takes the first brush found.
@@ -231,7 +238,7 @@ pub fn App.type_in(mut a: App, c: u32) -> bool {
         _ => {
             if c >= 32 && c < 127 && a.query.len() < 40 { a.query.push_byte(c.to_u8()) }
             // Accents are left out of names and searches alike.
-            if c >= 192 && c < 384 { a.query = "${a.query}${plain(spelled([c]))}" }
+            if c >= 160 && for_names(c) && a.query.len() < 40 { a.query = "${a.query}${plain(spelled([c]))}" }
         }
     }
     a.scroll[0] = 0.0
@@ -345,7 +352,7 @@ fn App.set_twigs(a: App) -> Vec<Twig> {
         let to = at + 1
         while !lib.is_empty() && to < order.len() && parts_of(plain(a.sets[order[to].1])).0 == lib { to += 1 }
         if to - at < 2 {
-            v.push(Twig { g: 6 + i, label: plain(a.sets[i]), n: n[i] })
+            v.push(Twig { g: 6 + i, label: a.sets[i].clone(), n: n[i] })
         } else {
             let open = a.lib_open == lib
             v.push(Twig { kind: 1, g: 6 + i, label: lib.clone(), open: open })
@@ -388,7 +395,7 @@ priv fn field_of(mut a: App, x: f32, y: f32, w: f32, h: f32) {
         if typing { a.box(tx - 1.0 * d, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
     } else {
         let s = a.query.clone()
-        while a.text_w(0, s) > room && s.len() > 1 { s = cut_text(s, 1, s.len()) }
+        while a.text_w(0, s) > room && s.len() > 1 { s = without_first(s) }
         a.text(0, tx, y + h * 0.5, s, t.ink)
         if typing { a.box(tx + a.text_w(0, s) + 1.0 * d, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
     }
@@ -510,7 +517,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let finding = !a.query.trim().is_empty()
     let mixed = finding || a.group == G_FAV || a.group == G_RECENT
     // A set from a library says its whole name; the list on the left may have had to shorten it.
-    let head = if finding { if a.rows.len() == 0 { "" } else { "${a.rows.len()} found" } } else { if a.group >= 6 && a.group < G_FAV { plain(a.group_name(a.group)) } else { "" } }
+    let head = if finding { if a.rows.len() == 0 { "" } else { "${a.rows.len()} found" } } else { if a.group >= 6 && a.group < G_FAV { a.group_name(a.group) } else { "" } }
     let hh = if head.is_empty() { 0.0 } else { 26.0 * d }
     let extra = if a.group == 5 && !finding { 190.0 * d } else { 0.0 }
     let all = hh + a.rows.len().to_f32() * rh + extra
@@ -546,7 +553,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         if mixed {
             // Where it lives, when there is room for it.
             let g = a.presets[i].group
-            let s = if g < 6 { a.group_name(g) } else { plain(last_part(parts_of(a.group_name(g)).2)) }
+            let s = if g < 6 { a.group_name(g) } else { last_part(parts_of(a.group_name(g)).2) }
             let room = lw - (marks + 12.0) * d - nw
             if room > 60.0 * d { a.text(3, lx + 22.0 * d + nw, ry + 16.5 * d, a.fitted(3, s, room), if on { ink.fade(0.75) } else { t.dim }) }
         }

@@ -58,7 +58,7 @@ fn odd(s: str) -> bool {
     false
 }
 pub fn App.text_w(a: App, f: u64, s: str) -> f32 {
-    if odd(s) { return a.text_w(f, plain(s)) }
+    if odd(s) { return a.odd_w(f, s) }
     let w: f32 = 0.0
     for i in 0..s.len() {
         let c = s.byte(i)
@@ -69,11 +69,19 @@ pub fn App.text_w(a: App, f: u64, s: str) -> f32 {
 /// Draws text centred vertically on `y`.
 pub fn App.text(mut a: App, f: u64, x: f32, y: f32, s: str, c: Col) {
     if a.font.len() < 380 { return }
-    // The letters here are the plain ones: names lose their accents on the screen, not in the file.
-    if odd(s) { return a.text(f, x, y, plain(s), c) }
     let q = std.f32.round(x)
     let k = c.pack()
     let top = std.f32.round(y - a.font[f * 95].h * 0.5)
+    if odd(s) {
+        for b in on_screen(s) {
+            let g = a.odd_glyph(f, b)
+            if b != 32 && g.w > 0.0 { quad4(mut a, q + g.ox, top, g.w, g.h, g.u0, g.v0, g.u1, g.v1, 0.0, 0.0, 1000.25, k) }
+            // No font here has it: an empty box says that something is there.
+            if b != 32 && g.w == 0.0 && g.ox > -9.0 && g.adv > 4.0 { a.ring(q + 1.0, std.f32.round(y - g.adv * 0.6), g.adv - 2.0, g.adv * 1.2, 1.0, c) }
+            q += g.adv
+        }
+        return
+    }
     for i in 0..s.len() {
         let b = s.byte(i)
         if b < 32 || b > 126 { continue }

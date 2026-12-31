@@ -1,0 +1,88 @@
+/// Letters beyond the plain ones: accents, Greek, Cyrillic, Chinese, Japanese and so on. The host draws each when it is first needed, with the fonts of the system, and until then
+/// (one picture) it is left out. Names used to lose them on the screen, and one in another script was empty.
+namespace drawslop
+
+/// What came so far. `wants`: asked for while drawing, brought in before the next picture.
+pub struct Strange { at: Map<u64, Glyph> = Map.new(), wants: Vec<u64> = [], full_t: f32 = -9999.0 }
+
+/// A text as the letters to draw. A Mac takes names of files apart, a letter and then its mark: Japanese and Korean are put together again, and of the others the mark is left out.
+pub fn on_screen(s: str) -> Vec<u32> {
+    let o: Vec<u32> = []
+    for c in letters(s) {
+        let n = o.len()
+        let was = if n > 0 { o[n - 1] } else { 0 }
+        // Nothing to see: marks for the direction, joiners, variants.
+        if c < 32 || c >= 127 && c < 160 || c >= 0x200b && c <= 0x200f || c >= 0x202a && c <= 0x202e || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff || c >= 0xd800 && c < 0xe000 { continue }
+        if c >= 0x300 && c < 0x370 { continue }
+        if (c == 0x3099 || c == 0x309a) && was >= 0x3046 && was < 0x30ff {
+            o[n - 1] = if was == 0x3046 { 0x3094 } else { if was == 0x30a6 { 0x30f4 } else { was + c - 0x3098 } }
+            continue
+        }
+        if c >= 0x1161 && c < 0x1176 && was >= 0x1100 && was < 0x1113 {
+            o[n - 1] = 0xac00 + ((was - 0x1100) * 21 + c - 0x1161) * 28
+            continue
+        }
+        if c > 0x11a7 && c < 0x11c3 && was >= 0xac00 && was < 0xd7a4 && (was - 0xac00) % 28 == 0 {
+            o[n - 1] = was + c - 0x11a7
+            continue
+        }
+        o.push(if c == 160 || c == 0x3000 { 32 } else { c })
+    }
+    o
+}
+/// How wide a letter is that is not there yet, about.
+fn App.about(a: App, f: u64, c: u32) -> f32 { a.font[f * 95 + 78].adv * (if c >= 0x2e80 { 1.7 } else { 1.0 }) }
+fn App.odd_w(a: App, f: u64, s: str) -> f32 {
+    let w: f32 = 0.0
+    for c in on_screen(s) { w += if c < 127 { a.font[f * 95 + (c - 32).to_u64()].adv } else { if a.strange.at.lookup(f << 32 | c.to_u64()) is .Some(g) { g.adv } else { a.about(f, c) } } }
+    w
+}
+/// The letter to draw. One that is not there yet has only a width.
+fn App.odd_glyph(mut a: App, f: u64, c: u32) -> Glyph {
+    if c < 127 { return a.font[f * 95 + (c - 32).to_u64()] }
+    let k = f << 32 | c.to_u64()
+    if a.strange.at.lookup(k) is .Some(g) { return g }
+    if a.strange.wants.len() < 400 { a.strange.wants.push(k) }
+    if a.frames < 2 { a.frames = 2 }
+    Glyph { adv: a.about(f, c), ox: -9.0 }
+}
+/// Brings in what the last picture lacked.
+pub fn App.fetch_letters(mut a: App) needs { Host } {
+    if a.strange.wants.len() == 0 { return }
+    let v = std.mem.replace(mut a.strange.wants, [])
+    for k in v {
+        if a.strange.at.lookup(k).is_some() { continue }
+        let one: Vec<Glyph> = [Glyph {}]
+        if Host.letter((k & 0xffffffff).to_u32(), (k >> 32).to_u32(), mut one) == 0 {
+            // No room for more: from the start again, with what is on the screen now. Where that alone is too much the rest stays out.
+            if a.now - a.strange.full_t > 3000.0 {
+                a.strange.at = Map.new()
+                a.strange.full_t = a.now
+                if a.frames < 2 { a.frames = 2 }
+                return
+            }
+            one[0] = Glyph { adv: a.about(k >> 32, (k & 0xffffffff).to_u32()) }
+        }
+        a.strange.at.insert(k, one[0])
+    }
+    if a.frames < 2 { a.frames = 2 }
+}
+/// Without its last letter, whatever the script.
+pub fn less_one(s: str) -> str {
+    let v = letters(s)
+    if v.len() == 0 { return "" }
+    spelled(v.slice(0, v.len() - 1))
+}
+pub fn without_first(s: str) -> str {
+    let v = letters(s)
+    if v.len() == 0 { return "" }
+    spelled(v.slice(1, v.len()))
+}
+/// Whether a letter that was typed can go in a name. Curly quotes and dashes come as plain ones, see tidy_letter.
+pub fn for_names(c: u32) -> bool { c >= 32 && c < 127 || c >= 160 && c < 0xd800 && c != 0x2028 && c != 0x2029 || c >= 0xe000 && c < 0xfffe || c >= 0x10000 && c < 0x110000 }
+pub fn tidy_letter(c: u32) -> u32 { match c {
+    0x2018 | 0x2019 => 39
+    0x201c | 0x201d => 34
+    0x2013 | 0x2014 => 45
+    _ => c
+} }

@@ -116,12 +116,11 @@ pub fn App.type_form(mut a: App, c: u32) -> bool {
         _ => a.form.name.clone()
     }
     let rub = c == 8 || c == 127
-    if a.form.anew && (rub || c >= 32) { s = "" } else { if rub && s.len() > 0 { s = cut_text(s, 0, s.len() - 1) } }
+    if a.form.anew && (rub || c >= 32) { s = "" } else { if rub && s.len() > 0 { s = less_one(s) } }
     a.form.anew = false
     if !rub {
         if k == 4 {
-            if c >= 32 && c < 127 && s.len() < 60 { s.push_byte(c.to_u8()) }
-            if c >= 192 && c < 384 && s.len() < 60 { s = "$s${plain(spelled([c]))}" }
+            if for_names(c) && s.len() < 60 { s = "$s${spelled([tidy_letter(c)])}" }
         } else {
             let dot = c == 44 || c == 46
             if s.len() < 8 && (c >= 48 && c <= 57 || dot && !s.contains(".")) { s.push_byte(if dot { 46 } else { c.to_u8() }) }
@@ -150,7 +149,7 @@ pub fn App.type_box(mut a: App, id: u64, k: u64, x: f32, y: f32, w: f32, s: str)
     a.box(x, y, w, h, 10.0 * d, t.field)
     if on { a.ring(x, y, w, h, 10.0 * d, t.on) }
     let q = s.clone()
-    while a.text_w(1, q) > w - 26.0 * d && q.len() > 1 { q = cut_text(q, 1, q.len()) }
+    while a.text_w(1, q) > w - 26.0 * d && q.len() > 1 { q = without_first(q) }
     let tw = a.text_w(1, q)
     if on && a.form.anew && !q.is_empty() { a.box(x + 9.0 * d, y + 11.0 * d, tw + 6.0 * d, h - 22.0 * d, 4.0 * d, t.on.fade(0.35)) }
     a.text(1, x + 12.0 * d, y + h * 0.5, q, t.ink)

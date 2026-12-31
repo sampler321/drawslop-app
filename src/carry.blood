@@ -247,7 +247,7 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     for k in 0..show {
         let l = top - 1 - k
         let ry = ly + 6.0 * d + rh * (k + 1).to_f32()
-        if a.btn(7000 + k, lx + 6.0 * d, ry, lw - 12.0 * d, rh - 4.0 * d, a.fitted(1, plain(a.doc.layers[l].name), lw - 28.0 * d), false) { go = l }
+        if a.btn(7000 + k, lx + 6.0 * d, ry, lw - 12.0 * d, rh - 4.0 * d, a.fitted(1, a.doc.layers[l].name, lw - 28.0 * d), false) { go = l }
     }
     let _ = t
     if go == 9999 { return }
