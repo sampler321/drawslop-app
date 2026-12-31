@@ -1,0 +1,20 @@
+name: Windows
+on:
+  push:
+    branches: ["ci/win-kit"]
+permissions: { contents: read, actions: read }
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}", KIT_ROUNDS: 1, KIT_LIMIT: 420 }
+        run: |
+          gh run download 53006210456 -n Drawslop-windows -D n; gh run download 52968583201 -n Drawslop-windows -D o
+          Copy-Item n/test/Drawslop-test.exe kit/new-test.exe; Copy-Item o/test/Drawslop-test.exe kit/old-test.exe
+          powershell -ExecutionPolicy Bypass -File kit/run.ps1; Get-ChildItem kit; Get-Content kit/out/about.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: kit, path: kit/out }
