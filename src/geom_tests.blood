@@ -118,6 +118,14 @@ test "svg import reads what Illustrator and Inkscape write" {
     let v = import_svg("<svg><defs><clipPath id='c'><rect width='50' height='50'/></clipPath></defs><g clip-path='url(#c)' transform='translate(100 0)'><rect x='30' y='30' width='40' height='40'/><path d='M0 25H90' stroke='red' stroke-width='2'/><circle cx='90' cy='90' r='9'/><circle cx='20' cy='20' r='9'/></g><rect width='9' height='9'/></svg>")
     assert v.len() == 4 && near(total(rings(v[0], 0.02)), 400.0, 0.5) && near(v[0].paths[0].a[0].p.x, 140.0, 10.1)
     assert v[1].stroke && v[1].area.len() == 1 && near(total(v[1].area), 2500.0, 0.5) && v[2].area.len() == 0 && v[2].paths[0].a.len() == 4 && v[3].area.len() == 0
+    // The same with masks: white shows, black does not, and halfway up a soft edge it is cut. What is told on the mask holds for what is in it.
+    let v = import_svg("<svg><mask id='a' fill='#fff'><rect width='50' height='50'/></mask><mask id='b'><rect width='90' height='90' fill='white'/><rect x='10' y='10' width='20' height='20'/></mask><mask id='c' fill='#fff'><rect width='60' height='60' fill-opacity='.3'/><rect x='5' y='5' width='50' height='50' fill-opacity='.4'/><rect x='10' y='10' width='40' height='40'/></mask><g mask='url(#a)' transform='translate(100 0)'><rect x='30' y='30' width='40' height='40'/></g><rect width='40' height='40' style='mask:url(#b)'/><rect width='80' height='80' mask='url(#c)'/><rect width='9' height='9' mask='url(#none)'/><mask id='d'><circle cx='20' cy='20' r='10' fill='#fff' opacity='.3'/></mask><rect width='40' height='40' mask='url(#d)'/></svg>")
+    assert v.len() == 5 && near(total(rings(v[4], 0.02)), 314.0, 1.0) && near(v[4].fc.a, 0.3, 0.01) && near(v[2].fc.a, 1.0, 0.01)
+    assert near(total(rings(v[0], 0.02)), 400.0, 0.5) && near(total(rings(v[1], 0.02)), 1200.0, 0.5) && v[1].paths.len() == 2
+    assert near(total(rings(v[2], 0.02)), 2500.0, 0.5) && near(total(rings(v[3], 0.02)), 81.0, 0.1)
+    // See-through as a whole: what lies on each other does not add up, and what is all hidden is gone.
+    let v = import_svg("<svg><g opacity='.5'><rect width='5' height='5' x='12' y='12'/><rect width='20' height='20' fill='red'/><rect x='10' y='10' width='20' height='20' fill='blue'/></g><g opacity='.9'><rect width='20' height='20'/><rect width='20' height='20'/></g></svg>")
+    assert v.len() == 4 && near(total(rings(v[0], 0.02)), 300.0, 0.5) && near(v[0].fc.r, 1.0, 0.01) && near(v[0].fc.a, 0.5, 0.01) && near(total(rings(v[1], 0.02)), 400.0, 0.5)
     // Broken lines: ten long, five apart, cut off straight; round ones are longer by a circle; and dots.
     let v = import_svg("<svg fill='none' stroke='#f00' stroke-width='4'><path d='M0 0H40' stroke-dasharray='10 5'/><path d='M0 0H40' stroke-dasharray='10,5' stroke-dashoffset='-5'/><path d='M0 0H10V10' stroke-dasharray='100'/><g stroke-linecap='round'><path d='M0 0H50' stroke-dasharray='0 10'/><path d='M0 0H50'/></g></svg>")
     assert v.len() == 5
@@ -335,7 +343,8 @@ test "a shape that crosses nothing is known as such, so that a file with thousan
 test "what an SVG has that does not come in is told" {
     assert svg_lost("<svg><!-- <text>a</text> --><textPath/><path d='M0 0H9'/></svg>") == "" && svg_lost("<svg") == ""
     assert svg_lost("<svg><text x='1'>a</text><path d='M0 0H9'/></svg>") == "Left out: text. Turn text into outlines first to keep it"
-    assert svg_lost("<svg><image href='a.png'/><mask id='m'/><filter/></svg>") == "Left out: pictures, soft masks and effects"
+    assert svg_lost("<svg><image href='a.png'/><mask id='m'><path opacity='.5'/></mask><filter/></svg>") == "Left out: pictures, the soft edges of masks and effects"
+    assert svg_lost("<svg><mask id='m'><rect fill='#fff'/></mask></svg>") == ""
 }
 test "the round end of a very wide line is round, not a polygon" {
     for r in [0.5f32, 5.0, 60.0, 800.0] {

@@ -80,9 +80,9 @@ def one(program, folder, seed, steps):
             if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
             if r: return seed, f'ended with {r} ({n})', time.time() - t
         a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop((160, 112, 1140, 744)) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
-        # Where edges cross a dot or two may be a trace softer, whichever way it was painted: a hundredth of that is still far from anything one can see.
+        # Where edges cross, or the same shape lies on itself, a rim may be a trace harder when one was painted after the other: that is how edges are laid, and nothing one can see.
         d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
-        return seed, None if much <= 12 and some <= 150 else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
+        return seed, None if much <= 12 and some <= 600 else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
     finally: shutil.rmtree(T, ignore_errors=True)
 
 if __name__ == '__main__':

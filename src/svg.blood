@@ -326,8 +326,8 @@ priv fn transform(v: str) -> Mat {
 struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0, gone: bool = false, grad: Option<u64> = .None, line: Option<u64> = .None, clip: Option<u64> = .None, even: bool = false, cap: u8 = 0, dash: Option<u64> = .None, fop: f32 = 1.0, sop: f32 = 1.0 }
 /// A gradient as it is told: `tag` holds its numbers, and what it does not say another one may, whose name is `from`.
 priv struct Shades { round: bool = false, tag: str = "", from: str = "", stops: Vec<Shade> = [] }
-/// What is known of the whole file before any of it is drawn. at: where each named thing begins, only when something is used again.
-priv struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, clips: Vec<Vec<Path>> = [], cut: Map<str, u64>, dashes: Vec<Vec<f32>> = [], w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
+/// What is known of the whole file before any of it is drawn. dims: how much shows for the most part in each of the clips, for a mask can be see-through all over. at: where each named thing begins, only when something is used again.
+priv struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, clips: Vec<Vec<Path>> = [], dims: Vec<f32> = [], cut: Map<str, u64>, dashes: Vec<Vec<f32>> = [], w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
 
 /// The name in `url(#name)`, or in `#name`.
 priv fn named(v: str) -> str {
@@ -472,7 +472,7 @@ fn near_page(p: P) -> bool { std.f32.abs(p.x) <= FAR_OFF && std.f32.abs(p.y) <= 
 fn reined(p: P) -> P { pt(if p.x == p.x { clampf(p.x, 0.0 - FAR_OFF, FAR_OFF) } else { 0.0 }, if p.y == p.y { clampf(p.y, 0.0 - FAR_OFF, FAR_OFF) } else { 0.0 }) }
 /// What this file shows that does not come in, in words; empty when that is nothing.
 pub fn svg_lost(s: str) -> str {
-    let kinds = [("text", "text"), ("image", "pictures"), ("pattern", "patterns"), ("mask", "soft masks"), ("filter", "effects")]
+    let kinds = [("text", "text"), ("image", "pictures"), ("pattern", "patterns"), ("mask", "the soft edges of masks"), ("filter", "effects")]
     let there = [false, false, false, false, false]
     let i: u64 = 0
     while i < s.len() {
@@ -485,7 +485,15 @@ pub fn svg_lost(s: str) -> str {
         let gt = s.find_from(">", lt) ?? s.len()
         if gt >= s.len() { break }
         i = gt + 1
-        for k in 0..kinds.len() { if is_tag(s[lt + 1..gt], kinds[k].0) { there[k] = true } }
+        for k in 0..kinds.len() { if is_tag(s[lt + 1..gt], kinds[k].0) {
+            // A mask of plain black and white comes in as it is, see half_shown().
+            if kinds[k].0 == "mask" {
+                let e = if s.byte(gt - 1) == '/' { gt } else { s.find_from("</mask", gt) ?? s.len() }
+                let q = s[lt..e]
+                if !(q.contains("opacity") || q.contains("url(") || q.contains("<image")) { continue }
+            }
+            there[k] = true
+        } }
     }
     let v: Vec<str> = []
     for k in 0..kinds.len() { if there[k] { v.push(kinds[k].1.clone()) } }
@@ -525,7 +533,7 @@ priv fn book_of(s: str) -> SvgBook {
         if s.byte(o - 1) != '/' { rules_of(s[o + 1..e], mut b.rules) }
         i = o + 1
     }
-    let again = s.contains("<use") || s.contains("clip-path")
+    let again = s.contains("<use") || s.contains("clip-path") || s.contains("<mask")
     let sized = false
     // The gradient whose colours are being told.
     let now: Option<u64> = .None
@@ -595,6 +603,8 @@ priv fn end_of(s: str, at: u64) -> u64 {
 /// Draws what stands between two places of the file. deep: how many times it was sent on from elsewhere.
 priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64, mut out: Vec<Shape>) {
     let stack: Vec<Ctx> = [base]
+    // Where the shapes of each of those begin.
+    let first: Vec<u64> = [out.len()]
     let i = from
     let hide: u64 = 0
     while i < to {
@@ -617,7 +627,14 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
         if tag.starts_with("/") {
             let name = tag[1..]
             for q in SET_APART { if is_tag(name, q) && hide > 0 { hide -= 1 } }
-            if (is_tag(name, "g") || is_tag(name, "svg")) && stack.len() > 1 { stack.truncate(stack.len() - 1) }
+            if (is_tag(name, "g") || is_tag(name, "svg")) && stack.len() > 1 {
+                let c = stack[stack.len() - 1]
+                stack.truncate(stack.len() - 1)
+                let was = stack[stack.len() - 1].op
+                let at = first[first.len() - 1]
+                first.truncate(first.len() - 1)
+                if c.op < was * 0.8 { see_through(mut out, at, c.op) }
+            }
             continue
         }
         if is_tag(tag, "style") {
@@ -642,8 +659,12 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
             if d.len() > 0 { b.dashes.push(move d) }
         }
         if deep < 8 && hide == 0 { if attr(tag, "clip-path") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep) } } }
+        if deep < 8 && hide == 0 { if attr(tag, "mask") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep) } } }
         if is_tag(tag, "g") || tag == "g" || is_tag(tag, "svg") {
-            if !solo { stack.push(c) }
+            if !solo {
+                stack.push(c)
+                first.push(out.len())
+            }
             continue
         }
         if hide > 0 || c.gone { continue }
@@ -867,21 +888,112 @@ priv fn SvgBook.keep_in(mut b: SvgBook, s: str, name: str, mut c: Ctx, deep: u64
     let .Some(at) = b.at.lookup(name) else { return }
     let head = s[at..(s.find_from(">", at) ?? s.len())].clone()
     // One that goes by the size of what it is on would need that size first.
-    if !is_tag(head[1..], "clipPath") || head.contains("objectBoundingBox") { return }
+    let mask = is_tag(head[1..], "mask")
+    // The room a mask has goes by that size as well when nothing is said, but only what lies in it counts here.
+    if !mask && !is_tag(head[1..], "clipPath") || (if mask { (attr(head, "maskContentUnits") ?? "") == "objectBoundingBox" } else { head.contains("objectBoundingBox") }) { return }
     let key = "$name ${c.m.a} ${c.m.b} ${c.m.c} ${c.m.d} ${c.m.e} ${c.m.f} ${c.clip ?? 999999}"
     if b.cut.lookup(key) is .Some(k) {
         c.clip = .Some(k)
+        c.op *= b.dims[k]
         return
     }
     let v: Vec<Shape> = []
-    b.walk(s, at, end_of(s, at), Ctx { m: c.m }, deep + 1, mut v)
+    let own = Ctx { m: c.m }
+    if mask { own = b.enter(own, by_rules(head, b.rules)) }
+    b.walk(s, at, end_of(s, at), own, deep + 1, mut v)
     let all: Vec<Path> = []
-    for q in v { for w in combine_paths(q.paths, [], .Unite, true) { all.push(w.clone()) } }
-    let all = combine_paths(all, [], .Unite, false)
+    let dim: f32 = 1.0
+    if mask {
+        let q = half_shown(v, (attr(head, "mask-type") ?? "") == "alpha")
+        dim = q.0
+        all = q.1.clone()
+    } else {
+        for q in v { for w in combine_paths(q.paths, [], .Unite, true) { all.push(w.clone()) } }
+        all = combine_paths(all, [], .Unite, false)
+    }
     if c.clip is .Some(k) { all = combine_paths(all, b.clips[k], .Intersect, true) }
     c.clip = .Some(b.clips.len())
     b.cut.insert(key, b.clips.len())
     b.clips.push(move all)
+    b.dims.push(dim)
+    c.op *= dim
+}
+/// A group that is see-through as a whole: all its shapes from `at` on. Each has got that strength by itself, and where they lie on each other it added up. What is hidden under a full one
+/// above it is taken away, so that nothing does. Lines keep their middle and are left as they are. Not for a group of thousands of points, that would take minutes.
+fn see_through(mut out: Vec<Shape>, at: u64, op: f32) {
+    let n = out.len()
+    if at + 1 >= n { return }
+    let size: u64 = 0
+    for i in at..n { for q in out[i].paths { size += q.a.len() } }
+    if n - at > 400 || size > 120000 { return }
+    let over: Vec<Path> = []
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    let i = n
+    while i > at {
+        i -= 1
+        let q = out[i].clone()
+        if !q.fill || q.stroke || q.paths.len() == 0 { continue }
+        let e = bounds(rings(q, 0.1))
+        if over.len() > 0 && e.0.x < hi.x && e.1.x > lo.x && e.0.y < hi.y && e.1.y > lo.y { out[i].paths = combine_paths(q.paths, over, .Subtract, true) }
+        if q.fc.a < op * 0.98 { continue }
+        over = if over.len() == 0 { combine_paths(q.paths, [], .Unite, true) } else { combine_paths(over, q.paths, .Unite, true) }
+        lo = pt(fmin(lo.x, e.0.x), fmin(lo.y, e.0.y))
+        hi = pt(fmax(hi.x, e.1.x), fmax(hi.y, e.1.y))
+    }
+    let kept: Vec<Shape> = []
+    for k in at..n { if out[k].paths.len() > 0 { kept.push(out[k].clone()) } }
+    out.truncate(at)
+    for q in kept { out.push(q.clone()) }
+}
+/// How much a mask lets through for the most part, and where it is half of that or more: what is under it is cut to that, so it has its shape and size, and a soft edge becomes a sharp one halfway. A mask of one white shape comes in
+/// as it is. Its shapes lie on each other in most masks, as steps from faint to full: how much each lets through goes by those before it. alpha: their cover counts, not how light they are.
+priv fn half_shown(v: Vec<Shape>, alpha: bool) -> (f32, Vec<Path>) {
+    let full: f32 = 0.0
+    let now: f32 = 0.0
+    let at: Vec<f32> = []
+    let size: Vec<f32> = []
+    for q in v {
+        if q.fill && q.paths.len() > 0 {
+            let light = if alpha { 1.0 } else { clampf(q.fc.r * 0.2126 + q.fc.g * 0.7152 + q.fc.b * 0.0722, 0.0, 1.0) }
+            now += (light - now) * q.fc.a
+        }
+        at.push(now)
+        let all: f32 = 0.0
+        for r in rings(q, 0.2) { all += area(r) }
+        size.push(std.f32.abs(all))
+        full = fmax(full, now)
+    }
+    // The step that most of it is on, but for the faint ones: a see-through stroke has a few full spots, and is not full because of them.
+    let (best, most) = (full, 0.0f32)
+    for i in 0..v.len() {
+        if at[i] < full * 0.4 { continue }
+        let own = size[i] - (if i + 1 < v.len() { size[i + 1] } else { 0.0 })
+        if own > most {
+            most = own
+            best = at[i]
+        }
+    }
+    full = if best > 0.98 { 1.0 } else { best }
+    let on: Vec<Path> = []
+    let more: Vec<Path> = []
+    for i in 0..v.len() {
+        let q: view Shape = v[i]
+        if !q.fill || q.paths.len() == 0 { continue }
+        let part = combine_paths(q.paths, [], .Unite, true)
+        // A hair below half: what is just there is meant to show.
+        if at[i] > full * 0.45 && full > 0.004 { for w in part { more.push(w.clone()) } } else { if on.len() + more.len() > 0 {
+            if more.len() > 0 {
+                for w in on { more.push(w.clone()) }
+                on = combine_paths(more, [], .Unite, false)
+                more.clear()
+            }
+            on = combine_paths(on, part, .Subtract, true)
+        } }
+    }
+    if more.len() == 0 { return (full, move on) }
+    for w in on { more.push(w.clone()) }
+    (full, combine_paths(more, [], .Unite, false))
 }
 /// Whether a box lies in an outline that is itself a box.
 priv fn svg_boxed(v: Vec<Path>, lo: P, hi: P) -> bool {
