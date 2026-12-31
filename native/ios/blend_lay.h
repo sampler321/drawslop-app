@@ -3,7 +3,7 @@
 /// Goes on with it on `to`. True once it lies there; with `wait` once all that is left to do is to put it there.
 static bool mixAhead(Set&s,const Con&c,const float*m,const DsDraw&x,const DsDraw*d,size_t q,id<MTLTexture>to,Laying&y,bool keep,float&left,bool wait){if(!to)return true;uint64_t key=hash(&to,sizeof to,halfKey(s,m,x))|1;
  if(!keep&&(y.key!=key)){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];}
- const uint64_t own=keyOf(d,q);Carried k;if(y.key==key&&y.c)k=y.c;else if(auto i=carries.find(own);i!=carries.end())k=i->second;
+ const uint64_t own=keyOf(d,q);Carried k;if(y.key==key&&y.c)k=y.c;else k=carriedBy(own);
  // Gone again before it was laid: it is worked out once more. Taken for laid it would be missing, and in all that is smudged after it.
  if(!k){const bool nothing=nothingK==own&&nothingAt==stamp;static const bool tell=getenv("DS_TWICE");if(tell&&!nothing)printf("NOT LAID YET: smudge at draw %zu, what it carries is gone\n",q);return nothing;}
  k->used=stamp;rough|=k->rough;

@@ -53,7 +53,7 @@ static id<MTLComputePipelineState>pMask;static id<MTLBuffer>vbS,vbL[RING],vbU[RI
 static int ring;static bool begun;static id<MTLTexture>grainT,atlasT;static DsGlyph glyphs[FONTS*95];
 struct Box{int x0,y0,x1,y1;bool empty()const{return x1<=x0||y1<=y0;}};
 // What a layer texture currently shows: how many draws, in which view. over: where it still shows what the pen left there instead of the finished stroke.
-struct Item{uint64_t id;float b[4];bool all=false;/* a smudge or a finish: it changes as a whole */};
+struct Item{uint64_t id;float b[4];bool all=false;/* a smudge or a finish: it changes as a whole */bool mix=false;/* a smudge */};
 struct LState{size_t n;float m[6];bool ok;int soft=0; /* soft 1: from the large picture, as good as painted; 2: only until it is painted */bool half=false;bool one=false;int has[5]={0,0,0,0,0}; /* how many of its strokes are in each of its pieces, see cells.h */ int cut=0; /* whether it comes in pieces, said once when it begins to stand in: 1 yes, 2 in one go, 0 not said yet */ int cells=0; /* how many cells of the screen are painted since it was a stand-in, see view.h */ std::vector<Item>it;uint64_t made;Box over={0,0,0,0},over2={0,0,0,0};bool bare=false; /* over: where the picture is not right yet; over2: and there, after that; bare: nothing to see there */};
 /// Whether a layer's picture is newer than its smaller sizes, and what is new in it since the layers were last laid over each other. = true: it was painted anew; in(): only there.
 struct Mip{bool v=false,whole=true;uint32_t gen=1,seen=0,laid=0;Box part={0,0,0,0},ext={0,0,0,0},box={0,0,0,0};float m[6]={};operator bool()const{return v;}void operator=(bool b){v=b;if(b){gen++;whole=true;ext={0,0,0,0};}}
@@ -332,8 +332,11 @@ static size_t carryMax(){size_t a=os_proc_available_memory();return tight||!a?14
 static const int asPad=getenv("DS_PAD")?atoi(getenv("DS_PAD")):0; // DS_PAD=144 keeps within that many MB here, as on an iPad that is short of memory
 static size_t leftMem();static size_t carryMax(){size_t a=asPad?0:leftMem();return a?exporting&&a>(350u<<20)?320u<<20:std::clamp<size_t>(a/4,144u<<20,320u<<20):(size_t)(asPad?asPad:512)<<20;}static const int BASES=asPad?2:4;
 #endif
-struct Carry{id<MTLTexture>t;int last=-1,N=0,cols=0;float f=1;uint64_t used=0;bool rough=false;/* see rough in dab.h */size_t bytes()const{return t?t.width*t.height*4:0;}};typedef std::shared_ptr<Carry>Carried;
+struct Carry{id<MTLTexture>t;int last=-1,N=0,cols=0;float f=1;uint64_t used=0;bool rough=false;/* see rough in dab.h */std::vector<DsVtx>way;/* its dabs, see rub.h */size_t bytes()const{return t?t.width*t.height*4:0;}};typedef std::shared_ptr<Carry>Carried;
 static std::map<uint64_t,Carried>carries;
+/// What smudges carry on with while something is rubbed out, see rub.h: only for the layer on the screen that is being brought up to date (lending), never for a picture that is kept.
+static std::map<uint64_t,Carried>lent;static bool lending=false;
+static Carried carriedBy(uint64_t key){auto h=carries.find(key);if(h!=carries.end())return h->second;if(lending){h=lent.find(key);if(h!=lent.end())return h->second;}return nullptr;}
 static size_t layerAt; // first draw of the layer at hand
 struct Sim{id<MTLBuffer>cv,un,seen,f[2];int flip=0;int x=0,y=0,w=0,h=0;size_t cells=0;};static Sim scratch;
 struct Base{float sg;int x,y,w,h;id<MTLTexture>t;std::vector<uint64_t>ids;uint64_t used;bool busy=false,rough=false;std::shared_ptr<Set>set;};static std::vector<std::shared_ptr<Base>>bases;
@@ -529,7 +532,7 @@ static void plain(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t
 #endif
    cover(e,o.own?pCovB:pCov,o,c,o.cells.data(),o.cells.size());}[e endEncoding];keep=true;v.clear();unload();}
  if(!keep){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];}}
-static Item item(const DsDraw*d,size_t q){const DsDraw&x=d[q];if(x.kind==7)return{keyOf(d,q),{x.x0,x.y0,x.x1,x.y1},true};uint32_t k[5]={x.kind,x.start,x.count,x.row,x.ver};uint64_t h=hash(k,20);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h); /* a mask has no look: row 0 is the brush in hand */
+static Item item(const DsDraw*d,size_t q){const DsDraw&x=d[q];if(x.kind==7)return{keyOf(d,q),{x.x0,x.y0,x.x1,x.y1},true,true};uint32_t k[5]={x.kind,x.start,x.count,x.row,x.ver};uint64_t h=hash(k,20);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h); /* a mask has no look: row 0 is the brush in hand */
  return{x.kind==4||x.kind==5?h*31+gens(x.row):h,{x.x0,x.y0,x.x1,x.y1},x.kind==9||x.kind==GROUND};}
 static void note(LState&z,const DsDraw*d,size_t a,size_t k){z.it.resize(std::min(z.it.size(),k-a));for(size_t q=a+z.it.size();q<k;q++)z.it.push_back(item(d,q));z.made=lostN+1;}
 /// The same things in another order: which of them went elsewhere. All others lie as they did, so only where these are anything changed.
@@ -544,7 +547,7 @@ static bool stirred(const std::vector<Item>&was,const std::vector<Item>&now,cons
 #include "rub.h"
 /// What part of the screen differs from the last picture of a layer. False when that can't be told. `rub`: only what lies in there of what changed; `*whole` is then all of it.
 static bool differs(const Set&s,LState&z,const float*m,const DsDraw*d,size_t a,size_t k,Box&o,const float*rub=nullptr,Box*whole=nullptr){Box in={0,0,0,0};if(rub){*whole={0,0,0,0};if(worldBox(m,rub[0],rub[1],rub[2],rub[3],6,s,in))in=grown(in,2);else in={0,0,0,0};}if(z.made!=lostN+1)return false;std::vector<Item>now;now.reserve(k-a);for(size_t q=a;q<k;q++)now.push_back(item(d,q));std::vector<uint64_t>p,q;for(auto&i:z.it)p.push_back(i.id);for(auto&i:now)q.push_back(i.id);std::sort(p.begin(),p.end());std::sort(q.begin(),q.end());o={0,0,0,0};
- auto add=[&](const Item&i,bool all=false){Box r;if(!worldBox(m,i.b[0],i.b[1],i.b[2],i.b[3],4,s,r))return;r=meet(grown(r,4),{0,0,s.w,s.h});if(rub){*whole=join(*whole,r);if(!i.all&&!all)r=meet(r,in);}o=join(o,r);};std::vector<uint64_t>u,v;for(auto&i:z.it)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);if(u!=v){std::vector<Item>w;if(!stirred(z.it,now,p,q,w))return false;for(auto&i:w)add(i,true);}z.it=std::move(now);return true;}
+ auto add=[&](const Item&i,bool all=false){Box r;if(!worldBox(m,i.b[0],i.b[1],i.b[2],i.b[3],4,s,r))return;r=meet(grown(r,4),{0,0,s.w,s.h});if(rub){*whole=join(*whole,r);if((!i.all||(i.mix&&lending))&&!all)r=meet(r,in);}o=join(o,r);};std::vector<uint64_t>u,v;for(auto&i:z.it)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);if(u!=v){std::vector<Item>w;if(!stirred(z.it,now,p,q,w))return false;for(auto&i:w)add(i,true);}z.it=std::move(now);return true;}
 /// Whether a stroke stays clear of the part of the screen that is being painted.
 static bool aside(const DsDraw&x,const float*m,const Set&s){if(const Area*g=x.row>>31?nullptr:areaOf(x,m,s))if(g->box.empty()||meet(grown(g->box,2),only).empty())return true;if(only.x1>=(1<<19)||x.src==1)return false;Box r;int p=padOf(x.row,zoom(m))+8;return!worldBox(m,x.x0,x.y0,x.x1,x.y1,p,s,r)||meet(grown(r,p),only).empty();}
 /// Rough GPU work for a draw, in shaded pixels.
@@ -621,7 +624,7 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
   if(&s==&K&&!K.ly[t]&&hasK(t)){size_t a=l[i].first,k=std::min<size_t>(a+l[i].count,nd);while(k>a&&d[k-1].src==1)k--;if(z.ok&&z.n==k-a&&!memcmp(z.m,f.m,24)&&((!l[i].dirty&&!K.dirt[t])||sameAs(z,d,a,k))){K.dirt[t]=0;continue;} /* undo says of every layer that it changed */ wholeK(t);}
   if(&s==&M&&cutRests(l[i],f,d,nd,force,wait,had[t]))continue;
   if(!s.ly[t]){if(&s==&M&&cutSpareM){s.ly[t]=cutSpareM;cutSpareM=nil;}else s.ly[t]=tex(s.w,s.h,PF,1,true);id<MTLRenderCommandEncoder>e=onto(s.ly[t],false);[e endEncoding];z.ok=false;memcpy(z.m,f.m,24);s.mip[t]=true;}
-  size_t a=l[i].first,b=std::min<size_t>(a+l[i].count,nd),k=b;while(k>a&&(main?d[k-1].src:d[k-1].src==1))k--;layerAt=a;layerEnd=toCome?nd:k;size_t n=k-a;bool put=t==lifted&&n>had[t];if(main)had[t]=n; /* the live picture goes on the layer once, when its stroke has become part of it: not while the pen still draws */ const bool late=s.dirt[t]||s.job==t;bool dirty=l[i].dirty||s.dirt[t];s.dirt[t]=0;const float*rub=&s==&M?rubbing(z,t,l[i].dirty,late,f.m,force):nullptr;
+  size_t a=l[i].first,b=std::min<size_t>(a+l[i].count,nd),k=b;while(k>a&&(main?d[k-1].src:d[k-1].src==1))k--;layerAt=a;layerEnd=toCome?nd:k;size_t n=k-a;bool put=t==lifted&&n>had[t];if(main)had[t]=n; /* the live picture goes on the layer once, when its stroke has become part of it: not while the pen still draws */ const bool late=s.dirt[t]||s.job==t;bool dirty=l[i].dirty||s.dirt[t];s.dirt[t]=0;const float*rub=&s==&M?rubbing(z,t,l[i].dirty,late,f.m,force):nullptr;lending=rub&&dirty&&lend(d,a,k);
   if(dirty&&(&s==&N||&s==&K)&&!z.ok&&s.job==t){s.dirt[t]=1;dirty=false;} // the first small picture is finished before it is brought up to date
   // Another view than the picture shows: that is put aside, and when this one was seen before its own picture comes back.
   if(&s==&M&&!force&&pace()>0&&z.ok&&memcmp(z.m,f.m,24)){if(!z.soft){float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);stow(s,t,f.m,est);}if(!moving&&haveOld(t)){auto now=itemsOf(d,a,k);if(seenAgain(s,t,f.m,now,itemsKey(now)))dirty=false;}}
@@ -647,7 +650,7 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
       else if(!next.empty()){part=wait=true;dirty=false;s.dirt[t]=1;left-=est;if(s.job==t)s.job=-1;id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);[e setScissorRect:rect(b)];quad(e,pZero);[e endEncoding];run(s,c,f.m,d,a,k,s.ly[t],true);z.over=next;z.over2={0,0,0,0};s.mip[t].in(b);z.n=n;z.it=std::move(to);}
      only={0,0,1<<20,1<<20};}}else z.it=std::move(it);}
   if(dirty&&s.job==t)s.job=-1;if(dirty&&z.ok&&!force&&!memcmp(z.m,f.m,24)){Box b,all_;if(differs(s,z,f.m,d,a,k,b,rub,&all_)){if(rub)rubs[t].owe=join(rubs[t].owe,all_);b=join(b,join(z.over,z.over2));z.over2={0,0,0,0};z.bare=false;if(b.empty()){z.n=n;dirty=false;}else{only=b;float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);if(est<=left){left-=est;id<MTLRenderCommandEncoder>e=onto(s.ly[t],true,b);[e setScissorRect:rect(b)];quad(e,pZero);[e endEncoding];run(s,c,f.m,d,a,k,s.ly[t],true);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t].in(b);z.n=n;dirty=false;}only={0,0,1<<20,1<<20};}}}
-  if(dirty){z.ok=false;z.it.clear();if(&s==&M)rubs[t]={};}
+  lending=false;if(dirty){z.ok=false;z.it.clear();if(&s==&M)rubs[t]={};}
   bool fits=z.ok&&!memcmp(z.m,f.m,24);
   if(main&&!force&&(!fits||z.soft)&&n>=z.n){float est=0,thick=0;bool grainy=false;for(size_t q=a;q<k;q++){float u=costOf(d[q],f.m,s);est+=u;if(d[q].kind==4&&d[q].row>>31)thick+=u;grainy|=d[q].kind==4||d[q].kind==5;}
    // Textures painted very small lose their light parts; the large picture made smaller keeps them.
@@ -842,7 +845,7 @@ uint32_t mine=pNow++;
  send(^(id<MTLCommandBuffer>q,bool ok){if(ok&&to)shot=to;
 #endif
   gpuMs=(float)((q.GPUEndTime-q.GPUStartTime)*1000);pDone=mine;dispatch_semaphore_signal(inflight);});shown=true;made_=0;sweep();}}
-static void smudgesAnew(){carries.clear();mixNow={};for(auto&y:laying)y={};laying[6]={};bases.clear();}
+static void smudgesAnew(){carries.clear();lent.clear();mixNow={};for(auto&y:laying)y={};laying[6]={};bases.clear();}
 /// Only what was painted for smudges before the quick shaders were ready.
 static void roughAnew(){size_t n=carries.size()+bases.size();static const bool tells=getenv("DS_COUNT");if(tells){size_t r=0;for(auto&c:carries)r+=c.second->rough;if(r)printf("ROUGH %zu of %zu smudges are worked out anew for the export\n",r,carries.size());}for(auto i=carries.begin();i!=carries.end();)i=i->second->rough?carries.erase(i):std::next(i);bases.erase(std::remove_if(bases.begin(),bases.end(),[](auto&b){return b->rough;}),bases.end());bool half=mixNow.c&&mixNow.c->rough;if(half)mixNow={};if(half||n!=carries.size()+bases.size()){for(auto&y:laying)y={};laying[6]={};}}
 /// After a failed frame: everything it was meant to leave behind may be missing, so it is all made again.
