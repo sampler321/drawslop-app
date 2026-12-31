@@ -39,6 +39,8 @@ jobs:
         run: native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke-intel
       - name: It updates itself
         run: native/mac/update_try.sh target/mac/Drawslop.app target/mac/smoke-intel
+      - name: The eraser shows what it does
+        run: native/mac/erase_try.sh target/mac/Drawslop.app target/mac/smoke-intel
       - uses: actions/upload-artifact@v4
         if: always()
         with:

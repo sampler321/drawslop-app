@@ -53,7 +53,7 @@ static id<MTLComputePipelineState>pMask;static id<MTLBuffer>vbS,vbL[RING],vbU[RI
 static int ring;static bool begun;static id<MTLTexture>grainT,atlasT;static DsGlyph glyphs[FONTS*95];
 struct Box{int x0,y0,x1,y1;bool empty()const{return x1<=x0||y1<=y0;}};
 // What a layer texture currently shows: how many draws, in which view. over: where it still shows what the pen left there instead of the finished stroke.
-struct Item{uint64_t id;float b[4];};
+struct Item{uint64_t id;float b[4];bool all=false;/* a smudge or a finish: it changes as a whole */};
 struct LState{size_t n;float m[6];bool ok;int soft=0; /* soft 1: from the large picture, as good as painted; 2: only until it is painted */bool half=false;bool one=false;int has[5]={0,0,0,0,0}; /* how many of its strokes are in each of its pieces, see cells.h */ int cut=0; /* whether it comes in pieces, said once when it begins to stand in: 1 yes, 2 in one go, 0 not said yet */ int cells=0; /* how many cells of the screen are painted since it was a stand-in, see view.h */ std::vector<Item>it;uint64_t made;Box over={0,0,0,0},over2={0,0,0,0};bool bare=false; /* over: where the picture is not right yet; over2: and there, after that; bare: nothing to see there */};
 /// Whether a layer's picture is newer than its smaller sizes, and what is new in it since the layers were last laid over each other. = true: it was painted anew; in(): only there.
 struct Mip{bool v=false,whole=true;uint32_t gen=1,seen=0,laid=0;Box part={0,0,0,0},ext={0,0,0,0},box={0,0,0,0};float m[6]={};operator bool()const{return v;}void operator=(bool b){v=b;if(b){gen++;whole=true;ext={0,0,0,0};}}
@@ -529,8 +529,8 @@ static void plain(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t
 #endif
    cover(e,o.own?pCovB:pCov,o,c,o.cells.data(),o.cells.size());}[e endEncoding];keep=true;v.clear();unload();}
  if(!keep){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];}}
-static Item item(const DsDraw*d,size_t q){const DsDraw&x=d[q];if(x.kind==7)return{keyOf(d,q),{x.x0,x.y0,x.x1,x.y1}};uint32_t k[5]={x.kind,x.start,x.count,x.row,x.ver};uint64_t h=hash(k,20);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h); /* a mask has no look: row 0 is the brush in hand */
- return{x.kind==4||x.kind==5?h*31+gens(x.row):h,{x.x0,x.y0,x.x1,x.y1}};}
+static Item item(const DsDraw*d,size_t q){const DsDraw&x=d[q];if(x.kind==7)return{keyOf(d,q),{x.x0,x.y0,x.x1,x.y1},true};uint32_t k[5]={x.kind,x.start,x.count,x.row,x.ver};uint64_t h=hash(k,20);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h); /* a mask has no look: row 0 is the brush in hand */
+ return{x.kind==4||x.kind==5?h*31+gens(x.row):h,{x.x0,x.y0,x.x1,x.y1},x.kind==9||x.kind==GROUND};}
 static void note(LState&z,const DsDraw*d,size_t a,size_t k){z.it.resize(std::min(z.it.size(),k-a));for(size_t q=a+z.it.size();q<k;q++)z.it.push_back(item(d,q));z.made=lostN+1;}
 /// The same things in another order: which of them went elsewhere. All others lie as they did, so only where these are anything changed.
 /// `a`, `b`: the ids of before and now, sorted.
@@ -541,9 +541,10 @@ static bool stirred(const std::vector<Item>&was,const std::vector<Item>&now,cons
  // The longest row that kept its order.
  std::vector<size_t>end,back(now.size(),SIZE_MAX);for(size_t i:v){auto e=std::lower_bound(end.begin(),end.end(),at[i],[&](size_t j,size_t x){return at[j]<x;});if(e!=end.begin())back[i]=*(e-1);if(e==end.end())end.push_back(i);else*e=i;}
  std::vector<bool>keep(now.size(),false);for(size_t i=end.empty()?SIZE_MAX:end.back();i!=SIZE_MAX;i=back[i])keep[i]=true;for(size_t i:v)if(!keep[i])o.push_back(now[i]);return true;}
-/// What part of the screen differs from the last picture of a layer. False when that can't be told.
-static bool differs(const Set&s,LState&z,const float*m,const DsDraw*d,size_t a,size_t k,Box&o){if(z.made!=lostN+1)return false;std::vector<Item>now;now.reserve(k-a);for(size_t q=a;q<k;q++)now.push_back(item(d,q));std::vector<uint64_t>p,q;for(auto&i:z.it)p.push_back(i.id);for(auto&i:now)q.push_back(i.id);std::sort(p.begin(),p.end());std::sort(q.begin(),q.end());o={0,0,0,0};
- auto add=[&](const Item&i){Box r;if(worldBox(m,i.b[0],i.b[1],i.b[2],i.b[3],4,s,r))o=join(o,meet(grown(r,4),{0,0,s.w,s.h}));};std::vector<uint64_t>u,v;for(auto&i:z.it)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);if(u!=v){std::vector<Item>w;if(!stirred(z.it,now,p,q,w))return false;for(auto&i:w)add(i);}z.it=std::move(now);return true;}
+#include "rub.h"
+/// What part of the screen differs from the last picture of a layer. False when that can't be told. `rub`: only what lies in there of what changed; `*whole` is then all of it.
+static bool differs(const Set&s,LState&z,const float*m,const DsDraw*d,size_t a,size_t k,Box&o,const float*rub=nullptr,Box*whole=nullptr){Box in={0,0,0,0};if(rub){*whole={0,0,0,0};if(worldBox(m,rub[0],rub[1],rub[2],rub[3],6,s,in))in=grown(in,2);else in={0,0,0,0};}if(z.made!=lostN+1)return false;std::vector<Item>now;now.reserve(k-a);for(size_t q=a;q<k;q++)now.push_back(item(d,q));std::vector<uint64_t>p,q;for(auto&i:z.it)p.push_back(i.id);for(auto&i:now)q.push_back(i.id);std::sort(p.begin(),p.end());std::sort(q.begin(),q.end());o={0,0,0,0};
+ auto add=[&](const Item&i,bool all=false){Box r;if(!worldBox(m,i.b[0],i.b[1],i.b[2],i.b[3],4,s,r))return;r=meet(grown(r,4),{0,0,s.w,s.h});if(rub){*whole=join(*whole,r);if(!i.all&&!all)r=meet(r,in);}o=join(o,r);};std::vector<uint64_t>u,v;for(auto&i:z.it)if(std::binary_search(q.begin(),q.end(),i.id))u.push_back(i.id);else add(i);for(auto&i:now)if(std::binary_search(p.begin(),p.end(),i.id))v.push_back(i.id);else add(i);if(u!=v){std::vector<Item>w;if(!stirred(z.it,now,p,q,w))return false;for(auto&i:w)add(i,true);}z.it=std::move(now);return true;}
 /// Whether a stroke stays clear of the part of the screen that is being painted.
 static bool aside(const DsDraw&x,const float*m,const Set&s){if(const Area*g=x.row>>31?nullptr:areaOf(x,m,s))if(g->box.empty()||meet(grown(g->box,2),only).empty())return true;if(only.x1>=(1<<19)||x.src==1)return false;Box r;int p=padOf(x.row,zoom(m))+8;return!worldBox(m,x.x0,x.y0,x.x1,x.y1,p,s,r)||meet(grown(r,p),only).empty();}
 /// Rough GPU work for a draw, in shaded pixels.
@@ -576,7 +577,7 @@ static size_t pastMost(){return lean?0:
 #endif
 }
 /// Keeps the picture of a layer before it changes. Only finished ones, and only of what takes a while to paint.
-static void keep(const Set&s,int t,float est){const LState&z=s.ls[t];if(&s!=&M||!z.ok||z.soft||!z.over.empty()||z.it.size()!=z.n||!z.n||!s.ly[t]||est<(pace()>0?pace()*4:2e6f))return;uint64_t k=pastKey(z.it,z.m,s);for(auto&p:past)if(p.key==k){p.used=++pastNo;return;}
+static void keep(const Set&s,int t,float est){const LState&z=s.ls[t];if(&s!=&M||!z.ok||z.soft||!z.over.empty()||rubs[t].rough()||z.it.size()!=z.n||!z.n||!s.ly[t]||est<(pace()>0?pace()*4:2e6f))return;uint64_t k=pastKey(z.it,z.m,s);for(auto&p:past)if(p.key==k){p.used=++pastNo;return;}
  size_t most=pastMost();if(!most){past.clear();return;}id<MTLTexture>x=nil;while(past.size()>=most){auto i=std::min_element(past.begin(),past.end(),[](const Past&a,const Past&b){return a.used<b.used;});if((int)i->t.width==s.w&&(int)i->t.height==s.h)x=i->t;past.erase(i);}
  if(!x)x=tex(s.w,s.h,PF,1,true);if(!x)return;id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.ly[t] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)sourceSize:MTLSizeMake(s.w,s.h,1)toTexture:x destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[o endEncoding];past.push_back({x,k,z.it,z.n,++pastNo});}
 /// Whether a layer that was said to have changed is what its picture shows after all: undo says so of every layer.
@@ -620,7 +621,7 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
   if(&s==&K&&!K.ly[t]&&hasK(t)){size_t a=l[i].first,k=std::min<size_t>(a+l[i].count,nd);while(k>a&&d[k-1].src==1)k--;if(z.ok&&z.n==k-a&&!memcmp(z.m,f.m,24)&&((!l[i].dirty&&!K.dirt[t])||sameAs(z,d,a,k))){K.dirt[t]=0;continue;} /* undo says of every layer that it changed */ wholeK(t);}
   if(&s==&M&&cutRests(l[i],f,d,nd,force,wait,had[t]))continue;
   if(!s.ly[t]){if(&s==&M&&cutSpareM){s.ly[t]=cutSpareM;cutSpareM=nil;}else s.ly[t]=tex(s.w,s.h,PF,1,true);id<MTLRenderCommandEncoder>e=onto(s.ly[t],false);[e endEncoding];z.ok=false;memcpy(z.m,f.m,24);s.mip[t]=true;}
-  size_t a=l[i].first,b=std::min<size_t>(a+l[i].count,nd),k=b;while(k>a&&(main?d[k-1].src:d[k-1].src==1))k--;layerAt=a;layerEnd=toCome?nd:k;size_t n=k-a;bool put=t==lifted&&n>had[t];if(main)had[t]=n; /* the live picture goes on the layer once, when its stroke has become part of it: not while the pen still draws */ bool dirty=l[i].dirty||s.dirt[t];s.dirt[t]=0;
+  size_t a=l[i].first,b=std::min<size_t>(a+l[i].count,nd),k=b;while(k>a&&(main?d[k-1].src:d[k-1].src==1))k--;layerAt=a;layerEnd=toCome?nd:k;size_t n=k-a;bool put=t==lifted&&n>had[t];if(main)had[t]=n; /* the live picture goes on the layer once, when its stroke has become part of it: not while the pen still draws */ const bool late=s.dirt[t]||s.job==t;bool dirty=l[i].dirty||s.dirt[t];s.dirt[t]=0;const float*rub=&s==&M?rubbing(z,t,l[i].dirty,late,f.m,force):nullptr;
   if(dirty&&(&s==&N||&s==&K)&&!z.ok&&s.job==t){s.dirt[t]=1;dirty=false;} // the first small picture is finished before it is brought up to date
   // Another view than the picture shows: that is put aside, and when this one was seen before its own picture comes back.
   if(&s==&M&&!force&&pace()>0&&z.ok&&memcmp(z.m,f.m,24)){if(!z.soft){float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);stow(s,t,f.m,est);}if(!moving&&haveOld(t)){auto now=itemsOf(d,a,k);if(seenAgain(s,t,f.m,now,itemsKey(now)))dirty=false;}}
@@ -633,20 +634,20 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
      if(ready(l[i],f,d,nd,n,true)){z.bare=false;float w[16]={1};w[3]=1;warp(bigM,f.m,w+4);if(K.mip[t]){mips(K.ly[t]);K.mip[t]=false;}id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);if(showK(e,t,w))for(Box b:{v,h})if(!b.empty()){[e setScissorRect:rect(b)];quad(e,pFine);}[e endEncoding];if(haveOld(t)){uint64_t key=itemsKey(z.it);for(Box b:{v,h})if(!b.empty())standIns(s,t,f.m,key,zoom(bigM),b);}} // and what is sharper than that from views seen before
      s.mip[t]=true;dirty=true;}}}
   bool part=false,here=z.ok&&!z.soft&&!memcmp(z.m,f.m,24);
-  if(main&&!force&&!splits.empty()&&(dirty||!z.ok||(asHand&&z.soft==2))){if(adopt(s,t,f.m,d,a,k))dirty=false;else if(!asHand&&(comes(l[i],d,a,k)||changing(t))){part=wait=true;dirty=false;s.dirt[t]=1;if(s.job==t)s.job=-1;}}
+  if(main&&!force&&!splits.empty()&&(dirty||!z.ok||(asHand&&z.soft==2))){if(adopt(s,t,f.m,d,a,k)){dirty=false;if(&s==&M)rubs[t]={};}else if(!asHand&&(comes(l[i],d,a,k)||changing(t))){part=wait=true;dirty=false;s.dirt[t]=1;if(s.job==t)s.job=-1;}}
   if(dirty&&!force&&here&&sameAs(z,d,a,k)){dirty=false;z.n=n;if(s.job==t)s.job=-1;}
-  if(dirty&&!force&&main){if(again_(s,t,f.m,d,a,k)){dirty=false;}else if(!s.part||s.job!=t){float all=0;for(size_t q=a;q<k;q++)all+=costOf(d[q],f.m,s);keep(s,t,all);}}
+  if(dirty&&!force&&main){if(again_(s,t,f.m,d,a,k)){dirty=false;if(&s==&M)rubs[t]={};}else if(!s.part||s.job!=t){float all=0;for(size_t q=a;q<k;q++)all+=costOf(d[q],f.m,s);keep(s,t,all);}}
   // What changed is a part of the layer: that part alone is painted again, behind the scenes when it takes a while. Until then the old picture stays.
   if(dirty&&!force&&main&&here&&pace()>0){if(put&&s.live&&!memcmp(s.lvM,f.m,24)&&s.was.width){id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);if(s.lvO&&s.was.width)[e setScissorRect:rect(meet(grown(rectBox(s.was),4),{0,0,s.w,s.h}))];[e setFragmentTexture:s.live atIndex:0];quad(e,s.lvO?pRaw:pOver);[e endEncoding];s.mip[t].in(rectBox(s.was));z.over=join(z.over,meet(grown({(int)s.was.x,(int)s.was.y,(int)(s.was.x+s.was.width),(int)(s.was.y+s.was.height)},4),scr));}
-   std::vector<Item>it=z.it;Box b;if(differs(s,z,f.m,d,a,k,b)){std::vector<Item>to=std::move(z.it);z.it=std::move(it);Box next={0,0,0,0};if(b.empty()&&!z.over2.empty()){b=z.over;next=z.over2;}else b=join(b,join(z.over,z.over2));if(!b.empty()){only=b;float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);if(est>left){part=wait=true;dirty=false;s.dirt[t]=1;uint64_t key=pastKey(to,f.m,s);
+   std::vector<Item>it=z.it;Box b,all_;if(differs(s,z,f.m,d,a,k,b,rub,&all_)){if(rub)rubs[t].owe=join(rubs[t].owe,all_);std::vector<Item>to=std::move(z.it);z.it=std::move(it);Box next={0,0,0,0};if(b.empty()&&!z.over2.empty()){b=z.over;next=z.over2;}else b=join(b,join(z.over,z.over2));if(!b.empty()){only=b;float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);if(est>left){part=wait=true;dirty=false;s.dirt[t]=1;uint64_t key=pastKey(to,f.m,s);
       if(s.job==t&&!(s.part&&s.partK==key&&!memcmp(&s.partB,&b,sizeof b)&&!memcmp(s.jobM,f.m,24)))s.job=-1;
       if(s.job<0&&left>most*.5f){s.job=t;s.band=0;s.in=false;s.lost.clear();s.jobAt=0;s.part=true;s.jobHalf=s.jobCell=false;s.partB=b;s.partK=key;memcpy(s.jobM,f.m,24);if(!s.back)s.back=tex(s.w,s.h,PF,1,true);id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.ly[t] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)sourceSize:MTLSizeMake(s.w,s.h,1)toTexture:s.back destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[o endEncoding];id<MTLRenderCommandEncoder>e=onto(s.back,true,b);[e setScissorRect:rect(b)];quad(e,pZero);[e endEncoding];}
       if(s.job==t&&left>0&&onwards(s,c,f.m,d,a,k,left)){std::swap(s.back,s.ly[t]);z.over=next;z.over2={0,0,0,0};if(next.empty())z.bare=false;s.mip[t].in(b);z.n=n;z.it=std::move(to);s.job=-1;s.dirt[t]=!next.empty();}}
       // Two edges came into sight. This one can be done at once, both together may be too much: then the other follows in the next frame.
       else if(!next.empty()){part=wait=true;dirty=false;s.dirt[t]=1;left-=est;if(s.job==t)s.job=-1;id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);[e setScissorRect:rect(b)];quad(e,pZero);[e endEncoding];run(s,c,f.m,d,a,k,s.ly[t],true);z.over=next;z.over2={0,0,0,0};s.mip[t].in(b);z.n=n;z.it=std::move(to);}
      only={0,0,1<<20,1<<20};}}else z.it=std::move(it);}
-  if(dirty&&s.job==t)s.job=-1;if(dirty&&z.ok&&!force&&!memcmp(z.m,f.m,24)){Box b;if(differs(s,z,f.m,d,a,k,b)){b=join(b,join(z.over,z.over2));z.over2={0,0,0,0};z.bare=false;if(b.empty()){z.n=n;dirty=false;}else{only=b;float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);if(est<=left){left-=est;id<MTLRenderCommandEncoder>e=onto(s.ly[t],true,b);[e setScissorRect:rect(b)];quad(e,pZero);[e endEncoding];run(s,c,f.m,d,a,k,s.ly[t],true);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t].in(b);z.n=n;dirty=false;}only={0,0,1<<20,1<<20};}}}
-  if(dirty){z.ok=false;z.it.clear();}
+  if(dirty&&s.job==t)s.job=-1;if(dirty&&z.ok&&!force&&!memcmp(z.m,f.m,24)){Box b,all_;if(differs(s,z,f.m,d,a,k,b,rub,&all_)){if(rub)rubs[t].owe=join(rubs[t].owe,all_);b=join(b,join(z.over,z.over2));z.over2={0,0,0,0};z.bare=false;if(b.empty()){z.n=n;dirty=false;}else{only=b;float est=0;for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);if(est<=left){left-=est;id<MTLRenderCommandEncoder>e=onto(s.ly[t],true,b);[e setScissorRect:rect(b)];quad(e,pZero);[e endEncoding];run(s,c,f.m,d,a,k,s.ly[t],true);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t].in(b);z.n=n;dirty=false;}only={0,0,1<<20,1<<20};}}}
+  if(dirty){z.ok=false;z.it.clear();if(&s==&M)rubs[t]={};}
   bool fits=z.ok&&!memcmp(z.m,f.m,24);
   if(main&&!force&&(!fits||z.soft)&&n>=z.n){float est=0,thick=0;bool grainy=false;for(size_t q=a;q<k;q++){float u=costOf(d[q],f.m,s);est+=u;if(d[q].kind==4&&d[q].row>>31)thick+=u;grainy|=d[q].kind==4||d[q].kind==5;}
    // Textures painted very small lose their light parts; the large picture made smaller keeps them.
@@ -761,7 +762,7 @@ static void checkBounds(const DsLayer*l,size_t nl,const DsDraw*d,size_t nd){stat
   float a=1e9f,b=1e9f,u=-1e9f,v=-1e9f;const DsVtx*at=pointsAt(x.start,x.count);for(size_t j=0;j<x.count;j++){const DsVtx&p=at[j];a=std::min(a,p.x);b=std::min(b,p.y);u=std::max(u,p.x);v=std::max(v,p.y);}float e=std::max({x.x0-a,x.y0-b,u-x.x1,v-x.y1});if(e>1)printf("CHECK bounds: layer %u draw %zu kind %u start %u ver %u: says %.0f %.0f %.0f %.0f, lies in %.0f %.0f %.0f %.0f\n",l[i].tex,q-l[i].first,x.kind,x.start,x.ver,x.x0,x.y0,x.x1,x.y1,a,b,u,v);}}
 /// Set by ds_peek(): the next frame only shows what there is, with the interface over it. While an export works every other picture would cost it time.
 static bool onlyBar;
-API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,size_t nd,const DsVtx*lv,size_t nlv,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc){@autoreleasepool{faultFrame(lv,nlv,u,nu);static std::vector<DsLayer>own;sortParts(l0,nl0,own);const DsLayer*l=own.data();size_t nl=own.size();
+API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,size_t nd,const DsVtx*lv,size_t nlv,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc){@autoreleasepool{rubFrame();faultFrame(lv,nlv,u,nu);static std::vector<DsLayer>own;sortParts(l0,nl0,own);const DsLayer*l=own.data();size_t nl=own.size();
  // The GPU is off limits in the background: keep the queued uploads and redraw everything on return.
  if(!active){if(noSpare&8||!nl)force_=true;back_=true;for(size_t i=0;i<nl;i++)if(l[i].dirty){int t=l[i].tex%MAXL;M.dirt[t]=N.dirt[t]=K.dirt[t]=1;}return;}
  bool back=back_.exchange(false);if(back)finish(); // whether all of it went well is known only then
@@ -915,6 +916,7 @@ API int64_t ds_shader(const uint8_t*s,size_t n,uint8_t*e,size_t m){@autoreleasep
 /// Where memory can run out, views seen before and pictures painted ahead go when an export begins: nobody looks at them meanwhile.
 API void ds_exporting(uint32_t on){@autoreleasepool{bool was=exporting.exchange(on!=0);if(on&&!was&&leftMem()){olds.clear();past.clear();aheadOff();}}}
 API void ds_info(DsInfo*i){*i={cw,ch,dpi,(float)nowms(),0,pending?2.f:behind||later||moving||again||handBusy||(aheadWake&&(int32_t)(nowms()-aheadWake)>=0)?1.f:0.f,1,4};i->gpu_ms=gpuMs;}
+
 API void ds_glyphs(DsGlyph*g,size_t n){memcpy(g,glyphs,sizeof(DsGlyph)*std::min<size_t>(n,FONTS*95));}
 API uint64_t ds_mtime(const uint8_t*p,size_t n){@autoreleasepool{struct stat s;if(stat(str(p,n).fileSystemRepresentation,&s))return 0;return(uint64_t)s.st_mtimespec.tv_sec*1000000000ull+(uint64_t)s.st_mtimespec.tv_nsec;}}
 API int32_t ds_look(uint32_t x,uint32_t y,uint32_t r,float*o,size_t n){@autoreleasepool{if(n<3||!M.ac||turnT||!seen.ok||memcmp(seen.m,lf.m,24)||!active)return 0;int x0=std::max(0,(int)x-(int)r),y0=std::max(0,(int)y-(int)r),x1=std::min(M.w,(int)(x+r+1)),y1=std::min(M.h,(int)(y+r+1)),w=x1-x0,h=y1-y0;if(w<1||h<1||r>16)return 0;

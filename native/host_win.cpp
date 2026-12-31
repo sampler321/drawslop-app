@@ -436,13 +436,13 @@ static size_t carryGone; // bytes let go of since an export last waited for the 
 #else
 static const size_t CARRY_MAX=512u<<20;
 #endif
-struct Carry{ID3D11Texture2D*t=0;ID3D11ShaderResourceView*v=0;ID3D11UnorderedAccessView*u=0;int w=0,h=0,last=-1,N=0,cols=0;float f=1;uint64_t used=0;size_t bytes()const{return(size_t)w*h*4;}void drop(){SAFE(u);SAFE(v);SAFE(t);w=h=0;}Carry(){}Carry(const Carry&)=delete;Carry&operator=(const Carry&)=delete;~Carry(){
+struct Carry{ID3D11Texture2D*t=0;ID3D11ShaderResourceView*v=0;ID3D11UnorderedAccessView*u=0;int w=0,h=0,last=-1,N=0,cols=0;float f=1;uint64_t used=0;std::vector<DsVtx>way;/* its dabs, see win/lend.h */size_t bytes()const{return(size_t)w*h*4;}void drop(){SAFE(u);SAFE(v);SAFE(t);w=h=0;}Carry(){}Carry(const Carry&)=delete;Carry&operator=(const Carry&)=delete;~Carry(){
 #ifndef _WIN32
  carryGone+=bytes();
 #endif
  drop();}
  bool make(int W,int H){D3D11_TEXTURE2D_DESC d={(UINT)W,(UINT)H,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS};if(FAILED(D->CreateTexture2D(&d,0,&t)))return false;D->CreateShaderResourceView(t,0,&v);D->CreateUnorderedAccessView(t,0,&u);w=W;h=H;return v&&u;}};
-typedef std::shared_ptr<Carry>Carried;static std::map<uint64_t,Carried>carries;static std::map<uint64_t,std::vector<DsVtx>>mixV;static size_t layerAt,layerEnd;static bool toCome=false,goOn=false;
+typedef std::shared_ptr<Carry>Carried;static std::map<uint64_t,Carried>carries;static std::vector<uint64_t>lentTo;static bool roughAt(int t);static void lendBack(bool all=false);/* see win/lend.h */static std::map<uint64_t,std::vector<DsVtx>>mixV;static size_t layerAt,layerEnd;static bool toCome=false,goOn=false;
 struct Cells{ID3D11Buffer*b=0;ID3D11UnorderedAccessView*u=0;void drop(){SAFE(u);SAFE(b);}bool make(UINT n,UINT stride){drop();D3D11_BUFFER_DESC d={n*stride,D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS,0,D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,stride};if(FAILED(D->CreateBuffer(&d,0,&b)))return false;return SUCCEEDED(D->CreateUnorderedAccessView(b,0,&u));}};
 struct Sim{Cells cv,un,seen,f[2];int flip=0,x=0,y=0,w=0,h=0;size_t cells=0;Sim(){}Sim(const Sim&)=delete;Sim&operator=(const Sim&)=delete;~Sim(){cv.drop();un.drop();seen.drop();f[0].drop();f[1].drop();}
  bool prep(int X,int Y,int W,int H){x=X;y=Y;w=W;h=H;size_t n=((size_t)W+8)*(H+8);if(n>cells||!cv.u){cells=n+n/4;if(!cv.make((UINT)cells,8)||
@@ -762,9 +762,10 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  for(size_t i=0;i<nl;i++){int t=l[i].tex%MAXL;if(!l[i].visible){/* hidden: its picture is as good when it is shown again, as on the iPad */if(inNav||force||l[i].dirty)ls[t].ok=false;if(l[i].dirty&&!inNav)items[t].clear();if(!inNav)miniGoes(f,d,0,0,t,false,true,left,changed);continue;}if(layerTex(t))ls[t].ok=false;UINT a=l[i].first,b=(UINT)std::min<size_t>(a+l[i].count,nd),c=b;while(c>a&&(inNav?d[c-1].src==1:d[c-1].src!=0))c--;if(toCome)b=c=(UINT)beforeGround(d,a,c,nd);UINT n=c-a;LState&z=ls[t];const bool put_=t==lifted&&n>had[t];if(!inNav)had[t]=n;layerAt=a;layerEnd=toCome?(UINT)nd:c;
   if(hand.on)HandIn::at(t);
   if(!lyV[t]&&!inNav){widesGone();SAFE(lyT[t]);layerTex(t);} // what is shown now goes before what was put aside
+  if(l[i].dirty&&!inNav)lendBack();
   const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty;
   const bool back=!force&&!inNav&&seenBefore(f,d,a,c,t,dirty_,left,changed);
-  bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav)items[t].clear();z.ok=false;same=false;if(job.t==t)job.t=-1;}
+  bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav){items[t].clear();spotGone(t);}z.ok=false;same=false;if(job.t==t)job.t=-1;}
   if(!same&&!force&&!inNav&&!toFile&&!toCome&&!moving&&shifted(f,d,a,c,t))same=changed=true;
   const bool unknown=!force&&(!same||n>z.n)&&unknownMix(d,same?a+z.n:a,c);
   // A piece that goes on where the last one ended.
@@ -958,7 +959,7 @@ static uint8_t greyOf(const uint8_t*c){static const std::vector<float>L=[]{std::
 #include "android/face.h"
 #endif
 API void ds_run(uint32_t slot,uint32_t from,const DsVtx*v,size_t n){if(slot>=4096)return;if(runs.size()<=slot)runs.resize(slot+1);auto&r=runs[slot];r.resize(std::min<size_t>(from,r.size()));r.insert(r.end(),v,v+n);}
-API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,const DsVtx*lv,size_t nlv,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc){
+API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,const DsVtx*lv,size_t nlv,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc){spotFrame();
 #ifndef _WIN32
  if(glGone)return;
 #endif
@@ -1067,7 +1068,7 @@ static int savePng(const std::wstring&path,ID3D11Texture2D*from,UINT w,UINT h,fl
 static int savePng(const std::string&path,ID3D11Texture2D*from,UINT w,UINT h,float dpi=0,float quality=0);
 #include "android/large.h"
 #endif
-API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float*o,size_t m9){
+API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float*o,size_t m9){lendBack(true);
 #ifndef _WIN32
  if(glGone){fileStop();return 0;} // no graphics: an empty picture would be written, as if all went well
 #endif
@@ -1092,7 +1093,7 @@ API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float
 API int32_t ds_hands(void){return 3|256;} // see native/win/hand.h; 256: only moving, turning and resizing
 #include "win/pieces.h"
 /// An export can take minutes without anybody touching the PC: meanwhile it does not go to sleep. A tablet never does while the app is open.
-API void ds_exporting(uint32_t on){if(!on)fileStop();
+API void ds_exporting(uint32_t on){lendBack(true);if(!on)fileStop();
 #ifdef _WIN32
  SetThreadExecutionState(ES_CONTINUOUS|(on?ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED:0));
 #else

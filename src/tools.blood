@@ -201,13 +201,14 @@ pub fn App.erase_on(mut a: App, painting: bool) needs { Host, std.tasks.Tasks } 
     let info = GInfo {}
     Host.info(mut info)
     let from = info.ms
-    erase_way(mut a)
+    erase_way(mut a, true)
     Host.info(mut info)
     // As much time for the rest as this took, so the ring keeps up with the pen.
     a.cut_took = fmin(info.ms - from, 100.0) * 2.0
     a.cut_at = from
 }
-priv fn erase_way(mut a: App) needs { Host, std.tasks.Tasks } {
+/// going: the pen is still down. Then the host is told where, and paints no more than that.
+priv fn erase_way(mut a: App, going: bool) needs { Host, std.tasks.Tasks } {
     let n = a.trail.len()
     if a.erased >= n { return }
     let from = if a.erased > 0 { a.erased - 1 } else { 0 }
@@ -241,6 +242,21 @@ priv fn erase_way(mut a: App) needs { Host, std.tasks.Tasks } {
         }
     }
     if cut.len() == 0 { return }
+    if going {
+        // For each stroke: how far it reaches beyond its line, and with it its new end, but never farther than the stroke itself.
+        let b0 = pt(1.0e9, 1.0e9)
+        let b1 = pt(-1.0e9, -1.0e9)
+        for q in cut {
+            let c = bounds(rings(a.pool[q.0].sh, 1.0))
+            let l = a.pool[q.0].lo
+            let h = a.pool[q.0].hi
+            let pad = fmax(fmax(c.0.x - l.x, c.0.y - l.y), fmax(h.x - c.1.x, h.y - c.1.y)) * 1.5 + r + 2.0
+            b0 = pt(fmin(b0.x, fmax(lo.x - pad, l.x)), fmin(b0.y, fmax(lo.y - pad, l.y)))
+            b1 = pt(fmax(b1.x, fmin(hi.x + pad, h.x)), fmax(b1.y, fmin(hi.y + pad, h.y)))
+        }
+        Host.spot([b0.x, b0.y, b1.x, b1.y])
+        a.spotted = true
+    }
     a.mark_rub()
     let by = a.alloc_all(move made)
     let at: u64 = 0
@@ -901,7 +917,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
             a.trail_on = false
             a.erased = 0
             a.drag = .Erase
-            erase_way(mut a)
+            erase_way(mut a, true)
         }
         .Pick => {
             // The colour is taken where the pen lifts; until then the picker shows what it would be.
@@ -1281,8 +1297,14 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
         }
         .Erase => {
             if a.rub_hard { a.rub_only() } else {
-                erase_way(mut a)
+                erase_way(mut a, false)
                 erase_fills(mut a)
+                // What was only painted where it was rubbed out is painted as a whole now.
+                if a.spotted {
+                    a.spotted = false
+                    Host.spot([])
+                    a.touch()
+                }
             }
             a.rub_hard = false
             a.trail.clear()
