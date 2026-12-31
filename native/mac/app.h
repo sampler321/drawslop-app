@@ -111,6 +111,7 @@ static std::mutex gapM;static std::vector<float>gapV;
 static void gaps(){if(!tests)return;static double was;const double t=CACurrentMediaTime();std::lock_guard<std::mutex>g(gapM);if(was&&t-was<.4)gapV.push_back((float)((t-was)*1000));was=t;}
 static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep((useconds_t)(ms*1000));continue;}
   if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);{std::lock_guard<std::mutex>g(gapM);std::sort(gapV.begin(),gapV.end());if(size_t k=gapV.size())printf("GAPS %s: %zu pictures, usual %.1f ms, of ten the slowest %.1f, longest %.1f; speed %.2f\n",w,k,gapV[k/2],gapV[k*9/10],gapV[k-1],pace()/1e6);gapV.clear();}fflush(stdout);ms_=m;px_=x;continue;}
+  if(!strncmp(b,"anew",4)){bad=2;continue;} // as after a failed frame: all is made again, to compare with
   if(sscanf(b,"snap %399s",w)==1){{std::lock_guard<std::mutex>g(sm);snapTo=@(w);}dispatch_semaphore_signal(wake);dispatch_semaphore_wait(snapped,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC));continue;}
   if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
  fclose(f);printf("SCRIPT done\n");fflush(stdout);say(9);}

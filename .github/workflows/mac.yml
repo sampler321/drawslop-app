@@ -12,7 +12,7 @@ jobs:
   parts:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Blood
         run: |
           curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
@@ -21,15 +21,15 @@ jobs:
       - run: |
           for t in aarch64 x86_64; do /tmp/blood/blood build drawslop.main --emit ir --target $t-apple-darwin -o target/parts/$t; done
           tar czf parts.tgz -C target parts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: mac-parts, path: parts.tgz, retention-days: 1 }
   # GitHub has far more Intel Macs free than others.
   build:
     needs: parts
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: mac-parts, path: /tmp }
       - name: Build
         run: |
@@ -41,7 +41,7 @@ jobs:
         run: native/mac/update_try.sh target/mac/Drawslop.app target/mac/smoke-intel
       - name: The eraser shows what it does
         run: native/mac/erase_try.sh target/mac/Drawslop.app target/mac/smoke-intel
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: Drawslop-mac
@@ -54,13 +54,13 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: Drawslop-mac, path: in }
       - run: |
           mkdir out; ditto -x -k in/Drawslop-mac.zip out; python3 -m venv v; v/bin/pip -q install pillow; n=$((GITHUB_RUN_NUMBER * 20))
-          JOBS=1 STEPS=16 v/bin/python native/linux/random_try.py out/Drawslop.app/Contents/MacOS/Drawslop random 2087 $(seq $n $((n + 14)))
-      - uses: actions/upload-artifact@v4
+          JOBS=1 STEPS=16 v/bin/python native/linux/random_try.py out/Drawslop.app/Contents/MacOS/Drawslop random 2087 2592 $(seq $n $((n + 14)))
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: random, path: random, if-no-files-found: ignore }
   # The same app on Apple silicon. It can take long before one is free, so a release does not wait for it: look here before it is published.
@@ -68,15 +68,15 @@ jobs:
     needs: build
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: Drawslop-mac, path: in }
       - name: It draws and exports in its window
         run: |
           mkdir out; ditto -x -k in/Drawslop-mac.zip out; codesign --verify --strict out/Drawslop.app
           native/mac/smoke.sh out/Drawslop.app target/mac/smoke
           native/mac/update_try.sh out/Drawslop.app target/mac/smoke
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: Drawslop-mac-silicon, path: target/mac/smoke/* }
   release:
@@ -86,7 +86,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: in }
       - run: |
           V=${GITHUB_REF_NAME#mac-v}

@@ -346,9 +346,14 @@ static uint64_t gens(uint32_t row){const DsShape*q=rows()+(row&0x3fffffff);auto 
 /// Tells one draw's looks from another's, whatever the view.
 static const uint32_t GROUND=10; // begins a group of the next `count` draws that keeps its own ground
 static uint64_t idOf(const DsDraw&x){uint32_t k[4]={x.kind,x.ver,x.count,x.ver?0:x.start};bool dab=x.kind==4||x.kind==5||x.kind==7;uint64_t h=hash(k,16);if(x.kind!=8&&x.kind!=GROUND)h=hash(&rows()[x.row&0x3fffffff],sizeof(DsShape)*6,h);return dab?h*31+gens(x.row):h;}
-static uint64_t idAt(const DsDraw*d,size_t q){if(idStamp!=stamp||idFor!=d){idStamp=stamp;idFor=d;idv.clear();}if(idv.size()<=q)idv.resize(q+1,0);if(!idv[q])idv[q]=idOf(d[q])|1;return idv[q];}
+static std::vector<std::pair<size_t,uint64_t>>keyV; // see keyOf
+static uint64_t idAt(const DsDraw*d,size_t q){if(idStamp!=stamp||idFor!=d){idStamp=stamp;idFor=d;idv.clear();keyV.clear();}if(idv.size()<=q)idv.resize(q+1,0);if(!idv[q])idv[q]=idOf(d[q])|1;return idv[q];}
 static bool touches(const DsDraw&a,const DsDraw&b,float pad){return a.x0-pad<b.x1&&a.x1+pad>b.x0&&a.y0-pad<b.y1&&a.y1+pad>b.y0;}
-static uint64_t keyOf(const DsDraw*d,size_t q){uint64_t h=idAt(d,q);for(size_t j=layerAt;j<q;j++)if(d[j].count&&touches(d[j],d[q],4)){uint64_t k=idAt(d,j);h=(h^k)*1099511628211ull;}return h;}
+/// What a smudge comes out as depends on: itself, all under it, and what the smudges under it carry in turn. That last part was left out until 31 Dec: with a line taken away, a smudge over
+/// a smudge over that line kept its colour until the drawing was opened again. keyV: worked out once a frame for each, and for the ground it was asked on (layerAt).
+static uint64_t keyOf(const DsDraw*d,size_t q){uint64_t h=idAt(d,q);if(keyV.size()<=q)keyV.resize(q+1,{0,0});if(keyV[q].second&&keyV[q].first==layerAt)return keyV[q].second;
+ for(size_t j=layerAt;j<q;j++)if(d[j].count&&touches(d[j],d[q],4)){uint64_t k=d[j].kind==7&&!d[j].src?keyOf(d,j):idAt(d,j);h=(h^k)*1099511628211ull;}
+ h|=1;keyV[q]={layerAt,h};return h;}
 // Dabs of one state are worked out one by one, or a few at a time where they lie very close. m is how many, first the one the state starts with.
 static void steps(const DsVtx*v,size_t n,size_t from,std::vector<Step>&o,int most){for(size_t i=from;i<n;){int s=(int)v[i].t;size_t e=i;while(e<n&&(int)v[e].t==s)e++;size_t k=(e-i+most-1)/most;for(size_t j=i;j<e;j+=k)o.push_back({v[j],s,(int)std::min(k,e-j),j==i});i=e;}}
 static int parts(uint32_t row){return rows()[row+4].c1[1]<1.5f?8:4;}

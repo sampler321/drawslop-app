@@ -16,8 +16,8 @@ def one(program, seed):
             with gzip.open(os.environ['HEAVY']) as a, open(d + '/autosave.slop', 'wb') as b: shutil.copyfileobj(a, b)
             had = shapes(d)
         o = ['wait 2500']
-        for i in range(60):
-            y = 100 + i * 10; o += [f'1 1 7 0 300 {y} 0.5'] + [f'2 1 7 0 {300 + k * 40} {y + k % 3} 0.6\nwait 12' for k in range(1, 16)] + [f'3 1 7 0 900 {y} 0', f'stat line{i}', f'wait {R.choice([50, 200, 500, 900])}']
+        for i in range(120): # more than fit in the longest wait, or it is over before it is killed
+            y = 100 + i * 5; o += [f'1 1 7 0 300 {y} 0.5'] + [f'2 1 7 0 {300 + k * 40} {y + k % 3} 0.6\nwait 12' for k in range(1, 16)] + [f'3 1 7 0 900 {y} 0', f'stat line{i}', f'wait {R.choice([50, 200, 500, 900])}']
         open(T + '/s', 'w').write('\n'.join(o) + '\n')
         env = dict(os.environ, HOME=T, DS_DATA=d, DS_SIZE='1280x800x1', DS_SCRIPT=T + '/s', DS_REAL='1', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
         p = subprocess.Popen(['stdbuf', '-oL', program], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1); t = []; end = None; rest = R.uniform(1, 14)
@@ -29,6 +29,7 @@ def one(program, seed):
                 if end is None: end = time.time() + rest
             if end and time.time() > end or p.poll() is not None: break
             if not l: time.sleep(.004)
+        if p.poll() is not None: print(f'{seed}: ended by itself with {p.returncode} after {len(t)} lines, before it was killed  WRONG', flush=True); return True
         os.kill(p.pid, signal.SIGKILL); p.wait(); now = time.time(); left = sorted(os.listdir(d))
         try: before = shapes(d)
         except Exception as e: before = f'not whole: {e}'[:80]

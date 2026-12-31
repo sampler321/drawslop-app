@@ -461,9 +461,14 @@ static std::vector<uint32_t>poolG; // how often each picture of wet paint has ch
 struct Ripple{uint32_t gen;int x0,y0,x1,y1;};static std::vector<std::vector<Ripple>>ripples;
 static uint32_t poolGen(const DsShape&s){size_t i=(size_t)(s.follow+.5f);return s.mat<15.5f||s.mat>16.5f||i>=poolG.size()?0:poolG[i];}
 static uint64_t idOf(const DsDraw&x){uint32_t k[4]={x.kind,x.ver,x.count,x.ver?0:x.start};bool dab=x.kind==4||x.kind==5||x.kind==7;uint64_t h=hash(k,16);if(x.kind==10||x.kind==8)return h; /* a group or a mask has no look of its own: row 0 is the brush in hand */ h=hash(&shp[x.row&RM],sizeof(DsShape)*6,h);return dab?h*31+gens(x.row):h+poolGen(shp[x.row&RM]);}
-static uint64_t idAt(const DsDraw*d,size_t q){if(idStamp!=stamp||idFor!=d){idStamp=stamp;idFor=d;idv.clear();}if(idv.size()<=q)idv.resize(q+1,0);if(!idv[q])idv[q]=idOf(d[q])|1;return idv[q];}
+static std::vector<std::pair<size_t,uint64_t>>keyV; // see keyOf
+static uint64_t idAt(const DsDraw*d,size_t q){if(idStamp!=stamp||idFor!=d){idStamp=stamp;idFor=d;idv.clear();keyV.clear();}if(idv.size()<=q)idv.resize(q+1,0);if(!idv[q])idv[q]=idOf(d[q])|1;return idv[q];}
 static bool touches(const DsDraw&a,const DsDraw&b,float pad){return a.x0-pad<b.x1&&a.x1+pad>b.x0&&a.y0-pad<b.y1&&a.y1+pad>b.y0;}
-static uint64_t keyOf(const DsDraw*d,size_t q){uint64_t h=idAt(d,q);for(size_t j=layerAt;j<q;j++)if(d[j].count&&touches(d[j],d[q],4)){uint64_t k=idAt(d,j);h=(h^k)*1099511628211ull;}return h;}
+/// What a smudge comes out as depends on: itself, all under it, and what the smudges under it carry in turn. That last part was left out until 31 Dec: with a line taken away, a smudge over
+/// a smudge over that line kept its colour until the drawing was opened again. keyV: worked out once a frame for each, and for the ground it was asked on (layerAt).
+static uint64_t keyOf(const DsDraw*d,size_t q){uint64_t h=idAt(d,q);if(keyV.size()<=q)keyV.resize(q+1,{0,0});if(keyV[q].second&&keyV[q].first==layerAt)return keyV[q].second;
+ for(size_t j=layerAt;j<q;j++)if(d[j].count&&touches(d[j],d[q],4)){uint64_t k=d[j].kind==7&&!d[j].src?keyOf(d,j):idAt(d,j);h=(h^k)*1099511628211ull;}
+ h|=1;keyV[q]={layerAt,h};return h;}
 // Dabs of one state are worked out one by one, or a few at a time where they lie very close. m is how many, first the one the state starts with.
 static void steps(const DsVtx*v,size_t n,size_t from,std::vector<Step>&o,int most){for(size_t i=from;i<n;){int s=(int)v[i].t;size_t e=i;while(e<n&&(int)v[e].t==s)e++;size_t k=(e-i+most-1)/most;for(size_t j=i;j<e;j+=k)o.push_back({v[j],s,(int)std::min(k,e-j),j==i});i=e;}}
 static int parts(uint32_t row){return shp[row+4].c1[1]<1.5f?8:4;}
@@ -541,7 +546,9 @@ static double screenMs(); // how long the screen shows one picture; each system 
 /// DS_HZ=144, for tests: as if the screen did so many; without it a test takes it for 60, wherever it runs.
 /// What every frame needs besides (`idleMs`) has to fit in as well: where it does not, the picture takes two turns of the screen anyway, and gets the work of two.
 static float aimMs(){static const double hz=script&&getenv("DS_HZ")?std::max(24.,atof(getenv("DS_HZ"))):60;const double one=script?1000/hz:screenMs(),room=one*.9-idleMs;return one>16||room<3?9:(float)std::clamp(std::min(one*.54,room),3.,9.);}
-static void tune(float ms){if(ms>12)if(ms>40){const Did&q=didProbed;logf("slow frame, chip %.0f ms: %.1fM of %.1fM; lines %u (over %u K dots), strokes %u, dabs ahead %u, smudges %u, cuts %u, settled %u, layers done %u, smaller copies %u",ms,probed/1e6,share/1e6,q.line,q.wide,q.stroke,q.dab,q.mix,q.cut,q.settled,q.layer,q.mip);}if(ms<=0)return;if(probed<share*.05f){idleMs+=(std::min(ms,IDLE)-idleMs)*.3f;return;}if(probed>share*.4f)share*=std::clamp(probed/std::max(ms-idleMs,1.f)*aimMs()/share,.5f,1.3f),share=std::clamp(share,LEAST,1e8f);}
+/// Little work says little about how much would fit, unless that little took too long already. That was not looked at until 31 Dec: on a laptop a full layer that took 18 ms was painted for every
+/// picture of a page that moves, for the share was thought to be more than twice as much, and nothing ever said otherwise.
+static void tune(float ms){if(ms>12)if(ms>40){const Did&q=didProbed;logf("slow frame, chip %.0f ms: %.1fM of %.1fM; lines %u (over %u K dots), strokes %u, dabs ahead %u, smudges %u, cuts %u, settled %u, layers done %u, smaller copies %u",ms,probed/1e6,share/1e6,q.line,q.wide,q.stroke,q.dab,q.mix,q.cut,q.settled,q.layer,q.mip);}if(ms<=0)return;if(probed<share*.05f){idleMs+=(std::min(ms,IDLE)-idleMs)*.3f;return;}const float work=std::max(ms-idleMs,1.f),aim=aimMs();if(probed>share*.4f||work>aim*1.1f)share*=std::clamp(probed/work*aim/share,.5f,1.3f),share=std::clamp(share,LEAST,1e8f);}
 /// Only this part of the picture is being painted, see win/part.h: what stays clear of it is left out.
 static bool partly=false;static D3D11_RECT part;static bool inPart(const D3D11_RECT&r){return !partly||(r.left<part.right&&r.right>part.left&&r.top<part.bottom&&r.bottom>part.top);}
 #include "win/ahead.h"
@@ -732,7 +739,7 @@ struct Quick{Quick(bool){}};
 #endif
 /// The last picture of a layer with the line under the pen on it: outside of `box` it is the layer as it is, so the next one only has to be made anew there and where the line is now.
 static const bool paintAll=getenv("DS_PAINTALL"); // every frame paints all of the window, to compare with
-static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D3D11_RECT box;}liveLast;static struct{int n=0;D3D11_RECT r;}liveNew;/* how many lines under the pen were only painted where they changed in this picture, and where that was */
+static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D3D11_RECT box;double ranAt=0;/* running water was painted in part, last then: all of it follows once it is still, as in win/part.h */}liveLast;static struct{int n=0;D3D11_RECT r;}liveNew;/* how many lines under the pen were only painted where they changed in this picture, and where that was */
 #include "win/tip.h"
 #ifdef _WIN32
 #define SOFT false
@@ -743,9 +750,9 @@ static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D
 static uint64_t liveNo(){return marks(ex.liveT).no;}static uint64_t layerNo(int t){return marks(lyT[t]).no;}
 static bool liveBox(const DsFrame*f,const DsDraw*d,size_t a,size_t b,D3D11_RECT&o){o={(LONG)tw,(LONG)th,0,0};for(size_t q=a;q<b;q++){const DsDraw&x=d[q];if(!x.count)continue;D3D11_RECT v;if(x.kind==3||x.kind>6)return false;if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v))o={std::min(o.left,v.left-3),std::min(o.top,v.top-3),std::max(o.right,v.right+3),std::max(o.bottom,v.bottom+3)};}
  o={std::max(o.left,(LONG)0),std::max(o.top,(LONG)0),std::min(o.right,(LONG)tw),std::min(o.bottom,(LONG)th)};return o.right>o.left&&o.bottom>o.top;}
-static void liveWas(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){liveLast.t=-1;if(!ex.liveT||!ex.liveV||!lyT[t]||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,liveLast.box))return;liveLast.t=t;tip.keep(d,a,b);memcpy(liveLast.m,f->m,24);liveLast.at=ex.liveT;liveLast.live=liveNo();liveLast.layer=layerNo(t);}
+static void liveWas(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){liveLast.t=-1;liveLast.ranAt=0;if(!ex.liveT||!ex.liveV||!lyT[t]||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,liveLast.box))return;liveLast.t=t;tip.keep(d,a,b);memcpy(liveLast.m,f->m,24);liveLast.at=ex.liveT;liveLast.live=liveNo();liveLast.layer=layerNo(t);}
 static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){auto&w=liveLast;D3D11_RECT now;if(paintAll||w.t!=t||!msT||SOFT||!msR||!dsV||!ex.liveV||w.at!=ex.liveT||w.live!=liveNo()||!lyT[t]||w.layer!=layerNo(t)||memcmp(w.m,f->m,24)||memcmp(ls[t].m,f->m,24)||!liveBox(f,d,a,b,now))return false;
- D3D11_RECT r={std::min(now.left,w.box.left),std::min(now.top,w.box.top),std::max(now.right,w.box.right),std::max(now.bottom,w.box.bottom)},end;const bool few=tip.differs(f->m,d,a,b,end);if(few){r={std::max(r.left,end.left),std::max(r.top,end.top),std::min(r.right,end.right),std::min(r.bottom,end.bottom)};if(r.right<=r.left||r.bottom<=r.top)r={0,0,0,0};liveNew.n++;liveNew.r=r;if(!r.right){w.box=now;tip.keep(d,a,b);return true;}}else liveNew.n=2;
+ D3D11_RECT r={std::min(now.left,w.box.left),std::min(now.top,w.box.top),std::max(now.right,w.box.right),std::max(now.bottom,w.box.bottom)},end;bool ran=false,few=tip.differs(f->m,d,a,b,end,ran);if(!few)w.ranAt=0;else if(ran)w.ranAt=nowms();else if(w.ranAt&&nowms()-w.ranAt>250){w.ranAt=0;few=false;}if(w.ranAt)pending=true;if(few){r={std::max(r.left,end.left),std::max(r.top,end.top),std::min(r.right,end.right),std::min(r.bottom,end.bottom)};if(r.right<=r.left||r.bottom<=r.top)r={0,0,0,0};liveNew.n++;liveNew.r=r;if(!r.right){w.box=now;tip.keep(d,a,b);return true;}}else liveNew.n=2;
  const D3D11_RECT was=C->sc;C->RSSetScissorRects(1,&r);begin(lyV[t],f->m,f->m);C->RSSetScissorRects(1,&was);
  if(few){C->fence.on=msT;C->fence.r=C->fence.from=r;grow(C->fence.from,4);partly=true;part=r;}drawRun(f,d,a,b);if(few){C->fence.on=0;partly=false;}tip.keep(d,a,b);
  C->OMSetRenderTargets(0,0,0);CALM const D3D11_BOX x={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(ex.liveT,0,x.left,x.top,0,msT,0,&x);w.box=now;w.live=marks(ex.liveT).no;return true;}
@@ -774,7 +781,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   const bool unknown=!force&&(!same||n>z.n)&&unknownMix(d,same?a+z.n:a,c);
   // A piece that goes on where the last one ended.
   if(force&&goOn&&same&&n>=z.n){if(n>z.n){begin(lyV[t],z.m,f->m);drawRun(f,d,a+z.n,c);finish(lyT[t]);z.due=true;z.n=n;}changed=true;}
-  else if(!same||n<z.n||force){float est=0;if(!force)for(UINT q=a;q<c;q++)est+=drawCost(d[q],f->m);
+  else if(!same||n<z.n||force){float est=0;if(!force){for(UINT q=a;q<c;q++)est+=drawCost(d[q],f->m);est+=settleAll(d,a,c);}
 #ifndef _WIN32
    if(moving){static uint32_t last;est+=(float)tw*th*.7f;if(z.ok&&nowms()-last<150)est=1e12f;else if(est<=left)last=nowms();} // while fingers move the page: the picture of a layer costs a tablet something by itself, however little lies on it: measured on a Tab S9 FE
    if(behind&&!inNav)est+=(float)tw*th*(n?.7f:.15f);const bool light=!behind||inNav; // one after the other: the app stays awake for the fingers

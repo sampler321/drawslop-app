@@ -1,9 +1,11 @@
 // Laying down a finished mixing stroke a bit every frame, see mixStroke(): its dabs go one after the other on a fine copy of the layer.
 #pragma once
+/// Which one lies there in part. What is under it belongs to that: with a line below taken away while it was laid, it went on with the old colour, and stayed so (31 Dec). As in win/ahead.h.
+static uint64_t layKey(const Set&s,const float*m,const DsDraw*d,size_t q,id<MTLTexture>to){const uint64_t own=keyOf(d,q),at=(uint64_t)(uintptr_t)(__bridge void*)to;const uint32_t u[4]={(uint32_t)own,(uint32_t)(own>>32),(uint32_t)at,(uint32_t)(at>>32)};return hash(u,16,halfKey(s,m,d[q]))|1;}
 /// Goes on with it on `to`. True once it lies there; with `wait` once all that is left to do is to put it there.
-static bool mixAhead(Set&s,const Con&c,const float*m,const DsDraw&x,const DsDraw*d,size_t q,id<MTLTexture>to,Laying&y,bool keep,float&left,bool wait){if(!to)return true;uint64_t key=hash(&to,sizeof to,halfKey(s,m,x))|1;
+static bool mixAhead(Set&s,const Con&c,const float*m,const DsDraw&x,const DsDraw*d,size_t q,id<MTLTexture>to,Laying&y,bool keep,float&left,bool wait){if(!to)return true;const uint64_t own=keyOf(d,q),key=layKey(s,m,d,q,to);
  if(!keep&&(y.key!=key)){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];}
- const uint64_t own=keyOf(d,q);Carried k;if(y.key==key&&y.c)k=y.c;else k=carriedBy(own);
+ Carried k;if(y.key==key&&y.c)k=y.c;else k=carriedBy(own);
  // Gone again before it was laid: it is worked out once more. Taken for laid it would be missing, and in all that is smudged after it.
  if(!k){const bool nothing=nothingK==own&&nothingAt==stamp;static const bool tell=getenv("DS_TWICE");if(tell&&!nothing)printf("NOT LAID YET: smudge at draw %zu, what it carries is gone\n",q);return nothing;}
  k->used=stamp;rough|=k->rough;
@@ -14,4 +16,4 @@ static bool mixAhead(Set&s,const Con&c,const float*m,const DsDraw&x,const DsDraw
  if(y.at<x.count)return false;if(wait)return true;
  auto a=pass(to);a.colorAttachments[0].loadAction=MTLLoadActionLoad;id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:a];[e setScissorRect:rect(r)];shift(e,0,p->c,-r.x0,-r.y0);[e endEncoding];y={};unload();return true;}
 /// A smudge of a piece for an export that was laid down bit by bit before the piece was asked for: only puts it there. False when it was not.
-static bool laidAhead(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,id<MTLTexture>to){if(&s!=pieces||!laying[5].key||laying[5].at<d[q].count||laying[5].key!=(hash(&to,sizeof to,halfKey(s,m,d[q]))|1)||layOf!=keyOf(d,q))return false;work=std::max(0.f,work-(costOf(d[q],m,s)-d[q].count*4000.f)); /* counted when it was laid */ float left=1e12f;return mixAhead(s,c,m,d[q],d,q,to,laying[5],true,left);}
+static bool laidAhead(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,id<MTLTexture>to){if(&s!=pieces||!laying[5].key||laying[5].at<d[q].count||laying[5].key!=layKey(s,m,d,q,to)||layOf!=keyOf(d,q))return false;work=std::max(0.f,work-(costOf(d[q],m,s)-d[q].count*4000.f)); /* counted when it was laid */ float left=1e12f;return mixAhead(s,c,m,d[q],d,q,to,laying[5],true,left);}

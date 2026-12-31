@@ -888,13 +888,14 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             }
             if wet && k < n { continue }
             let mine = live && l == a.cur && k == n
+            // Only the last group of a layer (k == n) is ever painted live. Water that moves further down changes the kept picture, also while that last one is live: until 31 Dec it was not told.
             if ids.len() == 0 && !mine { continue }
             let w = if mine && a.wet_live { a.wet_i } else { a.find_wet(ids, vers) }
             a.wets[w].used = a.stamp
             if !mine && a.wets[w].away {
                 // It runs on the other thread, without a pen: its last picture stays until the next is there.
                 a.frames = 3
-                if a.wet_top != l { a.soil(l) }
+                if a.wet_top != l || k < n { a.soil(l) }
                 if l == a.cur && k == n && w == a.wet_hot && a.pop != .Layers { top = l }
                 for id in ids { a.water_row(SLOTS + id * ROWS + 1, w) }
                 ids.clear()
@@ -997,7 +998,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                     }
                     if a.drops.len() > 0 && (a.wets[w].pool.left > 0 || a.drops[a.drops.len() - 1].lines.len() > 0) { a.wet_send(w, std.mem.replace(mut a.drops, []), true) } else { a.wet_settle() }
                 }
-                if a.wet_top != l { a.soil(l) }
+                if a.wet_top != l || k < n { a.soil(l) }
                 a.wet_hot = w
                 if a.pop != .Layers { top = l }
                 for id in ids { a.water_row(SLOTS + id * ROWS + 1, w) }
@@ -1029,11 +1030,11 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                     for _ in 0..due { a.wets[w].pool.tick() }
                     a.wets[w].owed = true
                 }
-                if a.wet_top != l { a.soil(l) }
+                if a.wet_top != l || k < n { a.soil(l) }
             } else { if a.wets[w].fresh || a.wets[w].owed {
                 a.frames = 3
                 a.send_water(w)
-                if a.wet_top != l { a.soil(l) }
+                if a.wet_top != l || k < n { a.soil(l) }
             } }
             if mine || (l == a.cur && (a.wets[w].away || a.wets[w].pool.left > 0)) { a.wet_hot = w }
             // The top group of the layer in use is painted live, on top of the kept picture of everything under it.

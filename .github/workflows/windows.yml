@@ -17,7 +17,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 git curl ca-certificates
           for t in clang clang++ ld.lld; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Blood
         run: |
           curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
@@ -29,15 +29,15 @@ jobs:
           /opt/blood/blood build drawslop.main --emit-ir --target x86_64-pc-windows-msvc -o target/ir
           (cd target/ir && ls *.ll | xargs -P 4 -n1 sh ../../tools/cc.sh ../obj)
           [ "$(ls target/obj | wc -l)" = "$(ls target/ir/*.ll | wc -l)" ]
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: win-objects, path: target/obj/*, retention-days: 1 }
   build:
     needs: objects
     runs-on: windows-2022
     defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: win-objects, path: target/win/obj }
       - name: Build
         run: |
@@ -66,7 +66,7 @@ jobs:
           mkdir -Force target/win/room | out-null
           $o = & native/win/installer/try.ps1 (Resolve-Path target/win/one.exe) (Resolve-Path target/win/two.exe) (Resolve-Path target/win/room).Path (Resolve-Path target/win/hands.exe) | Out-String; $o
           if ($o -notmatch 'ALL OK') { exit 1 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: Drawslop-windows
@@ -82,7 +82,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: in }
       - run: |
           V=${GITHUB_REF_NAME#win-v}

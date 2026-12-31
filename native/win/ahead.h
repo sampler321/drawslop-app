@@ -57,11 +57,21 @@ static float cutCost(){return tw*(float)th*.15f;} // measured: a stroke in an ou
 static float cutCost(){return 0;}
 #endif
 static float costHere(const DsDraw*d,size_t i,const float*m); // see win/within.h
-static size_t portion(const DsDraw*d,size_t q,size_t end,const float*m,float&left){size_t e=q;const float most=std::max(left*2,1.f)/* at least one line: whoever has to go on with nothing left (holdOn) asked for ever, and the app stood still */;float sum=0;while(e<end){size_t x=e;bool line=lines(d[e]);while(x<end&&d[x].kind==8)x++;if(x<end&&x>e&&(d[x].more&2)){while(x<end&&d[x].kind!=8&&d[x].kind!=10&&(d[x].more&2))x++;}else if(x<end&&d[x].kind==10){if(e>q)break;x=pastGround(d,x,end); /* a group on its own ground is laid down in one go, and by itself: see groupAhead() */}else if(x<end&&(x>e||!line)){x=shapeEnd(d,x,end);if(x<end&&d[x].kind==5)x++;}
+/// Lines are settled before anything else goes over them. Where the samples stay in the chip that is a pass of its own over the whole picture. Measured on a Tab S9 FE: 2 to 6 ms each, and with
+/// 25 of them after an undo the app stood still for 140 to 250 ms, for none of it was counted. Counted, they are spread over some frames.
+#ifndef _WIN32
+static float settleCost(){return msT&&msT->soft?tw*(float)th*.7f:0;}
+#else
+static float settleCost(){return 0;}
+#endif
+/// How often that happens between a and b. how: what kind of lines are loose before them, and after.
+static UINT settles(const DsDraw*d,size_t a,size_t b,size_t end,int&how){UINT n=0;for(size_t i=a;i<b;i++){const DsDraw&x=d[i];if(!x.count||x.kind==8||x.kind==5)continue;const int h=howOf(d,i,end);n+=how&&h!=how;how=h;}return n;}
+static float settleAll(const DsDraw*d,size_t a,size_t b){const float one=settleCost();int how=0;return one>0?one*settles(d,a,b,b,how):0;}
+static size_t portion(const DsDraw*d,size_t q,size_t end,const float*m,float&left){size_t e=q;const float most=std::max(left*2,1.f)/* at least one line: whoever has to go on with nothing left (holdOn) asked for ever, and the app stood still */;float sum=0;const float one=settleCost();int how=loose?looseHow:0;while(e<end){size_t x=e;bool line=lines(d[e]);while(x<end&&d[x].kind==8)x++;if(x<end&&x>e&&(d[x].more&2)){while(x<end&&d[x].kind!=8&&d[x].kind!=10&&(d[x].more&2))x++;}else if(x<end&&d[x].kind==10){if(e>q)break;x=pastGround(d,x,end); /* a group on its own ground is laid down in one go, and by itself: see groupAhead() */}else if(x<end&&(x>e||!line)){x=shapeEnd(d,x,end);if(x<end&&d[x].kind==5)x++;}
    else while(x<end&&lines(d[x])&&sum<most)for(const size_t z=shapeEnd(d,x,end);x<z;x++)sum+=drawCost(d[x],m);
   if(e>q){size_t y=e;while(y<end&&d[y].kind==8)y++;if(y<end&&d[y].kind==7)break;}
   // A heavy one does not come along at the end of others: it comes first in a portion of its own, where it is painted a few dabs a frame.
-  float c=0;for(size_t i=e;i<x;i++)c+=costHere(d,i,m);if(e>q&&c>left*.3f)break;left-=c;e=x;if(left<=0)break;}
+  float c=0;for(size_t i=e;i<x;i++)c+=costHere(d,i,m);if(e>q&&c>left*.3f)break;if(one>0)c+=one*settles(d,e,x,end,how);left-=c;e=x;if(left<=0)break;}
  return e;}
 /// A heavy stroke of dabs that is painted a few dabs a frame, in paint buffers of its own: the stroke under the pen needs the others meanwhile.
 struct Filling{Paint p={};UINT w=0,h=0,at=0,at2=0;uint64_t key=0;void drop(){for(int i=0;i<4;i++){SAFE(p.v[i]);SAFE(p.r[i]);SAFE(p.t[i]);}key=0;w=h=0;}};static Filling filling;

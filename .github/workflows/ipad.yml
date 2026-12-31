@@ -11,7 +11,7 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Blood
         run: |
           curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
@@ -25,7 +25,7 @@ jobs:
           BLOOD=/tmp/blood/blood JOBS=3 native/ios/build.sh sim
       - name: It draws in a simulator
         run: native/ios/sim_smoke.sh target/ios-sim/dd/Build/Products/Release-iphonesimulator/Drawslop.app target/ios-sim/smoke
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: Drawslop-ipad
@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: in }
       - run: |
           V=${GITHUB_REF_NAME#ipad-v}

@@ -25,7 +25,7 @@ def smudge(n=90): # the last of the live brushes takes paint along
 def pen(a, b, h, n=40): return [f'1 1 7 0 {a[0]} {a[1]} 0.5'] + [f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + h * math.sin(i / 6):.1f} 0.6' for i in range(1, n + 1)] + [f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 60']
 def erase(): return tap(456, 26) + key(27) + pen((300, 420), (900, 420), 60, 60) + pen((350, 250), (800, 600), 40, 60) + ['wait 2500']
 def water(): # lines over watercolour that still runs
-    o = tap(410, 26) + tap(200, 499) + tap(500, 175) + key(27) + pen((300, 300), (560, 420), 40) + pen((330, 420), (600, 300), 50) + tap(410, 26) + tap(200, 279) + tap(500, 253) + key(27)
+    o = tap(410, 26) + tap(200, 235) + tap(500, 175) + key(27) + pen((300, 300), (560, 420), 40) + pen((330, 420), (600, 300), 50) + tap(410, 26) + tap(200, 279) + tap(500, 253) + key(27)
     for i in range(4): o += pen((250 + i * 60, 250 + i * 20), (900, 300 + i * 70), 30)
     return o + ['wait 5000']
 STEPS = {

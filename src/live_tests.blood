@@ -824,3 +824,39 @@ test "after an undo the water has the picture that is made from scratch" { provi
         assert a.pool.len() == 4
     }
 } }
+
+test "water that runs further down in a layer has it painted again, also while the newest stroke is live" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = App { w: 2224.0, h: 1668.0, dpi: 2.0 }
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.now = 5000.0
+    // Water, a plain line over it, and water once more: two pools, and only the second one is on top.
+    for n in 0..3u64 {
+        a.brush = if n == 1 { Brush { size: 20.0 } } else { Brush { mode: MODE_WATER, size: 40.0, min_size: 0.4, at: 40.0, smooth: 0.25 } }
+        for k in 0..12u64 {
+            a.now += 16.0
+            a.stamp += 1
+            let _ = a.event(Ev { kind: if k == 0 { 1 } else { if k == 11 { 3 } else { 2 } }, dev: 1, id: 7, x: 900.0 + 20.0 * k.to_f32(), y: 700.0 + 60.0 * n.to_f32(), p: 0.6, t: a.now.to_u32() })
+            a.sync_water()
+        }
+    }
+    let l = a.doc.layers[a.cur].tex % 64
+    assert a.doc.layers[a.cur].items.len() == 3
+    let moved: u64 = 0
+    for _ in 0..40u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.dirty[l] = false
+        let low = a.wets.len()
+        for i in 0..a.wets.len() { if a.wets[i].ids.contains(a.doc.layers[a.cur].items[0]) { low = i } }
+        assert low < a.wets.len()
+        let was = a.wets[low].rev
+        a.sync_water()
+        if a.wets[low].rev != was && a.wet_top == a.cur {
+            moved += 1
+            assert a.dirty[l]
+        }
+    }
+    assert moved > 5
+} }

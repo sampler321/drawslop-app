@@ -53,6 +53,13 @@ def script(seed, steps):
         key(69)
         for _ in range(R.randint(1, 3)): drag(at(), at(), R.randint(3, 30), bend=R.uniform(0, 60))
         if R.random() < .7: key(66)
+    def travel(): # the page moved, zoomed and turned with two fingers
+        x, y, r, t = R.uniform(450, 850), R.uniform(300, 500), R.uniform(80, 180), R.uniform(0, 6.28); X, Y, Z, T = x + R.uniform(-250, 250), y + R.uniform(-160, 160), r * R.uniform(.5, 2.2), t + R.choice([0, 0, R.uniform(-1.5, 1.5)]); n = R.randint(4, 30)
+        for i in range(n + 2):
+            k = min(i, n) / n; c = (x + (X - x) * k, y + (Y - y) * k); q = r + (Z - r) * k; w = t + (T - t) * k
+            for f in (1, 2): p(f'{1 if i == 0 else 3 if i > n else 2} 2 {f} 0 {c[0] + q * math.cos(w + f * math.pi):.1f} {c[1] + q * math.sin(w + f * math.pi):.1f} {0 if i > n else .5}')
+        p(f'wait {R.choice([0, 60, 400, 1200])}')
+        if R.random() < .4: key(48, 8)
     def undo():
         for _ in range(R.randint(1, 5)): key(90, R.choice([8, 8, 24]))
     def look():
@@ -60,7 +67,9 @@ def script(seed, steps):
         if R.random() < .5: key(48, 8)
     def fill(): colour(); key(71); tap(*at()); key(66)
     def shape(): colour(); key(85); drag(at(), at(), R.randint(3, 12), pen=False); key(66)
-    def place(): tap(1208, 26, 500); tap(1040, 171, 900); drag(at(), at(), 5, pen=False); key(13); let_go(); key(66)
+    def place():
+        if os.environ.get('NOPLACE'): return # on a tablet the system's own window for files opens over the app
+        tap(1208, 26, 500); tap(1040, 171, 900); drag(at(), at(), 5, pen=False); key(13); let_go(); key(66)
     def dress(): # what the bars under a selection do: gradients, textures, masks, putting shapes together, turning them over, their order
         if R.random() < .6: shape()
         key(86)
@@ -77,10 +86,27 @@ def script(seed, steps):
             elif c < .7: tap(587, 695, 300); tap(*at(), 400)
             else: tap(245 + 42 * R.randrange(15), 756, 500)
         let_go(); key(66)
+    def groups(): # groups in groups, one shape masked by another, taken apart and put in another order
+        for _ in range(R.randint(1, 2)): shape()
+        for _ in range(R.randint(1, 3)):
+            key(86); drag((150, 90), at(), 6, pen=False); key(71, 8)
+            c = R.random()
+            if c < .4: tap(587, 695, 300); tap(*at(), 400)
+            elif c < .6: key(71, 24)
+            elif c < .8: tap(R.choice([665, 707]), 756, 400)
+            else: drag(at(), at(), R.randint(2, 8), pen=False)
+            let_go()
+        key(66)
+        if R.random() < .5: tap(30, R.choice([118, 146]), 200)
+        paint()
+    def mirror(): # what the third button on the right offers: mirror images and grids
+        tap(1253, 174, 500)
+        for _ in range(R.randint(1, 3)): tap(R.uniform(960, 1200), R.choice([R.uniform(130, 218), R.uniform(262, 420)]), 400) # not the grid: whether it shows is not kept
+        let_go(); paint()
     def inside(): tap(30, R.choice([90, 118, 146]))
     def size(): tap(30, R.uniform(190, 370)); 
     def pen(): key(80); [tap(*at()) for _ in range(R.randint(2, 6))]; key(13); let_go(); key(66)
-    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (fill, 3), (shape, 4), (dress, 14), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (travel, 6), (fill, 3), (shape, 4), (dress, 14), (groups, 10), (mirror, 4), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(410, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
@@ -88,24 +114,53 @@ def script(seed, steps):
     return '\n'.join(o) + '\n'
 
 def show(picture): # the whole page, with nothing over it
-    return ''.join(f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n' for k, f in ((27, 0), (27, 0), (27, 0), (66, 0), (48, 8))) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
+    key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'
+    shut = key(66) + key(75, 8) * 2 # the list of keys, open and shut: any other panel goes with it
+    studio = tap(410, 26) + tap(661, 93) + tap(1253, 128) + shut # Brush Studio stays through that: its button in the list of brushes always opens it, the one on the right shuts it
+    mirror = tap(1253, 174) + tap(968, 148) + shut # the line of a mirror is not kept with the drawing
+    return key(27) * 3 + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
 
-def one(program, folder, seed, steps):
+def smudges():
+    """A coloured line, a smudge over it, a second smudge over the first but clear of the line. Then the line goes, and its colour with it, out of both: the second once kept it."""
+    tap = lambda x, y, w=500: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait {w}\n'
+    key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 400\n'
+    pen = lambda a, b: f'1 1 7 0 {a[0]} {a[1]} .7\n' + ''.join(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / 60:.1f} {a[1] + (b[1] - a[1]) * i / 60:.1f} .8\n' for i in range(1, 61)) + f'3 1 7 0 {b[0]} {b[1]} 0\nwait 1500\n'
+    colour = lambda i, j: tap(877, 26) + tap(726 + 44 * i, 556 + 44 * j) + key(27)
+    return 'wait 3000\n' + colour(0, 1) + tap(410, 26) + tap(200, 235) + tap(500, 175) + key(27) + ''.join(pen((x, 230), (x, 430)) for x in (284, 290, 296)) \
+        + colour(4, 1) + tap(410, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + pen((230, 320), (700, 320)) + pen((352, 220), (352, 600)) \
+        + key(86) + ''.join(tap(x, 410) + key(46) for x in (290, 284, 296))
+
+# With UNDO=1: one more line (Inside off, or it may stay away), so there is nothing left to redo; then all of it undone and done again has to give the same picture.
+LAST = '5 0 0 0 0 0 0 66\n6 0 0 0 0 0 0 66\nwait 300\n10 0 1 0 30 90 0\n1 0 1 0 30 90 .5\n3 0 1 0 30 90 .5\nwait 400\n1 1 7 0 300 300 .4\n2 1 7 0 340 330 .5\n2 1 7 0 380 340 .5\n3 1 7 0 400 350 0\nwait 1500\n'
+ROUND = '5 0 0 8 0 0 0 90\n6 0 0 8 0 0 0 90\nwait 40\n' * 260 + 'wait 2000\n' + '5 0 0 24 0 0 0 90\n6 0 0 24 0 0 0 90\nwait 40\n' * 260 + 'wait 3000\n'
+
+SCALE = float(os.environ.get('SCALE', 1)) # dots to a point of the interface: 1.5 is a laptop at 150 percent
+SIZE = '1280x800' if sys.platform == 'darwin' else f'{round(1280 * SCALE)}x{round(800 * SCALE)}x{SCALE:g}'
+def fit(script): # every place in a script, for a screen that is so much finer
+    if SCALE == 1: return script
+    o = []
+    for l in script.split('\n'):
+        w = l.split()
+        if len(w) >= 7 and w[0].isdigit(): w[4], w[5] = f'{float(w[4]) * SCALE:.1f}', f'{float(w[5]) * SCALE:.1f}'; l = ' '.join(w)
+        o.append(l)
+    return '\n'.join(o)
+
+def one(program, folder, seed, steps, play=None, few=600):
     T = tempfile.mkdtemp(); os.mkdir(T + '/d'); t = time.time(); O = f'{folder}/{seed}'
     try:
         with open(T + '/place.svg', 'w') as f: f.write(SVG)
-        for n, s in (('screen', script(seed, steps) + show(f'{O}-screen.png')), ('again', 'wait 3000\n' + show(f'{O}-again.png'))):
-            with open(f'{O}-{n}.txt', 'w') as f: f.write(s)
-            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=f'{O}-{n}.txt', DS_DIALOG=os.environ.get('BRUSHES') or T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+        for n, s in ((('screen', script(seed, steps) + LAST + show(f'{O}-screen.png') + ROUND + show(f'{O}-again.png')),) if os.environ.get('UNDO') and not play else (('screen', (play or script(seed, steps)) + show(f'{O}-screen.png')), ('again', 'wait 3000\n' + show(f'{O}-again.png')))):
+            with open(f'{O}-{n}.txt', 'w') as f: f.write(fit(s))
+            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE=SIZE, DS_SCRIPT=f'{O}-{n}.txt', DS_DIALOG=os.environ.get('BRUSHES') or T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
             with open(f'{O}-{n}.log', 'w') as log:
                 try: r = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 600))).returncode
                 except subprocess.TimeoutExpired: return seed, 'too long', time.time() - t
             if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
             if r: return seed, f'ended with {r} ({n})', time.time() - t
-        a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop((160, 112, 1140, 744)) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
+        a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop([round(v * SCALE) for v in (160, 112, 1140, 744)]) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
         # Where edges cross, or the same shape lies on itself, a rim may be a trace harder when one was painted after the other: that is how edges are laid, and nothing one can see.
         d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
-        return seed, None if much <= 12 and some <= 600 else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
+        return seed, None if much <= 12 and some <= few else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
     finally: shutil.rmtree(T, ignore_errors=True)
 
 def fills(program, folder):
@@ -125,6 +180,7 @@ def fills(program, folder):
 
 if __name__ == '__main__':
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
+    wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
         for f in cf.as_completed([x.submit(one, program, folder, int(s), int(os.environ.get('STEPS', 30))) for s in sys.argv[3:]]):
             seed, wrong, took = f.result(); print(f'{seed}: {wrong or "the same"}, {took:.0f} s', flush=True)

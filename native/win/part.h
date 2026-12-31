@@ -68,8 +68,8 @@ static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dir
  if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return false;}
 #define CUT ((float)(r.right-r.left)*(r.bottom-r.top)*2+2e5f)
 static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,bool&changed){LState&z=ls[t];if(!z.ok||memcmp(z.m,f->m,24)||items[t].size()!=z.n)return false;
- float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}const bool cheap=est<=left;
- float all=est;for(UINT q=a;q<c;q++)if(d[q].kind==8)all+=cutCost();
+ float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}const bool cheap=est+settleAll(d,a,c)<=left;
+ const float laid=settleAll(d,a,c);est+=laid;float all=est;for(UINT q=a;q<c;q++)if(d[q].kind==8)all+=cutCost();
  std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r,whole,wetAll={};bool wet=false;Spot&s=spots[t];
  if((s.rough||s.wet)&&memcmp(s.m,f->m,24))return false;if(spotNow.on){joinBox(s.any,s.b,spotNow.b);s.any=true;}else s.bad=true;const bool part_=s.any&&!s.bad,lent=part_&&lend(d,a,c);
  if(!differs(items[t],now,f->m,r,part_?s.b:0,&whole,lent,&wet,&wetAll))return false;auto both=[](D3D11_RECT a,D3D11_RECT b){return D3D11_RECT{std::min(a.left,b.left),std::min(a.top,b.top),std::max(a.right,b.right),std::max(a.bottom,b.bottom)};};
@@ -77,7 +77,7 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
  if(s.wet&&!wet&&stillNow(t)){r=both(r,s.wr);s.wet=false;}else if(wet&&r.right>r.left&&r.bottom>r.top){s.wr=s.wet?both(s.wr,wetAll):wetAll;s.wet=true;s.wetAt=nowms();memcpy(s.m,f->m,24);pending=true;}
  const bool spotty=(part_||wet)&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
  if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
- if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}
+ if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}est+=laid;
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
   if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}

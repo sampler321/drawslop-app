@@ -27,7 +27,7 @@ jobs:
             git file squashfs-tools desktop-file-utils curl ca-certificates libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core zenity \
             libx11-dev libxi-dev xvfb openbox xdotool unifdef
           for t in clang clang++ ld.lld llvm-strip; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Blood
         run: |
           curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-${{ matrix.blood }}.tar.gz
@@ -60,7 +60,7 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends python3 > /dev/null
           sh native/linux/update_smoke.sh $(ls target/linux/out/*.AppImage)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Drawslop-linux-${{ matrix.arch }}
           path: |
@@ -80,8 +80,8 @@ jobs:
           - { image: "archlinux:latest", get: "pacman -Syu --noconfirm mesa freetype2 fontconfig libxkbcommon wayland ttf-dejavu gawk" }
           - { image: "opensuse/tumbleweed", get: "zypper -n install Mesa-libEGL1 Mesa-libGLESv2-2 Mesa-dri libfreetype6 fontconfig libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 dejavu-fonts gawk tar gzip" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: Drawslop-linux-x86_64, path: in }
       - run: |
           mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try; cp $(find in -name 'Drawslop-x86_64.AppImage') try/; chmod 755 try/*.AppImage
@@ -92,8 +92,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: Drawslop-linux-x86_64, path: in }
       - run: |
           sudo apt-get update > /dev/null; sudo apt-get install -y --no-install-recommends libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core > /dev/null
@@ -107,8 +107,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: Drawslop-linux-x86_64, path: in }
       - run: |
           sudo apt-get update > /dev/null; sudo apt-get install -y --no-install-recommends python3-pil libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core > /dev/null
@@ -116,7 +116,7 @@ jobs:
           # Killed at any moment: no more than the last few seconds may be gone.
           BEHIND=10 python3 native/linux/kill_try.py new/drawslop/drawslop 1 2 3 4 5; BEHIND=12 HEAVY=native/speed/heavy.slop.gz python3 native/linux/kill_try.py new/drawslop/drawslop 6 7 8
           JOBS=3 STEPS=20 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random $(seq $n $((n + 19)))
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with: { name: random, path: random }
   release:
@@ -126,7 +126,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: in }
       - run: |
           V=${GITHUB_REF_NAME#linux-v}
