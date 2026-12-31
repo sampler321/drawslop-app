@@ -11,6 +11,7 @@
 #include <vector>
 #include "wl_shim.h"
 #include "fonts.h"
+#include "crash.h"
 #include "images.h"
 #include "files.h"
 
@@ -114,6 +115,7 @@ static bool openWindow() {
   if (!script) logf("DS_SCRIPT could not be opened: %s", f);
  }
  if (!script && !firstOne()) _exit(0);
+ if (!script || getenv("DS_CRASH")) boxStart(home); // a test leaves no notes, unless it is about them
  if (const char* z = getenv("DS_SIZE")) {
   if (sscanf(z, "%ux%ux%f", &cw, &ch, &dpi) == 3) fixed = true;
  }
@@ -252,6 +254,7 @@ static bool openWindow() {
 
 static void noGraphics() {
  logf("no graphics");
+ boxOff();
  if (!headless) dslx_wl_close();
  _exit(1);
 }
@@ -453,7 +456,6 @@ API void ds_cursor(uint32_t k) { if (!headless) dslx_wl_set_cursor(k); }
 API int32_t ds_fullscreen(void) { return headless ? 0 : dslx_wl_toggle_fullscreen(); }
 API void ds_title(const uint8_t* p, size_t n) { if (!headless) dslx_wl_set_title(p, n); }
 API void ds_typing(uint32_t on) { if (!headless) dslx_wl_typing(on); }
-API void ds_doing(const uint8_t* p, size_t n) { (void)p; (void)n; }
 
 API int64_t ds_shader(const uint8_t* s, size_t n, uint8_t* e, size_t m) {
  auto bare = [](const std::string& a) {

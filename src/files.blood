@@ -174,7 +174,7 @@ pub fn App.load_brush_file(mut a: App, p: str, mode: u64) needs { Host, std.sys.
             // A library may take minutes. Drawing goes on meanwhile.
             a.arrive.libs += 1
             a.arrive.long.push(.Library { path: p.clone(), data: a.data.clone() })
-            a.say("Bringing in the brushes. You can go on drawing")
+            a.say(BRINGING)
             return
         }
         let msg = a.import_set(p)

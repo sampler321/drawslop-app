@@ -142,3 +142,26 @@ pub test "the strokes of a drawing that is still coming in are not taken for lef
         assert a.pool[i].bare
     }
 }
+
+test "while brushes are brought in the screen says so, until they are there" {
+    provide { Host, std.sys.Host } {
+        let a = App {}
+        a.arrive.libs = 1
+        a.now = 1000.0
+        a.say(BRINGING)
+        a.now = 2000.0
+        a.unload_step()
+        assert a.toast_t == 1000.0
+        a.now = 9000.0
+        a.unload_step()
+        assert a.toast == BRINGING && a.toast_t == 9000.0
+        a.say("Something else")
+        a.now = 9500.0
+        a.unload_step()
+        assert a.toast == "Something else"
+        a.arrive.libs = 0
+        a.now = 30000.0
+        a.unload_step()
+        assert a.toast == "Something else"
+    }
+}

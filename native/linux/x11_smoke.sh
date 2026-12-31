@@ -17,4 +17,5 @@ xdotool key ctrl+z; sleep 1; xdotool key ctrl+shift+z; sleep 1; xdotool key alt+
 n=0; while kill -0 $A 2>/dev/null; do n=$((n+1)); [ $n -lt 40 ] || fail "it does not close"; sleep .5; done; A=
 k=$(grep -o '"smooth":' "$T/data/autosave.slop" | wc -l)
 [ "$k" -gt 5 ] || fail "the line is not in the drawing ($k points)"
+[ ! -f "$T/data/crashes.txt" ] || { cat "$T/data/crashes.txt"; fail "it was closed as it should be, and calls that a crash"; }
 echo "X11: drew a line of $k points, closed and kept it"

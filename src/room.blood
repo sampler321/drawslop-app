@@ -166,3 +166,38 @@ pub fn App.two_lines(a: App, f: u64, s: str, w: f32) -> Vec<str> {
     }
     [one, two]
 }
+
+/// Whether nothing of the page is on the screen. Two turned boxes are apart when they are along the sides of one of them.
+pub fn App.page_gone(a: App) -> bool {
+    let c = a.doc.corner()
+    let rim = 12.0 * a.dpi
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    let l2 = lo
+    let h2 = hi
+    for k in 0..4u64 {
+        let x = if k % 2 == 0 { 0.0 } else { 1.0 }
+        let y = if k < 2 { 0.0 } else { 1.0 }
+        let p = a.screen(pt(c.x + x * a.doc.w, c.y + y * a.doc.h))
+        lo = pt(fmin(lo.x, p.x), fmin(lo.y, p.y))
+        hi = pt(fmax(hi.x, p.x), fmax(hi.y, p.y))
+        let q = a.world(pt(rim + x * (a.w - 2.0 * rim), rim + y * (a.h - 2.0 * rim)))
+        l2 = pt(fmin(l2.x, q.x), fmin(l2.y, q.y))
+        h2 = pt(fmax(h2.x, q.x), fmax(h2.y, q.y))
+    }
+    hi.x < rim || hi.y < rim || lo.x > a.w - rim || lo.y > a.h - rim || h2.x < c.x || h2.y < c.y || l2.x > c.x + a.doc.w || l2.y > c.y + a.doc.h
+}
+/// A page that was pushed out of the window left nothing but black, and only a key brought it back.
+pub fn App.back_to_page(mut a: App) {
+    if a.home.on || a.job.on || a.drag != .None && a.drag != .Ui || a.touches.len() > 1 || a.pop != .None || a.naming.what > 0 || !a.page_gone() { return }
+    let d = a.dpi
+    let w = 176.0 * d
+    let x = std.f32.round((a.w - w) * 0.5)
+    let y = std.f32.round((a.h - 44.0 * d) * 0.5)
+    a.level = 1
+    a.zone(x, y, w, 44.0 * d)
+    if a.btn(1895, x, y, w, 44.0 * d, "Back to the page", true) {
+        a.fit_view()
+        a.frames = 3
+    }
+}

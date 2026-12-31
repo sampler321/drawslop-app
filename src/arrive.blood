@@ -134,8 +134,11 @@ pub fn App.arrive_step(mut a: App, ms: f32) needs { Host, std.sys.Fs, std.tasks.
     a.look_fits()
     a.past_in(name)
 }
+pub const BRINGING: str = "Bringing in the brushes. You can go on drawing"
 /// A library that was opened goes among the brushes between two strokes, never under the pen.
 pub fn App.unload_step(mut a: App) needs { Host, std.sys.Fs } {
+    // A large library takes a tablet a while: the message stays until it is there, or it looks as if nothing happens. Another message goes first.
+    if a.arrive.libs > 0 && a.now - a.toast_t > fmax(1900.0, a.toast.len().to_f32() * 75.0) - 100.0 { a.say(BRINGING) }
     if a.arrive.crates.len() == 0 || a.drag != .None || a.down || a.arrive.on { return }
     let c = a.arrive.crates.pop() ?? return
     let msg = a.unload(c)

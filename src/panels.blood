@@ -1496,6 +1496,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         }
         a.tall_end()
     } else { if !a.home.on { a.back_button() } }
+    a.back_to_page()
     a.level = 0
     if (a.pop != .Brushes && a.pop != .Size && !a.pal.naming || a.zen) && !a.home.on && a.naming.what == 0 { a.typing = false }
     if a.pop != .Keys || a.zen { a.keys.wait = .None }

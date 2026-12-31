@@ -54,6 +54,8 @@ jobs:
         run: sh native/linux/smoke.sh target/linux/pack/drawslop/drawslop target/linux/smoke
       - name: It works on X11
         run: sh native/linux/x11_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: It notes down when it crashes
+        run: sh native/linux/crash_smoke.sh target/linux/pack/drawslop/drawslop
       - uses: actions/upload-artifact@v4
         with:
           name: Drawslop-linux-${{ matrix.arch }}
