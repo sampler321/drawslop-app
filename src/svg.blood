@@ -238,7 +238,29 @@ priv fn part_attr(tag: str, name: str, d: f32, all: f32) -> f32 {
 priv fn hex(c: u8) -> u32 {
     if c >= '0' && c <= '9' { (c - '0').to_u32() } else { if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 } else { 0 } } }
 }
-priv fn color(v: str) -> Option<Col> {
+const COLOUR_NAMES: [str; 18] = [
+    "aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 blanchedalmond ffebcd "
+    "blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e coral ff7f50 cornflowerblue 6495ed "
+    "cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b darkgray a9a9a9 darkgreen 006400 darkgrey a9a9a9 "
+    "darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f "
+    "darkslateblue 483d8b darkslategray 2f4f4f darkslategrey 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 deepskyblue 00bfff "
+    "dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0 forestgreen 228b22 fuchsia ff00ff gainsboro dcdcdc "
+    "ghostwhite f8f8ff gold ffd700 goldenrod daa520 gray 808080 green 008000 greenyellow adff2f grey 808080 honeydew f0fff0 hotpink ff69b4 "
+    "indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 "
+    "lightcoral f08080 lightcyan e0ffff lightgoldenrodyellow fafad2 lightgray d3d3d3 lightgreen 90ee90 lightgrey d3d3d3 lightpink ffb6c1 "
+    "lightsalmon ffa07a lightseagreen 20b2aa lightskyblue 87cefa lightslategray 778899 lightslategrey 778899 lightsteelblue b0c4de lightyellow ffffe0 "
+    "lime 00ff00 limegreen 32cd32 linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa mediumblue 0000cd mediumorchid ba55d3 "
+    "mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee mediumspringgreen 00fa9a mediumturquoise 48d1cc mediumvioletred c71585 "
+    "midnightblue 191970 mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23 "
+    "orange ffa500 orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 "
+    "peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f "
+    "royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 skyblue 87ceeb "
+    "slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 thistle d8bfd8 "
+    "tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32 "
+]
+fn hsl_part(l: f32, q: f32, at: f32) -> f32 { l - q * 0.5 + q * clampf(at, 0.0, 1.0) }
+priv fn color(given: str) -> Option<Col> {
+    let v = std.text.ascii_lower_str(given.trim())
     if v == "none" || v == "transparent" { return .None }
     if v.starts_with("#") && v.len() >= 7 {
         let n: u32 = 0
@@ -263,30 +285,31 @@ priv fn color(v: str) -> Option<Col> {
         }
         return .Some(Col { r: n[0], g: n[1], b: n[2], a: n[3] })
     }
-    .Some(rgb(match v {
-        "white" => 0xffffff
-        "red" => 0xff0000
-        "blue" => 0x0000ff
-        "green" => 0x008000
-        "gray" | "grey" => 0x808080
-        "silver" => 0xc0c0c0
-        "lightgray" | "lightgrey" => 0xd3d3d3
-        "darkgray" | "darkgrey" => 0xa9a9a9
-        "yellow" => 0xffff00
-        "orange" => 0xffa500
-        "gold" => 0xffd700
-        "brown" => 0xa52a2a
-        "pink" => 0xffc0cb
-        "purple" => 0x800080
-        "magenta" | "fuchsia" => 0xff00ff
-        "cyan" | "aqua" => 0x00ffff
-        "lime" => 0x00ff00
-        "navy" => 0x000080
-        "teal" => 0x008080
-        "maroon" => 0x800000
-        "olive" => 0x808000
-        _ => 0
-    }))
+    if v.starts_with("hsl") {
+        // Around the wheel in degrees, then how strong and how light.
+        let k = Scan { i: (v.find("(") ?? v.len()) + 1 }
+        let n: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+        for i in 0..4u64 {
+            while k.i < v.len() && !is_num(v.byte(k.i)) { k.i += 1 }
+            if k.i >= v.len() { break }
+            n[i] = number(v, mut k)
+            if k.i < v.len() && v.byte(k.i) == '%' { n[i] *= 0.01 }
+        }
+        let h = n[0] / 60.0 - std.f32.floor(n[0] / 360.0) * 6.0
+        let l = clampf(n[2], 0.0, 1.0)
+        let q = (1.0 - std.f32.abs(2.0 * l - 1.0)) * clampf(n[1], 0.0, 1.0)
+        return .Some(Col { r: hsl_part(l, q, std.f32.abs(h - 3.0) - 1.0), g: hsl_part(l, q, 2.0 - std.f32.abs(h - 2.0)), b: hsl_part(l, q, 2.0 - std.f32.abs(h - 4.0)), a: clampf(n[3], 0.0, 1.0) })
+    }
+    // A name, and right after it its colour.
+    for w in COLOUR_NAMES {
+        let at = w.find("$v ") ?? w.len()
+        if at < w.len() && (at == 0 || w.byte(at - 1) == ' ') {
+            let n: u32 = 0
+            for i in 0..6u64 { n = n * 16 + hex(w.byte(at + v.len() + 1 + i)) }
+            return .Some(rgb(n))
+        }
+    }
+    .Some(rgb(0))
 }
 priv fn transform(v: str) -> Mat {
     let m = Mat {}
@@ -326,8 +349,8 @@ priv fn transform(v: str) -> Mat {
 struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0, gone: bool = false, grad: Option<u64> = .None, line: Option<u64> = .None, clip: Option<u64> = .None, even: bool = false, cap: u8 = 0, dash: Option<u64> = .None, fop: f32 = 1.0, sop: f32 = 1.0 }
 /// A gradient as it is told: `tag` holds its numbers, and what it does not say another one may, whose name is `from`.
 priv struct Shades { round: bool = false, tag: str = "", from: str = "", stops: Vec<Shade> = [] }
-/// What is known of the whole file before any of it is drawn. dims: how much shows for the most part in each of the clips, for a mask can be see-through all over. at: where each named thing begins, only when something is used again.
-priv struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, clips: Vec<Vec<Path>> = [], dims: Vec<f32> = [], cut: Map<str, u64>, dashes: Vec<Vec<f32>> = [], w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
+/// What is known of the whole file before any of it is drawn. room: how wide and high a symbol is wanted where it is used, less than 0 when that is not said. dims: how much shows for the most part in each of the clips, for a mask can be see-through all over. at: where each named thing begins, only when something is used again.
+priv struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, clips: Vec<Vec<Path>> = [], dims: Vec<f32> = [], cut: Map<str, u64>, dashes: Vec<Vec<f32>> = [], room: Option<(f32, f32)> = .None, w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
 
 /// The name in `url(#name)`, or in `#name`.
 priv fn named(v: str) -> str {
@@ -423,7 +446,8 @@ priv fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
     n
 }
 /// One rule of a style sheet: `.name`, `#name` or the name of a tag, and what it sets.
-priv struct Rule { name: str = "", body: str = "" }
+/// weight: how closely it says what it is about: a name counts for more than a class, and a class for more than a kind of tag.
+priv struct Rule { name: str = "", body: str = "", weight: u64 = 0 }
 priv fn rules_of(sheet: str, mut to: Vec<Rule>) {
     let css = sheet.replace("<![CDATA[", "")
     let i: u64 = 0
@@ -433,7 +457,25 @@ priv fn rules_of(sheet: str, mut to: Vec<Rule>) {
         if e >= css.len() { break }
         let body = css[o + 1..e].trim().clone()
         let names = css[i..o].trim().clone()
-        for q in names.split(",") { to.push(Rule { name: q.trim().clone(), body: body.clone() }) }
+        for q in names.split(",") {
+            // Of "g > rect.a" only the last part: what it is in is not looked at. What is only so under the pointer is not.
+            let t = q.trim()
+            let from = t.len()
+            while from > 0 && t.byte(from - 1) > 32 && t.byte(from - 1) != '>' && t.byte(from - 1) != '+' && t.byte(from - 1) != '~' { from -= 1 }
+            let name = t[from..].clone()
+            if name.is_empty() || name.contains(":") || name.contains("[") || name.starts_with("@") { continue }
+            let weight: u64 = 0
+            for k in 0..name.len() { weight += if name.byte(k) == '#' { 100 } else { if name.byte(k) == '.' { 10 } else { 0 } } }
+            let at = to.len()
+            while at > 0 && to[at - 1].weight > weight { at -= 1 }
+            to.push(Rule {})
+            let k = to.len() - 1
+            while k > at {
+                to[k] = to[k - 1].clone()
+                k -= 1
+            }
+            to[at] = Rule { name: name, body: body.replace("!important", ""), weight: weight }
+        }
         i = e + 1
     }
 }
@@ -447,8 +489,16 @@ priv fn by_rules(tag: str, rules: Vec<Rule>) -> str {
     // The last rule wins, and the first that is found is taken.
     for k in 0..rules.len() {
         let q = rules[rules.len() - 1 - k]
-        let on = is_tag(tag, q.name)
-        for m in mine { if m == q.name { on = true } }
+        // "rect.a#b": all of it has to be so.
+        let on = true
+        let at: u64 = 0
+        while at < q.name.len() && on {
+            let e = at + 1
+            while e < q.name.len() && q.name.byte(e) != '.' && q.name.byte(e) != '#' { e += 1 }
+            let part = q.name[at..e]
+            on = if q.name.byte(at) == '.' || q.name.byte(at) == '#' { mine.any { m => m == part } } else { part == "*" || is_tag(tag, part) }
+            at = e
+        }
         if on { out = "$out;${q.body}" }
     }
     out
@@ -497,6 +547,7 @@ pub fn svg_lost(s: str) -> str {
     }
     let v: Vec<str> = []
     for k in 0..kinds.len() { if there[k] { v.push(kinds[k].1.clone()) } }
+    if s.contains("mix-blend-mode") && !s.contains("mix-blend-mode:normal") && !s.contains("mix-blend-mode: normal") { v.push("blending") }
     if v.len() == 0 { return "" }
     let o = v[0].clone()
     for k in 1..v.len() { o = if k + 1 == v.len() { "$o and ${v[k]}" } else { "$o, ${v[k]}" } }
@@ -660,7 +711,10 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
         }
         if deep < 8 && hide == 0 { if attr(tag, "clip-path") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep) } } }
         if deep < 8 && hide == 0 { if attr(tag, "mask") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep) } } }
-        if is_tag(tag, "g") || tag == "g" || is_tag(tag, "svg") {
+        let symbol = is_tag(tag, "symbol")
+        if symbol || is_tag(tag, "svg") && (stack.len() > 1 || deep > 0) { b.framed(tag, mut c) }
+        b.room = .None
+        if symbol || is_tag(tag, "g") || tag == "g" || is_tag(tag, "svg") {
             if !solo {
                 stack.push(c)
                 first.push(out.len())
@@ -672,6 +726,7 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
             if deep < 8 { if b.at.lookup(link_of(tag)) is .Some(at) {
                 let c = c
                 c.m = Mat.shift(part_attr(tag, "x", 0.0, b.w), part_attr(tag, "y", 0.0, b.h)).then(c.m)
+                b.room = .Some((part_attr(tag, "width", 0.0 - 1.0, b.w), part_attr(tag, "height", 0.0 - 1.0, b.h)))
                 b.walk(s, at, end_of(s, at), c, deep + 1, mut out)
             } }
             continue
@@ -767,6 +822,16 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
     }
 }
 /// How far into them a broken line begins, and its lengths: paint, gap, paint, gap.
+priv fn numbers_of(v: str) -> Vec<f32> {
+    let n: Vec<f32> = []
+    let k = Scan {}
+    while n.len() < 200 {
+        while k.i < v.len() && !is_num(v.byte(k.i)) { k.i += 1 }
+        if k.i >= v.len() { break }
+        n.push(number(v, mut k))
+    }
+    n
+}
 priv fn dashes_of(v: str, off: f32) -> Vec<f32> {
     let n: Vec<f32> = [0.0]
     let k = Scan {}
@@ -882,6 +947,37 @@ priv fn dash_ring(v: Vec<P>, way: P, h: f32, cap: u8) -> Option<Path> {
     for i in 0..two.len() { one.push(two[two.len() - 1 - i]) }
     if cap == 1 { for p in half_round(q[0], two[0]) { one.push(p) } }
     .Some(if one.len() < 7 { poly_path(one) } else { ring_path(one, clampf(h * 0.02, 0.005, 0.1)) })
+}
+/// A page within the page, or a symbol: what is in it is laid in its frame, as large as that allows, and shows no further than that.
+priv fn SvgBook.framed(mut b: SvgBook, tag: str, mut c: Ctx) {
+    let (x, y) = if is_tag(tag, "symbol") { (0.0f32, 0.0f32) } else { (part_attr(tag, "x", 0.0, b.w), part_attr(tag, "y", 0.0, b.h)) }
+    let w = part_attr(tag, "width", b.w, b.w)
+    let h = part_attr(tag, "height", b.h, b.h)
+    if b.room is .Some(q) {
+        if q.0 >= 0.0 { w = q.0 }
+        if q.1 >= 0.0 { h = q.1 }
+    }
+    let v = numbers_of(attr(tag, "viewBox") ?? "")
+    let laid = Mat.shift(x, y)
+    if v.len() == 4 && v[2] > 0.0 && v[3] > 0.0 {
+        let how = attr(tag, "preserveAspectRatio") ?? ""
+        let (kx, ky) = (w / v[2], h / v[3])
+        if !how.contains("none") {
+            kx = if how.contains("slice") { fmax(kx, ky) } else { fmin(kx, ky) }
+            ky = kx
+        }
+        let ax: f32 = if how.contains("xMin") { 0.0 } else { if how.contains("xMax") { 1.0 } else { 0.5 } }
+        let ay: f32 = if how.contains("YMin") { 0.0 } else { if how.contains("YMax") { 1.0 } else { 0.5 } }
+        laid = Mat { a: kx, d: ky, e: x + (w - v[2] * kx) * ax - v[0] * kx, f: y + (h - v[3] * ky) * ay - v[1] * ky }
+    } else { if is_tag(tag, "symbol") { return } }
+    if w > 0.0 && h > 0.0 && (attr(tag, "overflow") ?? "") != "visible" {
+        let box: Vec<Path> = [poly_path([c.m.apply(pt(x, y)), c.m.apply(pt(x + w, y)), c.m.apply(pt(x + w, y + h)), c.m.apply(pt(x, y + h))])]
+        if c.clip is .Some(k) { box = combine_paths(box, b.clips[k], .Intersect, true) }
+        c.clip = .Some(b.clips.len())
+        b.clips.push(move box)
+        b.dims.push(1.0)
+    }
+    c.m = laid.then(c.m)
 }
 /// From here on only what lies in that outline shows. The same one in the same place is worked out once.
 priv fn SvgBook.keep_in(mut b: SvgBook, s: str, name: str, mut c: Ctx, deep: u64) {

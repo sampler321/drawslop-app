@@ -126,6 +126,15 @@ test "svg import reads what Illustrator and Inkscape write" {
     // See-through as a whole: what lies on each other does not add up, and what is all hidden is gone.
     let v = import_svg("<svg><g opacity='.5'><rect width='5' height='5' x='12' y='12'/><rect width='20' height='20' fill='red'/><rect x='10' y='10' width='20' height='20' fill='blue'/></g><g opacity='.9'><rect width='20' height='20'/><rect width='20' height='20'/></g></svg>")
     assert v.len() == 4 && near(total(rings(v[0], 0.02)), 300.0, 0.5) && near(v[0].fc.r, 1.0, 0.01) && near(v[0].fc.a, 0.5, 0.01) && near(total(rings(v[1], 0.02)), 400.0, 0.5)
+    // A symbol is as large as it is wanted, a page within the page shows no further than its frame.
+    let v = import_svg("<svg width='400' height='200'><symbol id='s' viewBox='0 0 10 10' fill='red'><rect width='10' height='10'/></symbol><use href='#s' x='20' y='20' width='120' height='60'/><svg x='250' y='50' width='100' height='100'><rect x='50' width='100' height='40'/></svg><svg x='10' y='100' width='50' height='50' viewBox='5 5 10 20' preserveAspectRatio='none'><rect x='5' y='5' width='10' height='20'/></svg></svg>")
+    assert v.len() == 3 && near(total(rings(v[0], 0.02)), 3600.0, 1.0) && near(v[0].fc.r, 1.0, 0.01) && near(total(rings(v[1], 0.02)), 2000.0, 1.0) && near(total(rings(v[2], 0.02)), 2500.0, 1.0)
+    let e = bounds(rings(v[0], 0.02))
+    assert near(e.0.x, 50.0, 0.1) && near(e.0.y, 20.0, 0.1)
+    // Style sheets: the last part of a path of names, all that is asked for, and the closer one counts; colours by name, around the wheel, and marked as important.
+    let v = import_svg("<svg><style>.a{fill:#f00} rect{fill:#00f} g > circle.b , .z{fill:hsl(120 100% 25%)} path.b:hover{fill:red} ellipse.no{fill:red} path{fill:tomato!important}</style><rect class='a' width='9' height='9'/><rect width='9' height='9'/><g><circle class='b' r='9'/><circle r='9' fill='rebeccapurple'/></g><path class='b' d='M0 0h9v9z'/><ellipse class='yes' rx='9' ry='5' fill='HSL(300, 100%, 50%)'/></svg>")
+    assert v.len() == 6 && near(v[0].fc.r, 1.0, 0.01) && near(v[1].fc.b, 1.0, 0.01) && near(v[2].fc.g, 0.5, 0.01) && near(v[2].fc.r, 0.0, 0.01)
+    assert near(v[3].fc.b, 0.6, 0.01) && near(v[4].fc.g, 0.388, 0.01) && near(v[5].fc.r, 1.0, 0.01) && near(v[5].fc.g, 0.0, 0.01) && near(v[5].fc.b, 1.0, 0.01)
     // Broken lines: ten long, five apart, cut off straight; round ones are longer by a circle; and dots.
     let v = import_svg("<svg fill='none' stroke='#f00' stroke-width='4'><path d='M0 0H40' stroke-dasharray='10 5'/><path d='M0 0H40' stroke-dasharray='10,5' stroke-dashoffset='-5'/><path d='M0 0H10V10' stroke-dasharray='100'/><g stroke-linecap='round'><path d='M0 0H50' stroke-dasharray='0 10'/><path d='M0 0H50'/></g></svg>")
     assert v.len() == 5
