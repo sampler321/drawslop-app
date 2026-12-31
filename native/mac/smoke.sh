@@ -23,4 +23,28 @@ mkdir -p "$T/data/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти
 size() { n=$(wc -c < "$O/$1" 2>/dev/null || echo 0); [ $n -gt "$2" ] || { ls -l "$O"; tail -40 "$O/log.txt"; echo "$1 is missing or empty"; exit 1; }; echo "$1 $n"; }
 cat "$T/data/graphics.txt" >> "$O/log.txt" 2>/dev/null || true
 size drawn.png 60000; size out.png 200000; size out.svg 20000; size out.slop 3000
+python3 - "$O" <<'P'
+import sys,struct,zlib
+def read(p):
+    b=open(p,'rb').read();i=8;d=b''
+    while i<len(b):
+        n,t=struct.unpack('>I4s',b[i:i+8]);c=b[i+8:i+8+n];i+=n+12
+        if t==b'IHDR': w,h,depth,kind=struct.unpack('>IIBB',c[:10])
+        if t==b'IDAT': d+=c
+    k={2:3,6:4}[kind]*(depth//8);d=zlib.decompress(d);r=bytearray(w*k);o=[]
+    for y in range(h):
+        f=d[y*(w*k+1)];l=bytearray(d[y*(w*k+1)+1:(y+1)*(w*k+1)])
+        for x in range(w*k):
+            a=l[x-k] if x>=k else 0;u=r[x];c=r[x-k] if x>=k else 0;p=a+u-c
+            l[x]=l[x]+(0,a,u,(a+u)//2,min((abs(p-a),0,a),(abs(p-u),1,u),(abs(p-c),2,c))[2])[f]&255
+        r=l;o.append(l)
+    return w,k,depth//8,o
+def grey(p): # how many dots of the fourth line are neither ink nor paper
+    w,k,z,o=read(p);s=w/1280;n=0
+    for y in range(int(425*s),int(500*s)):
+        for x in range(int(760*s),int(1000*s)): n+=60<o[y][x*k+z]<225
+    return n/s
+a,b=grey(sys.argv[1]+'/drawn.png'),grey(sys.argv[1]+'/letters.png');print('grey dots beside the marker: %d when drawn, %d when opened again'%(a,b))
+if b>a*1.5+60: print('the marker has a rim after the drawing was opened again');sys.exit(1)
+P
 if grep -q "take the long way\|fast dabs [0-9-]" "$O/log.txt"; then grep "long way\|fast dabs" "$O/log.txt"; echo "dabs are painted the slow way"; exit 1; fi

@@ -123,7 +123,11 @@ static bool fastTrue(){static const bool ok=[]{uint32_t h=textHash(HLSL_DAB,"DP 
 static const uint32_t MIX_OF=1277262827u; // the same for vsmix() and psmix()
 static bool mixTrue(){static const bool ok=[]{uint32_t h=textHash(std::string(HLSL_DAB)+"$","DP vsmix(","$");if(h!=MIX_OF)fprintf(stderr,"dab.h: psmix() changed (%uu), mixing brushes take the long way\n",h);return h==MIX_OF;}();return ok;}
 /// The pipeline for one kind of brush. Made in the background when it is first asked for; nil until then, and the long way does.
-static id<MTLLibrary>dabLib;static id<MTLRenderPipelineState>fastP[12][5][4];static bool fastAsked[12][5][4];static std::mutex fastM;static const bool noFast=getenv("DS_NOFAST"),fastEver=getenv("DS_FASTNOW");
+static id<MTLLibrary>dabLib;static id<MTLRenderPipelineState>fastP[12][5][4];static bool fastAsked[12][5][4];static std::mutex fastM;static const bool noFast=getenv("DS_NOFAST"),fastEver=getenv("DS_FASTNOW")
+#if defined(__x86_64__)&&!TARGET_OS_IPHONE
+ ||true // on an Intel Mac the long way gives markers a grey rim, and what is painted while a drawing opens stayed like that: there the screen waits as well
+#endif
+;
 /// An export waits for these: the long way rounds a little differently, so the same drawing gave another file whenever they were ready a moment sooner or
 /// later. exporting: from when an export begins until it is told; fastNow: a piece of it is being painted. The screen never waits. fastMs: how long it took.
 static std::atomic<bool>exporting{false};static bool fastNow=fastEver;static double fastMs;
