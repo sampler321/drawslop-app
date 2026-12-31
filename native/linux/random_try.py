@@ -61,10 +61,26 @@ def script(seed, steps):
     def fill(): colour(); key(71); tap(*at()); key(66)
     def shape(): colour(); key(85); drag(at(), at(), R.randint(3, 12), pen=False); key(66)
     def place(): tap(1208, 26, 500); tap(1040, 171, 900); drag(at(), at(), 5, pen=False); key(13); let_go(); key(66)
+    def dress(): # what the bars under a selection do: gradients, textures, masks, putting shapes together, turning them over, their order
+        if R.random() < .6: shape()
+        key(86)
+        if R.random() < .5: key(65, 8)
+        else: tap(*at(), 300)
+        for _ in range(R.randint(1, 3)):
+            c = R.random()
+            if c < .3:
+                tap(697, 695, 600); tap(R.choice([382, 491, 601]), 602, 300); tap(364 + 72 * R.randrange(8), 754, 300)
+                if R.random() < .4: tap(740, 707, 300)
+                if R.random() < .5: drag(at(), at(), 5, pen=False)
+                key(27); key(86); key(65, 8)
+            elif c < .6: tap(1073, 695, 600); tap(R.choice([830, 936, 1042, 1148]), R.choice([372, 455, 538, 620, 702]), 500); tap(1190, 89, 300); let_go(); key(86); key(65, 8)
+            elif c < .7: tap(587, 695, 300); tap(*at(), 400)
+            else: tap(245 + 42 * R.randrange(15), 756, 500)
+        let_go(); key(66)
     def inside(): tap(30, R.choice([90, 118, 146]))
     def size(): tap(30, R.uniform(190, 370)); 
     def pen(): key(80); [tap(*at()) for _ in range(R.randint(2, 6))]; key(13); let_go(); key(66)
-    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (fill, 3), (shape, 4), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (fill, 3), (shape, 4), (dress, 14), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(410, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()

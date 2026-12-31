@@ -260,6 +260,32 @@ test "a set renamed only in capitals leaves no second file where the disk tells 
         assert a.sets[0] == "Ink" && v.len() == 1 && v[0].name == "Ink.slopbrush"
     }
 }
+test "who draws on without a rest is saved between two strokes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("norest")
+        daub(mut a, 20.0)
+        a.changed = true
+        a.saved_at = 1000.0
+        a.busy_at = 6190.0
+        a.now = 6200.0
+        assert !a.save_overdue() && !a.save_due()
+        a.now = 6260.0
+        assert a.save_overdue() && !a.save_due()
+        // Not in the middle of one; and a large drawing, that takes longer to write or to gather, less often.
+        a.down = true
+        assert !a.save_overdue()
+        a.down = false
+        a.save_ms = 200.0
+        assert !a.save_overdue()
+        a.save_ms = 0.0
+        a.scribe.held = 8.0
+        assert !a.save_overdue()
+        a.now = 9100.0
+        assert a.save_overdue()
+        a.save_between()
+        assert a.saved_at == 9100.0 && !a.save_overdue() && there("${a.data}/autosave.slop")
+    }
+}
 test "a drawing that can not be saved is told, tried again, and told when it works" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         let a = desk_of("nospace")

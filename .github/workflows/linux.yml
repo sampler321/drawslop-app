@@ -113,6 +113,8 @@ jobs:
       - run: |
           sudo apt-get update > /dev/null; sudo apt-get install -y --no-install-recommends python3-pil libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core > /dev/null
           mkdir new; tar xzf $(find in -name Drawslop-x86_64.tar.gz) -C new; n=$((GITHUB_RUN_NUMBER * 20))
+          # Killed at any moment: no more than the last few seconds may be gone.
+          BEHIND=10 python3 native/linux/kill_try.py new/drawslop/drawslop 1 2 3 4 5; BEHIND=12 HEAVY=native/speed/heavy.slop.gz python3 native/linux/kill_try.py new/drawslop/drawslop 6 7 8
           JOBS=3 STEPS=20 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random $(seq $n $((n + 19)))
       - uses: actions/upload-artifact@v4
         if: failure()

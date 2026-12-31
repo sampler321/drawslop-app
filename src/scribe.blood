@@ -3,8 +3,8 @@
 namespace drawslop
 
 /// bad: the last one failed, and told: when that was said.
-/// post: ready to be sent. n: the number of the last one that counts, 0 when what was written since is newer. there: the thread is.
-pub struct Scribe { there: bool = false, post: Option<Save> = .None, n: u64 = 0, last: u64 = 0, bad: bool = false, told: f32 = -99999.0 }
+/// held: how long it took to gather the drawing in one go, in milliseconds. post: ready to be sent. n: the number of the last one that counts, 0 when what was written since is newer. there: the thread is.
+pub struct Scribe { there: bool = false, post: Option<Save> = .None, n: u64 = 0, last: u64 = 0, bad: bool = false, told: f32 = -99999.0, held: f32 = 0.0 }
 pub struct Written { n: u64 = 0, ok: bool = false, ms: f32 = 0.0 }
 
 fn next_to(data: str) -> str { "$data/autosave.new" }
@@ -94,6 +94,22 @@ pub fn App.save_quietly(mut a: App, calm: bool) -> bool needs { Host, std.sys.Fs
     }
     a.hand_over(move q)
     false
+}
+/// Who draws on and on never rests, and every stroke had what was gathered begin anew: half a minute of work was gone when the battery was empty, and in a full drawing far more. So when it
+/// has been too long, all is gathered in one go between two strokes. That holds things up for no more than a thousandth of the time.
+pub fn App.save_overdue(a: App) -> bool {
+    if !a.changed || a.data.is_empty() || a.scribe.n > 0 || a.scribe.bad || a.drag != .None || a.down || a.arrive.on || a.merge.on || a.job.on || a.busy_at <= a.saved_at { return false }
+    let since = a.now - a.saved_at
+    let most = fmax(fmax(5000.0, a.save_ms * 40.0), a.scribe.held * 1000.0)
+    since > most && (a.now - a.busy_at > 50.0 || since > most * 2.0)
+}
+pub fn App.save_between(mut a: App) needs { Host, std.sys.Fs } {
+    let clock = GInfo {}
+    Host.info(mut clock)
+    let from = clock.ms
+    a.autosave_soon()
+    Host.info(mut clock)
+    a.scribe.held = clock.ms - from
 }
 /// Whether it is time to begin one: as soon as the hand rests. Whoever never rests is saved between two strokes now and then.
 /// A large drawing takes longer to write, so more time goes by between two of them.

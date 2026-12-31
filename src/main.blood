@@ -720,6 +720,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         // Saved as soon as the hand rests for a moment, on another thread, see scribe.blood.
         if count > 0 || a.drag != .None { a.busy_at = a.now }
         if !a.down && a.now - a.busy_at > 300.0 { a.tidy() }
+        if a.save_overdue() { a.save_between() }
         let _ = a.save_quietly(count == 0 && a.drag == .None && !a.down && !a.merge.on && !a.job.on)
         if a.save_due() { a.saving = a.save_begin(false) }
         a.arrive_step(PLACE_MS)
