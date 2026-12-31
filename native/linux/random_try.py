@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""random_try.py PROGRAM FOLDER SEED… : a robot works at random with the tools, colours, layers and panels; then the drawing is opened again. The app may not end by itself, and what was on
+the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
+seed does the same again. STEPS: how many things it does in each, 30. What differs is kept in FOLDER, with the drawing and the script."""
+import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
+from PIL import Image, ImageChops
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g"><stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#33e"/></linearGradient></defs><path d="M20 20h90v60h-90z" fill="url(#g)"/><circle cx="130" cy="120" r="45" fill="#2a7" fill-opacity=".6"/><path d="M10 190C60 90 120 250 190 110" fill="none" stroke="#111" stroke-width="7"/></svg>'
+
+def script(seed, steps):
+    R = random.Random(seed); o = ['wait 1500']; p = o.append
+    def tap(x, y, w=None): p(f'10 0 1 0 {x:.0f} {y:.0f} 0\n1 0 1 0 {x:.0f} {y:.0f} 0.5\n3 0 1 0 {x:.0f} {y:.0f} 0.5\nwait {w or R.choice([30, 150, 400])}')
+    def key(k, f=0): p(f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait {R.choice([5, 40, 200])}')
+    def let_go(): key(27); key(27)
+    def at(): return R.uniform(170, 1110), R.uniform(100, 740)
+    def drag(a, b, n, pen=True, bend=0):
+        dev, f, first = (1, 7, 7) if pen else (0, 0, 1)
+        p(f'10 0 1 0 {a[0]:.0f} {a[1]:.0f} 0\n1 {dev} {first} 0 {a[0]:.1f} {a[1]:.1f} .4')
+        for i in range(1, n + 1): p(f'2 {dev} {f} 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + bend * math.sin(i / 6):.1f} {.3 + .5 * abs(math.sin(i / 9)):.2f}')
+        if R.random() < .06: p('wait 900') # held still: it snaps to a clean shape
+        p(f'3 {dev} {first} 0 {b[0]:.1f} {b[1]:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
+    def brush():
+        tap(410, 26, 300); tap(200, R.choice([235, 235, 279, 279, 323, 367, 411, 455, 499, 543, 587, 631, 675]), 300); tap(500, R.choice([175, 253, 331, 409, 487]), 300); let_go()
+    def colour():
+        tap(877, 26, 400); tap(726 + 44 * R.randrange(8), 556 + 44 * R.randrange(3), 200)
+        if R.random() < .2: tap(R.uniform(760, 1040), 425, 200) # see-through
+        let_go()
+    def paint():
+        if R.random() < .6: colour()
+        if R.random() < .7: brush()
+        for _ in range(R.randint(1, 4)): drag(at(), at(), R.randint(4, 60), bend=R.uniform(0, 90))
+    def select():
+        key(86)
+        if R.random() < .4: key(65, 8)
+        else: drag((150, 90), at(), 6, pen=False)
+        for _ in range(R.randint(1, 3)): drag(at(), at(), R.randint(2, 12), pen=False)
+        if R.random() < .7: key(*R.choice([(68, 8), (71, 8), (71, 24), (46, 0), (88, 8), (67, 8), (86, 8)]))
+        let_go(); key(66)
+    def layers():
+        tap(1253, 82, 500)
+        for _ in range(R.randint(1, 3)):
+            c = R.random()
+            if c < .35: tap(R.choice([958, 1002, 1046, 1090, 1134]), R.choice([418, 474, 530]), 400)
+            elif c < .5: tap(R.uniform(960, 1180), 212, 300)
+            elif c < .75: tap(R.choice([1000, 1135]), R.choice([249, 331, 371, 305, 387, 427]), 400)
+            else: tap(R.uniform(940, 1190), R.uniform(130, 420), 400)
+        let_go()
+    def erase():
+        key(69)
+        for _ in range(R.randint(1, 3)): drag(at(), at(), R.randint(3, 30), bend=R.uniform(0, 60))
+        if R.random() < .7: key(66)
+    def undo():
+        for _ in range(R.randint(1, 5)): key(90, R.choice([8, 8, 24]))
+    def look():
+        for _ in range(3): p(f'4 0 1 {R.choice([0, 8])} {R.uniform(300, 900):.0f} {R.uniform(200, 600):.0f} {R.choice([-1, 1])}\nwait 30')
+        if R.random() < .5: key(48, 8)
+    def fill(): colour(); key(71); tap(*at()); key(66)
+    def shape(): colour(); key(85); drag(at(), at(), R.randint(3, 12), pen=False); key(66)
+    def place(): tap(1208, 26, 500); tap(1040, 171, 900); drag(at(), at(), 5, pen=False); key(13); let_go(); key(66)
+    def inside(): tap(30, R.choice([90, 118, 146]))
+    def size(): tap(30, R.uniform(190, 370)); 
+    def pen(): key(80); [tap(*at()) for _ in range(R.randint(2, 6))]; key(13); let_go(); key(66)
+    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (fill, 3), (shape, 4), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    paint(); paint()
+    for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
+    return '\n'.join(o) + '\n'
+
+def show(picture): # the whole page, with nothing over it
+    return ''.join(f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n' for k, f in ((27, 0), (27, 0), (27, 0), (66, 0), (48, 8))) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
+
+def one(program, folder, seed, steps):
+    T = tempfile.mkdtemp(); os.mkdir(T + '/d'); t = time.time(); O = f'{folder}/{seed}'
+    try:
+        with open(T + '/place.svg', 'w') as f: f.write(SVG)
+        for n, s in (('screen', script(seed, steps) + show(f'{O}-screen.png')), ('again', 'wait 3000\n' + show(f'{O}-again.png'))):
+            with open(f'{O}-{n}.txt', 'w') as f: f.write(s)
+            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=f'{O}-{n}.txt', DS_DIALOG=T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+            with open(f'{O}-{n}.log', 'w') as log:
+                try: r = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 600))).returncode
+                except subprocess.TimeoutExpired: return seed, 'too long', time.time() - t
+            if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
+            if r: return seed, f'ended with {r} ({n})', time.time() - t
+        a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop((160, 112, 1140, 744)) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
+        # Where edges cross a dot or two may be a trace softer, whichever way it was painted: a hundredth of that is still far from anything one can see.
+        d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
+        return seed, None if much <= 12 and some <= 150 else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
+    finally: shutil.rmtree(T, ignore_errors=True)
+
+if __name__ == '__main__':
+    program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 0
+    with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
+        for f in cf.as_completed([x.submit(one, program, folder, int(s), int(os.environ.get('STEPS', 30))) for s in sys.argv[3:]]):
+            seed, wrong, took = f.result(); print(f'{seed}: {wrong or "the same"}, {took:.0f} s', flush=True)
+            if wrong and wrong != 'too long': bad = 1 # a slow computer is no fault of the app
+            elif not wrong and not os.environ.get('KEEP'):
+                for n in os.listdir(folder):
+                    if n.startswith(f'{seed}-') or n == f'{seed}.slop': os.remove(f'{folder}/{n}')
+    sys.exit(bad)

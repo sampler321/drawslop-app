@@ -277,7 +277,7 @@ static void liveParts(size_t slot,const DsVtx*v,size_t at,size_t n,Run*run,uint3
  if(memcmp(a.view,view,24)||a.row!=row||a.look!=look){a.was.clear();a.g=Cells{};a.lean=a.two=false;a.anew=true;a.m=a.m1=a.m2=0;a.p=a.old=a.mid={};a.at=a.had=a.has={0,0,0,0};a.guard=16;memcpy(a.view,view,24);a.row=row;a.look=look;}
  size_t k=0,lim=std::min(n,a.was.size());float tol=.15f/z;if(run){k=std::min(lim,run->same);run->same=n;}while(k<lim&&same(a.was[k],v[k],tol))k++;
  {float big=0;for(size_t i=0;i<2;i++){const DsVtx*q=i?v:a.was.data();for(size_t j=k,e=i?n:a.was.size();j<e;j++)big=std::max(big,fabsf(q[j].v));}int more=(int)(pad*2+2);for(size_t i=0;i<2;i++){const DsVtx*q=i?v+k:a.was.data()+k;size_t e=(i?n:a.was.size())-k;if(e)a.dirt=join(a.dirt,dabBox(q,e,c,z*std::max(1.f,sqrtf(1+big*big)/1.415f),more));}}
- auto put=[&](const Part&t,size_t f,size_t e,bool keep){size_t o=at+f;id<MTLBuffer>b=vbL[ring];if(run)b=lend(v+f,e-f,o);fourStart=f;paint(t,b,v+f,o,e-f,c,keep,v[0].s);fourStart=0;};
+ auto put=[&](const Part&t,size_t f,size_t e,bool keep){size_t o=at+f;id<MTLBuffer>b=vbL[ring];if(run)b=lend(v+f,e-f,o);fourStart=f;paint(t,b,v+f,o,e-f,c,keep,v[0].s&0xfffff/* above that is which dab of its place it is: taken along, the look was read from far outside the table, and the app ended */);fourStart=0;};
  if(k<a.m){a.guard=std::min<size_t>(std::max(a.guard,(a.m-k)*2+8),4096);a.m=a.m1=a.m2=0;a.p=a.old=a.mid={};a.at=a.had=a.has={0,0,0,0};}
  if(run&&manyLive&&!mip){bool one=oneColour(rows()+base,v+k,n-k);if(!a.m&&!a.p.p&&!a.two)a.lean=one;else if(!one&&a.lean){a.lean=false;a.m=a.m1=a.m2=0;a.p=a.old=a.mid={};a.at=a.had=a.has={0,0,0,0};a.two=true;}}
  a.was.resize(k);a.was.insert(a.was.end(),v+k,v+n);

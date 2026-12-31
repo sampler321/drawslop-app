@@ -101,6 +101,22 @@ jobs:
           mkdir old new; gh release download "$last" -p Drawslop-x86_64.tar.gz -D old; tar xzf old/Drawslop-x86_64.tar.gz -C old; tar xzf $(find in -name Drawslop-x86_64.tar.gz) -C new
           python3 native/speed/compare.py old/drawslop/drawslop new/drawslop/drawslop 3
         env: { GH_TOKEN: "${{ github.token }}" }
+  # A robot works at random, other things every time; what was on the screen has to be there when the drawing is opened again.
+  random:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Drawslop-linux-x86_64, path: in }
+      - run: |
+          sudo apt-get update > /dev/null; sudo apt-get install -y --no-install-recommends python3-pil libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core > /dev/null
+          mkdir new; tar xzf $(find in -name Drawslop-x86_64.tar.gz) -C new; n=$((GITHUB_RUN_NUMBER * 20))
+          JOBS=3 STEPS=20 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random $(seq $n $((n + 19)))
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: random, path: random }
   release:
     if: startsWith(github.ref, 'refs/tags/linux-v')
     needs: build
