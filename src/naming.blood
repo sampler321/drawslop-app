@@ -289,8 +289,9 @@ pub fn pdf_name(s: str, n: u64) -> str {
     let hex = "0123456789ABCDEF"
     let o: Vec<u8> = []
     for c in v {
-        if c > 65535 { continue }
-        for k in 0..4u32 { o.push(hex.byte(((c >> (12 - k * 4)) & 15).to_u64())) }
+        // Beyond the first 65536 letters, emoji mostly, a letter is two numbers.
+        let parts: Vec<u32> = if c < 0x10000 { [c] } else { [0xd800 + ((c - 0x10000) >> 10), 0xdc00 + ((c - 0x10000) & 1023)] }
+        for q in parts { for k in 0..4u32 { o.push(hex.byte(((q >> (12 - k * 4)) & 15).to_u64())) } }
     }
     "<FEFF${std.text.from_utf8(o) ?? ""}>"
 }

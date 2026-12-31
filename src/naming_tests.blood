@@ -111,7 +111,7 @@ test "layer names go into SVG and PDF in a way that is always valid" {
         assert s.contains("id=\"Sea__x26___x22_sky_x22_\" data-name=\"Sea &amp; &quot;sky&quot;\"")
         assert s.contains("id=\"Night_sky\"") && s.contains("id=\"Night_sky-3\"")
         assert id_of("2 trees") == "_x32__trees" && id_of("Łąka") == "Łąka"
-        assert pdf_name("Sky", 1) == "(Sky)" && pdf_name("", 2) == "(Layer 2)" && pdf_name("ł(", 1) == "<FEFF01420028>"
+        assert pdf_name("Sky", 1) == "(Sky)" && pdf_name("", 2) == "(Layer 2)" && pdf_name("ł(", 1) == "<FEFF01420028>" && pdf_name("筆🖌", 1) == "<FEFF7B46D83DDD8C>"
     }
 }
 test "holding a button with a finger names it and does not press it" {

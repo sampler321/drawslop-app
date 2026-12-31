@@ -337,3 +337,17 @@ test "what an SVG has that does not come in is told" {
     assert svg_lost("<svg><text x='1'>a</text><path d='M0 0H9'/></svg>") == "Left out: text. Turn text into outlines first to keep it"
     assert svg_lost("<svg><image href='a.png'/><mask id='m'/><filter/></svg>") == "Left out: pictures, soft masks and effects"
 }
+test "the round end of a very wide line is round, not a polygon" {
+    for r in [0.5f32, 5.0, 60.0, 800.0] {
+        let n = round_steps(r, 6.2831853)
+        let off = r * (1.0 - std.f32.cos(3.1415927 / n.to_f32()))
+        assert off <= fmax(0.0615, r * 0.000205) && n < 160
+    }
+    let m = shape_mesh(Shape { paths: [Path { a: [corner_at(pt(0.0, 0.0))] }], stroke: true, brush: Brush { size: 1600.0, at: 40.0, min_size: 1.0 } }, 0, [])
+    let least: f32 = 1.0e9
+    for k in 0..m.v.len() / 3 { if m.v[k * 3 + 1].v != 0.0 {
+        let q = pt((m.v[k * 3 + 1].x + m.v[k * 3 + 2].x) * 0.5, (m.v[k * 3 + 1].y + m.v[k * 3 + 2].y) * 0.5)
+        least = fmin(least, q.len())
+    } }
+    assert least > 799.0 && least < 801.0
+}
