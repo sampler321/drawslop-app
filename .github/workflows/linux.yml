@@ -56,6 +56,10 @@ jobs:
         run: sh native/linux/x11_smoke.sh target/linux/pack/drawslop/drawslop
       - name: It notes down when it crashes
         run: sh native/linux/crash_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: The AppImage updates itself
+        run: |
+          apt-get install -y --no-install-recommends python3 > /dev/null
+          sh native/linux/update_smoke.sh $(ls target/linux/out/*.AppImage)
       - uses: actions/upload-artifact@v4
         with:
           name: Drawslop-linux-${{ matrix.arch }}
@@ -80,8 +84,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: Drawslop-linux-x86_64, path: in }
       - run: |
-          mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try
-          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -c '${{ matrix.get }} > /tmp/get.log 2>&1 || { tail -20 /tmp/get.log; exit 1; }; sh native/linux/smoke.sh try/drawslop/drawslop smoke'
+          mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try; cp $(find in -name 'Drawslop-x86_64.AppImage') try/; chmod 755 try/*.AppImage
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -c '${{ matrix.get }} > /tmp/get.log 2>&1 || { tail -20 /tmp/get.log; exit 1; }; sh native/linux/smoke.sh try/drawslop/drawslop smoke && APPIMAGE_EXTRACT_AND_RUN=1 sh native/linux/smoke.sh try/Drawslop-x86_64.AppImage smoke2'
   # A heavy drawing in this version and in the last one that is out, by turns. A release does not wait for it: look here before it is published.
   speed:
     needs: build
