@@ -445,7 +445,7 @@ test "water that still runs under a line takes nothing of the stroke that is pai
         }
         a.wet_settle()
         let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 985.0, y: 956.0, p: 0.0, t: 9000 })
-        assert a.pool.len() == 3 && (both > 5) == far
+        assert a.pool.len() == 3 && (both > 0) == far
         got.push(a.wets[a.wet_i].pool.c.clone())
     }
     // Its paint is the same to the last bit.
@@ -872,4 +872,112 @@ test "a shape made of oil paint keeps its texture where it lies" { provide { Hos
     assert was.mat == 1.0 && was.r0 == 113.0
     a.oil_shape_row(i)
     assert a.table[at].mat == was.mat && a.table[at].r0 == was.r0 && a.table[at].g1 == was.g1 && a.table[at].soft == was.soft
+} }
+priv fn water_frames(mut a: App, n: u64) needs { Host } {
+    for _ in 0..n {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+    }
+}
+test "a flick of watercolour begun and done within one frame meets the same paint when its drawing is opened again" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    for rest in [5u64, 60, 400] {
+        let a = dripping()
+        a.pond_on = false
+        drip(mut a, 0, 50, 1100.0)
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: a.now.to_u32() })
+        water_frames(mut a, rest)
+        // Down, across the first and up, before the next picture.
+        let _ = a.event(Ev { kind: 1, dev: 1, id: 7, x: 700.0, y: 560.0, p: 0.6, t: a.now.to_u32() })
+        for i in 1..30u64 { let _ = a.event(Ev { kind: 2, dev: 1, id: 7, x: 700.0 + i.to_f32() * 14.0, y: 560.0 + i.to_f32() * 4.0, p: 0.6, t: a.now.to_u32() + i.to_u32() }) }
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1106.0, y: 676.0, p: 0.0, t: a.now.to_u32() + 30 })
+        assert a.pool.len() == 2
+        water_frames(mut a, 3)
+        assert a.pool[1].sh.wait > 0
+        let b = dripping()
+        b.pond_on = false
+        for i in 0..2u64 { let _ = b.add(a.pool[i].sh.clone()) }
+        b.stamp += 1
+        b.sync_water()
+        assert b.wets[0].ids.len() == 2
+        while a.wets[0].pool.left > 0 { a.wets[0].pool.tick() }
+        while b.wets[0].pool.left > 0 { b.wets[0].pool.tick() }
+        assert other_cells(a.wets[0].pool, b.wets[0].pool) == 0 && other_cells(b.wets[0].pool, a.wets[0].pool) == 0
+    }
+} }
+test "a copy of a layer has water of its own, and what is painted on one of the two shows there" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = dripping()
+    a.pond_on = false
+    let rest = 40u64
+    drip(mut a, 0, 90, 900.0)
+    let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: a.now.to_u32() })
+    for _ in 0..rest {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+    }
+    let low = a.cur
+    let was = a.doc.layers[low].items.clone()
+    a.copy_layer(low)
+    assert a.cur != low && a.doc.layers[low].items == was && a.doc.layers[a.cur].items.len() == was.len() && a.doc.layers[a.cur].items[0] != was[0]
+    a.now += 16.0
+    a.stamp += 1
+    a.sync_water()
+    // It begins with the water the first one has, without laying it again.
+    let of = fn_pool(a, was[0])
+    let mine = fn_pool(a, a.doc.layers[a.cur].items[0])
+    assert of != mine && a.wets[of].pool.w == a.wets[mine].pool.w && a.wets[mine].pool.left + 2 >= a.wets[of].pool.left
+    drip(mut a, 0, 90, 1000.0)
+    let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: a.now.to_u32() })
+    a.now += 16.0
+    a.stamp += 1
+    a.sync_water()
+    assert a.doc.layers[a.cur].items.len() == was.len() + 1 && a.doc.layers[low].items.len() == was.len()
+    // Each says where its own is.
+    for l in [low, a.cur] {
+        let id = a.doc.layers[l].items[0]
+        assert a.table[SLOTS + id * ROWS + 1].follow.to_u64() == a.wets[fn_pool(a, id)].slot
+    }
+} }
+/// The pool in use with this stroke in it.
+fn fn_pool(a: App, id: u64) -> u64 {
+    for i in 0..a.wets.len() { if a.wets[i].used == a.stamp && a.wets[i].ids.contains(id) { return i } }
+    99
+}
+test "water worked out again a bit in every picture comes out as in one go" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = dripping()
+    a.pond_on = false
+    for z in 0..4u64 {
+        drip(mut a, 0, 90, 900.0 + 60.0 * z.to_f32())
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: a.now.to_u32() })
+        for _ in 0..70u64 {
+            a.now += 16.0
+            a.stamp += 1
+            a.sync_water()
+        }
+    }
+    let ids = a.doc.layers[a.cur].items.clone()
+    // From nothing: once until it says that it is done, and once without looking at the clock.
+    let got: Vec<Pool> = []
+    for whole in [false, true] {
+        a.wets.clear()
+        a.snaps.clear()
+        let n: u64 = 0
+        a.wet_clock = std.f32.floor(a.now * 0.06)
+        a.opening = whole
+        while n < 4000 {
+            a.stamp += 1
+            n += 1
+            a.sync_water()
+            if !a.wet_busy || (whole && a.wets.len() > 0 && a.wets[0].ids.len() == ids.len()) { break }
+        }
+        a.opening = false
+        assert a.wets[0].ids.len() == ids.len()
+        got.push(a.wets[0].pool.clone())
+        // No more than there are strokes, and none twice.
+        for i in 1..a.snaps.len() { assert !same_ids(a.snaps[i].ids, a.snaps[i - 1].ids) }
+    }
+    while got[0].left > 0 { got[0].tick() }
+    while got[1].left > 0 { got[1].tick() }
+    assert got[0].w == got[1].w && got[0].c == got[1].c
 } }

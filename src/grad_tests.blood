@@ -111,3 +111,24 @@ test "gradient: open, colour, add, slide, reverse, take away, and it is in a fil
         assert !a.grad.on && a.pool[a.sel[0]].sh.grad.kind == 0
     }
 }
+test "a step back that takes the picked colour out of a gradient leaves the bar with one that is there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.tool = .Select
+        let _ = a.add(Shape { paths: [poly_path([pt(100.0, 100.0), pt(900.0, 100.0), pt(900.0, 700.0), pt(100.0, 700.0)])], fill: true, stroke: false })
+        a.sel = a.doc.layers[a.cur].items.clone()
+        a.grad_open()
+        a.build_ui()
+        a.grad_add(0.9)
+        a.grad_take(2)
+        a.styling = false
+        a.build_ui()
+        assert a.grad_now().stops.len() == 3 && a.grad.at == 2
+        a.do_undo()
+        a.sel = a.doc.layers[a.cur].items.clone()
+        a.grad.on = true
+        a.grad.at = 2
+        a.build_ui()
+        assert a.grad.at < 2 || a.grad_now().kind == 0
+    }
+}

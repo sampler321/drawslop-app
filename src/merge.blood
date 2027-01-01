@@ -188,7 +188,7 @@ pub fn App.merge_bit(mut a: App) needs { Host } {
 }
 /// While it works everything else waits, except Cancel.
 pub fn App.merge_event(mut a: App, e: Ev) -> bool {
-    if !a.merge.on || e.kind == 8 || e.kind == 9 || e.kind == 12 || (e.kind == 3 || e.kind == 11) && a.touches.len() > 0 { return false }
+    if !a.merge.on || e.kind == 8 || e.kind == 9 || e.kind == 12 || (e.kind == 3 || e.kind == 11) && (a.touches.len() > 0 || a.drag != .None || a.circ_on) { return false }
     if e.kind == 1 && e.x >= a.merge.stop.x && e.y >= a.merge.stop.y && e.x < a.merge.stop.x + a.merge.stop.w && e.y < a.merge.stop.y + a.merge.stop.h || e.kind == 5 && e.key == 27 {
         a.merge = Merge {}
         a.say("Not united")

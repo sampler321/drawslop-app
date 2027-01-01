@@ -8,7 +8,7 @@ pub struct Palette { name: str = "", cols: Vec<Col> = [] }
 @derive(std.Json)
 pub struct Paints { v: u64 = 1, square: bool = false, tri: bool = false, recent: Vec<Col> = [], at: u64 = 0, sets: Vec<Palette> = [], col: Option<Col> = .None, col2: Option<Col> = .None }
 /// The panel's own state. own: which colour of the brush it changes; draft: the artwork that is being recoloured.
-pub struct PaintBox { k: Paints = Paints {}, new: bool = false, due: bool = false, edit: bool = false, naming: bool = false, name: str = "", own: Option<u64> = .None, saved: bool = false, ink_new: bool = false, draft: Option<u64> = .None, kin_of: u64 = 0, kin: Kin = Kin {} }
+pub struct PaintBox { k: Paints = Paints {}, new: bool = false, due: bool = false, edit: bool = false, naming: bool = false, name: str = "", own: Option<u64> = .None, saved: bool = false, ink_new: bool = false, draft: Option<u64> = .None, kin_of: u64 = 0, kin: Kin = Kin {}, hex: str = "", hex_go: bool = false, hex_bad: bool = false }
 /// The colours of an artwork as a few swatches: `heads` are shown, and every colour goes with one of them.
 pub struct Kin { heads: Vec<u32> = [], all: Vec<u32> = [], to: Vec<u64> = [] }
 
@@ -473,6 +473,97 @@ pub fn App.own_strip(mut a: App, from: Brush, c: Col, x: f32, y: f32, w: f32) ->
     b
 }
 
+// ---- The code of a colour
+/// The field for it, see Form in sizes.blood.
+pub const F_HEX: u64 = 5
+/// The code of a colour as it is written everywhere, such as FF8800.
+fn code_of(c: Col) -> str {
+    let n = c.pack()
+    let d = "0123456789ABCDEF"
+    let s = ""
+    for q in [n & 255, (n >> 8) & 255, (n >> 16) & 255] {
+        s.push_byte(d.byte((q / 16).to_u64()))
+        s.push_byte(d.byte((q % 16).to_u64()))
+    }
+    s
+}
+/// The colour of a code: six signs, or three that each count twice, with or without # in front.
+fn hex_col(t: str) -> Option<Col> {
+    let s = t.trim()
+    let from: u64 = if s.len() > 0 && s.byte(0) == '#' { 1 } else { 0 }
+    let n = s.len() - from
+    if n != 3 && n != 6 { return .None }
+    let v: u32 = 0
+    for i in from..s.len() {
+        let c = s.byte(i).to_u32()
+        let q: u32 = if c >= 48 && c <= 57 { c - 48 } else { if c >= 65 && c <= 70 { c - 55 } else { if c >= 97 && c <= 102 { c - 87 } else { return .None } } }
+        v = v * 16 + q
+        if n == 3 { v = v * 16 + q }
+    }
+    .Some(rgb(v))
+}
+/// A character for the code. All signs are taken: one that does not belong there has to be seen, or a wrong code would become another colour.
+fn App.type_hex(mut a: App, c: u32) -> bool {
+    match c {
+        27 => a.leave_hex()
+        // The panel takes it, which knows what the colour is for.
+        13 | 10 => a.pal.hex_go = true
+        _ => {
+            let rub = c == 8 || c == 127
+            let s = if a.form.anew { "" } else { if rub { less_one(a.pal.hex) } else { a.pal.hex.clone() } }
+            if c >= 32 && c < 127 && s.len() < 12 { s.push_byte((if c >= 97 && c <= 122 { c - 32 } else { c }).to_u8()) }
+            a.form.anew = false
+            a.pal.hex = move s
+            a.pal.hex_bad = false
+        }
+    }
+    true
+}
+fn App.leave_hex(mut a: App) {
+    a.form.field = 0
+    a.typing = false
+    a.pal.hex_bad = false
+    a.pal.hex_go = false
+}
+/// The field with the code of the colour in hand. Returns the colour that was typed, once it is taken.
+fn App.hex_row(mut a: App, x: f32, y: f32, c: Col) -> Option<Col> {
+    let d = a.dpi
+    let t = a.theme()
+    let bx = x + 76.0 * d
+    let bw = 116.0 * d
+    let on = a.form.field == F_HEX && a.typing
+    let got: Option<Col> = .None
+    if on && a.pal.hex_go {
+        a.pal.hex_go = false
+        if hex_col(a.pal.hex) is .Some(q) {
+            a.leave_hex()
+            // How see-through it is, a code doesn't say: that stays. The same colour again changes nothing.
+            if !same_col(q, c) { got = .Some(Col { a: c.a, ..q }) }
+        } else { a.pal.hex_bad = true }
+    }
+    // A tap on anything else leaves the field, and so does a line on the page.
+    if on && (a.press && !a.over(bx, y, bw, 44.0 * d) || a.drag != .None && a.drag != .Ui) { a.leave_hex() }
+    on = a.form.field == F_HEX && a.typing
+    let now = code_of(got ?? c)
+    a.text(0, x + 2.0 * d, y + 22.0 * d, "Hex code", t.ink)
+    let s = if on { a.pal.hex.clone() } else { now.clone() }
+    a.type_box(313, F_HEX, bx, y, bw, s)
+    if a.form.field == F_HEX && a.form.anew {
+        a.pal.hex = now.clone()
+        a.pal.hex_bad = false
+    }
+    let tx = bx + bw + 12.0 * d
+    if on && a.pal.hex_bad {
+        let red = rgb(0xf2614a)
+        a.text(3, tx, y + 14.0 * d, "Not a colour code.", red)
+        a.text(3, tx, y + 31.0 * d, "Like FF8800 or F80", red)
+    } else { if on {
+        a.text(3, tx, y + 14.0 * d, if on_desk(system_of(a.data)) { "Enter takes it," } else { "Done takes it," }, t.dim)
+        a.text(3, tx, y + 31.0 * d, "a tap elsewhere leaves it", t.dim)
+    } }
+    got
+}
+
 // ---- The panel
 /// Colours changed in the panel also go to what is selected.
 pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
@@ -576,14 +667,16 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
     let two = a.second_use()
     let brush = a.pal.own.is_some() || a.pal.saved
     let n = a.pal.k.recent.len()
-    let head = if brush { 56.0 * d } else { 72.0 * d }
+    // The code stands at the top, where a keyboard on the screen leaves it in sight.
+    let code = if brush { 56.0 * d } else { 72.0 * d }
+    let head = code + 54.0 * d
     let recent = if n == 0 { 40.0 * d } else { 22.0 * d + ((n + 7) / 8).to_f32() * s }
     let at = a.pal.k.at
     let many = a.pal.k.sets[at].cols.len() + (if a.pal.edit { 0 } else { 1 })
     let grid = ((many + 7) / 8).to_f32() * s
     let room = a.h - y - 10.0 * d
     let fixed = head + 38.0 * d + recent + 46.0 * d + p
-    let pick = clampf(room - fixed - fmin(grid, s * 3.0), 170.0 * d, 280.0 * d)
+    let pick = clampf(room - fixed - fmin(grid, s * 4.0), 170.0 * d, 280.0 * d)
     let list = fmax(fmin(grid, room - fixed - pick), s)
     let h = fixed + pick + list
     let x = clampf(a.w * 0.5 + 240.0 * d - w * 0.5, 8.0 * d, fmax(8.0 * d, a.w - w - 64.0 * d - a.studio_w()))
@@ -614,6 +707,11 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
         a.pal.k.tri = !was.0 && !was.1
         a.pal.k.square = !was.0 && was.1
         a.pal.new = true
+    }
+    let typed = a.hex_row(fx, y + code, a.aimed())
+    if typed is .Some(q) {
+        a.show_col(q)
+        a.put_aimed(q)
     }
     // The picker
     let fy = y + head
@@ -824,13 +922,13 @@ priv fn App.palette_part(mut a: App, x: f32, y: f32, w: f32, list: f32, grid: f3
     hit
 }
 /// The name of a palette, on its own at the top so that a keyboard on the screen has room.
-priv fn App.name_panel(mut a: App) needs { std.sys.Fs } {
+priv fn App.name_panel(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
     let t = a.theme()
     let w = 376.0 * d
     let x = clampf(a.w * 0.5 + 240.0 * d - w * 0.5, 8.0 * d, fmax(8.0 * d, a.w - w - 64.0 * d - a.studio_w()))
     let y = a.top() + 8.0 * d
-    a.panel(x, y, w, 104.0 * d)
+    a.panel(x, y, w, 154.0 * d)
     a.text(1, x + 16.0 * d, y + 22.0 * d, "Name of the palette", t.ink)
     let fw = w - 118.0 * d
     a.box(x + 14.0 * d, y + 44.0 * d, fw, 44.0 * d, 9.0 * d, t.field)
@@ -840,6 +938,18 @@ priv fn App.name_panel(mut a: App) needs { std.sys.Fs } {
     if (a.now / 500.0).to_u64() % 2 == 0 { a.box(x + 27.0 * d + a.text_w(1, s), y + 55.0 * d, 2.0 * d, 22.0 * d, 1.0 * d, t.on) }
     a.frames = 2
     if a.tap(357, x + 14.0 * d, y + 44.0 * d, fw, 44.0 * d) { a.write_here() }
+    if a.btn(359, x + 14.0 * d, y + 98.0 * d, w - 28.0 * d, 42.0 * d, "Bring in a palette from a file...", false) {
+        let .Some(p) = a.ask(13) else { return }
+        // A new one that is still empty makes place for what comes in.
+        let empty = a.pal.k.sets[at].cols.len() == 0 && a.pal.k.sets.len() > 1
+        if a.bring_palette(p) && empty {
+            let _ = a.pal.k.sets.remove(at) ?? Palette {}
+            a.pal.k.at -= 1
+            a.pal.new = true
+            a.keep_paints()
+        }
+        return
+    }
     // Return, or putting the keyboard away, is done as well.
     if a.btn(358, x + w - 92.0 * d, y + 44.0 * d, 78.0 * d, 44.0 * d, "Done", true) || !a.typing {
         if !s.trim().is_empty() { a.pal.k.sets[at].name = s.trim().clone() }

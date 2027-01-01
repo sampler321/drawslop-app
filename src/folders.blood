@@ -1,0 +1,272 @@
+/// Folders in the list of layers. A folder is a run of layers next to each other that carry its number: it paints nothing and changes nothing about how they lie over each other.
+/// Tapping it picks all that is in it, so every button for several layers is there for a folder too. Folders hold layers, never other folders.
+namespace drawslop
+
+/// shut: only its own row shows in the list.
+@derive(std.Json)
+pub struct Folder { id: u64 = 0, name: str = "", shut: bool = false }
+
+const TALL_FOLDER: f32 = 44.0
+
+// ---- Keeping them whole
+/// After anything that moved, added or took away layers: what is clipped is where the layer it is clipped to is, a folder is one run, and an empty one is gone.
+pub fn Doc.tidy_folders(mut d: Doc) {
+    let any = d.folders.len() > 0
+    for l in d.layers { if l.folder > 0 { any = true } }
+    if !any { return }
+    let seen: Vec<u64> = []
+    let base: u64 = 0
+    let last: u64 = 0
+    for k in 0..d.layers.len() {
+        if k > 0 && d.layers[k].clip { d.layers[k].folder = base }
+        let f = d.layers[k].folder
+        if f > 0 && f != last {
+            let known = false
+            for q in d.folders { if q.id == f { known = true } }
+            if !known || seen.contains(f) {
+                f = 0
+                d.layers[k].folder = 0
+            } else { seen.push(f) }
+        }
+        if k == 0 || !d.layers[k].clip { base = f }
+        last = f
+    }
+    d.folders.retain { q => seen.contains(q.id) }
+}
+/// Which folders are open stays as it is when a step is taken back.
+pub fn Doc.as_open(mut d: Doc, by: Doc) { for q in mut d.folders { for o in by.folders { if o.id == q.id { q.shut = o.shut } } } }
+fn App.folder_at(a: App, id: u64) -> Option<u64> {
+    for k in 0..a.doc.folders.len() { if a.doc.folders[k].id == id { return .Some(k) } }
+    .None
+}
+/// The layers in it, lowest first.
+pub fn App.in_folder(a: App, id: u64) -> Vec<u64> {
+    let v: Vec<u64> = []
+    if id > 0 { for l in 0..a.doc.layers.len() { if a.doc.layers[l].folder == id { v.push(l) } } }
+    v
+}
+/// The folder that is picked with all that is in it, and nothing besides.
+pub fn App.one_folder(a: App) -> u64 {
+    let ls = a.many_layers()
+    if ls.len() == 0 || a.sel.len() > 0 { return 0 }
+    let f = a.doc.layers[ls[0]].folder
+    if f > 0 && same_ids(ls, a.in_folder(f)) { f } else { 0 }
+}
+fn App.new_folder_id(a: App) -> u64 {
+    let id: u64 = 1
+    for q in a.doc.folders { if q.id >= id { id = q.id + 1 } }
+    for l in a.doc.layers { if l.folder >= id { id = l.folder + 1 } }
+    id
+}
+fn App.new_folder_name(a: App) -> str {
+    let n: u64 = 1
+    while true {
+        let used = false
+        for q in a.doc.folders { if q.name == "Folder $n" { used = true } }
+        if !used { break }
+        n += 1
+    }
+    "Folder $n"
+}
+
+// ---- What can be done with them
+/// The button Folder: what is picked goes together in a new one, where the highest of it lies. Pressed for a folder, it lets the layers out again.
+pub fn App.folder_many(mut a: App) {
+    let old = a.one_folder()
+    if old > 0 {
+        a.mark()
+        for l in mut a.doc.layers { if l.folder == old { l.folder = 0 } }
+        a.doc.tidy_folders()
+        a.changed = true
+        return a.say("The layers are out of the folder")
+    }
+    let ids: Vec<u64> = []
+    for l in a.many_layers() { for k in a.lay_with(l) { if !ids.contains(k) { ids.push(k) } } }
+    if ids.len() == 0 { return a.say("Tap the layers you want first") }
+    // One that is clipped can't go in without the layer it is clipped to.
+    if a.doc.layers[ids[0]].clip && ids[0] > 0 { return a.say("${a.doc.layers[ids[0]].name} is clipped. Pick the layer under it too") }
+    let id = a.new_folder_id()
+    let name = a.new_folder_name()
+    let before = a.undo.len()
+    a.mark()
+    a.doc.folders.push(Folder { id: id, name: name.clone() })
+    let _ = a.lay_put(ids, ids[ids.len() - 1] + 1, id, false)
+    a.one_step(before)
+    a.say("$name. Drag layers into it, tap it twice to name it")
+}
+/// Whether anything in it is visible.
+fn App.folder_seen(a: App, id: u64) -> bool {
+    for l in a.doc.layers { if l.folder == id && l.visible && !l.ghost { return true } }
+    false
+}
+/// The eye of a folder. What was hidden before stays hidden when the rest comes back.
+pub fn App.folder_eye(mut a: App, id: u64) {
+    let seen = a.folder_seen(id)
+    let some = false
+    for l in a.doc.layers { if l.folder == id && !l.visible && l.hid { some = true } }
+    a.mark()
+    for l in mut a.doc.layers { if l.folder == id {
+        if seen {
+            l.hid = l.visible
+            l.visible = false
+        } else {
+            if !some || l.hid { l.visible = true }
+            if !some { l.ghost = false }
+            l.hid = false
+        }
+    } }
+    a.touch()
+}
+/// A tap on the row: all that is in it is picked, or nothing any more.
+pub fn App.folder_tap(mut a: App, id: u64, add: bool) {
+    let ls = a.in_folder(id)
+    if ls.len() == 0 { return }
+    let all = true
+    for l in ls { if !a.has_picked(l) { all = false } }
+    if !add && !a.book.choose {
+        a.book.many.clear()
+        a.sel.clear()
+        if all && a.wide() == false { a.book.own = true }
+    }
+    a.nodes.clear()
+    a.within = .None
+    a.only.clear()
+    if all {
+        for l in ls {
+            let t = a.doc.layers[l].tex
+            a.book.many.retain { q => q != t }
+        }
+    } else {
+        // The one that was blue belongs to it, when this adds to it.
+        if add && !a.wide() && !a.picked_inside() { a.book.many.push(a.doc.layers[a.cur].tex) }
+        for l in ls { if !a.has_picked(l) {
+            a.drop_from(l)
+            a.book.many.push(a.doc.layers[l].tex)
+        } }
+    }
+    a.follow_pick()
+    a.book.own = true
+    if a.pop == .Blend { a.pop = .Layers }
+}
+/// One place up or down for a layer alone. At the edge of a folder it goes in or out first, and lies over and under the same layers; a closed folder is passed in one go.
+pub fn App.step_layer(mut a: App, c: u64, up: bool) {
+    let n = a.doc.layers.len()
+    if c >= n || (if up { c + 1 >= n && a.doc.layers[c].folder == 0 } else { c == 0 && a.doc.layers[c].folder == 0 }) { return }
+    let own = a.doc.layers[c].folder
+    let edge = if up { c + 1 >= n } else { c == 0 }
+    let next = if edge { 0 } else { a.doc.layers[if up { c + 1 } else { c - 1 }].folder }
+    let t = a.doc.layers[c].tex
+    if own != next || edge {
+        a.mark()
+        let shut = false
+        if own == 0 { if a.folder_at(next) is .Some(k) { shut = a.doc.folders[k].shut } }
+        if shut {
+            let v = a.in_folder(next)
+            let k = a.doc.layers.remove(c) ?? Layer {}
+            a.doc.layers.insert(if up { v[v.len() - 1] } else { v[0] }, move k) ?? ()
+        } else { a.doc.layers[c].folder = if own > 0 { 0 } else { next } }
+    } else {
+        a.mark()
+        a.doc.layers.swap(c, if up { c + 1 } else { c - 1 })
+    }
+    for l in 0..n { if a.doc.layers[l].tex == t { a.cur = l } }
+    a.doc.tidy_folders()
+    a.touch()
+}
+/// The picked folder past what is next to it: a layer with all that is clipped to it, or a whole other folder.
+fn App.step_folder(mut a: App, id: u64, up: bool) -> bool {
+    let v = a.in_folder(id)
+    let n = a.doc.layers.len()
+    if up {
+        let k = v[v.len() - 1] + 1
+        if k >= n { return false }
+        let f = a.doc.layers[k].folder
+        k += 1
+        while k < n && (a.doc.layers[k].clip || f > 0 && a.doc.layers[k].folder == f) { k += 1 }
+        return a.lay_put(v, k, 0, true)
+    }
+    if v[0] == 0 { return false }
+    let k = v[0] - 1
+    let f = a.doc.layers[k].folder
+    while k > 0 && (a.doc.layers[k].clip || f > 0 && a.doc.layers[k - 1].folder == f) { k -= 1 }
+    a.lay_put(v, k, 0, true)
+}
+
+// ---- In the list
+fn App.folder_icon(mut a: App, x: f32, y: f32, c: Col) {
+    let d = a.dpi
+    a.box(x - 9.0 * d, y - 7.0 * d, 8.0 * d, 5.0 * d, 2.0 * d, c)
+    a.box(x - 9.0 * d, y - 5.0 * d, 18.0 * d, 12.0 * d, 2.5 * d, c)
+}
+/// The row of a folder.
+pub fn App.folder_row(mut a: App, i: u64, x: f32, y: f32, w: f32) {
+    let r = a.book.rows[i]
+    let at = a.folder_at(r.g) ?? return
+    let d = a.dpi
+    let t = a.theme()
+    let h = TALL_FOLDER * d
+    let id = ROW_ID + i * 8
+    let ls = a.in_folder(r.g)
+    let n: u64 = 0
+    for l in ls { if a.has_picked(l) { n += 1 } }
+    let all = n > 0 && n == ls.len()
+    let shut = a.doc.folders[at].shut
+    let ix = 0.0
+    if a.book.choose {
+        a.tick(x + 22.0 * d, y + h * 0.5, all, n > 0, false)
+        ix = 26.0 * d
+    }
+    a.box(x + 10.0 * d + ix, y + 3.0 * d, w - 20.0 * d - ix, h - 6.0 * d, 9.0 * d, if all { t.on } else { if a.over(x, y, w, h) { t.field } else { t.panel.mix(t.ink, 0.05) } })
+    // The layer in use is in it and can't be seen in the list.
+    if shut && !all && !a.wide() && ls.contains(a.cur) { a.ring(x + 10.0 * d + ix, y + 3.0 * d, w - 20.0 * d - ix, h - 6.0 * d, 9.0 * d, t.on) }
+    let ink = if all { rgb(0xffffff) } else { t.ink }
+    let seen = a.folder_seen(r.g)
+    if !seen { ink = ink.fade(0.5) }
+    let mid = y + h * 0.5
+    if a.fold(id + 1, x + 6.0 * d + ix, y, 30.0 * d, h, !shut, if all { rgb(0xffffff) } else { t.dim }) { a.doc.folders[at].shut = !shut }
+    a.folder_icon(x + 47.0 * d + ix, mid, ink.fade(if seen { 0.75 } else { 0.4 }))
+    let much = "${ls.len()}"
+    let mw = a.text_w(3, much)
+    let ex = x + w - 32.0 * d
+    a.text(3, ex - 26.0 * d - mw, mid, much, ink.fade(0.65))
+    let name = a.doc.folders[at].name.clone()
+    a.text(1, x + 64.0 * d + ix, mid, a.fitted(1, name, ex - 38.0 * d - mw - x - 64.0 * d - ix), ink)
+    a.icon(if seen { I_EYE } else { I_EYE_OFF }, ex, mid, 18.0 * d, ink)
+    let eye = a.tap(id + 2, ex - 18.0 * d, y, 40.0 * d, h)
+    a.reads(id + 2, if seen { "Hide $name" } else { "Show $name" })
+    a.bare(id + 2)
+    if eye { return a.folder_eye(r.g) }
+    if a.held(id, x + 36.0 * d + ix, y, w - 86.0 * d - ix, h, LAY_HOLD, 0.0) && !a.scrolling && !a.busy && a.touches.len() < 2 && std.f32.abs(a.mouse.y - a.press_at.y) < 6.0 * d {
+        a.lay_take(ls[0])
+        a.book.lay_all = r.g
+        a.book.moving = true
+        a.scrolling = true
+    }
+    let hit = a.tap(id, x + 36.0 * d + ix, y, w - 86.0 * d - ix, h) || a.book.choose && a.tap(id + 3, x, y, 36.0 * d, h)
+    a.reads(id, name)
+    a.bare(id + 3)
+    if hit {
+        if !a.book.choose && a.twice(id) { return a.name_it(5, r.g) }
+        a.folder_tap(r.g, a.book.adding || a.shift || a.ctrl || a.circle)
+    }
+}
+/// The folder whose row was pressed, if it was one.
+fn App.folder_pressed(a: App) -> u64 {
+    if a.hot < ROW_ID || (a.hot - ROW_ID) % 8 != 0 { return 0 }
+    let i = (a.hot - ROW_ID) / 8
+    if i < a.book.rows.len() && a.book.rows[i].kind == FOLDER { a.book.rows[i].g } else { 0 }
+}
+
+// ---- In exports
+/// The start or the end of a folder in an SVG, when this layer is in another one than the last that was written.
+fn App.svg_folder(a: App, mut j: SvgJob, l: u64) {
+    if j.pdf || j.set.one { return }
+    let f = if l < a.doc.layers.len() { a.doc.layers[l].folder } else { 0 }
+    if f == j.folder { return }
+    if j.folder > 0 { j.o.push_str("</g>\n") }
+    j.folder = 0
+    let at = a.folder_at(f) ?? return
+    j.folder = f
+    let name = a.doc.folders[at].name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    j.o.push_str("<g id=\"Folder-$f\" data-name=\"$name\" inkscape:groupmode=\"layer\" inkscape:label=\"$name\">\n")
+}

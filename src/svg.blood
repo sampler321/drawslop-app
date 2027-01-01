@@ -1195,7 +1195,7 @@ fn svg_plain(ps: Vec<Path>) -> bool {
     true
 }
 /// The same paint as outlines in which every second ring is a hole, when these are not that already.
-priv fn svg_wound(ps: Vec<Path>) -> Option<Vec<Path>> {
+pub fn svg_wound(ps: Vec<Path>) -> Option<Vec<Path>> {
     let n: u64 = 0
     for q in ps {
         n += q.a.len()

@@ -1,0 +1,134 @@
+/// The names of fonts in their own letters, for the list of fonts. Each is drawn on the slow thread, for which the whole font is read, and comes as a small picture; until then, and for fonts
+/// without plain letters, the name stands there in the letters of the app.
+namespace drawslop
+
+/// row and s: the font, and what to write with it. px: how high an m-square is, in dots. wide: what fits.
+pub struct FaceAsk { row: FontRow = FontRow {}, s: str = "", px: f32 = 20.0, wide: u64 = 300 }
+/// How much of every dot is ink, 0 to 255. Without any it can not be written in its own letters.
+pub struct FaceMade { key: str = "", w: u64 = 0, h: u64 = 0, ink: Vec<u8> = [] }
+pub struct Face { key: str = "", slot: u32 = 0, w: f32 = 0.0, h: f32 = 0.0, used: u64 = 0 }
+pub struct Faces { all: Vec<Face> = [], away: bool = false, turn: u64 = 0 }
+const FACE_FROM: u64 = 164
+const FACE_MOST: u64 = 24
+
+fn face_key(r: FontRow, s: str, px: f32, light: bool) -> str { "${r.which}|${r.file}|$s|${px.to_u64()}|$light" }
+/// Fonts of signs: nobody could read their names in them.
+fn signs_only(s: str) -> bool {
+    let q = s.lower()
+    for w in ["dingbat", "wingding", "webding", "symbol", "emoji", "icon", "d050000l", "awesome", "bodoni ornaments", "marlett", "barcode"] { if q.contains(w) { return true } }
+    false
+}
+/// Draws them one after the other.
+pub fn faces_made(v: Vec<FaceAsk>, keys: Vec<str>) -> Vec<FaceMade> needs { std.sys.Fs } {
+    let o: Vec<FaceMade> = []
+    for i in 0..v.len() {
+        let q = FaceMade { key: keys[i].clone() }
+        if !signs_only(v[i].row.family) { if read_font(Said { file: v[i].row.file.clone(), which: v[i].row.which }) is .Some(f) { if face_ink(f, v[i].s, v[i].px, v[i].wide) is .Some(m) {
+            q.w = m.w
+            q.h = m.h
+            q.ink = m.ink.clone()
+        } } }
+        o.push(move q)
+    }
+    o
+}
+/// .None when the font lacks one of these letters: fonts of signs and of other scripts.
+pub fn face_ink(f: Font, s: str, px: f32, wide: u64) -> Option<FaceMade> {
+    let v = letters(s)
+    for c in v { if c > 32 && f.glyph(c) == 0 { return .None } }
+    let q = Said { s: s.clone(), size: px }
+    q.put(Mat.shift(2.0, std.f32.round(px * 1.08)))
+    let all: Vec<Vec<P>> = []
+    for g in said_rings(f, q) { for r in g {
+        let ring: Vec<P> = []
+        for p in flatten(r, 0.06, 3) { ring.push(p.p) }
+        if ring.len() > 2 { all.push(move ring) }
+    } }
+    if all.len() == 0 { return .None }
+    let b = bounds(all)
+    // Something absurd in the font.
+    if !(b.1.x - b.0.x < 100000.0) || b.1.x < 1.0 { return .None }
+    let w = std.num.min(std.f32.ceil(b.1.x + 2.0).to_u64(), wide)
+    let h = std.f32.ceil(px * 1.5).to_u64()
+    let sum: Vec<f32> = Vec.filled(w * h, 0.0)
+    let edges: Vec<(P, P, i64)> = []
+    for r in all { for k in 0..r.len() {
+        let (p, e) = (r[k], r[(k + 1) % r.len()])
+        if p.y < e.y { edges.push((p, e, 1i64)) } else { if p.y > e.y { edges.push((e, p, -1i64)) } }
+    } }
+    // Five lines through every row of dots; along a line what is covered is exact.
+    for j in 0..h * 5 {
+        let y = (j.to_f32() + 0.5) * 0.2
+        let hit: Vec<(f32, i64)> = []
+        for e in edges { if e.0.y <= y && e.1.y > y { hit.push((e.0.x + (e.1.x - e.0.x) * (y - e.0.y) / (e.1.y - e.0.y), e.2)) } }
+        hit.sort_by { m, n => if m.0 < n.0 { Ordering.Less } else { if m.0 > n.0 { Ordering.Greater } else { Ordering.Equal } } }
+        let wind: i64 = 0
+        for k in 0..hit.len() {
+            wind += hit[k].1
+            if wind == 0 || k + 1 >= hit.len() { continue }
+            let (x0, x1) = (clampf(hit[k].0, 0.0, w.to_f32()), clampf(hit[k + 1].0, 0.0, w.to_f32()))
+            let i = x0.to_u64()
+            while i < w && i.to_f32() < x1 {
+                sum[j / 5 * w + i] += fmin(x1, i.to_f32() + 1.0) - fmax(x0, i.to_f32())
+                i += 1
+            }
+        }
+    }
+    let o = FaceMade { w: w, h: h }
+    for v in sum { o.ink.push((clampf(v * 0.2, 0.0, 1.0) * 255.0 + 0.5).to_u8()) }
+    .Some(move o)
+}
+/// They are there: each becomes a picture on the graphics card, in the place of the one that was not seen longest.
+pub fn App.faces_came(mut a: App, v: Vec<FaceMade>) needs { Host } {
+    a.faces.away = false
+    let c = a.theme().ink
+    for m in v {
+        let at = a.faces.all.len()
+        if at >= FACE_MOST {
+            at = 0
+            for i in 0..a.faces.all.len() { if a.faces.all[i].used < a.faces.all[at].used { at = i } }
+        } else { a.faces.all.push(Face {}) }
+        let q = Face { key: m.key.clone(), slot: (FACE_FROM + at).to_u32(), used: a.faces.turn }
+        if m.ink.len() > 0 {
+            let px: Vec<u8> = []
+            for k in m.ink {
+                let s = k.to_f32()
+                px.push((c.r * s + 0.5).to_u8())
+                px.push((c.g * s + 0.5).to_u8())
+                px.push((c.b * s + 0.5).to_u8())
+                px.push(k)
+            }
+            if Host.tile(2, q.slot, m.w.to_u32(), m.h.to_u32(), px) == 1 {
+                q.w = m.w.to_f32()
+                q.h = m.h.to_f32()
+            }
+        }
+        a.faces.all[at] = move q
+    }
+    a.frames = 3
+}
+/// Writes `s` in its own letters with its middle at `y`. False when that is not there, or not yet: then it is asked for.
+fn App.face_text(mut a: App, r: FontRow, s: str, x: f32, y: f32, wide: f32, mut asks: Vec<FaceAsk>) -> bool {
+    let px = std.f32.round(17.0 * a.dpi)
+    let key = face_key(r, s, px, a.light)
+    for i in 0..a.faces.all.len() { if a.faces.all[i].key == key {
+        a.faces.all[i].used = a.faces.turn
+        let f: view Face = a.faces.all[i]
+        if f.w <= 0.0 { return false }
+        let (slot, w, h) = (f.slot, f.w, f.h)
+        let (l, t) = (std.f32.round(x) - 2.0, std.f32.round(y - px * 0.74))
+        a.pic_on(slot, [pt(l, t), pt(l + w, t), pt(l + w, t + h), pt(l, t + h)], 1.0)
+        return true
+    } }
+    if asks.len() < 4 { asks.push(FaceAsk { row: r.clone(), s: s.clone(), px: px, wide: fmax(wide, 8.0).to_u64() }) }
+    false
+}
+/// Sends for a few at a time, those in sight first.
+fn App.ask_faces(mut a: App, v: Vec<FaceAsk>) {
+    a.faces.turn += 1
+    if v.len() == 0 || a.faces.away { return }
+    a.faces.away = true
+    let keys: Vec<str> = []
+    for q in v { keys.push(face_key(q.row, q.s, q.px, a.light)) }
+    a.arrive.long.push(.Faces { v: v.clone(), keys: move keys })
+}
