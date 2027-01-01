@@ -1,0 +1,143 @@
+/// Rows of the layer list that are swiped sideways. To the right: the row is picked along with what is picked already. To the left: lock, copy and delete slide out;
+/// one of them still has to be tapped, so nothing goes by accident. For layers and folders, not for what is inside a layer.
+namespace drawslop
+
+/// What a row stands for: a layer by its picture number, or a folder by its own.
+@derive(Copy, Eq)
+pub struct RowKey { folder: bool = false, id: u64 = 0 }
+/// row: the one the hand is on. open: the one with its buttons out, seen with this drawing (marks, turn) and this far down the list.
+pub struct Swipe { row: Option<RowKey> = .None, open: Option<RowKey> = .None, marks: u64 = 0, turn: u64 = 0, off: f32 = 0.0 }
+
+/// From here on it is a swipe; so far to the right it counts; and how wide the three buttons are.
+const SWIPE_FROM: f32 = 24.0
+const SWIPE_FAR: f32 = 64.0
+const SWIPE_BTN: f32 = 52.0
+
+/// The layers a row stands for; none when it is gone.
+fn App.row_layers(a: App, k: RowKey) -> Vec<u64> {
+    if k.folder { return a.in_folder(k.id) }
+    for l in 0..a.doc.layers.len() { if a.doc.layers[l].tex == k.id { return [l] } }
+    []
+}
+/// Before the list scrolls or a row is pulled: whichever way the hand goes first, decides. `off`: how far the list is scrolled.
+pub fn App.row_swipe(mut a: App, z: Zone, off: f32) needs { Host, std.tasks.Tasks } {
+    let d = a.dpi
+    if a.swipe.open is .Some(_) {
+        // Anything else that happens puts the buttons away.
+        let on = a.press && a.mouse.x >= z.x + z.w - (SWIPE_BTN * 3.0 + 10.0) * d && a.mouse.x < z.x + z.w && a.swipe_row_at(a.mouse.y - z.y + off) == a.swipe.open
+        if a.swipe.marks != a.marks || a.swipe.turn != a.book.turn || a.swipe.off != off || a.press && !on || a.wheel != 0.0 { a.swipe.open = .None }
+    }
+    if a.swipe.row is .Some(k) {
+        if a.down {
+            a.busy = true
+            return
+        }
+        a.swipe.row = .None
+        // Taken out of the hand, by the pen or the system: then it was nothing.
+        if !a.rel { return }
+        let dx = a.mouse.x - a.press_at.x
+        if dx > SWIPE_FAR * d {
+            if k.folder { a.folder_tap(k.id, true) } else { for l in a.row_layers(k) { a.toggle_layer(l) } }
+            if a.pop == .Blend { a.pop = .Layers }
+        }
+        if dx < 0.0 - SWIPE_FROM * 2.0 * d {
+            a.swipe.open = .Some(k)
+            a.swipe.marks = a.marks
+            a.swipe.turn = a.book.turn
+            a.swipe.off = off
+        }
+        return
+    }
+    if a.help || !a.down || a.press || a.busy || a.scrolling || a.book.lay.is_some() || a.book.grab.len() > 0 || a.touches.len() > 1 { return }
+    let dx = std.f32.abs(a.mouse.x - a.press_at.x)
+    if dx < SWIPE_FROM * d || dx < std.f32.abs(a.mouse.y - a.press_at.y) * 2.0 { return }
+    // Wherever on the row it began, on its name, its eye or its pencil.
+    let p = a.press_at
+    if a.hot == 0 || p.x < z.x || p.x >= z.x + z.w || p.y < z.y || p.y >= z.y + z.h { return }
+    let k = a.swipe_row_at(p.y - z.y + off) ?? return
+    a.swipe.row = .Some(k)
+    a.swipe.open = .None
+    // Letting go is no tap any more, and nothing else takes the hand.
+    a.scrolling = true
+    a.busy = true
+}
+fn App.swipe_row_at(a: App, y: f32) -> Option<RowKey> {
+    for r in a.book.rows { if y >= r.y && y < r.y + (if r.kind == FOLDER { TALL_FOLDER } else { TALL_LAYER }) * a.dpi {
+        if r.kind == FOLDER { return .Some(RowKey { folder: true, id: r.g }) }
+        if r.kind == 0 { return .Some(RowKey { id: a.doc.layers[r.l].tex }) }
+    } }
+    .None
+}
+/// What the swipe shows, over the row. `y` is where the list starts, less how far it is scrolled. True when one of its buttons changed the layers.
+pub fn App.swipe_draw(mut a: App, x: f32, y: f32, w: f32) -> bool needs { Host, std.tasks.Tasks } {
+    let k: RowKey = if a.swipe.row is .Some(q) { q } else { if a.swipe.open is .Some(q) { q } else { return false } }
+    let d = a.dpi
+    let t = a.theme()
+    let ls = a.row_layers(k)
+    let at: Option<(f32, f32)> = .None
+    for r in a.book.rows { if k.folder && r.kind == FOLDER && r.g == k.id || !k.folder && r.kind == 0 && ls.len() == 1 && r.l == ls[0] { at = .Some((r.y, if k.folder { TALL_FOLDER } else { TALL_LAYER })) } }
+    let q = at ?? return false
+    let (ry, h) = (y + q.0 + 3.0 * d, (q.1 - 6.0) * d)
+    let dx = if a.swipe.row.is_some() { a.mouse.x - a.press_at.x } else { -9999.0 }
+    if dx > 0.0 {
+        let on = dx > SWIPE_FAR * d
+        let bw = clampf(dx, 0.0, 84.0 * d)
+        a.box(x + 10.0 * d, ry, bw, h, 10.0 * d, if on { t.on } else { t.field.mix(t.on, 0.35) })
+        if bw > 34.0 * d {
+            let m = pt(x + 10.0 * d + bw * 0.5, ry + h * 0.5)
+            let c = if on { rgb(0xffffff) } else { t.ink }
+            a.line(m.add(pt(-7.0 * d, 0.0)), m.add(pt(-2.0 * d, 5.5 * d)), 2.4 * d, c)
+            a.line(m.add(pt(-2.0 * d, 5.5 * d)), m.add(pt(7.5 * d, -6.0 * d)), 2.4 * d, c)
+        }
+        return false
+    }
+    let all = SWIPE_BTN * 3.0 * d
+    let bw = fmin(0.0 - dx, all)
+    let bx = x + w - 10.0 * d - bw
+    // What lies under the buttons can't be reached through them.
+    a.lids_new.push(Lid { z: Zone { x: bx, y: ry, w: bw, h: h }, level: a.level + 1 })
+    a.box(bx, ry, bw, h, 10.0 * d, t.panel)
+    a.box(bx, ry, bw, h, 10.0 * d, t.field.mix(t.ink, 0.1))
+    if bw < all { return false }
+    a.level += 1
+    let locked = ls.len() > 0
+    for l in ls { if !a.doc.layers[l].locked { locked = false } }
+    let cy = ry + h * 0.5
+    let b = fmin(h, 44.0 * d)
+    let job: u64 = 0
+    a.box(bx + SWIPE_BTN * 2.0 * d, ry, SWIPE_BTN * d, h, 10.0 * d, rgb(0xc93c3c))
+    if a.icon_btn(625200, if locked { I_LOCK } else { I_OPEN }, bx + SWIPE_BTN * 0.5 * d, cy, b, false, true) { job = 1 }
+    if a.icon_btn(625201, I_COPY, bx + SWIPE_BTN * 1.5 * d, cy, b, false, true) { job = 2 }
+    if a.icon_btn(625202, I_TRASH, bx + SWIPE_BTN * 2.5 * d, cy, b, false, true) { job = 3 }
+    a.icon(I_TRASH, bx + SWIPE_BTN * 2.5 * d, cy, b * 0.56, rgb(0xffffff))
+    a.level -= 1
+    if job > 0 { a.swipe_do(k, job) }
+    job > 0
+}
+/// 1 locks or unlocks, 2 copies, 3 deletes. One step each, and what was in use stays in use where it can.
+fn App.swipe_do(mut a: App, k: RowKey, job: u64) needs { Host, std.tasks.Tasks } {
+    a.swipe = Swipe {}
+    let ls = a.row_layers(k)
+    if ls.len() == 0 { return }
+    if job == 3 && ls.len() == a.doc.layers.len() { return a.say("One layer has to stay") }
+    let cur = a.doc.layers[a.cur].tex
+    a.sel.clear()
+    a.nodes.clear()
+    a.within = .None
+    if job == 2 && !k.folder {
+        a.book.many.clear()
+        a.cur = ls[0]
+        a.copy_layer(ls[0])
+        return a.touch()
+    }
+    a.book.many.clear()
+    for l in ls { a.book.many.push(a.doc.layers[l].tex) }
+    match job {
+        1 => a.put_many_by(false)
+        2 => a.copy_many()
+        _ => a.bin_many()
+    }
+    a.book.many.clear()
+    a.book.choose = false
+    if job != 2 { for l in 0..a.doc.layers.len() { if a.doc.layers[l].tex == cur { a.cur = l } } }
+}

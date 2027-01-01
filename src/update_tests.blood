@@ -16,3 +16,72 @@ test "a version is newer by its last number, and nonsense is never newer" {
     q.hear("rubbish")
     assert q.state == 3
 }
+
+priv fn newer_desk(name: str, state: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.data = desk_of(name).data
+    a.newer = Newer { own: "0.1.1782", newest: "0.1.1783", state: state, begun: true, asked: true }
+    a
+}
+test "whatever goes wrong with an update is said once, and it can be tried again" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let seen: Vec<str> = []
+        for s in [6u64, 10, 11, 12, 13, 15] {
+            let a = newer_desk("newer-said", s)
+            a.toast = ""
+            a.newer_step()
+            assert a.toast.len() > 10
+            for w in seen { assert w != a.toast }
+            seen.push(a.toast.clone())
+            a.toast = ""
+            a.newer_step()
+            assert a.toast.is_empty()
+            // Stopped at the question of the system it is still there; everything else is brought in anew.
+            assert a.newer.ready() == (s == 12) && a.newer.to_fetch() == (s != 12) && a.newer.shows()
+            assert a.newer.says() == (if s == 12 { "Restart and update" } else { "Update to 0.1.1783" })
+        }
+    }
+}
+test "an update that comes in says how far it is, and can be stopped where the system can do that" {
+    let q = Newer {}
+    q.hear("0.1.1782|0.1.1783|14|41")
+    assert q.says() == "Coming in, 41%" && q.beside() == "Stop" && q.moves() && q.shows() && !q.to_fetch() && !q.ready()
+    q.hear("0.1.1782|0.1.1783|3|41")
+    assert q.says() == "Coming in, 41%" && q.beside() == "0.1.1782"
+    // Under way, and not to be started twice.
+    for s in [8u64, 9] {
+        q.state = s
+        assert q.moves() && !q.to_fetch() && !q.ready() && !q.failed()
+    }
+    // A list without anything newer offers nothing, whatever happened before.
+    for s in 0..20u64 {
+        let old = Newer { own: "0.1.1783", newest: "0.1.1783", state: s }
+        assert !old.to_fetch() && old.says().len() > 5
+    }
+}
+test "the drawing is saved before an update is put in, and not in the middle of an export" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [4u64, 12] {
+            let a = newer_desk("newer-save-$s", s)
+            daub(mut a, 20.0)
+            a.job.on = true
+            a.newer_tap()
+            assert !there("${a.data}/autosave.slop") && a.toast.contains("export")
+            a.job.on = false
+            a.newer_tap()
+            assert there("${a.data}/autosave.slop")
+        }
+    }
+}
+test "the menu offers the website when an update failed, right below it, and only then" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in 0..16u64 {
+            let a = newer_desk("newer-menu", s)
+            let rows = a.menu_rows()
+            let after = false
+            for i in 1..rows.len() { if rows[i].id == 631000 && rows[i - 1].id == 617 { after = true } }
+            assert after == (s == 6 || s == 10 || s == 11 || s == 13)
+        }
+        assert explain(631000, "", .Select).1.len() > 20
+    }
+}

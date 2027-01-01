@@ -11,34 +11,37 @@ priv fn full() -> App {
     a.brush = a.presets[0].b
     a
 }
-priv fn write_in(mut a: App, s: str) {
+priv fn write_in(mut a: App, s: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.typing = true
     for i in 0..s.len() { let _ = a.type_in(s.byte(i).to_u32()) }
     a.list_brushes()
 }
 test "searching finds brushes by name and set, best first" {
-    let a = full()
-    write_in(mut a, "PENC")
-    assert a.presets[a.rows[0]].name == "Pencil"
-    let last = false
-    for i in a.rows { if a.presets[i].name == "Conté Pencil" { last = true } }
-    assert last
-    a.query = ""
-    write_in(mut a, "filbert oil")
-    assert a.rows.len() == 1 && a.presets[a.rows[0]].group == 6
-    a.query = ""
-    write_in(mut a, "gouache")
-    assert a.rows.len() == 2
-    let _ = a.type_in(8)
-    assert a.query == "gouach"
-    a.query = ""
-    write_in(mut a, "zzz")
-    assert a.rows.len() == 0
-    // Return takes the first one found.
-    a.query = ""
-    write_in(mut a, "filb")
-    let _ = a.type_in(13)
-    assert a.preset == a.presets.len() - 4 && !a.typing && a.brush.size == 40.0
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = full()
+        write_in(mut a, "PENC")
+        assert a.presets[a.rows[0]].name == "Pencil"
+        let last = false
+        for i in a.rows { if a.presets[i].name == "Conté Pencil" { last = true } }
+        assert last
+        a.query = ""
+        write_in(mut a, "filbert oil")
+        // The one that came along with a set, and our own.
+        assert a.rows.len() == 2 && (a.presets[a.rows[0]].group == 6 || a.presets[a.rows[1]].group == 6)
+        a.query = ""
+        write_in(mut a, "gouache")
+        assert a.rows.len() == 2
+        let _ = a.type_in(8)
+        assert a.query == "gouach"
+        a.query = ""
+        write_in(mut a, "zzz")
+        assert a.rows.len() == 0
+        // Return takes the first one found.
+        a.query = ""
+        write_in(mut a, "filb maker")
+        let _ = a.type_in(13)
+        assert a.preset == a.presets.len() - 4 && !a.typing && a.brush.size == 40.0
+    }
 }
 test "every brush keeps the size and opacity it was left at" {
     let a = full()
@@ -141,7 +144,7 @@ test "a brush of your own goes from the list, one that comes with the app does n
     provide { Host, std.sys.Host } {
         let a = App {}
         for g in [1u64, 5, 5, 5] { a.presets.push(Preset { name: "B ${a.presets.len()}", group: g }) }
-        a.data = "/nowhere/at/all"
+        a.data = ""
         a.preset = 3
         a.drop_brush(0)
         assert a.presets.len() == 4

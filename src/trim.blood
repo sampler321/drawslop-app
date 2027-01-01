@@ -471,5 +471,6 @@ pub fn App.trim_key(mut a: App) {
     a.circ_lock = false
     a.circ_trim = on
     a.zen = false
-    a.say(if on { "Trim: slice off what sticks out. T or a tap on the circle stops" } else { "Trim off" })
+    let key = a.key_text(9)
+    a.say(if on { "Trim: slice off what sticks out. ${if key.is_empty() { "A tap" } else { "$key or a tap" }} on the circle stops" } else { "Trim off" })
 }

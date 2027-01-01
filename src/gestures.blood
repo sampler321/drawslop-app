@@ -1,0 +1,125 @@
+/// What the hands do besides drawing: which of it is on, and the jobs that a button of the pen, a tap on it or a key can have. Kept on this device in
+/// gestures.json, never in a drawing. The page to choose it on is in gesture_page.blood, holding fingers in hold_fingers.blood.
+namespace drawslop
+
+/// finger: whether a finger draws, 0 as long as nobody chose, 1 yes, 2 no. taps: two and three fingers undo and redo. again: holding them goes on. pick: a finger that is held
+/// takes a colour. fit: a quick pinch shows the whole page. right: the round button is on the right.
+/// A job is the number of an action in KEY_LIST (keys.blood) plus one: 0 is what comes by itself, for `twice` and `squeeze` what was chosen in the settings of the iPad.
+/// side, side2: the buttons of the pen. twice: a double tap on an Apple Pencil, squeeze: a squeeze of it. quick: the six places of the quick menu.
+@derive(std.Json)
+pub struct Gest {
+    v: u64 = 1, finger: u64 = 0, taps: bool = true, again: bool = true, pick: bool = true, fit: bool = true, right: bool = false
+    side: u64 = JOB_PICK, side2: u64 = JOB_PICK, twice: u64 = 0, squeeze: u64 = 0, @std.Json(omit_empty) quick: Vec<u64> = []
+}
+/// The jobs that are called by name somewhere. Each is the place in KEY_LIST plus one.
+pub const JOB_ERASER: u64 = 2
+pub const JOB_PICK: u64 = 11
+pub const JOB_UNDO: u64 = 20
+pub const JOB_REDO: u64 = 21
+pub const JOB_MIRROR: u64 = 42
+pub const JOB_SMUDGE: u64 = 44
+pub const JOB_ERASE_BACK: u64 = 45
+pub const JOB_LAST: u64 = 46
+pub const JOB_COLOURS: u64 = 47
+pub const JOB_NEW_LAYER: u64 = 48
+pub const JOB_MERGE: u64 = 49
+pub const JOB_CLEAR: u64 = 50
+pub const JOB_QUICK: u64 = 51
+/// The button or tap does nothing at all.
+pub const JOB_NONE: u64 = 9999
+
+/// The jobs one can choose from, in the order they are shown.
+pub const JOBS: [u64; 23] = [JOB_PICK, JOB_QUICK, JOB_ERASE_BACK, JOB_LAST, JOB_COLOURS, JOB_UNDO, JOB_REDO, JOB_MIRROR, 16, JOB_NEW_LAYER, JOB_MERGE, JOB_CLEAR, 14, 1, JOB_SMUDGE, JOB_ERASER, 3, 4, 7, 8, 9, 26, 17]
+
+/// Whether there is such a job. A number from a later version, or a broken one, is none.
+fn is_job(n: u64) -> bool {
+    for q in JOBS { if q == n { return true } }
+    false
+}
+/// The name of a job as it is shown.
+pub fn job_name(n: u64) -> str { if n == JOB_NONE { "Nothing" } else { if n > 0 && n <= KEY_LIST.len() { key_of(n - 1).0 } else { "" } } }
+/// Does one of them, as if its key was pressed. Not in the middle of a line, and not while somebody types.
+pub fn App.do_job(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !is_job(n) || a.drag != .None || a.naming.what > 0 || a.typing || a.home.on || a.help || a.merge.on { return }
+    a.put_down()
+    a.act(n - 1, false)
+    if a.pen_live && a.tool != .Pen { a.finish_pen(false) }
+    a.sync_circle()
+    // Each tool has the brush it had.
+    a.sync_trio()
+    a.frames = 3
+}
+/// What act() leaves to the hands: `i` is the place in KEY_LIST.
+fn App.keyless(mut a: App, i: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    match i + 1 {
+        JOB_ERASE_BACK => if a.tool == .Eraser { a.tool = if a.tool_was == .Eraser { .Brush } else { a.tool_was } } else {
+            a.tool = .Eraser
+            a.tell_eraser()
+        }
+        JOB_LAST => a.tool = a.tool_was
+        JOB_COLOURS => {
+            a.zen = false
+            a.pop = if a.pop == .Color { .None } else { .Color }
+        }
+        JOB_NEW_LAYER => {
+            if a.doc.layers.len() < MOST_LAYERS { a.mark() }
+            a.new_layer("Layer ${a.doc.layers.len() + 1}")
+        }
+        JOB_MERGE => if a.cur == 0 { a.say("There is no layer below this one") } else { a.merge_down() }
+        JOB_CLEAR => a.clear_layer()
+        JOB_QUICK => a.quick_open()
+        _ => {}
+    }
+}
+/// Everything on the layer goes, but what is locked in it. One step to undo.
+fn App.clear_layer(mut a: App) {
+    if !a.can_draw() { return }
+    let v = a.free_items(a.cur)
+    if v.len() == 0 { return a.say("There is nothing on this layer yet") }
+    a.mark()
+    let n = v.len()
+    a.swap_all(v, Vec.filled(n, []))
+    a.sel.clear()
+    a.only.clear()
+    a.nodes.clear()
+    a.within = .None
+    a.say("${a.doc.layers[a.cur].name} is empty now")
+}
+/// Which tool was in the hand before this one. Taking a colour is no tool of its own: it gives the last one back by itself.
+fn App.watch_tool(mut a: App) {
+    if a.tool == .Pick || a.tool == a.tool_now { return }
+    a.tool_was = a.tool_now
+    a.tool_now = a.tool
+}
+
+pub fn App.gest_read(mut a: App) needs { std.sys.Fs } {
+    if a.data.is_empty() { return }
+    if (try std.sys.Fs.read_text("${a.data}/gestures.json")).ok() is .Some(t) { if (try std.json.decode<Gest>(t)).ok() is .Some(g) { a.gst = g } }
+    if a.gst.finger > 2 { a.gst.finger = 0 }
+    // Numbers this version does not know do what comes by itself.
+    for k in 0..4u64 {
+        let n = a.gst.job(k)
+        if n != JOB_NONE && !is_job(n) { a.gst.put_job(k, if k < 2 { JOB_PICK } else { 0 }) }
+    }
+    if a.gst.finger > 0 { a.finger = a.gst.finger == 1 }
+}
+pub fn App.gest_keep(a: App) needs { std.sys.Fs } {
+    if a.data.is_empty() { return }
+    let _ = try std.sys.Fs.write_atomic("${a.data}/gestures.json", std.json.encode(a.gst))
+}
+/// The four things on a pen that can have a job: its button, its second one, a double tap and a squeeze.
+fn Gest.job(g: Gest, k: u64) -> u64 { [g.side, g.side2, g.twice, g.squeeze][k] }
+fn Gest.put_job(mut g: Gest, k: u64, n: u64) {
+    match k {
+        0 => g.side = n
+        1 => g.side2 = n
+        2 => g.twice = n
+        _ => g.squeeze = n
+    }
+}
+/// The switch "Draw with finger": once somebody touched it, it stays as it is, also when a pen comes near and after the next start.
+pub fn App.set_finger(mut a: App, on: bool) needs { std.sys.Fs } {
+    a.finger = on
+    a.gst.finger = if on { 1 } else { 2 }
+    a.gest_keep()
+}

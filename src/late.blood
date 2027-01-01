@@ -9,7 +9,7 @@ priv struct Stretch { from: u64 = 0, to: u64 = 0, t0: P = P {}, t1: P = P {}, de
 pub struct Late {
     // When the pen was lifted: what is random in the next stroke follows from that, however long this one takes
     when: f32 = 0.0
-    on: bool = false, tol: f32 = 0.0, wtol: f32 = 0.0, ltol: f32 = 0.0, reach: f32 = 0.0
+    on: bool = false, tol: f32 = 0.0, wtol: f32 = 0.0, ltol: f32 = 0.0, ktol: f32 = 9.0, reach: f32 = 0.0
     // The path so far, the sample looked at next, where the open stretch begins, and what is still to be fitted before that
     a: Vec<Anchor> = [], at: u64 = 1, from: u64 = 0, todo: Vec<Stretch> = []
     // How many pieces of the path have their dabs, which mirror image is next for the following ones, and those dabs for each image
@@ -22,20 +22,21 @@ const LONG: u64 = 600
 /// And those with fewer dabs than this in all their mirror images together.
 const MANY: u64 = 10000
 
-pub fn late_fit(s: [S], tol: f32, wtol: f32, ltol: f32) -> Late {
+pub fn late_fit(s: [S], tol: f32, wtol: f32, ltol: f32) -> Late { late_held(s, tol, wtol, (ltol, 9.0)) }
+fn late_held(s: [S], tol: f32, wtol: f32, hold: (f32, f32)) -> Late {
     let lo = s[0].p
     let hi = s[0].p
     for q in s {
         lo = pt(fmin(lo.x, q.p.x), fmin(lo.y, q.p.y))
         hi = pt(fmax(hi.x, q.p.x), fmax(hi.y, q.p.y))
     }
-    Late { on: true, tol: tol, wtol: wtol, ltol: ltol, reach: fmax(tol * 5.0, clampf(fmax(hi.x - lo.x, hi.y - lo.y) * 0.02, 0.01, 1.0)), a: [Anchor { p: s[0].p, i: s[0].p, o: s[0].p, w: s[0].w, f: s[0].f, t: s[0].t, v: s[0].v }] }
+    Late { on: true, tol: tol, wtol: wtol, ltol: hold.0, ktol: hold.1, reach: fmax(tol * 5.0, clampf(fmax(hi.x - lo.x, hi.y - lo.y) * 0.02, 0.01, 1.0)), a: [Anchor { p: s[0].p, i: s[0].p, o: s[0].p, w: s[0].w, f: s[0].f, t: s[0].t, v: s[0].v, k: turn_kept(s[0].k) }] }
 }
 /// Goes on with the path for a bit; false when it is all there.
 pub fn Late.fit(mut e: Late, s: [S]) -> bool {
     let n = s.len()
     if (try e.todo.pop()).ok() is .Some(q) {
-        let v = fit_try(s, q.from, q.to, q.t0, q.t1, e.tol, e.wtol, e.ltol, q.depth, mut e.a)
+        let v = fit_try(s, q.from, q.to, q.t0, q.t1, e.tol, e.wtol, e.ltol, e.ktol, q.depth, mut e.a)
         if v.0 > 0 {
             e.todo.push(Stretch { from: v.0, t0: v.1.mul(-1.0), depth: q.depth + 1, ..q })
             e.todo.push(Stretch { to: v.0, t1: v.1, depth: q.depth + 1, corner: false, ..q })
@@ -100,6 +101,7 @@ pub fn Late.mesh(mut e: Late, i: u64, b: Brush) -> Mesh {
     if b.dab.wet + b.dab.burnt > 0.0 { row = row | 0x80000000 }
     if b.dab.ps is .Some(p) { if p.wetedge { row = row | 0x80000000 } }
     if b.dab.stroke_blend() > 0 { row = row | 0x40000000 }
+    row = row | b.under_flag()
     let mix = b.dab.tool == 1 || b.dab.tool == 2
     let v = std.mem.replace(mut e.v[i], [[], []])
     let n = v[0].len()
@@ -121,11 +123,11 @@ pub fn Mesh.owned(mut m: Mesh, id: u32) {
 pub fn App.late_start(mut a: App) -> bool {
     let b = a.brush
     a.late = Late {}
-    if b.mode != MODE_DAB || a.ink.snapped || a.simp.fresh || a.lent || b.taper_in + b.taper_out > 0.0 || b.cut is .Some(_) { return false }
+    if b.mode != MODE_DAB || a.ink.snapped || a.simp.fresh || a.lent || b.taper_in + b.taper_out > 0.0 || b.pales() || b.cut is .Some(_) { return false }
     let dabs: u64 = 0
     for g in a.live_runs { dabs += g.count.to_u64() }
     if a.ink.pts.len() < LONG && dabs < MANY { return false }
-    a.late = late_fit(a.ink.pts, ink_tol(b, a.px()), dab_fit(b), if b.leans() { 0.04 } else { 9.0 })
+    a.late = late_held(a.ink.pts, ink_tol(b, a.px()), dab_fit(b), b.hold_tol())
     a.late.when = a.now
     true
 }

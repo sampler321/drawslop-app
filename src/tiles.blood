@@ -127,9 +127,10 @@ fn GoingStrip.go(mut g: GoingStrip, ds: Vec<GDraw>, look: GLayer, us: Vec<GDraw>
     if by is .Some(q) { g.u = .Some(draws_as(us, lo, hi, k, q, block, [], true)) } else { if two { g.u = .Some(draws_as(us, lo, hi, k, GLayer {}, block, [], true)) } }
 }
 /// The squares of it, cut out of the block.
-fn GoingStrip.landed(g: GoingStrip, cut: bool, room: f32, k: f32) -> Option<Vec<RawTile>> needs { Host } {
+/// bed: what lies under a layer whose colours have to be worked out.
+fn GoingStrip.landed(g: GoingStrip, cut: bool, room: f32, k: f32, bed: Backing) -> Option<Vec<RawTile>> needs { Host, std.tasks.Tasks } {
     let s = landed(g.s)
-    if s.bad { return .None }
+    if s.bad || !bed.work(mut s) { return .None }
     let u: Option<Shot> = if g.u is .Some(e) { .Some(landed(e)) } else { .None }
     if u is .Some(e) { if e.bad { return .None } }
     let out: Vec<RawTile> = []
@@ -176,12 +177,12 @@ fn cut_out(s: Shot, lo: P, hi: P, k: f32) -> Shot {
 fn traced_all(v: Vec<RawTile>) -> Vec<Traced> needs { std.tasks.Tasks } { std.tasks.par_map_dynamic(v, 1, { r => measured(r) }) }
 /// Whether a stroke or fill is nothing but its outline: that goes into the file as itself, with the nodes it was made with.
 pub fn is_solid(s: Shape) -> bool {
-    if s.burn.len() > 0 || s.wipe || s.atop || s.area.len() > 0 || !s.tex.is_empty() || s.fill && s.grad.kind > 0 { return false }
+    if s.burn.len() > 0 || s.wipe || s.atop || s.mode() > 0 || s.area.len() > 0 || !s.tex.is_empty() || s.fill && s.grad.kind > 0 { return false }
     if way_of(s) == .Plain { return (s.fill || s.stroke) && (!s.stroke || s.brush.opacity > 0.99) }
     if s.fill || !s.stroke || s.brush.mode != MODE_DAB { return false }
     let d = s.brush.dab
     let .Some(q) = d.ps else { return false }
-    d.tool == 0 && d.blend == 0 && d.dual == 0 && d.main.grain == 0 && q.a.hard > 0.97 && q.a.scat <= 0.0 && d.main.flow > 0.95 && s.brush.opacity > 0.99 && q.size.jit <= 0.0 && q.op.c == 0 && q.fl.c == 0
+    !s.brush.pales() && d.tool == 0 && d.blend == 0 && d.dual == 0 && d.main.grain == 0 && q.a.hard > 0.97 && q.a.scat <= 0.0 && d.main.flow > 0.95 && s.brush.opacity > 0.99 && q.size.jit <= 0.0 && q.op.c == 0 && q.fl.c == 0
         && q.rnd.c == 0 && q.rnd.jit <= 0.0 && (d.main.round > 0.99 || q.ang.c == 0 && q.ang.jit <= 0.0) && !q.noise && !q.wetedge && d.main.spacing < 0.15
 }
 /// Such a stroke or fill as a filled outline. A flat nib is a round one in a drawing that was squeezed: stretched, outlined and squeezed again.

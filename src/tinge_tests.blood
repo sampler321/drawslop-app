@@ -1,0 +1,100 @@
+/// A colour that follows the pen.
+namespace drawslop
+
+priv fn tinge_line(f: f32, t: P) -> Shape {
+    let b = Brush { mode: MODE_DAB, size: 20.0, dab: Dab { by_dab: true, main: Tip { spacing: 0.5 } } }
+    let q = Path { a: [] }
+    for i in 0..5u64 { q.a.push(Anchor { w: 1.0, f: f, t: t, ..corner_at(pt(i.to_f32() * 50.0, 0.0)) }) }
+    Shape { paths: [q], stroke: true, sc: Col { r: 0.8, g: 0.2, b: 0.2 }, sc2: Col { r: 0.0, g: 0.0, b: 1.0 }, seed: 0.4, brush: b }
+}
+fn tinge_near(a: Col, b: Col) -> f32 { fmax(std.f32.abs(a.r - b.r), fmax(std.f32.abs(a.g - b.g), std.f32.abs(a.b - b.b))) }
+test "the harder the press the nearer the second colour, and without it every mark is as it was" {
+    let s = tinge_line(1.0, P {})
+    let plain = marks_of(s, [])
+    assert !s.brush.dab.tinged() && !std.json.encode(s.brush).contains("tinge")
+    // Chosen but with nothing to do, it changes no mark either.
+    s.brush.dab.tinge = .Some(Tinge {})
+    let m = Mesh {}
+    let n = Mesh {}
+    stroke_mesh(mut m, flatten(s.paths[0], 0.1, 1), s.brush, false, 0, 7, [])
+    stroke_mesh(mut n, flatten(s.paths[0], 0.1, 1), tinge_line(1.0, P {}).brush, false, 0, 7, [])
+    for i in 0..m.v.len() { assert m.v[i].s == n.v[i].s && m.v[i].x == n.v[i].x }
+    for f in [0.0f32, 0.5, 1.0] {
+        let e = tinge_line(f, P {})
+        e.brush.dab.tinge = .Some(Tinge { mix: 1.0 })
+        let v = marks_of(e, [])
+        assert v.len() > 5
+        for k in v { assert tinge_near(k.c, e.sc.mix(e.sc2, f)) < 0.02 }
+    }
+    for k in plain { assert tinge_near(k.c, s.sc) < 0.001 }
+}
+test "the rows for the screen carry how far each part goes, and only then" {
+    let b = tinge_line(1.0, P {}).brush
+    let q = dab_rows(b, Tiles {}, 0.3)[1]
+    assert q.soft == 0.0 && q.rough == 0.0 && q.follow == 0.0 && q.seed == 0.0
+    b.dab.tinge = .Some(Tinge { hue: 0.1, sat: 0.2, light: -0.3, mix: 0.4 })
+    let e = dab_rows(b, Tiles {}, 0.3)[1]
+    assert e.soft == 0.1 && e.rough == 0.2 && e.follow == -0.3 && e.seed == 0.4 && e.r0 == q.r0 && e.a1 == q.a1
+    // A smudge has no colour to change.
+    b.dab.tool = 1
+    assert !b.dab.tinged() && dab_rows(b, Tiles {}, 0.3)[1].seed == 0.0
+}
+test "lighter, darker, greyer and another hue, by the lean as well, the other way round too" {
+    let way = pt(0.9, 0.0)
+    let s = tinge_line(0.5, way)
+    let to = Tinge { by: Steer { by: BY_LEAN } }
+    s.brush.dab.tinge = .Some(Tinge { light: 1.0, ..to })
+    assert marks_of(s, [])[2].c.g > 0.5
+    s.brush.dab.tinge = .Some(Tinge { light: -1.0, ..to })
+    assert marks_of(s, [])[2].c.r < 0.02
+    s.brush.dab.tinge = .Some(Tinge { sat: -1.0, ..to })
+    let g = marks_of(s, [])[2].c
+    assert std.f32.abs(g.r - g.b) < 0.02
+    s.brush.dab.tinge = .Some(Tinge { hue: 0.6667, ..to })
+    let h = marks_of(s, [])[2].c
+    assert h.g > h.r + 0.3
+    // Turned round, a pen that lies flat changes nothing. Nor does one that can't tell.
+    s.brush.dab.tinge = .Some(Tinge { mix: 1.0, by: Steer { by: BY_LEAN, flip: true } })
+    assert tinge_near(marks_of(s, [])[2].c, s.sc) < 0.02
+    let up = tinge_line(0.5, P {})
+    up.brush.dab.tinge = s.brush.dab.tinge
+    assert tinge_near(marks_of(up, [])[2].c, up.sc) < 0.02
+    assert s.brush.leans() && brush_two(s.brush, []) == 4
+}
+test "every mark keeps its own chance beside how far it goes" {
+    let b = tinge_line(1.0, P {}).brush
+    b.dab.tinge = .Some(Tinge { mix: 1.0 })
+    for i in 0..500u64 {
+        let n = tinge_tag(77, i * 31, b.dab, b, R { f: (i % 64).to_f32() / 63.0 })
+        assert n & 0xfffff == 77
+        assert (n >> 20) % 64 >= 1 && ((n >> 20) / 64).to_u64() == i % 64
+    }
+}
+test "the page Colour switches it on and off, with its controls explained and large enough" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_at(6, Brush { size: 20.0, mode: MODE_DAB })
+        assert poke_nr(mut a, 611141)
+        assert a.brush.dab.tinged()
+        let n = a.brush.dab.tinge
+        a.build_ui()
+        assert std.json.encode(a.brush.dab.tinge) == std.json.encode(n)
+        a.brush.dab.tool = 2
+        assert !poke_nr(mut a, 611141)
+    }
+    for i in [611003u64, 611140, 611141, 611142, 611143, 611144, 611150, 611151, 611152, 611153, 611154] { assert !explain(i, "", .Brush).1.is_empty() }
+}
+test "a file for Illustrator with live strokes says what it can't have, others don't" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        a.new_layer("One")
+        let s = tinge_line(1.0, P {})
+        let id = a.alloc(s.clone())
+        a.doc.layers[a.cur].items.push(id)
+        a.job.set = ExportSet { kind: OUT_AI, strokes: true }
+        assert a.tinges_lost().is_empty()
+        a.pool[id].sh.brush.dab.tinge = .Some(Tinge { mix: 0.5 })
+        assert a.tinges_lost().contains("one colour each")
+        a.job.set.kind = OUT_PDF
+        assert a.tinges_lost().is_empty()
+    }
+}

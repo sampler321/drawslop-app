@@ -1,0 +1,131 @@
+/// The pressure curve of the brush in hand, beside the sliders.
+namespace drawslop
+
+fn quick_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.pick_brush(0)
+    a.build_ui()
+    a
+}
+/// Pulls the second point of the open curve up by so much.
+fn quick_bend(mut a: App, up: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let z = Zone {}
+    for y in 0..100u64 { if z.w == 0.0 {
+        a.mouse = pt(180.0, y.to_f32() * 8.0)
+        a.hover = true
+        a.build_ui()
+        if a.tell.id == 611501 { z = a.tell.box }
+    } }
+    assert z.w > 180.0
+    let c = a.brush.answer().b
+    let at = pt(z.x + 12.0 + c.x * (z.w - 24.0), z.y + z.h - 12.0 - c.y * (z.h - 24.0))
+    drag_at(mut a, 1, 0, at.x, at.y)
+    drag_at(mut a, 2, 0, at.x - 4.0, at.y - up)
+    drag_at(mut a, 3, 0, at.x - 4.0, at.y - up)
+}
+test "the small button opens the curve, it stays open while one draws, and the brush keeps what was bent" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = quick_desk()
+        assert !a.bend_changed()
+        let home = a.presets[0].b
+        assert poke_nr(mut a, 611500) && a.pop == .Press
+        quick_bend(mut a, 25.0)
+        assert a.bend_changed() && a.brush.press(0.6) > home.press(0.6) + 0.05
+        // The one in the list is as it was, and so is every other brush.
+        assert std.json.encode(a.presets[0].b) == std.json.encode(home)
+        let bent = a.brush.answer()
+        // A line on the page: the curve stays open.
+        let n = a.doc.layers[a.cur].items.len()
+        drag_at(mut a, 1, 1, 600.0, 400.0)
+        for i in 1..12u64 { drag_at(mut a, 2, 1, 600.0 + i.to_f32() * 12.0, 400.0) }
+        drag_at(mut a, 3, 1, 740.0, 400.0)
+        a.late_step(-1.0)
+        assert a.pop == .Press && a.doc.layers[a.cur].items.len() == n + 1
+        a.pick_brush(1)
+        assert !a.bend_changed() && std.json.encode(a.brush.bend) == std.json.encode(a.presets[1].b.bend)
+        a.pick_brush(0)
+        assert a.bend_changed() && a.brush.answer().same(bent)
+        // After a new start as well.
+        let t = std.json.encode(a.shelf)
+        let b = quick_desk()
+        b.shelf = std.json.decode<Shelf>(t) ?? Shelf {}
+        b.pick_brush(0)
+        assert b.bend_changed() && b.brush.answer().same(bent)
+        // Until one puts it back.
+        b.pop = .Press
+        b.build_ui()
+        assert poke_nr(mut b, 611502)
+        assert !b.bend_changed() && b.shelf.bends.len() == 0 && b.brush.curve == home.curve && b.brush.bend.is_none()
+        b.pick_brush(1)
+        b.pick_brush(0)
+        assert !b.bend_changed()
+    }
+}
+test "what is bent in Brush Studio stays with the brush too, and size and strength are not touched" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = quick_desk()
+        a.brush.size = 77.0
+        a.brush = a.brush.bent(Curve {}.moved(2, pt(0.5, 0.9)))
+        a.keep_bend()
+        a.pick_brush(3)
+        a.pick_brush(0)
+        assert a.brush.size == 77.0 && a.bend_changed()
+        a.bend_back()
+        assert a.brush.size == 77.0 && !a.bend_changed()
+        // Of a brush that is in no list there is nothing to go back to.
+        a.held = ""
+        a.brush = a.brush.bent(Curve {}.moved(2, pt(0.5, 0.9)))
+        assert !a.bend_changed()
+    }
+}
+test "the eraser that cuts has no brush, a smudge has, and the same brush has one curve in all tools" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = quick_desk()
+        a.pop = .Press
+        a.tool = .Eraser
+        a.erase_how = 1
+        a.build_ui()
+        assert a.pop == .None
+        assert poke_nr(mut a, 611500) && a.pop == .None
+        a.tool = .Brush
+        a.take_along(.Smudge)
+        a.brush = a.brush.bent(Curve {}.moved(1, pt(0.2, 0.6)))
+        a.keep_bend()
+        a.tool = .Brush
+        a.sync_trio()
+        assert a.held == a.key_of(0) && a.bend_changed()
+    }
+}
+test "shelves from before say nothing of curves, and a drawing with one asks for a version that knows it" {
+    assert !std.json.encode(Shelf {}).contains("bends")
+    assert !brush_is_new(Brush {})
+    assert brush_is_new(Brush {}.bent(Curve {})) && brush_is_new(Brush { reach: .Some(pt(10.0, 50.0)) })
+    let b = Brush { mode: MODE_DAB }
+    b.dab = b.dab.steer(FEEL_FLOW, .Some(Steer {}))
+    assert brush_is_new(b)
+    b.dab = Dab { tinge: .Some(Tinge { mix: 0.5 }) }
+    assert brush_is_new(b)
+    for i in [611500u64, 611501, 611502, 611503] { assert !explain(i, "", .Brush).1.is_empty() }
+    assert !explain(611500, "", .Brush).0.is_empty()
+}
+test "a brush that does not listen to the press says so" {
+    assert Brush {}.heeds_press() && !Brush { min_size: 1.0 }.heeds_press() && Brush { min_size: 1.0, press_op: 0.5 }.heeds_press()
+    assert !Brush { mode: MODE_DAB, dab: Dab { p_size: 0.0, p_grain: 0.0 } }.heeds_press()
+    assert Brush { mode: MODE_DAB, min_size: 1.0, dab: Dab { p_flow: 0.5 } }.heeds_press()
+}
+test "on a first start the brush in hand goes by its name, one that was changed or is in no list does not" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        assert a.held.is_empty()
+        a.name_hand()
+        assert a.held == a.key_of(0)
+        a.pop = .Press
+        a.build_ui()
+        quick_bend(mut a, 25.0)
+        assert a.bend_changed() && a.shelf.bends.len() == 1
+        let b = touch_desk()
+        b.brush.round = 0.3
+        b.name_hand()
+        assert b.held.is_empty()
+    }
+}

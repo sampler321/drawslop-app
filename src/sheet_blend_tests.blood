@@ -1,0 +1,254 @@
+/// Lines, stamps, artwork, patterns and oil with a blend mode: what the host is told, see stroke_blend.blood.
+namespace drawslop
+
+/// Of every kind but textured brushes and water.
+fn sheet_brushes() -> Vec<Brush> {
+    let v: Vec<Brush> = [Brush { size: 20.0, min_size: 1.0 }, Brush { mode: MODE_STAMP, tip: 1, size: 20.0, min_size: 1.0, spacing: 0.5 }, Brush { size: 20.0, min_size: 1.0, look: Look { mat: 2 } }, Brush { mode: MODE_OIL, size: 30.0, min_size: 1.0, look: Look { mat: 6 } }]
+    v
+}
+fn sheet_line(b: Brush, y: f32, m: u64) -> Shape {
+    let s = mix_line(y, b)
+    s.brush.set_mode(m)
+    s
+}
+/// Every beginning counts just what belongs to it, lies around it, and nothing in it asks for paint that is not there.
+fn sheets_hold(ds: Vec<GDraw>) -> bool {
+    let k: u64 = 0
+    while k < ds.len() {
+        if ds[k].kind != K_GROUND {
+            k += 1
+            continue
+        }
+        let end = k + 1 + ds[k].count.to_u64()
+        if ds[k].count == 0 || end > ds.len() { return false }
+        for i in k + 1..end {
+            if ds[i].kind == K_GROUND || ds[i].more % 2 == 1 || ds[i].src != ds[k].src { return false }
+            if ds[i].kind != K_MASK && (ds[i].x0 < ds[k].x0 || ds[i].y0 < ds[k].y0 || ds[i].x1 > ds[k].x1 || ds[i].y1 > ds[k].y1) { return false }
+        }
+        k = end
+    }
+    true
+}
+fn told_draws(ds: Vec<GDraw>) -> str {
+    let o = ""
+    for d in ds { o = "$o ${d.kind}:${d.start}:${d.count}:${d.src}:${d.row}:${d.more}:${d.x0}:${d.y1}" }
+    o
+}
+test "a stroke without a blend mode is drawn just as before, and one with it is painted by itself first" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for b in sheet_brushes() {
+            let a = mix_desk()
+            let id = a.add(sheet_line(b, 300.0, 0))
+            let plain = a.draws_of([id], false)
+            let ds: Vec<GDraw> = []
+            a.item_draws(1, [id], false, .None, mut ds)
+            assert plain.len() > 0 && told_draws(plain) == told_draws(ds)
+            for d in ds { assert d.kind != K_GROUND }
+            let c = mix_desk()
+            let jd = c.add(sheet_line(b, 300.0, 1))
+            let with = c.draws_of([jd], false)
+            assert with.len() == plain.len() + 1 && with[0].kind == K_GROUND && with[0].ver == 1 && sheets_hold(with)
+            let _ = with.remove(0) ?? GDraw {}
+            assert told_draws(with) == told_draws(plain)
+            // And so in the other place where draws are made.
+            let es: Vec<GDraw> = []
+            c.item_draws(1, [jd], false, .Some(jd), mut es)
+            assert es[0].kind == K_GROUND && es[0].src == 2 && sheets_hold(es)
+        }
+    }
+}
+test "inside its layer and in an area a stroke with a blend mode asks for paint only once, on the sheet" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let s = sheet_line(Brush { size: 20.0, min_size: 1.0 }, 300.0, 3)
+        s.atop = true
+        s.area = [[pt(350.0, 250.0), pt(600.0, 250.0), pt(600.0, 350.0), pt(350.0, 350.0)]]
+        let id = a.add(move s)
+        let ds: Vec<GDraw> = []
+        a.item_draws(1, [id], false, .None, mut ds)
+        assert ds[0].kind == K_GROUND && ds[0].ver == 35 && ds[1].kind == K_MASK && ds[2].more == 2 && sheets_hold(ds)
+        // A group with its own ground around it: one in the other.
+        a.doc.layers[1].groups.push(Group { id: a.new_group_id(), name: "G", items: [id], own: true })
+        let es: Vec<GDraw> = []
+        a.item_draws(1, [id], false, .None, mut es)
+        assert es[0].kind == K_GROUND && es[0].ver == 0 && es[1].kind == K_GROUND && es[1].ver == 35 && es[0].count == es[1].count + 1 && es[0].x1 >= es[1].x1
+    }
+}
+test "textured strokes and erasers get no sheet" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        assert mix_line(300.0, mix_brush(1)).sheet_mode() == 0 && mix_line(300.0, mix_brush(1)).mode() == 1
+        let b = Brush { size: 20.0 }
+        b.set_mode(1)
+        assert biting(b).mode_now() == 0 && Shape { wipe: true, ..mix_line(1.0, b) }.sheet_mode() == 0
+        // An old file has no such field, and a new one only where it is used.
+        assert !std.json.encode(Brush {}).contains("blend\":null") && std.json.encode(b) != std.json.encode(Brush { size: 20.0 })
+    }
+}
+test "the line under the pen is laid down the way it will be when the pen lifts" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        a.brush = Brush { size: 20.0, min_size: 1.0 }
+        mix_tap(mut a, T_MIX)
+        mix_tap(mut a, T_MIX_ROWS + 1)
+        mix_draw(mut a, a.doc.h * 0.5)
+        let id = a.doc.layers[1].items[0]
+        assert a.pool[id].sh.mode() == 1 && a.pool[id].sh.sheet_mode() == 1
+        // Rubbing out with the same brush takes away as always.
+        a.tool = .Eraser
+        a.erase_how = 3
+        mix_draw(mut a, a.doc.h * 0.5)
+        let v = a.doc.layers[1].items.clone()
+        assert v.len() == 2 && a.pool[v[1]].sh.wipe && a.pool[v[1]].sh.mode() == 0 && a.brush.mode_now() == 1
+    }
+}
+test "a picture in bits never ends inside what is painted by itself" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let ids: Vec<u64> = []
+        for i in 0..6u64 { ids.push(a.add(sheet_line(Brush { size: 20.0, min_size: 1.0 }, 200.0 + i.to_f32() * 40.0, i % 3))) }
+        let ds = a.draws_of(ids, false)
+        let inside_: Vec<bool> = Vec.filled(ds.len() + 1, false)
+        for k in 0..ds.len() { if ds[k].kind == K_GROUND { for i in k + 1..k + 1 + ds[k].count.to_u64() { inside_[i] = true } } }
+        let at: u64 = 0
+        let turns: u64 = 0
+        while at < ds.len() {
+            at = bit_end(ds, at, pt(0.0, 0.0), a.doc.far(), 900.0)
+            turns += 1
+            assert !inside_[at]
+        }
+        assert turns > 1
+    }
+}
+test "in an SVG a line that multiplies stays one path, and a way SVG lacks is traced from the layer" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let b = Brush { size: 20.0, min_size: 1.0 }
+        assert way_of(sheet_line(b, 300.0, 1)) == .Plain && way_of(sheet_line(b, 300.0, 14)) == .Mixed && way_of(sheet_line(b, 300.0, PAINT_BEHIND)) == .Mixed
+        let a = mix_desk()
+        let _ = a.add(sheet_line(b, 300.0, 1))
+        let t = a.svg_painted(1).0.to_str() ?? ""
+        assert t.contains("mix-blend-mode:multiply") && !t.contains("<image")
+        let c = mix_desk()
+        let _ = c.add(sheet_line(b, 300.0, 0))
+        assert !(c.svg_painted(1).0.to_str() ?? "").contains("mix-blend-mode")
+    }
+}
+test "the mode of a line is for the whole brush: another type keeps it, and the file too" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        a.sel = [a.add(sheet_line(Brush { size: 20.0 }, 300.0, 0)), a.add(sheet_line(Brush { mode: MODE_OIL, size: 20.0 }, 400.0, 0)), a.add(mix_line(500.0, mix_brush(0)))]
+        a.blend_picked(2)
+        for i in a.sel { assert a.pool[i].sh.mode() == 2 }
+        let b = mix_desk()
+        assert b.load_text(a.encode(true))
+        for i in b.doc.layers[b.doc.layers.len() - 1].items { assert b.pool[i].sh.mode() == 2 }
+        assert swapped_brush(mix_brush(3), Brush {}).mode_now() == 3 && swapped_brush(sheet_line(Brush {}, 1.0, 5).brush, mix_brush(0)).dab.blend == 5
+    }
+}
+test "fills have a blend mode of their own, set with the same button" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        a.tool = .Shape
+        a.shape_kind = 0
+        a.shape_fill = true
+        a.shape_stroke = false
+        // The brush is on Multiply: nothing to do with a fill.
+        a.brush = Brush { size: 20.0 }
+        a.brush.set_mode(1)
+        mix_draw(mut a, a.doc.h * 0.4)
+        a.build_ui()
+        mix_tap(mut a, T_MIX)
+        mix_tap(mut a, T_MIX_ROWS + 2)
+        assert a.mixing.fill == 2 && a.brush.mode_now() == 1 && a.toast == "Fill: Screen"
+        let from = a.doc.layers[1].items.len()
+        let p = a.screen(pt(a.doc.w * 0.3, a.doc.h * 0.3))
+        for e in [(1u32, 0.0f32), (2, 40.0), (2, 90.0), (3, 90.0)] { drag_at(mut a, e.0, 0, p.x + e.1, p.y + e.1) }
+        let v = a.doc.layers[1].items.clone()
+        assert v.len() == from + 1 && a.pool[v[v.len() - 1]].sh.fill && a.pool[v[v.len() - 1]].sh.mode() == 2
+        let ds = a.draws_of([v[v.len() - 1]], false)
+        assert ds[0].kind == K_GROUND && ds[0].ver == 2 && sheets_hold(ds)
+    }
+}
+test "a fill with its outline blends as one, and keeps it in a file, a copy and an SVG" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let s = Shape { paths: [poly_path([pt(300.0, 200.0), pt(500.0, 200.0), pt(500.0, 400.0)])], fill: true, stroke: true, brush: mix_brush(3) }
+        // From before: the outline does it by itself.
+        assert s.mode() == 3 && s.sheet_mode() == 0
+        s.set_mode(1)
+        assert s.mode() == 1 && s.sheet_mode() == 1 && s.brush.dab.blend == 0 && s.can_mix()
+        // What a line brush says means nothing for a fill.
+        let t = Shape { paths: s.paths.clone(), fill: true, stroke: false, brush: sheet_line(Brush {}, 1.0, 1).brush }
+        assert t.mode() == 0
+        a.sel = [a.add(s.clone())]
+        let b = mix_desk()
+        assert b.load_text(a.encode(true)) && b.pool[b.doc.layers[b.doc.layers.len() - 1].items[0]].sh.mode() == 1
+        a.duplicate_sel()
+        assert a.pool[a.sel[0]].sh.mode() == 1
+        a.blend_picked(0)
+        assert a.pool[a.sel[0]].sh.mix.is_none() && !std.json.encode(a.pool[a.sel[0]].sh).contains("\"mix\":1")
+        let c = mix_desk()
+        t.set_mode(1)
+        let _ = c.add(move t)
+        assert c.svg_flat(ExportSet {}).contains("<g style=\"mix-blend-mode:multiply\">") && (c.svg_painted(1).0.to_str() ?? "").contains("<g style=\"mix-blend-mode:multiply\">")
+        // A line made into an outline looks as it did.
+        assert sheet_line(Brush {}, 300.0, 5).as_fill([poly_path([pt(0.0, 0.0), pt(9.0, 0.0), pt(9.0, 9.0)])]).mode() == 5
+    }
+}
+test "water with another blend mode is another pool, and without one the pools are as before" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let w = Brush { mode: MODE_WATER, size: 40.0, min_size: 1.0, look: Look { mat: 5, amount: 0.3, scale: 0.8 } }
+        let ids: Vec<u64> = []
+        for m in [0u64, 0, 1, 1, 2] { ids.push(a.add(sheet_line(w, 300.0, m))) }
+        assert a.wet_runs(1, false) == [[ids[0], ids[1]], [ids[2], ids[3]], [ids[4]]]
+        assert a.pools(ids) == [1, 1, 2, 2, 3]
+        // The stroke under the pen joins the last one only when it mixes the same way.
+        a.brush = w
+        assert a.wet_runs(1, true).len() == 4 && a.wet_runs(1, true)[3].len() == 0
+        a.brush.set_mode(2)
+        assert a.brush.mode_now() == 2 && a.wet_runs(1, true).len() == 3
+        a.sync_water()
+        // The last pool is painted apart from its layer while its water runs; not here.
+        a.wet_top = 999
+        let ds: Vec<GDraw> = []
+        a.item_draws(1, ids, false, .None, mut ds)
+        let es = a.draws_of(ids, false)
+        assert told_draws(ds) == told_draws(es) && sheets_hold(ds)
+        let at: Vec<u32> = []
+        for d in ds { if d.kind == K_GROUND { at.push(d.ver) } }
+        assert at == [1u32, 2] && ds[0].kind != K_GROUND
+        // Each pool has its own picture, and the first is that of its two strokes alone.
+        let b = mix_desk()
+        let plain: Vec<u64> = [b.add(sheet_line(w, 300.0, 0)), b.add(sheet_line(w, 300.0, 0))]
+        assert b.wet_runs(1, false) == [plain.clone()]
+        let c: Vec<GDraw> = []
+        b.item_draws(1, plain, false, .None, mut c)
+        for d in c { assert d.kind != K_GROUND }
+        let dry = b.add(sheet_line(Brush {}, 300.0, 0))
+        let _ = dry
+        assert b.wet_runs(1, false) == [plain.clone(), []]
+    }
+}
+test "in a simple SVG a line that multiplies hides nothing of what is under it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let _ = a.add(mix_line(300.0, mix_brush(0)))
+        let _ = a.add(sheet_line(Brush { size: 90.0, min_size: 1.0 }, 300.0, 1))
+        let j = a.svg_begin(1)
+        j.l = 1
+        j.v = a.pieces(1)
+        assert j.v.len() == 2
+        let q = a.svg_piece(mut j, 1, 1)
+        assert q.plain && q.style == "mix-blend-mode:multiply"
+    }
+}
+test "after an export without pictures the app says which blend modes of strokes the file has not" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let b = Brush { size: 20.0 }
+        for m in [1u64, 20, 20, PAINT_BEHIND] { let _ = a.add(sheet_line(b, 300.0, m)) }
+        assert a.strokes_lost(true) == ". Strokes in Vivid light became Hard light" && a.strokes_lost(false) == ". Strokes in Vivid light became Hard light. Strokes in Behind became Normal"
+        a.doc.layers[1].visible = false
+        assert a.strokes_lost(false).is_empty()
+    }
+}

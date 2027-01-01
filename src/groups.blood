@@ -6,9 +6,11 @@
 namespace drawslop
 
 /// own: it keeps its own ground. What shows inside paint, rubs out or smudges in it has to do with the paint of the group only, not with what lies under it.
+/// said: what is written in it, when its shapes are the letters of a text, see wording.blood.
+/// live: what it makes of its shapes by itself, a mirror picture or a ring of them, see live_make.blood.
 /// id is its own in the whole drawing. gap: the shape that keeps the place of a hidden group.
 @derive(std.Json)
-pub struct Group { id: u64 = 0, name: str = "", hide: bool = false, lock: bool = false, gap: u64 = 0, items: Vec<u64> = [], own: bool = false }
+pub struct Group { id: u64 = 0, name: str = "", hide: bool = false, lock: bool = false, gap: u64 = 0, items: Vec<u64> = [], own: bool = false, @std.Json(omit_empty) said: Vec<Said> = [], @std.Json(omit_empty) live: Vec<Live> = [] }
 
 /// A shape with nothing in it.
 pub fn is_gap(s: Shape) -> bool { !s.fill && !s.stroke && s.paths.len() == 0 && s.tex.is_empty() && s.burn.len() == 0 }
@@ -32,10 +34,13 @@ fn App.inside_of(a: App) -> Option<(u64, u64)> {
     if l.groups[q.1].hide || l.groups[q.1].lock || !l.visible || l.ghost || l.locked { return .None }
     .Some(q)
 }
-/// Shapes of a layer that stay as they are: those of locked groups.
+/// Shapes of a layer that stay as they are: those of locked groups, and in a live group that is worked in what it makes by itself.
 pub fn App.fixed(a: App, l: u64) -> Vec<u64> {
     let v: Vec<u64> = []
-    for g in a.doc.layers[l].groups { if g.lock && !g.hide { v.append_copy(g.items) } }
+    for k in 0..a.doc.layers[l].groups.len() {
+        let g: view Group = a.doc.layers[l].groups[k]
+        if g.lock && !g.hide { v.append_copy(g.items) } else { if g.live.len() > 0 && a.within == .Some(g.id) { v.append_copy(a.live_copies(l, k)) } }
+    }
     v
 }
 /// Everything on a layer that can be selected.
@@ -176,7 +181,7 @@ pub fn App.groups_among(a: App, ids: Vec<u64>) -> Vec<Group> {
         if !some { continue }
         let mine = a.ticked(g.items)
         for i in 0..ids.len() { if mine[ids[i]] { at.push(i) } }
-        if at.len() == g.items.len() { v.push(Group { name: g.name.clone(), lock: false, items: move at, id: g.id, own: g.own }) }
+        if at.len() == g.items.len() { v.push(Group { name: g.name.clone(), lock: false, items: move at, id: g.id, own: g.own, said: g.said.clone(), live: g.live.clone() }) }
     } }
     v
 }
@@ -186,7 +191,9 @@ pub fn App.regroup(mut a: App, l: u64, from: Vec<Group>, ids: Vec<u64>, own: boo
         let v: Vec<u64> = []
         for k in g.items { if k < ids.len() { v.push(ids[k]) } }
         if v.len() == 0 { continue }
-        let made = Group { id: if own { g.id } else { a.new_group_id() }, name: if own { g.name.clone() } else { a.copy_name(g.name) }, items: move v, own: g.own }
+        let v_all = v.len() == g.items.len()
+        let made = Group { id: if own { g.id } else { a.new_group_id() }, name: if own { g.name.clone() } else { a.copy_name(g.name) }, items: move v, own: g.own, said: if v_all { g.said.clone() } else { [] }, live: if v_all { g.live.clone() } else { [] } }
+        if !own { a.way_copied(mut made.said) }
         a.doc.layers[l].groups.push(move made)
     }
 }
@@ -301,10 +308,10 @@ fn Clash.line(mut c: Clash, a: App, id: u64) -> u64 {
 }
 /// Paint that only covers, in one colour.
 fn flat_ink(s: Shape) -> Option<u32> {
-    if s.wipe || s.atop || s.burn.len() > 0 || !s.tex.is_empty() || s.fill == s.stroke || s.fill && (s.flook.mat != 0 || s.grad.kind > 0) { return .None }
+    if s.wipe || s.atop || s.burn.len() > 0 || !s.tex.is_empty() || s.mode() > 0 || s.fill == s.stroke || s.fill && (s.flook.mat != 0 || s.grad.kind > 0) { return .None }
     if s.fill { return if s.fc.a > 0.995 { .Some(s.fc.pack()) } else { .None } }
     let b = s.brush
-    if s.sc.a < 0.995 || b.opacity < 0.995 || b.mode == MODE_WATER || b.mode == MODE_OIL || b.look.mat != 0 || b.mode == MODE_DAB && (b.dab.tool != 0 || b.dab.blend != 0) || b.mode == MODE_PATTERN || b.mode == MODE_ART || b.mode == MODE_STAMP { return .None }
+    if s.sc.a < 0.995 || b.opacity < 0.995 || b.mode == MODE_WATER || b.mode == MODE_OIL || b.look.mat != 0 || b.mode == MODE_DAB && (b.dab.tool != 0 || b.dab.blend != 0 || b.minds_under()) || b.mode == MODE_PATTERN || b.mode == MODE_ART || b.mode == MODE_STAMP { return .None }
     .Some(s.sc.pack())
 }
 fn Clash.of_two(mut c: Clash, a: App, i: u64, j: u64) -> bool {
@@ -467,8 +474,14 @@ fn App.upsets_by(a: App, mut c: Clash, mut net: Net, from: Vec<u64>, to: Vec<u64
 fn App.pools(a: App, v: Vec<u64>) -> Vec<u64> {
     let o: Vec<u64> = []
     let n: u64 = 1
+    let last: Option<u64> = .None
     for i in v {
-        if is_wet(a.pool[i].sh) { o.push(n) } else {
+        if is_wet(a.pool[i].sh) {
+            if last is .Some(q) { if !a.one_pool(q, i) { n += 1 } }
+            last = .Some(i)
+            o.push(n)
+        } else {
+            last = .None
             n += 1
             o.push(0)
         }
@@ -644,7 +657,7 @@ pub fn App.go_inside(mut a: App, id: u64) -> bool {
     let .Some(g) = a.doc.layers[l].group_with(id) else { return false }
     if a.within == .Some(a.doc.layers[l].groups[g].id) { return false }
     a.within = .Some(a.doc.layers[l].groups[g].id)
-    a.sel = [id]
+    a.sel = [a.live_first_of(id)]
     a.say("In ${a.doc.layers[l].groups[g].name}. Tap outside it to leave")
     true
 }
@@ -729,9 +742,13 @@ pub fn App.group_tag(mut a: App) {
 pub fn App.group_words(a: App) -> Vec<(u64, str)> {
     let mask: (u64, str) = if a.is_tied() { (9110, "Remove mask") } else { (9109, if a.tying { "Tap the shape" } else { "Mask inside" }) }
     let own: (u64, str) = (3830, "Gradient")
-    if a.sel_group().is_some() { [(9102, "Ungroup"), (9103, "Hide"), (9104, "Lock"), mask, own] } else { [(9101, "Group"), mask, own] }
+    let tint: (u64, str) = (3855, "Colours")
+    let form: (u64, str) = (R_SHAPE, if a.way.ask { "Tap the line" } else { "Shape" })
+    let v: Vec<(u64, str)> = if a.text_group().is_some() { [(9111, "Edit text"), (9102, "Ungroup"), (9103, "Hide"), (9104, "Lock"), mask, own, tint, form] } else { if a.sel_group().is_some() { [(9102, "Ungroup"), (9103, "Hide"), (9104, "Lock"), mask, own, tint, form] } else { [(9101, "Group"), mask, own, tint, form] } }
+    if a.live_word() is .Some(q) { v.insert(0, (q.0, q.1.clone())) ?? () }
+    v
 }
-pub fn App.group_do(mut a: App, id: u64) needs { Host, std.tasks.Tasks } {
+pub fn App.group_do(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let one = a.sel_group()
     match id {
         9101 => a.group_sel()
@@ -747,8 +764,12 @@ pub fn App.group_do(mut a: App, id: u64) needs { Host, std.tasks.Tasks } {
         9105 => a.free_all(true)
         9106 => a.free_all(false)
         9109 => a.tie_ask()
+        R_SHAPE => a.shape_list()
         9110 => a.untie()
+        9111 => a.open_text()
         3830 => a.grad_open()
+        623000 => if one is .Some(q) { a.live_open(a.doc.layers[q.0].groups[q.1].id, 0) }
+        3855 => a.pop = if a.pop == .Tint { .None } else { .Tint }
         _ => {}
     }
 }

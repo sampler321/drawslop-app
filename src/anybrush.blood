@@ -1,0 +1,283 @@
+/// Paint, Smudge and Erase: three tools, one library. Each works with any brush and remembers its own: which brush, how large, how strong.
+/// The brush itself is never changed for it. While the pen is down a smudge has a brush that moves paint and has the tip, the grain and the
+/// pressure of the chosen one, as the eraser has in biting(). What comes of it is a stroke like those of a smudging brush, so it stays a path
+/// that can be undone, and everything that reads drawings knows it already.
+namespace drawslop
+
+pub const T_SMUDGE: u64 = 627000
+const T_ERASE_LIST: u64 = 627001
+
+/// What a tool had in hand when another one was taken.
+pub struct HandKept { b: Brush = Brush {}, held: str = "", preset: u64 = 0 }
+/// now: whose brush is in hand, 0 Paint and all else, 1 Smudge, 2 Erase. smears: a smudge is under way, so `App.brush` is the one that moves paint.
+/// tile, tile_size and tile_of: a stamp drawn as a tip, how much larger that is, and for which stamp it was made.
+pub struct Trio { now: u64 = 0, kept: Map<u64, HandKept> = Map.new(), smears: bool = false, tile: u64 = 1, tile_size: f32 = 1.0, tile_of: u64 = 0 }
+/// The same in hand.json.
+@derive(std.Json)
+pub struct TrioFile { tools: Vec<u64> = [], held: Vec<str> = [], brush: BrushFile = BrushFile {} }
+
+/// How strong a smudge is when its brush was never used for that.
+const SMUDGE_START: f32 = 0.6
+/// All the way up paint is carried about twenty widths of the brush; a full 1 would never let go of it.
+const SMUDGE_MOST: f32 = 0.97
+/// Dabs further apart than this, in widths, are seen one by one, and stay so in a smudge. Closer ones are a line, which is smudged in fine steps.
+const SMUDGE_APART: f32 = 0.12
+
+/// The slider for a brush that was never used with Smudge. One that is made for smudging knows how strong it is.
+pub fn smudge_start(b: Brush) -> f32 { if b.mode == MODE_DAB && b.dab.tool == 1 { clampf(b.dab.main.flow / SMUDGE_MOST, 0.02, 1.0) } else { SMUDGE_START } }
+
+/// The grain that comes closest to what a line brush is filled with; 0 none.
+fn grain_like(mat: u64) -> u64 {
+    match mat {
+        2 => 6
+        3 => 3
+        4 | 6 => 5
+        5 => 1
+        _ => 0
+    }
+}
+/// A brush without dabs as one with dabs: the nearest shape of it. Lines get a round or flat tip, stamps their own. Artwork that is bent along the whole
+/// stroke has no tip, and water and oil that flow have nothing to flow with: those get a round one, soft for water and with bristles for oil.
+fn as_dabs(b: Brush, tile: u64, size: f32) -> Brush {
+    let l = b.look
+    let g = grain_like(l.mat)
+    let t = Tip { tip: if l.soft > 0.4 { 0 } else { 1 }, size: 1.0 / 0.94, spacing: 0.05, round: clampf(b.round, 0.05, 1.0), angle: b.angle, follow: 0.0, grain: g, depth: clampf(0.35 + l.amount * 0.5, 0.0, 1.0) }
+    match b.mode {
+        MODE_STAMP => {
+            if b.tip > 0 {
+                t.tip = tile
+                t.size = size
+            }
+            t.spacing = clampf(b.spacing, 0.03, 4.0)
+            t.side = b.scatter
+            t.run = b.scatter * 0.5
+            t.count = b.count
+            t.turn = b.turn
+            t.size_jit = b.size_jit
+            t.flow_jit = b.flow_jit
+            t.follow = if b.along > 0.5 { 1.0 } else { 0.0 }
+        }
+        MODE_WATER => t = Tip { spacing: 0.05, grain: 1, depth: 0.25 }
+        MODE_OIL => t = Tip { tip: 7, size: 1.1, spacing: 0.05 }
+        MODE_ART | MODE_PATTERN => {
+            t.round = 1.0
+            t.angle = 0.0
+        }
+        _ => {}
+    }
+    Brush { mode: MODE_DAB, tip: 0, own: false, mine: false, dab: Dab { main: t, p_flow: clampf(b.press_op, 0.0, 1.0), p_grain: if t.grain > 0 { 0.6 } else { 0.0 } }, ..b }
+}
+/// The brush in hand as a smudge: it lays no paint, it moves what is there. Its opacity is how strong. `tile` and `size` are its stamp as a tip, see smudge_tip.
+pub fn smearing(b: Brush, tile: u64, size: f32) -> Brush {
+    let q = if b.mode == MODE_DAB { b } else { as_dabs(b, tile, size) }
+    let d = q.dab
+    let t = d.main
+    let apart = d.tool != 1 && t.spacing >= SMUDGE_APART
+    if d.tool != 1 {
+        // As many marks a length as it paints, or a spray would smudge the same spot hundreds of times, and slowly.
+        t.count = if apart { clampf(t.count, 1.0, 4.0) } else { 1.0 }
+        if !apart { t.count_jit = 0.0 }
+        d.load = 0.0
+        d.pigment = if d.tool == 2 { d.pigment } else { true }
+        d.gap = if apart { .Some(t.spacing) } else { .None }
+        if d.ps is .Some(p) {
+            let o = p
+            // How strong the pen presses, whichever of the two sliders of Photoshop follows it.
+            if o.fl.c == 0 { o.fl = o.op }
+            if !apart { o.a.cnt = Ctl {} }
+            // Its paper lies on every dab; a smudge has no finished stroke to lay it on.
+            o.each = true
+            o.wetedge = false
+            o.noise = false
+            o.drop = 0.0
+            d.ps = .Some(o)
+        }
+    }
+    t.flow = clampf(b.opacity, 0.02, 1.0) * SMUDGE_MOST
+    // Between marks that lie apart the brush lets go of more, or a few of them would drag empty canvas right through solid paint.
+    if apart { t.flow = fmax(std.f32.pow(t.flow, std.f32.sqrt(t.spacing / SMEAR_STEP)), 0.02) }
+    d.main = t
+    d.tool = 1
+    d.blend = 0
+    d.dual = 0
+    d.hue = 0.0
+    d.sat = 0.0
+    d.light = 0.0
+    d.mix = 0.0
+    d.s_hue = 0.0
+    d.s_light = 0.0
+    d.wet = 0.0
+    d.burnt = 0.0
+    d.gran = 0.0
+    d.relief = 0.0
+    Brush { opacity: 1.0, press_op: 0.0, lead: 0.0, dab: d, ..q }
+}
+/// The triangles of a stamp as a tip, and how much larger the tip has to be drawn to be as large as the stamp.
+pub fn stamp_tip(tris: Vec<P>, name: str) -> (Pic, f32) {
+    let far: f32 = 0.01
+    for p in tris { far = fmax(far, fmax(std.f32.abs(p.x), std.f32.abs(p.y))) }
+    let k = 7600.0 / far
+    let part = Part {}
+    for i in 0..tris.len() / 3 {
+        let a = tris[i * 3]
+        let b = tris[i * 3 + 1]
+        let c = tris[i * 3 + 2]
+        // All one way round, so that none takes away from another.
+        let v: [P; 3] = if b.sub(a).cross(c.sub(a)) < 0.0 { [a, c, b] } else { [a, b, c] }
+        for p in v {
+            part.q.push(std.f32.round(8000.0 + p.x * k).to_i32())
+            part.q.push(std.f32.round(8000.0 + p.y * k).to_i32())
+        }
+        part.n.push(3)
+    }
+    (Pic { name: name.clone(), parts: [move part] }, far / 0.95)
+}
+/// Has the tip of the stamp in hand ready; looked at every frame, made once.
+pub fn App.smudge_tip(mut a: App) {
+    let b = a.trio_brush()
+    if b.mode != MODE_STAMP || b.tip == 0 || a.trio.tile_of == b.tip { return }
+    let v = stamp_art(b, a.art)
+    if v.len() < 3 {
+        a.trio.tile = 1
+        a.trio.tile_size = 1.0
+    } else {
+        let q = stamp_tip(v, "Stamp")
+        a.trio.tile_size = q.1
+        a.trio.tile = a.take_tip(q.0.clone())
+    }
+    a.trio.tile_of = b.tip
+}
+/// The brush somebody chose, also while the pen smudges or rubs out with another one made of it.
+pub fn App.trio_brush(a: App) -> Brush { if a.lent || a.trio.smears { a.own_brush } else { a.brush } }
+
+/// Whose brush the tool in hand works with.
+fn App.trio_of(a: App) -> u64 { if a.tool == .Smudge { 1 } else { if a.tool == .Eraser && a.erase_how == 3 { 2 } else { 0 } } }
+/// The tool a brush from the list is for: the one that is in hand, else the one that paints.
+pub fn App.brush_tool(a: App) -> Tool {
+    match a.trio_of() {
+        1 => .Smudge
+        2 => .Eraser
+        _ => .Brush
+    }
+}
+/// Another tool was taken: it has its own brush. Costs nothing when that is not so, and is asked at every event.
+pub fn App.sync_trio(mut a: App) {
+    let to = a.trio_of()
+    if to == a.trio.now || a.lent || a.trio.smears || a.drag == .Ink || a.late.on { return }
+    a.remember()
+    a.trio.kept.insert(a.trio.now, HandKept { b: a.brush, held: a.held.clone(), preset: a.preset })
+    a.trio.now = to
+    let .Some(k) = a.trio.kept.remove(to) else {
+        // Never used: it begins with the brush that paints. Smudge begins with the one that is made for it.
+        if to == 1 { for i in 0..a.presets.len() { if a.presets[i].group < 5 && a.presets[i].name == "Smudge" {
+            a.preset = i
+            a.held = a.key_of(i)
+            a.brush = a.as_left(i)
+            return
+        } }
+            a.brush.opacity = smudge_start(a.brush)
+        }
+        return
+    }
+    a.brush = k.b
+    a.held = k.held.clone()
+    // The list may have changed since.
+    a.preset = if a.brush_at(k.held) is .Some(i) { i } else { if k.preset < a.presets.len() { k.preset } else { 0 } }
+}
+/// Takes the brush in hand along to another tool, as large as it is.
+pub fn App.take_along(mut a: App, to: Tool) {
+    let b = a.brush
+    let held = a.held.clone()
+    let at = a.preset
+    a.tool = to
+    if to == .Eraser { a.erase_how = 3 }
+    a.sync_trio()
+    let op = if a.trio.now == 1 { smudge_start(b) } else { 1.0 }
+    a.brush = Brush { opacity: op, ..b }
+    a.held = move held
+    a.preset = at
+    a.say(if to == .Smudge { "Smudge: with the brush you had" } else { "Eraser: with the brush you had" })
+}
+/// The pen comes down with Smudge.
+pub fn App.smudge_on(mut a: App) {
+    a.take_back()
+    a.sync_trio()
+    a.smudge_tip()
+    a.own_brush = a.brush
+    a.trio.smears = true
+    a.brush = smearing(a.own_brush, a.trio.tile, a.trio.tile_size)
+}
+/// Whether a finished smudge did nothing: no paint under it, and none of its own.
+pub fn App.smudged_air(a: App, made: Shape) -> bool { a.trio.smears && made.brush.dab.load <= 0.5 && !a.rubs_any(made) }
+/// Its brush as it will smudge, so that tip and grain are on the graphics card before the pen comes down.
+pub fn App.brush_to_ready(mut a: App) -> Brush {
+    if a.trio.now != 1 || a.trio.smears { return a.brush }
+    a.smudge_tip()
+    smearing(a.brush, a.trio.tile, a.trio.tile_size)
+}
+/// A smudging brush has a strength of its own in Brush Studio. With Smudge that is the slider next to the canvas: set there, the slider follows.
+pub fn App.one_strength(a: App, b: Brush) -> Brush {
+    if a.trio.now != 1 || b.mode != MODE_DAB || b.dab.tool != 1 || b.dab.main.flow == a.brush.dab.main.flow { return b }
+    Brush { opacity: smudge_start(b), ..b }
+}
+/// A brush as the list keeps it. With Smudge its slider is a strength, which says nothing about how it paints.
+pub fn App.for_list(a: App, b: Brush) -> Brush {
+    if a.trio.now != 1 || a.sel.len() > 0 { return b }
+    Brush { opacity: if a.preset < a.presets.len() { a.presets[a.preset].b.opacity } else { 1.0 }, ..b }
+}
+/// What the other end of a pen rubs out with: the eraser's own brush when it has one. The corner circle keeps to the brush in hand.
+pub fn App.eraser_end(a: App) -> Brush {
+    if a.tmp_erase && !a.circle && a.erase_how == 3 { if a.trio.kept.lookup(2) is .Some(q) { return q.b } }
+    a.own_brush
+}
+/// The row in the eraser's menu that says which brush rubs out, and opens the list.
+pub fn App.erase_brush_row(mut a: App, x: f32, y: f32, w: f32) {
+    let name = if a.preset < a.presets.len() { shown_name(a.presets[a.preset]) } else { "" }
+    if a.btn(T_ERASE_LIST, x, y, w, 36.0 * a.dpi, a.fitted(1, if name.is_empty() { "Choose a brush" } else { "Brush: $name" }, w - 20.0 * a.dpi), false) { a.pop = .Brushes }
+}
+/// What the help says about the two.
+pub fn trio_words(id: u64) -> (str, str) {
+    if id == T_SMUDGE { return said("Smudge", "Moves and blends the paint that is there, with any brush. The lower slider is how strong. Tap it again to choose the brush. Hold it to bring along the brush you had.") }
+    said("Brush", "The brush that rubs out. Tap to choose another one: the eraser remembers its own.")
+}
+
+// ---- After a restart
+pub fn App.trio_file(a: App) -> TrioFile needs { std.sys.Fs } {
+    let g = a.bag(false)
+    let f = TrioFile {}
+    for k in 1..3u64 {
+        let b = Brush {}
+        let held = ""
+        if a.trio.now == k {
+            b = a.trio_brush()
+            held = a.held.clone()
+        } else {
+            let .Some(q) = a.trio.kept.lookup(k) else { continue }
+            b = q.b
+            held = q.held.clone()
+        }
+        f.tools.push(k)
+        f.held.push(move held)
+        f.brush.presets.push(Preset { name: "In hand", group: 5, b: a.stow(mut g, b) })
+    }
+    f.brush.art = g.art.clone()
+    f.brush.tips = g.tips.clone()
+    f.brush.grains = g.grains.clone()
+    f
+}
+/// What Paint had in hand, whichever tool is out.
+pub fn App.paint_hand(a: App) -> (Brush, str) {
+    if a.trio.now > 0 { if a.trio.kept.lookup(0) is .Some(q) { return (q.b, q.held.clone()) } }
+    (a.trio_brush(), a.held.clone())
+}
+pub fn App.load_trio(mut a: App, f: TrioFile) needs { std.sys.Fs } {
+    if f.tools.len() != f.brush.presets.len() || f.tools.len() != f.held.len() { return }
+    let l = a.unstow(f.brush.art, f.brush.tips, f.brush.grains)
+    for i in 0..f.tools.len() {
+        if f.tools[i] == 0 || f.tools[i] > 2 { continue }
+        let b = l.fix(f.brush.presets[i].b)
+        b.size = clampf(b.size, 0.5, SIZE_MAX)
+        b.opacity = clampf(b.opacity, 0.02, 1.0)
+        a.trio.kept.insert(f.tools[i], HandKept { b: b, held: f.held[i].clone() })
+    }
+}

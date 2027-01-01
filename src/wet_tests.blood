@@ -1,0 +1,218 @@
+/// Wet goes on and off without a trace, and a wet line is as wide as the dry one was.
+namespace drawslop
+
+priv fn flat_way(f: f32, b: Brush, turn: f32) -> Vec<S> {
+    let q: Vec<S> = []
+    for k in 0..40u64 { q.push(S { p: pt(100.0, 100.0).add(pt(std.f32.cos(turn), std.f32.sin(turn)).mul(k.to_f32() * 5.0)), w: b.width_at(f), f: f }) }
+    q
+}
+/// Half the width of a line in the middle of its way, whatever it is made of.
+priv fn half_mid(b: Brush, f: f32, turn: f32) -> f32 {
+    let m = Mesh {}
+    stroke_mesh(mut m, flat_way(f, b, turn), b, false, 2, 77, [])
+    let across = pt(0.0 - std.f32.sin(turn), std.f32.cos(turn))
+    let on = pt(std.f32.cos(turn), std.f32.sin(turn))
+    let far: f32 = 0.0
+    for v in m.v {
+        let p = pt(v.x - 100.0, v.y - 100.0)
+        if p.dot(on) < 80.0 || p.dot(on) > 120.0 { continue }
+        if b.mode != MODE_DAB {
+            far = fmax(far, std.f32.abs(p.dot(across)))
+            continue
+        }
+        // How far an ellipse at the angle u reaches across, of a tip that fills .94 of its picture.
+        let r = std.f32.abs(v.w) * 0.94
+        let c = std.f32.cos(v.u) * across.x + std.f32.sin(v.u) * across.y
+        let s = std.f32.cos(v.u) * across.y - std.f32.sin(v.u) * across.x
+        far = fmax(far, std.f32.abs(p.dot(across)) + r * std.f32.sqrt(c * c + s * s * v.v * v.v))
+    }
+    far
+}
+test "a wet line is as wide as the plain one, pressed lightly and firmly, and with a flat nib" {
+    for b in [Brush { size: 24.0, min_size: 0.1 }, Brush { size: 60.0, min_size: 0.3, curve: 1.4, at: 20.0 }, Brush { size: 30.0, round: 0.3, angle: 0.7, min_size: 0.7 }] {
+        let w = wet_twin(b, 1)
+        assert w.mode == MODE_DAB && w.dab.tool == 2 && w.size == b.size
+        for f in [0.15f32, 1.0] { for turn in [0.0f32, 0.7, 2.0] {
+            let x = half_mid(b, f, turn)
+            let y = half_mid(w, f, turn)
+            assert x > 0.5 && std.f32.abs(y / x - 1.0) < 0.012
+        } }
+    }
+}
+test "Wet on and off again leaves the brush as it was, to the letter" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        let n: u64 = 0
+        for p in presets() {
+            if !has_wet(p.b) || !dry_for(p.b).is_empty() || p.b.dab.tool == 2 { continue }
+            let was = std.json.encode(p.b)
+            let w = a.wetted(p.b)
+            assert is_damp(w) && std.json.encode(w) != was
+            assert std.json.encode(dried(w)) == was
+            // And by way of a file.
+            let back = (try std.json.decode<Brush>(std.json.encode(w))).ok() ?? Brush {}
+            assert std.json.encode(dried(back)) == was
+            n += 1
+        }
+        assert n > 30
+    }
+}
+test "a brush without Wet says nothing of it in its file" {
+    assert !std.json.encode(Brush { mode: MODE_DAB }).contains("damp")
+    let d = Dab {}
+    d.dampen(Damp {})
+    assert d.damp.is_none()
+}
+test "what can't mix says why, and what mixes by itself has no switch" {
+    assert !has_wet(Brush { mode: MODE_WATER }) && !has_wet(Brush { mode: MODE_OIL })
+    assert !has_wet(Brush { mode: MODE_DAB, dab: Dab { tool: 1 } }) && !has_wet(Brush { mode: MODE_DAB, dab: Dab { tool: 3 } })
+    for m in [7u64, 8, 9, 11, 12, 15] { assert !dry_for(Brush { look: Look { mat: m } }).is_empty() }
+    for m in 0..7u64 { assert dry_for(Brush { look: Look { mat: m } }).is_empty() }
+    assert !dry_for(Brush { mode: MODE_ART }).is_empty() && !dry_for(Brush { mode: MODE_PATTERN }).is_empty()
+    assert !dry_for(Brush { mode: MODE_STAMP, tip: 7 }).is_empty() && dry_for(Brush { mode: MODE_STAMP, tip: 3 }).is_empty()
+}
+test "a star keeps its shape when it is wet, and has one tip however often" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        let b = Brush { mode: MODE_STAMP, tip: 3, scatter: 0.7, spacing: 1.2 }
+        let w = a.wetted(b)
+        assert a.tips.len() == 1 && w.dab.main.tip == USER_TIP
+        let t = a.tip_tone(USER_TIP)
+        // Full in the middle, empty in the corner and between two points.
+        assert t.v[t.n * (t.n / 2) + t.n / 2] > 0.9 && t.v[5 * t.n + 5] < 0.1
+        let again = a.wetted(b)
+        assert a.tips.len() == 1 && again.dab.main.tip == USER_TIP
+    }
+}
+priv fn wet_desk(b: Brush, sel: bool) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App { w: 1280.0, h: 900.0, dpi: 1.0, now: 10000.0 }
+    a.presets = presets()
+    a.brush = b
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.studio = true
+    if sel {
+        a.doc.layers[0].items.push(a.alloc(Shape { paths: [fit(flat_way(0.6, b, 0.0), false, 0.1, 0.02)], brush: b }))
+        a.sel = [a.doc.layers[0].items[0]]
+        a.tool = .Select
+    }
+    a.build_ui()
+    a
+}
+/// Where the switch lies, found by asking what is under the mouse.
+priv fn wet_switch_at(mut a: App) -> P needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let x = a.w - 60.0 - a.studio_w() * 0.5
+    for i in 0..220u64 {
+        a.mouse = pt(x, 40.0 + i.to_f32() * 4.0)
+        a.build_ui()
+        if a.tell.id == T_WET { return a.mouse }
+    }
+    P {}
+}
+priv fn wet_tap(mut a: App, p: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for k in [1u32, 3] {
+        let _ = a.event(Ev { kind: k, dev: 2, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+        a.build_ui()
+        a.press = false
+        a.rel = false
+        a.now += 60.0
+    }
+}
+test "the switch on the page Stroke wets a plain brush and dries it again" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = wet_desk(homed(Brush { size: 20.0 }), false)
+        a.page = 0
+        let was = std.json.encode(a.brush)
+        let p = wet_switch_at(mut a)
+        assert p.y > 0.0
+        wet_tap(mut a, p)
+        assert is_damp(a.brush) && a.page == 1
+        // It is on the same page of the textured brush, further down.
+        a.scroll[2] = 120.0
+        let q = wet_switch_at(mut a)
+        assert q.y > 0.0
+        wet_tap(mut a, q)
+        assert a.brush.mode == MODE_RIBBON && a.page == 0
+        assert std.json.encode(a.brush) == was
+    }
+}
+test "a chosen line becomes wet in one step, and undo brings it back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = wet_desk(homed(Brush { size: 20.0 }), true)
+        a.page = 0
+        let undo = a.undo.len()
+        let p = wet_switch_at(mut a)
+        assert p.y > 0.0
+        wet_tap(mut a, p)
+        assert is_damp(a.pool[a.sel[0]].sh.brush)
+        for _ in 0..40u64 {
+            a.now += 50.0
+            a.build_ui()
+        }
+        assert a.undo.len() == undo + 1
+    }
+}
+
+test "water and softening reach the table of the chip only on a wet brush" {
+    let at = Tiles {}
+    let d = Dab { tool: 2, main: Tip { spacing: 0.05 } }
+    let plain = dab_rows(Brush { mode: MODE_DAB, dab: d }, at, 0.3)
+    assert plain[3].follow == 0.0 && plain[3].seed == 0.0 && plain[3].a0 == 0.0
+    d.dampen(Damp { thin: 0.4, blur: 0.7 })
+    let wet = dab_rows(Brush { mode: MODE_DAB, dab: d }, at, 0.3)
+    assert wet[3].follow == 0.4 && wet[3].seed == 0.7 && wet[3].a0 > 15.0 && wet[3].a0 < 20.0
+    // The same settings on a brush that only paints or smudges change nothing.
+    for t in [0u64, 1, 3] {
+        let x = dab_rows(Brush { mode: MODE_DAB, dab: Dab { tool: t, ..d } }, at, 0.3)
+        assert x[3].follow == 0.0 && x[3].seed == 0.0 && x[3].a0 == 0.0
+    }
+    let p = Dab { ps: .Some(Ps { a: PsTip { hard: 1.0 } }), ..d }
+    assert dab_rows(Brush { mode: MODE_DAB, dab: p }, at, 0.3)[3].follow == 0.4
+}
+test "marks over each other are counted within bounds, for odd brushes too" {
+    for g in [0.0f32, 0.001, 0.05, 4.0] { for c in [0.0f32, 1.0, 16.0] { for o in [0.0f32, 0.3, 1.0] {
+        let n = lie_over(Dab { main: Tip { spacing: g, count: c, round: o } })
+        assert n >= 1.0 && n <= 100.0
+    } } }
+}
+priv fn wetnesses(b: Brush) -> Vec<u32> {
+    let m = Mesh {}
+    stroke_mesh(mut m, flat_way(0.8, b, 0.0), b, false, 2, 77, [])
+    let v: Vec<u32> = []
+    for q in m.v { v.push((q.s >> 20) & 63) }
+    v
+}
+test "random wetness goes up and down along the line without jumps, moves no mark, and is the same every time" {
+    let b = Brush { mode: MODE_DAB, size: 20.0, dab: Dab { tool: 2 } }
+    for v in wetnesses(b) { assert v == 63 }
+    let w = b
+    w.dab.dampen(Damp { jit: 0.8 })
+    let v = wetnesses(w)
+    let lo: u32 = 63
+    let hi: u32 = 0
+    for i in 1..v.len() {
+        let q = v[i]
+        let gap = if q > v[i - 1] { q - v[i - 1] } else { v[i - 1] - q }
+        assert gap < 14
+        lo = if q < lo { q } else { lo }
+        hi = if q > hi { q } else { hi }
+    }
+    assert lo < 30 && lo >= 12 && hi > 50 && v == wetnesses(w) && v.len() == wetnesses(b).len()
+}
+test "a see-through brush is as see-through when it is wet, by water" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        for b in [Brush { opacity: 0.55, round: 0.3 }, Brush { opacity: 0.55, mode: MODE_DAB }] {
+            let w = a.wetted(b)
+            assert std.f32.abs(w.dab.dampness().thin - 0.45) < 0.001
+            assert std.json.encode(dried(w)) == std.json.encode(b)
+            // More water, and dry again: it keeps what one saw.
+            assert std.f32.abs(dried(thinned_to(w, 0.8)).opacity - 0.2) < 0.001
+        }
+        // All water would paint nothing.
+        assert a.wetted(Brush { opacity: 0.0 }).dab.dampness().thin <= 0.95
+    }
+}

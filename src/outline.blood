@@ -6,7 +6,7 @@ namespace drawslop
 pub struct TipEdge { key: u64 = 0, rings: Vec<Vec<P>> = [] }
 /// The pen as it hovers: how it leans on the screen, and which way it has been going lately.
 @derive(Copy)
-pub struct Hold { lean: P = P {}, went: P = P {} }
+pub struct Hold { lean: P = P {}, went: P = P {}, k: P = P {} }
 const EDGE: u64 = 64
 /// A tip's outline: where it has a fair part of its full tone. Specks and small holes are left out, or a grainy tip would be all lines.
 fn edge_rings(px: Vec<u8>, w: u64, h: u64) -> Vec<Vec<P>> {
@@ -75,10 +75,11 @@ fn App.tip_edge(mut a: App, b: Brush) needs { std.sys.Fs } {
     let round = b.mode != MODE_DAB && b.mode != MODE_STAMP || b.mode == MODE_STAMP && b.tip == 0
     if b.mode == MODE_DAB { if b.dab.ps is .Some(p) { round = p.a.hard >= 0.0 } }
     // Tips that are thrown about at random show the space they fill.
-    let key: u64 = if round { 1 } else { if b.mode == MODE_STAMP { 10 + b.tip } else { 100000 + b.dab.main.tip * 2 + (if ps { 1 } else { 0 }) } }
+    let wet = nib_of(b, 0)
+    let key: u64 = if wet.on { 30 + (wet.thin * 100.0).to_u64() * 2 + (if wet.box { 1 } else { 0 }) } else { if round { 1 } else { if b.mode == MODE_STAMP { 10 + b.tip } else { 100000 + b.dab.main.tip * 2 + (if ps { 1 } else { 0 }) } } }
     if a.edge.key == key { return }
     let rings: Vec<Vec<P>> = []
-    if round { rings.push(round_ring()) } else { if b.mode == MODE_STAMP {
+    if wet.on { rings.push(wet.ring()) } else { if round { rings.push(round_ring()) } else { if b.mode == MODE_STAMP {
         let t: Vec<P> = if b.tip < 6 { tip_tris(b.tip) } else { if b.tip - 6 < a.art.len() { a.art[b.tip - 6].tris.clone() } else { [] } }
         // Longer than wide: into the box and out again.
         let far: f32 = 0.001
@@ -93,7 +94,7 @@ fn App.tip_edge(mut a: App, b: Brush) needs { std.sys.Fs } {
     } else {
         let e = a.tip_exact(b.dab.main.tip)
         rings = edge_rings(e.0, e.1, e.2)
-    } } }
+    } } } }
     // An empty tip, or one still on its way: at least its size.
     if rings.len() == 0 { rings.push(round_ring()) }
     a.edge = TipEdge { key: key, rings: move rings }
@@ -108,6 +109,10 @@ pub fn tip_shape(b: Brush, half: f32, rot: f32, h: Hold) -> Mat {
     let fy: f32 = 1.0
     let r = half
     if b.mode == MODE_STAMP { if b.along > 0.5 { g = went + b.angle } }
+    if b.mode == MODE_STAMP && b.held_turns() || b.nib_turns() {
+        let u = b.held_way(h.lean, h.k)
+        if u.len() > 0.0 { g = std.f32.atan2(u.y, u.x) + b.angle }
+    }
     if b.mode == MODE_DAB {
         let t = b.dab.main
         r = half * t.size
@@ -116,11 +121,16 @@ pub fn tip_shape(b: Brush, half: f32, rot: f32, h: Hold) -> Mat {
             g = rot - t.angle
             if p.ang.c == 7 || p.ang.c == 6 { g = went - t.angle }
             if p.ang.c == 3 && h.lean.len() > 0.02 { g = lean - 1.5707963 - t.angle }
+            if p.ang.c == 5 && h.k.len() > 0.01 { g = std.f32.atan2(h.k.y, h.k.x) - t.angle }
             if p.size.c == 3 { round = round * mixf(1.0, clampf(p.tscale, 0.05, 2.0), fmin(h.lean.len(), 1.0)) }
             if p.a.fx { fx = -1.0 }
             if p.a.fy { fy = -1.0 }
-        } else { g = (if b.dab.aim > 0.5 && h.lean.len() > 0.12 { lean } else { if t.follow > 0.5 { went } else { rot } }) + t.angle }
+        } else { g = (if b.dab.aim > 1.5 && h.k.len() > 0.01 { std.f32.atan2(h.k.y, h.k.x) } else if b.dab.aim > 0.5 && h.lean.len() > 0.12 { lean } else { if t.follow > 0.5 { went } else { rot } }) + t.angle }
     }
+    if water_head(b) { if b.head is .Some(e) {
+        round = 1.0
+        if e.hold == HOLD_TURN && h.k.len() > 0.01 { g = std.f32.atan2(h.k.y, h.k.x) + b.angle } else if e.hold >= HOLD_PEN && h.lean.len() > 0.12 { g = lean + 1.5707963 + b.angle } else { if e.hold != HOLD_PAGE { g = went + 1.5707963 + b.angle } }
+    } }
     let c = std.f32.cos(g)
     let s = std.f32.sin(g)
     let m = Mat { a: c * r * fx, b: s * r * fx, c: 0.0 - s * r * round * fy, d: c * r * round * fy }
@@ -133,10 +143,16 @@ pub fn tip_shape(b: Brush, half: f32, rot: f32, h: Hold) -> Mat {
     let y = u.mul((m.c * u.x + m.d * u.y) * k)
     Mat { a: m.a + x.x, b: m.b + x.y, c: m.c + y.x, d: m.d + y.y, e: u.x * r * k, f: u.y * r * k }
 }
+/// The same as it is seen in this view. In a mirror everything that goes in is taken as without one, and what comes out is turned over.
+fn App.tip_seen(a: App, b: Brush, half: f32, h: Hold) -> Mat {
+    if !a.flipped { return tip_shape(b, half, a.rot, h) }
+    let m = tip_shape(b, half, 0.0 - a.rot, Hold { lean: pt(0.0 - h.lean.x, h.lean.y), went: pt(0.0 - h.went.x, h.went.y), k: pt(0.0 - h.k.x, h.k.y) })
+    Mat { a: 0.0 - m.a, c: 0.0 - m.c, e: 0.0 - m.e, ..m }
+}
 /// Draws the tip's outline around `at`: light with a dark rim, so it shows on any colour.
 fn App.tip_lines(mut a: App, b: Brush, at: P, h: Hold) needs { std.sys.Fs } {
     if a.drag != .Ink || a.edge.key == 0 { a.tip_edge(b) }
-    let m = tip_shape(b, b.size * a.zoom * 0.5, a.rot, h)
+    let m = a.tip_seen(b, b.size * a.zoom * 0.5, h)
     let all: Vec<Vec<P>> = []
     let left: u64 = 700
     for r in a.edge.rings {
@@ -176,10 +192,10 @@ pub fn App.pointer(mut a: App) needs { Host, std.sys.Fs } {
         Host.cursor(1)
         return a.picker()
     }
-    if a.tool != .Brush && a.tool != .Eraser { return Host.cursor(if a.tool == .Select || a.tool == .Node { 0 } else { 4 }) }
+    if a.tool != .Brush && a.tool != .Smudge && a.tool != .Eraser { return Host.cursor(if a.tool == .Select || a.tool == .Node { 0 } else { 4 }) }
     if a.trimming() { return Host.cursor(4) }
-    // While painting the paint itself shows where the brush is. An eraser keeps its outline: what it takes away is less easy to see.
-    if a.drag == .Ink && !a.lent { return Host.cursor(1) }
+    // While painting the paint itself shows where the brush is. An eraser and a smudge keep their outline: what they do is less easy to see.
+    if a.drag == .Ink && !a.lent && !a.trio.smears { return Host.cursor(1) }
     let b = a.held_brush()
     let r = b.size * a.zoom * 0.5
     // Too small to see, or wider than the screen: a plain cross.
@@ -188,7 +204,7 @@ pub fn App.pointer(mut a: App) needs { Host, std.sys.Fs } {
     a.tip_lines(b, a.mouse, a.hold)
 }
 /// Whether the size of the brush or the eraser is being set right now.
-pub fn App.sizing_tip(a: App) -> bool { a.down && (a.hot == 50 || a.hot == 662 || a.hot == 720 && a.sel.len() == 0) }
+pub fn App.sizing_tip(a: App) -> bool { a.drag == .Pull && a.keys.pulls == K_PULL_SIZE || a.down && (a.hot == 50 || a.hot == 662 || a.hot == 720 && a.sel.len() == 0) }
 /// A brush without anything left to chance, so one print of it is its tip and lies where it was put.
 fn still(b: Brush) -> Brush {
     let q = b
@@ -200,6 +216,7 @@ fn still(b: Brush) -> Brush {
     q.wobble = 0.0
     q.taper_in = 0.0
     q.taper_out = 0.0
+    q.small = .None
     // A tap with a ragged edge shows the seam of its two halves.
     if b.mode == MODE_RIBBON || b.mode == MODE_WATER { q.look.rough = 0.0 }
     // The second tip of a brush leaves only parts of a single print.
@@ -217,11 +234,11 @@ pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
     if !a.sizing_tip() { return }
     let at = pt((a.w - a.studio_w() - 10.0 * a.dpi) * 0.5, a.h * 0.5 + 26.0 * a.dpi)
     let b = if a.hot == 662 { Brush { size: a.eraser } } else { if a.hot == 720 { a.brush } else { a.held_brush() } }
-    let erase = a.hot == 662 || a.held_brush().size != a.brush.size && a.hot == 50
+    let erase = a.hot == 662 || a.held_brush().size != a.brush.size && (a.hot == 50 || a.drag == .Pull)
     if !erase && a.slot + ROWS <= SLOTS - 24 {
         let q = still(b)
         q.size = b.size * a.zoom
-        if q.mode == MODE_WATER { q.mode = MODE_RIBBON }
+        if q.mode == MODE_WATER && !water_head(q) { q.mode = MODE_RIBBON }
         if q.mode != MODE_OIL && !b.grows() { q.look.scale = b.look.scale / a.zoom }
         if b.dab.main.move_g > 0.995 && !b.grows() { q.dab.main.gscale = b.dab.main.gscale * a.zoom }
         if b.dab.second.move_g > 0.995 && !b.grows() { q.dab.second.gscale = b.dab.second.gscale * a.zoom }
@@ -234,10 +251,10 @@ pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
         let far = if q.mode == MODE_ART || q.mode == MODE_PATTERN || q.mode == MODE_OIL { q.size * 0.5 } else { 0.0 }
         let s: Vec<S> = [S { p: pt(0.0 - far, 0.0), f: 1.0 }]
         if far > 0.0 { s.push(S { p: pt(far, 0.0), f: 1.0 }) }
-        let turn = Mat.turn_at(pt(0.0, 0.0), a.rot)
+        let turn = Mat { e: 0.0, f: 0.0, ..a.view() }.then(Mat.scale_at(pt(0.0, 0.0), a.px(), a.px()))
         // The tap of a flat pen is a round dot; its nib is not.
         if q.mode == MODE_RIBBON && q.round < 1.0 {
-            turn = tip_shape(q, 1.0, a.rot, Hold {})
+            turn = a.tip_seen(q, 1.0, Hold {})
             q.round = 1.0
         }
         let m = Mesh {}
@@ -248,12 +265,16 @@ pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
             v.y = p.y + at.y
             // The two halves of a dot meet without a seam.
             if q.mode == MODE_RIBBON { v.v = std.f32.abs(v.v) }
-            if q.mode == MODE_DAB { v.u += a.rot }
+            if q.mode == MODE_DAB {
+                // A dab that is turned over has its other side to the left, and lies turned the other way.
+                v.u = if a.flipped { a.rot - v.u } else { v.u + a.rot }
+                if a.flipped { v.w = 0.0 - v.w }
+            }
         }
         mesh_ui(mut a, m)
         if far > 0.0 { return }
     }
-    a.tip_lines(b, at, Hold { went: pt(std.f32.cos(a.rot), std.f32.sin(a.rot)) })
+    a.tip_lines(b, at, Hold { went: pt(a.view().a, a.view().b).mul(a.px()) })
 }
 /// The colour that is seen at a place on the canvas: see-through paint with what shines through it, layers on each other with their strength
 /// and blend. On bare paper that of the paper, without its texture. Always solid, so painting with it gives that same tone.
@@ -318,5 +339,9 @@ pub fn App.follow_pen(mut a: App, e: Ev) {
     let d = p.sub(a.mouse)
     if d.len() < 200.0 * a.dpi { a.hold.went = a.hold.went.mul(std.f32.exp(0.0 - d.len() / (14.0 * a.dpi))).add(d) }
     let t = if e.dev == 1 { tilt_of(e) } else { pt(0.0, 0.0) }
+    a.hear_turn(e)
+    let k = a.turn_told(e)
+    let m = a.hold.k.mix(k, 0.4)
+    a.hold.k = if e.kind == 1 || k.len() < 0.5 || m.len() < 0.05 { k } else { m.unit() }
     a.hold.lean = if e.kind == 1 || e.dev != 1 || a.hold.lean.len() == 0.0 { t } else { a.hold.lean.mix(t, 0.25) }
 }

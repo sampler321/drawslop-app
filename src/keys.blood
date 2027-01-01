@@ -1,54 +1,121 @@
-/// The keys of the keyboard: what each does, in one list, and which one it is when somebody wants another. The app itself only knows the keys it came with, see
-/// key() in tools.blood; a key that was chosen is turned into the one it stands for before it gets there.
+/// The keys of the keyboard: what each does, in one list, and which one it is when somebody wants another. acts.blood does what the list says,
+/// key_sets.blood has the keys of other programs, key_list.blood is the window.
 namespace drawslop
 
-/// key: as Windows numbers them, 0 is none. fixed: can't be changed.
+/// A key with what is held besides. key: as Windows numbers them, 0 is none.
+@derive(Copy, std.Json)
+pub struct Chord { key: u32 = 0, ctrl: bool = false, shift: bool = false, alt: bool = false }
+/// fixed: can't be changed. again: goes on while the key is held.
 @derive(Copy)
-pub struct KeyOf { group: u64 = 0, key: u32 = 0, ctrl: bool = false, shift: bool = false, fixed: bool = false }
-/// A key somebody chose for action number `act`.
+pub struct KeyOf { group: u64 = 0, c: Chord = Chord {}, fixed: bool = false, again: bool = false }
+/// What versions before the second key kept, in keys.json. It is still read, never written.
 @derive(Copy, std.Json)
 pub struct OwnKey { act: u64 = 0, key: u32 = 0, ctrl: bool = false, shift: bool = false }
-/// wait: the action the next key is for.
-pub struct Keys { own: Vec<OwnKey> = [], wait: Option<u64> = .None }
+/// The keys somebody chose for action number `act`: two at most.
+@derive(Copy, std.Json)
+pub struct OwnKeys { act: u64 = 0, a: Chord = Chord {}, b: Chord = Chord {} }
+/// keys2.json. set: the keys of which program it starts from. spring: a tool key that is held only borrows the tool.
+@derive(std.Json)
+pub struct KeyFile { v: u64 = 2, set: u64 = 0, own: Vec<OwnKeys> = [], spring: bool = true }
+/// A tool that is in hand as long as its key is held. was: the one before, with what the corner circle did for it. off: the key is up, but the line is not done.
+@derive(Copy)
+pub struct Borrow { key: u32 = 0, was: Tool = .Brush, now: Tool = .Brush, lock: bool = false, trim: bool = false, used: bool = false, off: bool = false }
+/// wait: the action the next key is for, and `second` whether for its second key. from: the keys of the set. before: what Put it back brings back.
+/// pull: the action whose key is held to drag, see act_drag.blood.
+pub struct Keys {
+    own: Vec<OwnKeys> = [], set: u64 = 0, from: Vec<OwnKeys> = [], spring: bool = true, mac: bool = false
+    wait: Option<u64> = .None, second: bool = false, before: Option<KeyFile> = .None, note: str = "", signs: Vec<(u32, str)> = []
+    find: str = "", sets_open: bool = false, folded: u64 = 0, lent: Option<Borrow> = .None
+    pull: u64 = 0, pull_key: u32 = 0, pulls: u64 = 0, pull_at: P = P {}, pull_from: f32 = 0.0
+}
 
-const KEY_GROUPS: [str; 6] = ["Tools", "Brush and colour", "View", "Edit", "Drawing", "Other"]
-/// "group|name|key|c for Ctrl, s for Shift, x for fixed". The place in this list is the number that is kept: new ones go at the end.
-const KEY_LIST: [str; 40] = [
+const KEY_GROUPS: [str; 8] = ["Tools", "Brush and colour", "View", "Layers", "Edit", "Drawing", "Other", "While you hold it"]
+/// "group|name|key|c for Ctrl, s for Shift, a for Alt, x for fixed, r when it goes on while held". The place in this list is the number that is kept: new ones go at the end.
+const KEY_LIST: [str; 87] = [
     "0|Brush|66|", "0|Eraser|69|", "0|Pen|80|", "0|Select|86|", "0|Points|65|", "0|Width|87|", "0|Fill|71|", "0|Shape|85|", "0|Cut a path|67|", "0|Trim|84|", "0|Take a colour|73|"
-    "1|Smaller brush|219|", "1|Larger brush|221|", "1|Swap the two colours|88|", "1|Find a brush|70|c"
-    "2|Whole page|48|c", "2|Hide the buttons|9|", "2|Full screen|122|", "2|Move the page|32|x"
-    "3|Undo|90|c", "3|Redo|89|c", "3|Cut|88|c", "3|Copy|67|c", "3|Paste|86|c", "3|Duplicate|68|c", "3|Select all|65|c", "3|Group|71|c", "3|Ungroup|71|cs", "3|To the back|219|c", "3|To the front|221|c", "3|Delete|46|x"
-    "4|Save|83|c", "4|Save as|83|cs", "4|Open a file|79|c", "4|Your drawings|78|c"
-    "5|Help|112|", "5|Keyboard shortcuts|75|c", "5|Finish a path|13|x", "5|Close, or let go|27|x"
-    "3|Move a step, Shift: ten|1037|x"
+    "1|Smaller brush|219|r", "1|Larger brush|221|r", "1|Swap the two colours|88|", "1|Find a brush|70|c"
+    "2|Whole page|48|c", "2|Hide the buttons|9|", "2|Full screen|122|", "7|Move the page|32|x"
+    "4|Undo|90|cr", "4|Redo|89|cr", "4|Cut|88|c", "4|Copy|67|c", "4|Paste|86|c", "4|Duplicate|68|c", "4|Select all|65|c", "4|Group|71|c", "4|Ungroup|71|cs", "4|To the back|219|cs", "4|To the front|221|cs", "4|Delete|46|x"
+    "5|Save|83|c", "5|Save as|83|cs", "5|Open a file|79|c", "5|Your drawings|78|c"
+    "6|Help|112|", "6|Keyboard shortcuts|75|c", "6|Finish a path|13|x", "6|Close, or let go|27|x"
+    "4|Move a step, Shift: ten|1037|x", "4|Copy as a picture|67|cs"
+    "2|Mirror the view|77|"
+    "5|History|72|", "0|Smudge|83|", "0|Eraser, and back|0|", "0|Last tool|0|", "1|Colours|0|", "3|New layer|78|cs", "3|Merge down|69|c", "3|Clear layer|0|", "6|Quick menu|0|"
+    "1|Much smaller brush|219|sr", "1|Much larger brush|221|sr", "1|Less opacity|79|sr", "1|More opacity|79|r", "1|Opacity by number|1048|", "1|The brush before this one|81|"
+    "1|Favourite brush 1|0|", "1|Favourite brush 2|0|", "1|Favourite brush 3|0|", "1|Favourite brush 4|0|", "1|Favourite brush 5|0|", "1|Black and white|68|"
+    "2|Zoom in|187|cr", "2|Zoom out|189|cr", "2|Normal size, 100%|49|c", "2|Straighten the page|82|s", "2|Zoom to what is selected|50|c", "2|Turn left|0|r", "2|Turn right|0|r"
+    "3|Layers|76|", "1|Brush Studio|116|", "2|Navigator|78|"
+    "3|Layer above|33|r", "3|Layer below|34|r", "3|Hide layer|72|cs", "3|Lock layer|76|cs", "3|Delete layer|0|", "3|Show only this layer|0|"
+    "4|One step back|219|cr", "4|One step forward|221|cr", "4|Select nothing|65|cs"
+    "7|Take a colour|1018|x", "7|Even shapes, straight steps|1016|x", "7|Drag for brush size|70|", "7|Drag to zoom|90|", "7|Drag to turn the page|82|"
 ]
+pub const K_FULL: u64 = 17
+pub const K_UNDO: u64 = 19
+pub const K_REDO: u64 = 20
+pub const K_NUMBERS: u64 = 55
+pub const K_PULL_SIZE: u64 = 84
+pub const K_PULL_ZOOM: u64 = 85
+pub const K_PULL_TURN: u64 = 86
+/// From here on a key says which line of the list it means: the menu of a Mac sends those.
+pub const K_MENU: u32 = 2000
+
 fn key_of(i: u64) -> (str, KeyOf) {
     let p = KEY_LIST[i].split("|")
     let m = p[3]
-    (p[1].clone(), KeyOf { group: (std.num.parse_f64(p[0]) ?? 0.0).to_u64(), key: (std.num.parse_f64(p[2]) ?? 0.0).to_u32(), ctrl: m.contains("c"), shift: m.contains("s"), fixed: m.contains("x") })
+    let c = Chord { key: (std.num.parse_f64(p[2]) ?? 0.0).to_u32(), ctrl: m.contains("c"), shift: m.contains("s"), alt: m.contains("a") }
+    (p[1].clone(), KeyOf { group: (std.num.parse_f64(p[0]) ?? 0.0).to_u64(), c: c, fixed: m.contains("x"), again: m.contains("r") })
 }
-/// Which key it is now.
-fn Keys.now(k: Keys, i: u64) -> KeyOf {
-    let q = key_of(i).1
-    for o in k.own { if o.act == i { return KeyOf { key: o.key, ctrl: o.ctrl, shift: o.shift, ..q } } }
-    q
+pub fn Chord.is(a: Chord, b: Chord) -> bool { a.key == b.key && a.ctrl == b.ctrl && a.shift == b.shift && a.alt == b.alt }
+/// The key the app came with for a line: its first or its second one.
+fn Keys.born(k: Keys, i: u64, second: bool) -> Chord {
+    // On a Mac it is Shift Command Z first of all.
+    if i == K_REDO && second != k.mac { return Chord { key: 90, ctrl: true, shift: true } }
+    if i == 24 && second { return Chord { key: 74, ctrl: true } }
+    if second && i != K_REDO { Chord {} } else { key_of(i).1.c }
 }
-/// The key the app knows for what was pressed. None: it does nothing, for what it did has another key now.
-fn Keys.meant(k: Keys, key: u32, ctrl: bool, shift: bool) -> Option<KeyOf> {
-    let same = KeyOf { key: key, ctrl: ctrl, shift: shift }
-    if k.own.len() == 0 { return .Some(same) }
-    for i in 0..KEY_LIST.len() {
-        let q = k.now(i)
-        if q.key == key && q.key > 0 && q.ctrl == ctrl && q.shift == shift {
-            let d = key_of(i).1
-            return .Some(if d.key > 0 { d } else { KeyOf { key: 1000 + i.to_u32(), ..d } })
-        }
+/// What stands for a line by itself, and how strong that is: 2 somebody chose it, 1 it comes from the set, 0 the app came with it.
+fn Keys.said(k: Keys, i: u64, second: bool) -> (Chord, u64) {
+    for o in k.own { if o.act == i { return (if second { o.b } else { o.a }, 2) } }
+    k.basic(i, second)
+}
+/// The same without what somebody chose.
+fn Keys.basic(k: Keys, i: u64, second: bool) -> (Chord, u64) {
+    for o in k.from { if o.act == i { return (if second { o.b } else { o.a }, 1) } }
+    (k.born(i, second), 0)
+}
+fn Keys.owns(k: Keys, i: u64) -> bool {
+    for o in k.own { if o.act == i { return true } }
+    false
+}
+/// Which key it is now. None when something stronger took it: that is worked out here, and never written down.
+fn Keys.live(k: Keys, i: u64, second: bool) -> Chord {
+    let q = k.said(i, second)
+    if q.0.key == 0 || q.1 == 2 { return q.0 }
+    for o in k.own { if o.act != i && (o.a.is(q.0) || o.b.is(q.0)) { return Chord {} } }
+    if q.1 == 0 { for o in k.from { if o.act != i && !k.owns(o.act) && (o.a.is(q.0) || o.b.is(q.0)) { return Chord {} } } }
+    q.0
+}
+pub fn Keys.now(k: Keys, i: u64) -> Chord { k.live(i, false) }
+/// The line that has exactly this key.
+fn Keys.exact(k: Keys, c: Chord) -> Option<u64> {
+    if c.key == 0 { return .None }
+    for i in 0..KEY_LIST.len() { if !key_of(i).1.fixed && (k.live(i, false).is(c) || k.live(i, true).is(c)) { return .Some(i) } }
+    .None
+}
+/// What a key does. Keys that can't be changed are not looked for here.
+pub fn Keys.find(k: Keys, c: Chord) -> Option<u64> {
+    if k.exact(c) is .Some(i) { return .Some(i) }
+    // What was on it has another key now: then it does nothing.
+    for i in 0..KEY_LIST.len() { if c.key > 0 && (k.born(i, false).is(c) || k.born(i, true).is(c)) { return .None } }
+    if c.ctrl {
+        // As it always was: Shift makes no difference where it means nothing. Never for undo, that would be a surprise.
+        if c.alt || !c.shift { return .None }
+        let i = k.exact(Chord { key: c.key, ctrl: true }) ?? return .None
+        return if i < 42 && i != K_UNDO { .Some(i) } else { .None }
     }
-    for o in k.own {
-        let d = key_of(o.act).1
-        if d.key == key && d.key > 0 && d.ctrl == ctrl && (d.shift == shift || !d.ctrl) { return .None }
-    }
-    .Some(same)
+    // Shift may be down already for a straight line while a tool is chosen.
+    if c.shift || c.alt { if k.exact(Chord { key: c.key }) is .Some(i) { return .Some(i) } }
+    if c.key >= 48 && c.key <= 57 && !c.shift && !c.alt && k.now(K_NUMBERS).key == 1048 { .Some(K_NUMBERS) } else { .None }
 }
 /// How a key is called.
 fn key_name(k: u32) -> str {
@@ -56,6 +123,8 @@ fn key_name(k: u32) -> str {
     if k >= 112 && k <= 123 { return "F${k - 111}" }
     match k {
         0 => "none"
+        5 => "Thumb button 1"
+        6 => "Thumb button 2"
         8 => "Backspace"
         9 => "Tab"
         13 => "Enter"
@@ -65,7 +134,10 @@ fn key_name(k: u32) -> str {
         34 => "Page down"
         35 => "End"
         36 => "Home"
+        1016 => "Shift, held"
+        1018 => "Alt, held"
         1037 => "Arrows"
+        1048 => "1 to 0"
         37 => "Left"
         38 => "Up"
         39 => "Right"
@@ -85,101 +157,161 @@ fn key_name(k: u32) -> str {
         _ => "Key $k"
     }
 }
-fn combo(sys: u64, q: KeyOf) -> str {
+fn App.combo(a: App, q: Chord) -> str {
     if q.key == 0 { return "none" }
-    "${if q.ctrl { if sys == ON_MAC || sys == ON_IPAD { "Cmd " } else { "Ctrl " } } else { "" }}${if q.shift { "Shift " } else { "" }}${key_name(q.key)}"
+    let sys = system_of(a.data)
+    let name = key_name(q.key)
+    // What is printed on it here: in Germany there is no [.
+    for s in a.keys.signs { if s.0 == q.key { name = s.1.clone() } }
+    let apple = sys == ON_MAC || sys == ON_IPAD
+    if q.key == 1018 && apple { return "Option, held" }
+    "${if q.ctrl { if apple { "Cmd " } else { "Ctrl " } } else { "" }}${if q.alt { if apple { "Option " } else { "Alt " } } else { "" }}${if q.shift { "Shift " } else { "" }}$name"
 }
 /// What stands behind a name in a menu.
 fn App.key_text(a: App, i: u64) -> str {
     let q = a.keys.now(i)
-    if q.key == 0 { "" } else { combo(system_of(a.data), q) }
+    if q.key == 0 { "" } else { a.combo(q) }
 }
-fn App.keys_file(a: App) -> str { "${a.data}/keys.json" }
-pub fn App.keys_read(mut a: App) needs { std.sys.Fs } {
-    if (try std.sys.Fs.read_text(a.keys_file())).ok() is .Some(t) { if (try std.json.decode<Vec<OwnKey>>(t)).ok() is .Some(v) {
-        a.keys.own = []
-        for o in v { if o.act < KEY_LIST.len() && !key_of(o.act).1.fixed { a.keys.own.push(o) } }
+
+/// Asks what is printed on the keys with signs. When the app starts and when the list opens: a keyboard can change.
+pub fn App.keys_signs(mut a: App) needs { Host } {
+    a.keys.signs = []
+    for k in [186u32, 187, 188, 189, 190, 191, 192, 219, 220, 221, 222] {
+        let b: Vec<u8> = Vec.filled(8, 0u8)
+        let n = Host.key_name(k, mut b)
+        if n <= 0 || n > 8 { continue }
+        let s = (try std.text.from_utf8(b.slice(0, n.to_u64()))).ok() ?? ""
+        if !s.trim().is_empty() && s != key_name(k) { a.keys.signs.push((k, s.clone())) }
+    }
+}
+
+// ---- Kept on this device
+fn App.keys_file(a: App) -> str { "${a.data}/keys2.json" }
+/// Keys that always do the same: Backspace, Enter, Esc, Space, the arrows and Delete. Ctrl, Shift and Alt are none by themselves.
+fn never_free(k: u32) -> bool { k == 8 || k == 13 || k == 27 || k >= 32 && k != 33 && k != 34 && k != 35 && k != 36 && k <= 46 || k >= 16 && k <= 20 || k == 91 || k == 92 }
+pub fn App.keys_read(mut a: App) needs { Host, std.sys.Fs } {
+    a.keys.mac = system_of(a.data) == ON_MAC
+    a.keys_signs()
+    if (try std.sys.Fs.read_text(a.keys_file())).ok() is .Some(t) {
+        if (try std.json.decode<KeyFile>(t)).ok() is .Some(f) { a.keys.take(f) }
+    } else { if (try std.sys.Fs.read_text("${a.data}/keys.json")).ok() is .Some(t) { if (try std.json.decode<Vec<OwnKey>>(t)).ok() is .Some(v) {
+        // From before there was a second key: that one stays what it was.
+        let own: Vec<OwnKeys> = []
+        for o in v { if o.act < KEY_LIST.len() { own.push(OwnKeys { act: o.act, a: Chord { key: o.key, ctrl: o.ctrl, shift: o.shift }, b: a.keys.born(o.act, true) }) } }
+        a.keys.take(KeyFile { own: move own })
+    } } }
+    a.keys_menu()
+}
+/// Takes over what a file says, without what can't be.
+fn Keys.take(mut k: Keys, f: KeyFile) {
+    k.set = if f.set < KEY_SETS.len() { f.set } else { 0 }
+    k.from = keys_in(k.set)
+    k.spring = f.spring
+    k.own = []
+    for o in f.own { if o.act < KEY_LIST.len() && !key_of(o.act).1.fixed && !k.owns(o.act) { k.own.push(o) } }
+    // First keys go before second ones: those may only be what the app came with.
+    let had: Vec<Chord> = []
+    for second in [false, true] { for o in mut k.own {
+        let c = if second { o.b } else { o.a }
+        if c.key == 0 { continue }
+        let twice = false
+        for h in had { if h.is(c) { twice = true } }
+        if twice || never_free(c.key) { if second { o.b = Chord {} } else { o.a = Chord {} } } else { had.push(c) }
     } }
 }
-fn App.keys_keep(a: App) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(a.keys_file(), std.json.encode(a.keys.own)) }
+fn Keys.as_file(k: Keys) -> KeyFile { KeyFile { set: k.set, own: k.own.clone(), spring: k.spring } }
+fn App.keys_keep(mut a: App) needs { Host, std.sys.Fs } {
+    let _ = try std.sys.Fs.write_atomic(a.keys_file(), std.json.encode(a.keys.as_file()))
+    a.keys_menu()
+}
+/// The menu of a Mac shows the keys as they are now. Only those with Command: a bare letter there would be eaten while somebody types.
+fn App.keys_menu(a: App) needs { Host } {
+    for i in 0..KEY_LIST.len() {
+        let c = a.keys.now(i)
+        Host.menu(i.to_u32(), if c.ctrl { c.key } else { 0 }, (if c.ctrl { 8u32 } else { 0u32 }) + (if c.shift { 16u32 } else { 0u32 }) + (if c.alt { 32u32 } else { 0u32 }))
+    }
+}
+
+// ---- Choosing another key
 /// The next key is for the action that waits. Says whether it was taken.
-fn App.key_taken(mut a: App, k: u32, ctrl: bool, shift: bool) -> bool needs { std.sys.Fs } {
+fn App.key_taken(mut a: App, c: Chord) -> bool needs { Host, std.sys.Fs } {
     let i = a.keys.wait ?? return false
-    // Ctrl and Shift by themselves are only the beginning.
-    if k >= 16 && k <= 20 || k == 91 || k == 92 { return true }
-    a.keys.wait = .None
-    if k == 27 { return true }
-    if k == 32 || k == 13 {
-        a.say("${key_name(k)} is always the same one. Choose another key")
-        a.keys.wait = .Some(i)
+    let k = c.key
+    // Ctrl, Shift and Alt by themselves are only the beginning.
+    if k >= 16 && k <= 20 || k == 91 || k == 92 || k == 225 { return true }
+    let name = key_of(i).0
+    let apple = a.keys.mac || system_of(a.data) == ON_IPAD
+    a.keys.note = ""
+    if k == 27 {
+        a.keys.wait = .None
         return true
     }
     let none = k == 8 || k == 46
-    let new = OwnKey { act: i, key: if none { 0 } else { k }, ctrl: ctrl && !none, shift: shift && !none }
-    // Two things on one key: the older one loses it, and that is said.
-    let lost: Option<u64> = .None
-    if !none { for j in 0..KEY_LIST.len() {
-        let q = a.keys.now(j)
-        if j != i && q.key == new.key && q.ctrl == new.ctrl && q.shift == new.shift { lost = .Some(j) }
-    } }
-    a.keys.put(new)
-    if lost is .Some(j) {
-        a.keys.put(OwnKey { act: j })
-        a.say("${key_of(j).0} was on that key, and has none now")
+    let no = if none { "" } else {
+        if never_free(k) { "${if k == 32 { "Space" } else { key_name(k) }} always does the same. Choose another key" } else {
+        if c.ctrl && c.alt && !apple { "Ctrl with Alt types letters on some keyboards. Choose another key" } else {
+        if c.ctrl && apple && (k == 72 || k == 77 || k == 81 || k == 87) && !c.shift { "Your ${if a.keys.mac { "Mac" } else { "iPad" }} keeps that key for itself. Choose another one" } else {
+        if i == K_NUMBERS && (k < 48 || k > 57 || c.ctrl || c.alt || c.shift) { "These are the keys 1 to 0. Backspace turns them off, a number turns them on" } else {
+        if i >= K_PULL_SIZE && i <= K_PULL_TURN && (c.ctrl || c.alt || c.shift) { "This one is held: choose a key by itself" } else { "" } } } } }
     }
+    if !no.is_empty() {
+        a.keys.note = no
+        return true
+    }
+    a.keys.wait = .None
+    let new = if none { Chord {} } else { if i == K_NUMBERS { Chord { key: 1048 } } else { c } }
+    let before = a.keys.as_file()
+    let lost: Option<u64> = if none { .None } else { a.keys.exact(new) }
+    a.keys.put(i, a.keys.second, new)
+    if lost is .Some(j) { if j != i { a.keys.note = "${key_of(j).0} had that key${if a.keys.now(j).key == 0 { ", and has none now" } else { "" }}" } }
+    if a.keys.note.is_empty() { a.keys.note = if none { "$name has one key less" } else { "$name: ${a.combo(new)}" } }
+    a.keys.before = .Some(before)
     a.keys_keep()
     true
 }
-/// Kept only when it is another one than the app came with.
-fn Keys.put(mut k: Keys, o: OwnKey) {
-    k.own.retain { q => q.act != o.act }
-    let d = key_of(o.act).1
-    if d.key != o.key || d.ctrl != o.ctrl || d.shift != o.shift { k.own.push(o) }
+/// Gives a line a key, its first or its second. Two things on one key: the older one loses it.
+fn Keys.put(mut k: Keys, i: u64, second: bool, c: Chord) {
+    let o = OwnKeys { act: i, a: k.live(i, false), b: k.live(i, true) }
+    if second {
+        o.b = c
+        if o.a.is(c) { o.a = Chord {} }
+    } else {
+        o.a = c
+        if o.b.is(c) { o.b = Chord {} }
+    }
+    k.own.retain { q => q.act != i }
+    k.free(c)
+    // Kept only when it is another one than without it.
+    if !o.a.is(k.basic(i, false).0) || !o.b.is(k.basic(i, true).0) { k.own.push(o) }
 }
-/// The list. In two columns where there is room, so all of it is seen at once.
-pub fn App.keys_window(mut a: App) needs { std.sys.Fs } {
-    let d = a.dpi
-    let t = a.theme()
-    let two = a.w > 860.0 * d
-    let w = fmin((if two { 700.0 } else { 360.0 }) * d, a.w - 20.0 * d)
-    let x = fmax((a.w - w) * 0.5, 10.0 * d)
-    let row = 26.0 * d
-    let head = 34.0 * d
-    let tall: [f32; 2] = [0.0, 0.0]
-    for g in 0..KEY_GROUPS.len() { tall[if two && g > 2 { 1 } else { 0 }] += head }
-    for i in 0..KEY_LIST.len() { tall[if two && key_of(i).1.group > 2 { 1 } else { 0 }] += row }
-    let y0 = a.top() + 10.0 * d
-    let y = a.tall_panel(x, y0, w, 74.0 * d + fmax(tall[0], tall[1]) + 14.0 * d)
-    a.text(2, x + 20.0 * d, y + 28.0 * d, "Keyboard shortcuts", t.ink)
-    a.text(3, x + 20.0 * d, y + 54.0 * d, if a.keys.wait.is_some() { "Press the new key. Esc keeps the old one, Backspace takes the key away." } else { "Tap one to give it another key." }, if a.keys.wait.is_some() { t.on } else { t.dim })
-    if a.keys.own.len() > 0 && a.btn(980900, x + w - 116.0 * d, y + 12.0 * d, 96.0 * d, 34.0 * d, "Reset all", false) {
-        a.keys = Keys {}
-        a.keys_keep()
+/// Nobody who chose it has this key any more.
+fn Keys.free(mut k: Keys, c: Chord) {
+    if c.key == 0 { return }
+    for o in mut k.own {
+        if o.a.is(c) { o.a = Chord {} }
+        if o.b.is(c) { o.b = Chord {} }
     }
-    let sys = system_of(a.data)
-    let cw = if two { (w - 60.0 * d) * 0.5 } else { w - 40.0 * d }
-    let at: [f32; 2] = [y + 74.0 * d, y + 74.0 * d]
-    for g in 0..KEY_GROUPS.len() {
-        let c: u64 = if two && g > 2 { 1 } else { 0 }
-        let cx = x + 20.0 * d + c.to_f32() * (cw + 20.0 * d)
-        a.text(1, cx, at[c] + 16.0 * d, KEY_GROUPS[g], t.ink)
-        a.box(cx, at[c] + 29.0 * d, cw, 1.0, 0.0, t.line)
-        at[c] += head
-        for i in 0..KEY_LIST.len() {
-            let q = key_of(i)
-            if q.1.group != g { continue }
-            let ry = at[c]
-            at[c] += row
-            let now = a.keys.now(i)
-            let waits = a.keys.wait == .Some(i)
-            if waits { a.box(cx - 6.0 * d, ry, cw + 12.0 * d, row, 7.0 * d, t.on) } else { if !q.1.fixed && a.over(cx - 6.0 * d, ry, cw + 12.0 * d, row) { a.box(cx - 6.0 * d, ry, cw + 12.0 * d, row, 7.0 * d, t.field) } }
-            a.text(0, cx, ry + row * 0.5, q.0, if waits { rgb(0xffffff) } else { t.ink })
-            let s = if waits { "Press a key" } else { combo(sys, now) }
-            let sw = a.text_w(3, s)
-            if !waits && !q.1.fixed && now.key > 0 { a.box(cx + cw - sw - 14.0 * d, ry + 4.0 * d, sw + 14.0 * d, row - 8.0 * d, 5.0 * d, t.field.mix(t.ink, 0.08)) }
-            a.text(3, cx + cw - sw - (if waits || q.1.fixed || now.key == 0 { 0.0 } else { 7.0 }) * d, ry + row * 0.5, s, if waits { rgb(0xffffff) } else { if q.1.fixed || now.key == 0 { t.dim } else { t.ink } })
-            if !q.1.fixed && a.tap(980000 + i, cx - 6.0 * d, ry, cw + 12.0 * d, row) { a.keys.wait = if waits { .None } else { .Some(i) } }
-            a.reads(980000 + i, q.0)
-        }
-    }
+}
+/// One line as it came, also when something else has its key now.
+fn App.key_reset(mut a: App, i: u64) needs { Host, std.sys.Fs } {
+    a.keys.before = .Some(a.keys.as_file())
+    a.keys.own.retain { q => q.act != i }
+    for second in [false, true] { a.keys.free(a.keys.basic(i, second).0) }
+    a.keys.wait = .None
+    a.keys.note = "${key_of(i).0} is as it was"
+    a.keys_keep()
+}
+/// Starts from the keys of another program. What somebody chose goes, until Put it back.
+fn App.keys_start(mut a: App, set: u64) needs { Host, std.sys.Fs } {
+    a.keys.before = .Some(a.keys.as_file())
+    a.keys.wait = .None
+    a.keys.take(KeyFile { set: set, spring: a.keys.spring })
+    a.keys.note = if set == 0 { "All keys are as they came" } else { "Your keys start from ${KEY_SETS[set]} now" }
+    a.keys_keep()
+}
+fn App.keys_back(mut a: App) needs { Host, std.sys.Fs } {
+    if std.mem.replace(mut a.keys.before, .None) is .Some(f) { a.keys.take(f) }
+    a.keys.wait = .None
+    a.keys.note = "Put back"
+    a.keys_keep()
 }

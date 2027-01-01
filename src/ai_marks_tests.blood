@@ -80,8 +80,8 @@ test "no two brushes have one name" {
 test "marks that lie the way the pen leans are turned with it" {
     // A quarter turn to the right on our canvas, whose heights go down, is one the other way round for Illustrator.
     let r: Vec<R> = [R { t: pt(0.0, 0.5) }, R { t: pt(0.0, 0.5) }]
-    assert std.f32.abs(lean_apart(r, pt(0.5, 0.0)) + 90.0) < 0.1
-    assert lean_apart([R {}], pt(0.5, 0.0)) == 0.0
+    assert std.f32.abs(lean_apart(Brush {}, r, pt(0.5, 0.0), P {}) + 90.0) < 0.1
+    assert lean_apart(Brush {}, [R {}], pt(0.5, 0.0), P {}) == 0.0
 }
 test "chance makes prints of a light touch larger, never past full size" {
     let b = Brush { mode: MODE_DAB, dab: Dab { ps: .Some(Ps { size: Ctl { c: 2, jit: 1.0 } }) } }

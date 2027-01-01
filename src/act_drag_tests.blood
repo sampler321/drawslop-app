@@ -1,0 +1,162 @@
+namespace drawslop
+
+fn key_at(mut a: App, kind: u32, key: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let _ = a.event(Ev { kind: kind, key: key })
+    a.build_ui()
+}
+fn short_line(mut a: App, dev: u32, x: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    drag_at(mut a, 1, dev, x, 400.0)
+    for k in 1..6u64 { drag_at(mut a, 2, dev, x + k.to_f32() * 20.0, 400.0) }
+}
+test "a tool key that is held gives the tool back when it was used, and a tap keeps it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        key_at(mut a, 5, 69)
+        key_at(mut a, 6, 69)
+        assert a.tool == .Eraser
+        key_at(mut a, 5, 66)
+        key_at(mut a, 6, 66)
+        // Held, used, and gone; it saying itself again changes nothing.
+        key_at(mut a, 5, 69)
+        short_line(mut a, 0, 400.0)
+        drag_at(mut a, 3, 0, 500.0, 400.0)
+        let _ = a.event(Ev { kind: 5, key: 69, flags: 64 })
+        assert a.tool == .Eraser
+        key_at(mut a, 6, 69)
+        assert a.tool == .Brush && a.keys.lent.is_none()
+        // Let go while the line runs: it ends as what it began.
+        key_at(mut a, 5, 69)
+        short_line(mut a, 0, 400.0)
+        key_at(mut a, 6, 69)
+        assert a.tool == .Eraser && a.drag != .None
+        drag_at(mut a, 3, 0, 500.0, 400.0)
+        assert a.drag == .None && a.tool == .Brush
+        // Another tool chosen in between stays, and so does one on a switch that is off.
+        key_at(mut a, 5, 69)
+        short_line(mut a, 0, 400.0)
+        drag_at(mut a, 3, 0, 500.0, 400.0)
+        a.tool = .Fill
+        key_at(mut a, 6, 69)
+        assert a.tool == .Fill
+        a.keys.spring = false
+        key_at(mut a, 5, 66)
+        short_line(mut a, 0, 400.0)
+        drag_at(mut a, 3, 0, 500.0, 400.0)
+        key_at(mut a, 6, 66)
+        assert a.tool == .Brush
+    }
+}
+test "the window loses the keyboard: nothing stays held, and the lock of the round button comes back with its tool" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.circ_trim = true
+        key_at(mut a, 5, 86)
+        drag_at(mut a, 1, 0, 400.0, 400.0)
+        drag_at(mut a, 3, 0, 400.0, 400.0)
+        assert a.tool == .Select
+        key_at(mut a, 5, 32)
+        assert a.space
+        key_at(mut a, 5, 90)
+        assert a.keys.pull == K_PULL_ZOOM
+        key_at(mut a, 6, 0)
+        assert a.tool == .Brush && a.circ_trim && !a.space && a.keys.pull == 0
+        // Space still moves the page, whatever is lent.
+        let was = a.pan
+        key_at(mut a, 5, 32)
+        drag_at(mut a, 1, 0, 400.0, 400.0)
+        drag_at(mut a, 2, 0, 450.0, 400.0)
+        drag_at(mut a, 3, 0, 450.0, 400.0)
+        assert near_key(a.pan.x - was.x, 50.0)
+        // Also while your drawings are shown.
+        a.home.on = true
+        let _ = a.event(Ev { kind: 6, key: 32 })
+        assert !a.space
+    }
+}
+test "a key and a drag set the size, zoom and turn, with mouse, pen and finger, and leave no line and no step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in 0..3u32 { for flip in [false, true] {
+            let a = touch_desk()
+            a.flipped = flip
+            a.finger = dev != 2
+            let size = a.brush.size
+            key_at(mut a, 5, 70)
+            short_line(mut a, dev, 400.0)
+            assert a.drag == .Pull && a.brush.size > size * 1.5 && a.sizing_tip()
+            // The key may go first: the drag goes on.
+            key_at(mut a, 6, 70)
+            drag_at(mut a, 2, dev, 400.0, 400.0)
+            assert near_key(a.brush.size, size)
+            drag_at(mut a, 3, dev, 400.0, 400.0)
+            assert a.drag == .None
+            a.now += 2000.0
+            let at = a.world(pt(400.0, 400.0))
+            let z = a.zoom
+            key_at(mut a, 5, 90)
+            short_line(mut a, dev, 400.0)
+            drag_at(mut a, 3, dev, 500.0, 400.0)
+            key_at(mut a, 6, 90)
+            assert a.zoom > z * 1.4 && a.world(pt(400.0, 400.0)).dist(at) < 0.5
+            a.now += 2000.0
+            a.turn_snap = 45
+            key_at(mut a, 5, 82)
+            drag_at(mut a, 1, dev, 400.0, 400.0)
+            for k in 1..=10u64 { drag_at(mut a, 2, dev, 400.0 + k.to_f32() * 10.0, 400.0) }
+            drag_at(mut a, 3, dev, 500.0, 400.0)
+            key_at(mut a, 6, 82)
+            assert near_key(a.rot, 0.7853982) && a.world(pt(400.0, 400.0)).dist(at) < 0.5
+            assert a.undo.len() == 0 && a.doc.layers[0].items.len() == 0 && a.tool == .Brush
+            // A locked page stays, but the brush may grow.
+            a.now += 2000.0
+            a.still = true
+            z = a.zoom
+            key_at(mut a, 5, 90)
+            short_line(mut a, dev, 400.0)
+            drag_at(mut a, 3, dev, 500.0, 400.0)
+            key_at(mut a, 6, 90)
+            assert a.zoom == z && a.drag == .None && a.doc.layers[0].items.len() == 0
+        } }
+    }
+}
+test "a second finger ends a drag with a key held" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.keys.pull = K_PULL_SIZE
+        short_line(mut a, 2, 400.0)
+        assert a.drag == .Pull
+        let _ = a.event(Ev { kind: 1, dev: 2, id: 9, x: 700.0, y: 500.0, p: 0.5, t: a.now.to_u32() })
+        assert a.drag == .None
+    }
+}
+test "a button at the thumb of a mouse is a key like any other" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.keys.put(K_UNDO, true, plain_key(5))
+        for _ in 0..2u64 {
+            a.mark()
+            a.new_layer("N")
+        }
+        let n = a.doc.layers.len()
+        let _ = a.event(Ev { kind: 5, key: 5 })
+        let _ = a.event(Ev { kind: 6, key: 5 })
+        assert a.doc.layers.len() == n - 1
+    }
+}
+test "the numbers at the side are numbers, and held keys do once what should happen once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let _ = a.event(Ev { kind: 5, key: 101 })
+        assert near_key(a.brush.opacity, 0.5)
+        let z = a.zoom
+        let _ = a.event(Ev { kind: 5, key: 107, flags: 8 })
+        assert a.zoom > z
+        three_boxes(mut a)
+        a.tool = .Select
+        a.sel = a.doc.layers[0].items.clone()
+        let _ = a.event(Ev { kind: 5, key: 71, flags: 8 })
+        for _ in 0..5u64 { let _ = a.event(Ev { kind: 5, key: 71, flags: 72 }) }
+        assert a.doc.layers[0].groups.len() == 1 && a.undo.len() == 1
+        a.keys.signs = [(219, "Ü")]
+        assert a.key_text(11) == "Ü" && a.key_text(79) == "Cmd Ü" && a.key_text(12) == "]"
+    }
+}

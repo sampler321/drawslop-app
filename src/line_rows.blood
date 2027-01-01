@@ -1,0 +1,88 @@
+/// The line in Brush Studio: whole, dashed or dotted, and under More its ends, corners and arrowheads.
+namespace drawslop
+
+/// What a brush without a style looks like, told as one: a flat nib is cut off straight.
+pub fn plain_style(b: Brush) -> LineStyle { LineStyle { cap: if b.round < 0.6 { 1 } else { 0 } } }
+pub fn style_of(b: Brush) -> LineStyle { b.lined() ?? plain_style(b) }
+/// The brush with that style, or with none when the style says nothing that it does not do by itself.
+pub fn with_style(b: Brush, l: LineStyle) -> Brush {
+    let bare = !l.broken() && l.cap == plain_style(b).cap && l.join == 0 && l.head == 0 && l.tail == 0
+    Brush { line: if bare { Option<LineStyle>.None } else { .Some(l) }, ..b }
+}
+/// 0 whole, 1 dashed, 2 dotted.
+pub fn LineStyle.sort(l: LineStyle) -> u64 { if !l.broken() { 0 } else { if l.dash + l.dash2 + l.dash3 <= 0.001 { 2 } else { 1 } } }
+/// The same line whole, dashed or dotted.
+pub fn LineStyle.as_sort(l: LineStyle, sort: u64) -> LineStyle {
+    if sort == l.sort() { return l }
+    let q = LineStyle { dash: 0.0, gap: 0.0, dash2: 0.0, gap2: 0.0, dash3: 0.0, gap3: 0.0, off: 0.0, exact: false, ..l }
+    match sort {
+        0 => q
+        // Ends that are not flat make a dash longer and the gap after it shorter.
+        1 => if l.cap == 1 { LineStyle { dash: 3.0, gap: 1.5, ..q } } else { LineStyle { dash: 2.0, gap: 2.5, ..q } }
+        // A dot is nothing but its two ends.
+        _ => LineStyle { gap: 2.0, cap: if l.cap == 1 { 2 } else { l.cap }, ..q }
+    }
+}
+const LINE_SORTS: [str; 3] = ["Whole", "Dashed", "Dotted"]
+const LINE_ENDS: [str; 3] = ["Round", "Flat", "Square"]
+const LINE_CORNERS: [str; 3] = ["Round", "Sharp", "Cut"]
+const LINE_ROW: f32 = 62.0
+
+/// How much room it takes, in units.
+pub fn App.line_rows_h(a: App, b: Brush) -> f32 {
+    let l = style_of(b)
+    let h: f32 = 64.0 + (if l.sort() == 1 { 100.0 } else { if l.sort() == 2 { 50.0 } else { 0.0 } })
+    if a.line_more { h += LINE_ROW * 4.0 + (if l.head + l.tail > 0 { 50.0 } else { 0.0 }) }
+    h + 10.0
+}
+/// A name with a row of choices under it. Returns the one that is on.
+priv fn App.choice_row(mut a: App, id: u64, x: f32, y: f32, w: f32, name: str, of: [str], on: u64) -> u64 {
+    let d = a.dpi
+    a.text(0, x, y + 9.0 * d, name, a.theme().ink)
+    let r = on
+    let bw = w / of.len().to_f32()
+    for i in 0..of.len() { if a.btn(id + i, x + i.to_f32() * bw, y + 20.0 * d, bw - 5.0 * d, 34.0 * d, of[i], i == on) { r = i } }
+    r
+}
+/// The rows themselves, from `y` on. Returns the brush as it is now.
+pub fn App.line_rows(mut a: App, b: Brush, x: f32, y: f32, w: f32) -> Brush {
+    let d = a.dpi
+    let l = style_of(b)
+    let was = std.json.encode(l)
+    a.text(0, x, y + 9.0 * d, "Line", a.theme().ink)
+    let bw = w / 4.0
+    for i in 0..3u64 { if a.btn(621000 + i, x + i.to_f32() * bw, y + 20.0 * d, bw - 5.0 * d, 34.0 * d, LINE_SORTS[i], l.sort() == i) { l = l.as_sort(i) } }
+    if a.btn(621003, x + 3.0 * bw, y + 20.0 * d, bw - 5.0 * d, 34.0 * d, if a.line_more { "Less" } else { "More" }, false) { a.line_more = !a.line_more }
+    let q = y + 64.0 * d
+    let sort = l.sort()
+    if sort == 1 {
+        l.dash = fmax(a.slider(621010, x, q, w, "Dash, in line widths", l.dash, 0.1, 20.0, 2.0, 1), 0.01)
+        q += 50.0 * d
+    }
+    if sort > 0 {
+        l.gap = fmax(a.slider(621011, x, q, w, if sort == 1 { "Gap, in line widths" } else { "Dot to dot, in line widths" }, l.gap, if sort == 1 { 0.1 } else { 1.0 }, 20.0, 2.0, 1), 0.01)
+        q += 50.0 * d
+    }
+    if a.line_more {
+        // Dots with flat ends would be nothing at all.
+        if sort == 2 { l.cap = if a.choice_row(621020, x, q, w, "Ends", ["Round", "Square"], if l.cap == 0 { 0 } else { 1 }) == 0 { 0 } else { 2 } } else { l.cap = a.choice_row(621020, x, q, w, "Ends", LINE_ENDS, l.cap) }
+        l.join = a.choice_row(621030, x, q + LINE_ROW * d, w, "Corners", LINE_CORNERS, l.join)
+        l.tail = a.choice_row(621040, x, q + LINE_ROW * 2.0 * d, w, "At the start", END_NAMES, l.tail)
+        l.head = a.choice_row(621050, x, q + LINE_ROW * 3.0 * d, w, "At the end", END_NAMES, l.head)
+        if l.head + l.tail > 0 { l.head_size = a.slider(621060, x, q + LINE_ROW * 4.0 * d, w, "Size at the ends, in line widths", l.head_size, 1.5, 12.0, 1.5, 1) }
+    }
+    if std.json.encode(l) == was { b } else { with_style(b, l) }
+}
+/// What the help mode says about them.
+pub fn line_words(id: u64) -> (str, str) {
+    match id {
+        621000 => said("", "One line without gaps.")
+        621001 => said("", "A line with gaps. The dashes grow with the line.")
+        621002 => said("", "A row of dots.")
+        621003 => said("", "How the line ends, how it turns corners, and arrows.")
+        621010 => said("", "How long each dash is. 2.0 is twice as long as the line is wide.")
+        621011 => said("", "How far apart they are. Round and square ends reach a bit into the gap.")
+        621060 => said("", "How wide the arrow or dot is. 4.0 is four times as wide as the line.")
+        _ => if id < 621030 { said("", "How the line ends, and every dash in it.") } else { if id < 621040 { said("", "How the line goes round a corner.") } else { said("", "What is drawn at this end of the line. Closed shapes have no ends.") } }
+    }
+}

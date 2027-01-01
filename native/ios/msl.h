@@ -116,6 +116,8 @@ fragment float4 psbend(Q i[[stage_in]],constant CC&c[[buffer(2)]],constant CC&o[
 fragment float4 pssmear(Q i[[stage_in]],constant CC&c[[buffer(2)]],constant CC&o[[buffer(3)]],texture2d<float> src[[texture(0)]],texture2d<float> ly[[texture(1)]]){float2 u=float2(dot(o.k2.xyz,float3(i.sv.xy,1)),dot(o.k3.xyz,float3(i.sv.xy,1)))/float2(ly.get_width(),ly.get_height());return any(u<0)||any(u>1)?float4(0):pick(ly,i.sv.xy,o)*pick(src,i.sv.xy,c).a;} // a smudge in the hand: the paint of the layer from where it was, as far as its brush went
 fragment float4 psleft(Q i[[stage_in]],constant CC&c[[buffer(2)]],texture2d<float> src[[texture(0)]]){float2 u=float2(dot(c.k2.xyz,float3(i.sv.xy,1)),dot(c.k3.xyz,float3(i.sv.xy,1)))/float2(src.get_width(),src.get_height());return any(u<0)||any(u>1)?float4(1):pick(src,i.sv.xy,c);}
 fragment float4 psoff(Q i[[stage_in]],constant int2&o[[buffer(2)]],texture2d<float> s[[texture(0)]]){return s.read(uint2(int2(i.sv.xy)+o));}
+// A stroke that was painted by itself, laid on what is there in the way k.y: pslaid in shaders.hlsl.h.
+fragment float4 pslaidb(Q i[[stage_in]],UNDER(d),constant CC&c[[buffer(2)]],texture2d<float> src[[texture(0)]]){UNDER_AT(d,i.sv.xy)float4 s=src.read(uint2(i.sv.xy));if(s.a<.004)return d;return mixed(d,s.rgb/s.a,s.a,int(c.k.y+.5));}
 // What was there before comes back outside an outline (its cover is in msk).
 fragment float4 psback(Q i[[stage_in]],UNDER(n),texture2d<float> bef[[texture(0)]],texture2d<float> msk[[texture(1)]]){UNDER_AT(n,i.sv.xy)uint2 p=uint2(i.sv.xy);return mix(bef.read(p),n,msk.read(p).a);}
 fragment float4 psone(){return 1;}
@@ -213,7 +215,7 @@ static void plain(std::string&s){every(s,"[unroll]","");every(s,"[loop]","");eve
 static std::string msl(std::string s,int part,const std::string&user,int*missing){ // part 0 materials, 1 compositing and interface, 2 dabs, 3 mixing
  std::string src=HLSL_COMMON;bool comp=part==1;
  if(part==0)src+=user+HLSL_MAIN;
- if(comp){std::string c=std::string(HLSL_BLEND)+HLSL_COMP;cut(c,"cbuffer C",missing);cut(c,"float4 old(",missing);cut(c,"float4 pswarp",missing);cut(c,"float4 psload",missing);cut(c,"float4 psphoto",missing);cut(c,"float4 pssheet",missing);cut(c,"float4 psburn",missing);cut(c,"float4 pscomp",missing,5);cut(c,"float4 psstill",missing,2);cut(c,"float4 pslay",missing);/* only for the other hosts */src+=c;}
+ if(comp){std::string c=std::string(HLSL_BLEND)+HLSL_COMP;cut(c,"cbuffer C",missing);cut(c,"float4 old(",missing);cut(c,"float4 pswarp",missing);cut(c,"float4 psload",missing);cut(c,"float4 psphoto",missing);cut(c,"float4 pssheet",missing);cut(c,"float4 psburn",missing);cut(c,"float4 pscomp",missing,5);cut(c,"float4 psstill",missing,2);cut(c,"float4 pslaid",missing);cut(c,"float4 pslay",missing);/* only for the other hosts */src+=c;}
  if(part==0){cut(src,"struct FI{",missing);cut(src,"P vsfan(",missing);}
  const int common=5,main_=12;for(int i=0;i<(int)(sizeof MSL_MAP/sizeof*MSL_MAP);i++){bool want=i<common||(part==0?i<main_:comp&&i>=main_);if(!want)continue;if(src.find(MSL_MAP[i][0])==std::string::npos){if(missing)++*missing;fprintf(stderr,"msl: not found: %s\n",MSL_MAP[i][0]);}every(src,MSL_MAP[i][0],MSL_MAP[i][1]);}
  if(part>=2){std::string d=HLSL_DAB;for(const char*h:{"cbuffer C","Texture2D tipT","Texture2D pa","struct DI{","struct DP{","struct DO{","struct CP{","CP vscov(","struct MO{"})cut(d,h,missing);every(d,":SV_Target{","{");src+=std::string(part==3?"\n#define CS\n":"\n")+HLSL_BLEND+HLSL_SPEC+MSL_DAB_PRE+d+(part==3?std::string(HLSL_MIX)+MSL_MIX_POST:std::string(MSL_DAB_POST));}

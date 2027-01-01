@@ -89,7 +89,7 @@ priv fn App.brim(mut a: App, id: u64) -> bool {
     if a.pour.brims[id].ver == a.pool[id].ver && a.pour.brims[id].tol > 0.0 && a.pour.brims[id].tol <= tol * 2.0 { return false }
     let s = a.pool[id].sh.clone()
     let r: Vec<Vec<P>> = []
-    if s.stroke || erases(s) { for q in ink_rings_by(s, 0.0, tol, 2) { r.push(fewer(q, tol * 0.4)) } }
+    if s.stroke || erases(s) { for q in ink_rings_by(unbroken(s), 0.0, tol, 2) { r.push(fewer(q, tol * 0.4)) } }
     if s.fill {
         let f = rings(s, tol)
         let g = if corners_of(f) < 400 { combine(f, [], .Unite) } else { tidy(f) }
@@ -1333,7 +1333,7 @@ priv fn App.pour_out(mut a: App, mut j: Pour) needs { Host, std.tasks.Tasks } {
     if first is .Some(id) { if a.is_fixed(id) { first = .None } }
     if first is .Some(id) { if j.met == 1 && !t.here && !j.page && !j.rough && j.paths.len() == 1 && j.under.is_none() {
         // One closed outline with nothing else in it: the shape itself gets the fill.
-        if a.pool[id].sh.stroke && !a.pool[id].sh.fill && a.pool[id].sh.paths.len() == 1 && a.pool[id].sh.paths[0].closed && a.pool[id].sh.area.len() == 0 {
+        if a.pool[id].sh.stroke && !a.pool[id].sh.fill && a.pool[id].sh.paths.len() == 1 && a.pool[id].sh.paths[0].closed && a.pool[id].sh.area.len() == 0 && a.pool[id].sh.mode() == a.mixing.fill {
             let own = rings(a.pool[id].sh, 0.1)
             let edge: f32 = 0.0
             for k in 0..own[0].len() { edge += own[0][k].dist(own[0][(k + 1) % own[0].len()]) }
@@ -1343,6 +1343,7 @@ priv fn App.pour_out(mut a: App, mut j: Pour) needs { Host, std.tasks.Tasks } {
                 a.edit_sel()
                 let n = a.sel[0]
                 a.pool[n].sh.fill = true
+                if a.mixing.fill > 0 { a.pool[n].sh.set_mode(a.mixing.fill) }
                 a.pool[n].sh.fc = t.col
                 a.pool[n].sh.fc2 = t.col2
                 a.pool[n].sh.flook = t.look
@@ -1355,7 +1356,7 @@ priv fn App.pour_out(mut a: App, mut j: Pour) needs { Host, std.tasks.Tasks } {
     } }
     let ps = std.mem.replace(mut j.paths, [])
     a.mark()
-    let n = a.alloc(Shape { paths: move ps, fill: true, fc: t.col, fc2: t.col2, flook: t.look, stroke: false, seed: a.next_seed })
+    let n = a.alloc(Shape { paths: move ps, fill: true, fc: t.col, fc2: t.col2, flook: t.look, stroke: false, seed: a.next_seed, mix: if a.mixing.fill > 0 { Option.Some(a.mixing.fill) } else { .None } })
     if a.grad_new > 0 {
         let s = a.pool[n].sh.clone()
         a.grad_fresh(mut s)
@@ -1392,7 +1393,7 @@ pub fn App.pour_bar(mut a: App) {
 pub fn App.pour_event(mut a: App, e: Ev) -> bool {
     if !a.pour.on { return false }
     let z = a.pour.stop
-    if e.kind == 1 && z.w > 0.0 && e.x >= z.x && e.y >= z.y && e.x < z.x + z.w && e.y < z.y + z.h || e.kind == 5 && (e.key == 27 || e.key == 90 && (e.flags & 24) == 8) {
+    if e.kind == 1 && z.w > 0.0 && e.x >= z.x && e.y >= z.y && e.x < z.x + z.w && e.y < z.y + z.h || e.kind == 5 && (e.key == 27 || a.means_undo(e)) {
         a.pour_stop()
         a.say("Not filled")
         return true

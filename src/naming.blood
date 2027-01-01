@@ -2,7 +2,7 @@
 /// A brush keeps its first name underneath: its star, its size and its place in the list hang on that.
 namespace drawslop
 
-/// what: 0 nothing, 1 a layer, 2 a brush, 3 a set, 4 a group. The text is kept as letters, with the caret before letter `caret`;
+/// what: 0 nothing, 1 a layer, 2 a brush, 3 a set, 4 a group, NEW_SET one that is still to be made. The text is kept as letters, with the caret before letter `caret`;
 /// `all`: the whole text is chosen, so typing replaces it.
 pub struct Naming { what: u64 = 0, at: u64 = 0, v: Vec<u32> = [], caret: u64 = 0, all: bool = false }
 /// A name given to a brush that came with the app.
@@ -54,11 +54,16 @@ pub fn App.name_it(mut a: App, what: u64, at: u64) {
     match what {
         1 => if at < a.doc.layers.len() { s = a.doc.layers[at].name.clone() } else { return }
         2 => if at < a.presets.len() { s = shown_name(a.presets[at]) } else { return }
+        5 => if a.folder_at(at) is .Some(q) { s = a.doc.folders[q].name.clone() } else { return }
+        VERSION_NAME => s = a.hist.big_name.clone()
+        NEW_SET | BARE_SET => s = "New set"
         4 => if a.group_at(at) is .Some(q) { s = a.doc.layers[q.0].groups[q.1].name.clone() } else { return }
+        60 => if at < a.mypen.box.pens.len() { s = a.mypen.box.pens[at].name.clone() } else { return }
         _ => if at >= 6 && at - 6 < a.sets.len() { s = a.group_name(at) } else { return }
     }
     let v = letters(s)
     let n = v.len()
+    a.tidy.kinds = false
     a.naming = Naming { what: what, at: at, v: move v, caret: n, all: true }
     a.typing = true
     a.hot = 0
@@ -136,6 +141,15 @@ pub fn App.name_done(mut a: App, keep: bool) needs { std.sys.Fs } {
         }
         2 => a.name_brush(q.at, s)
         3 => a.name_set(q.at, s)
+        NEW_SET => a.bring_ticked(NO_ONE, s)
+        BARE_SET => a.make_set(s)
+        60 => a.pen_name(q.at, s)
+        VERSION_NAME => a.name_version(a.hist.look_of.clone(), q.at.to_i64(), s)
+        5 => if a.folder_at(q.at) is .Some(k) {
+            if s.is_empty() || a.doc.folders[k].name == s { return }
+            a.mark()
+            a.doc.folders[k].name = s
+        }
         4 => if a.group_at(q.at) is .Some(g) {
             if s.is_empty() || a.doc.layers[g.0].groups[g.1].name == s { return }
             a.mark()
@@ -149,7 +163,10 @@ priv fn App.name_brush(mut a: App, i: u64, s: str) needs { std.sys.Fs } {
     let g = a.presets[i].group
     a.presets[i].label = if s == first_name(a.presets[i]) { "" } else { s.clone() }
     a.shelf_rev += 1
-    if g >= 5 { return a.keep_group(g) }
+    if g >= 5 {
+        let _ = a.keep_group(g)
+        return
+    }
     // The brushes of the app itself are in no file: their names are kept with the stars.
     let key = a.key_of(i)
     a.shelf.names.retain { q => q.key != key }
@@ -164,14 +181,16 @@ priv fn App.name_set(mut a: App, g: u64, s: str) needs { std.sys.Fs } {
     let was = a.sets[g - 6].clone()
     if to == was { return }
     for q in a.sets { if std.text.ascii_lower_str(q) == std.text.ascii_lower_str(to) && q != was { return a.say("There is a set with that name already") } }
+    // Nor one that lies in the folder and could not be read.
+    if std.text.ascii_lower_str(to) != std.text.ascii_lower_str(was) && !a.data.is_empty() && there(a.set_file(to)) { return a.say("There is a file with that name already") }
     if to == "Mine" || to == "*" || to.starts_with(".") { return a.say("That name can't be used") }
     // Some brushes are sorted by the name of their set: they stay where they are.
     a.place_brushes()
     for i in 0..a.presets.len() { if a.presets[i].group == g && a.presets[i].med == 0 && a.placed[i] <= 18 { a.presets[i].med = a.placed[i] } }
     a.sets[g - 6] = to.clone()
     if !a.data.is_empty() {
-        a.keep_group(g)
-        if !((try std.sys.Fs.exists("${a.data}/Brushes/$to.slopbrush")).ok() ?? false) {
+        let ok = a.keep_group(g)
+        if !ok || !((try std.sys.Fs.exists("${a.data}/Brushes/$to.slopbrush")).ok() ?? false) {
             a.sets[g - 6] = move was
             return a.say("Could not rename that set")
         }
@@ -180,13 +199,9 @@ priv fn App.name_set(mut a: App, g: u64, s: str) needs { std.sys.Fs } {
         for e in (try std.sys.Fs.list("${a.data}/Brushes")).ok() ?? [] { if e.name == "$to.slopbrush" || e.name == "$was.slopbrush" { both += 1 } }
         if both == 2 || std.text.ascii_lower_str(to) != std.text.ascii_lower_str(was) { let _ = try std.sys.Fs.remove("${a.data}/Brushes/$was.slopbrush") }
     }
-    let from = "$was\t"
-    let new = "$to\t"
-    for i in 0..a.shelf.fav.len() { a.shelf.fav[i] = moved_key(a.shelf.fav[i], from, new) }
-    for i in 0..a.shelf.recent.len() { a.shelf.recent[i] = moved_key(a.shelf.recent[i], from, new) }
-    for i in 0..a.shelf.hands.len() { a.shelf.hands[i].key = moved_key(a.shelf.hands[i].key, from, new) }
-    a.held = moved_key(a.held, from, new)
-    a.shelf_rev += 1
+    a.move_keys(was, to)
+    for i in 0..a.shelf.order.len() { if a.shelf.order[i] == was { a.shelf.order[i] = to.clone() } }
+    for i in 0..a.tidy.empties.len() { if a.tidy.empties[i] == was { a.tidy.empties[i] = to.clone() } }
     a.shelf_new = true
     a.keep_shelf()
 }
@@ -206,17 +221,22 @@ pub fn App.naming_window(mut a: App) needs { Host, std.sys.Fs } {
     let t = a.theme()
     let what = a.naming.what
     let at = a.naming.at
-    let set = if what == 2 && at < a.presets.len() && a.presets[at].group >= 6 { a.presets[at].group } else { 0 }
+    // For a brush also its kind, and the way to where it lives.
+    let it = what == 2 && at < a.presets.len()
+    let kind = it && kind_free(a.presets[at])
+    let home = if it && a.pop == .Brushes { a.lives_in(at) } else { 0 }
+    if home == a.group && a.query.trim().is_empty() { home = 0 }
+    let more: f32 = (if kind { 52.0 } else { 0.0 }) + (if home > 0 { 52.0 } else { 0.0 })
     a.box(0.0, 0.0, a.w, a.h, 0.0, Col { a: 0.28 })
     let w = fmin(420.0 * d, a.w - 24.0 * d)
-    let h = (if set > 0 { 224.0 } else { 172.0 }) * d
+    let h = if a.tidy.kinds && kind { 178.0 * d + a.kinds_tall() } else { (172.0 + more) * d }
     let x = std.f32.round((a.w - w) * 0.5)
     let y = 64.0 * d
     a.panel(x, y, w, h)
     a.zone(0.0, 0.0, a.w, a.h)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
-    a.text(2, ix, y + 28.0 * d, if what == 1 { "Rename layer" } else { if what == 2 { "Rename brush" } else { if what == 4 { "Rename group" } else { "Rename brush set" } } }, t.ink)
+    a.text(2, ix, y + 28.0 * d, if what == 1 { "Rename layer" } else { if what == 2 { "Rename brush" } else { if what == 4 { "Rename group" } else { if what == 5 { "Rename folder" } else { if what == VERSION_NAME { "Name this version" } else { if what == 60 { "Rename pen" } else { if what == NEW_SET || what == BARE_SET { "New brush set" } else { "Rename brush set" } } } } } } }, t.ink)
     let fy = y + 52.0 * d
     let fh = 44.0 * d
     a.box(ix, fy, iw, fh, 11.0 * d, t.field)
@@ -238,7 +258,21 @@ pub fn App.naming_window(mut a: App) needs { Host, std.sys.Fs } {
     let field = a.tap(7301, ix, fy, iw, fh)
     let no = a.btn(7302, ix, by, bw, 44.0 * d, "Cancel", false)
     let yes = a.btn(7303, ix + bw + 8.0 * d, by, bw, 44.0 * d, "Done", true)
-    let other = set > 0 && a.btn(7304, ix, by + 52.0 * d, iw, 44.0 * d, a.fitted(1, "Rename its set: ${a.group_name(set)}", iw - 24.0 * d), false)
+    let show = false
+    if kind && a.tidy.kinds { a.kinds_grid(at, ix, by + 56.0 * d, iw) } else {
+        let ry = by + 52.0 * d
+        if kind {
+            a.place_brushes()
+            if a.btn(605040, ix, ry, iw, 44.0 * d, a.fitted(1, "Kind: ${MEDIA[a.placed[at] - 1]}", iw - 24.0 * d), false) {
+                a.tidy.kinds = true
+                a.scroll[5] = 0.0
+                // The keyboard on the screen would lie over them.
+                a.typing = false
+            }
+            ry += 52.0 * d
+        }
+        if home > 0 { show = a.btn(605041, ix, ry, iw, 44.0 * d, a.fitted(1, "Show it in: ${if home > G_MED { MEDIA[home - G_MED - 1].clone() } else { if home == 5 { "Made by me" } else { a.group_name(home) } }}", iw - 24.0 * d), false) }
+    }
     let out = !a.over(x, y, w, h) && a.tap(7305, 0.0, 0.0, a.w, a.h)
     if field {
         let m = a.mouse.x - tx + off
@@ -250,9 +284,9 @@ pub fn App.naming_window(mut a: App) needs { Host, std.sys.Fs } {
     }
     if no { return a.name_done(false) }
     if yes || out { a.name_done(true) }
-    if other {
+    if show {
         a.name_done(true)
-        a.name_it(3, set)
+        a.show_home(at)
     }
 }
 

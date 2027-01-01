@@ -1,0 +1,86 @@
+/// Dashes, ends, corners and arrowheads in SVG, PDF and Illustrator files.
+namespace drawslop
+
+priv fn ruled_line(l: LineStyle, more: Brush) -> Shape { Shape { paths: [Path { a: [corner_at(pt(100.0, 100.0)), corner_at(pt(500.0, 100.0)), corner_at(pt(500.0, 300.0))] }], sc: Col { r: 1.0 }, brush: Brush { size: 10.0, min_size: 1.0, line: .Some(l), ..more } } }
+priv fn svg_said(s: Shape) -> str {
+    let o = std.bytes.Bytes.new()
+    put_shape(mut o, s)
+    o.to_str() ?? ""
+}
+priv fn ai_said(s: Shape) -> str needs { Host, std.tasks.Tasks, std.sys.Fs } {
+    let a = App {}
+    a.presets = presets()
+    a.sync_dirty()
+    a.reset()
+    let _ = a.add(s.clone())
+    let set = ExportSet { kind: OUT_AI, paper: false }
+    let j = a.pens_begin(set)
+    while a.pens_step(mut j) {}
+    let o = std.bytes.Bytes.new()
+    for q in a.stroke_blocks(j, set, a.export_area(set), a.doc.w, a.doc.h) { o.push_bytes(inflated(q)) }
+    o.to_str() ?? ""
+}
+/// Where two sets of outlines say something else about a place, of a few thousand.
+priv fn outlines_off(a: Vec<Vec<P>>, b: Vec<Vec<P>>) -> u64 {
+    let n: u64 = 0
+    for i in 0..90u64 { for j in 0..50u64 {
+        let p = pt(70.3 + i.to_f32() * 5.17, 71.1 + j.to_f32() * 5.03)
+        if inside_all(a, p) != inside_all(b, p) { n += 1 }
+    } }
+    n
+}
+
+test "an even dashed line is a dashed line in SVG, and looks the same when it comes back" {
+    for l in [LineStyle { cap: 1, join: 1, dash: 3.0, gap: 1.5 }, LineStyle { gap: 2.0, head: 1 }, LineStyle { cap: 2, join: 2, dash: 2.0, gap: 2.0, dash2: 0.5, gap2: 2.0, off: 1.2, tail: 2, head: 3 }] {
+        let s = ruled_line(l, Brush {})
+        let w = svg_said(s)
+        assert w.contains("stroke-dasharray=\"") && w.contains("stroke=\"rgb(255,0,0)\"") && w.split("<path").len() == 2 + (if l.head > 0 { 1u64 } else { 0u64 }) + (if l.tail > 0 { 1u64 } else { 0u64 })
+        let back = import_svg("<svg>$w</svg>")
+        let rs: Vec<Vec<P>> = []
+        for q in back { for r in (if q.stroke { solid_stroke(q) } else { rings(q, 0.01) }) { rs.push(r.clone()) } }
+        assert back[0].stroke && outlines_off(solid_stroke(s), resolve(tidy_each(rs))) < 4
+    }
+}
+priv fn tidy_each(rs: Vec<Vec<P>>) -> Vec<Vec<P>> {
+    let v = rs.clone()
+    for r in mut v { if area(r) < 0.0 { r.reverse() } }
+    v
+}
+test "a line that is not even goes out as its outline, and one without a style as it always did" {
+    let s = ruled_line(LineStyle { dash: 3.0, gap: 2.0 }, Brush { taper_in: 3.0 })
+    assert !svg_said(s).contains("stroke") && svg_said(s).contains("fill=\"rgb(255,0,0)\"")
+    // See-through paint may not show twice where an arrow lies on its line.
+    assert !svg_said(ruled_line(LineStyle { head: 1 }, Brush { opacity: 0.5 })).contains("stroke")
+    assert svg_said(ruled_line(LineStyle { dash: 3.0, gap: 2.0 }, Brush { opacity: 0.5 })).contains("stroke-opacity=\"0.5\"")
+    let plain = ruled_line(LineStyle {}, Brush {})
+    plain.brush.line = .None
+    assert !svg_said(plain).contains("stroke")
+}
+test "the PDF has the dashes, ends and corners as they are in the app" {
+    let w = svg_said(ruled_line(LineStyle { cap: 1, join: 2, dash: 3.0, gap: 1.5, head: 1 }, Brush {}))
+    let svg = "<svg width=\"600\" height=\"400\"><g id=\"Layer-1\" opacity=\"1\">\n$w</g>\n</svg>\n"
+    let b = std.bytes.Bytes.new()
+    b.push_str(svg)
+    let v = std.bytes.Bytes.into_vec(move b)
+    let o = std.bytes.Bytes.new()
+    let .Some(i) = finds(v, 0, v.len(), "<path") else { assert false }
+    let .Some(e) = finds(v, i, v.len(), ">") else { assert false }
+    put_line_pdf(mut o, v, i, e, false, "")
+    let t = o.to_str() ?? ""
+    assert t.len() > 60
+    assert t[0..51] == "q 1 0 0 RG\n10 w 0 J 2 j 10 M [30 15 ] 0 d\n100 100 m"
+    assert t.ends_with("S Q\n")
+    assert pdf_of(v, [], ["One"], 600.0, 400.0).len() > 500
+}
+test "Illustrator gets a dashed line that stays one, with its arrow, and its widths when it has any" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let w = ai_said(ruled_line(LineStyle { cap: 1, join: 1, dash: 3.0, gap: 1.5, head: 1 }, Brush {}))
+        assert w.contains("0 J 0 j 10 w 4 M [30 15 ]0 d\n") && w.contains("(Brush_end)")
+        let t = ai_said(ruled_line(LineStyle { dash: 0.0, gap: 2.0 }, Brush { taper_in: 4.0 }))
+        assert t.contains("1 J 1 j 10 w 10 M [0 20 ]") && t.contains("BSCenteredWidthsArray")
+        // Pencil it has only as a brush, and those have no dashes.
+        let p = ai_said(ruled_line(LineStyle { dash: 3.0, gap: 2.0 }, Brush { look: Look { mat: 2, amount: 0.7 } }))
+        assert !p.contains("[30 20") && !p.contains("BeginBrushPattern")
+    }
+}
+test "a message says which lines became outlines" { assert StrokeJob { all: 3, bands: 2 }.told().contains("2 lines") && !StrokeJob { all: 3 }.told().contains("outlines") }

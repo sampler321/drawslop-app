@@ -191,7 +191,7 @@ fn App.layer_shuts(a: App, mut q: Writing, j: StrokeJob, l: u64) {
     if screen_of(a.grain_of(l).0.to_u64()) is .Some(s) { q.w.put_screen_mask(s, Mat {}, 0) }
     if q.cut { a.put_seen_end(mut q.w, j, std.mem.replace(mut q.edge, .None), std.mem.replace(mut q.under, []), "On ${a.doc.layers[a.lies_on(l)].name}") }
     let mixes = false
-    for i in a.doc.layers[l].items { if a.pool[i].sh.stroke && a.pool[i].sh.brush.mode == MODE_DAB && a.pool[i].sh.brush.dab.tool == 0 && a.pool[i].sh.brush.dab.blend > 0 && !rubs_out(a.pool[i].sh) { mixes = true } }
+    for i in a.doc.layers[l].items { if a.pool[i].sh.mode() > 0 && !rubs_out(a.pool[i].sh) { mixes = true } }
     ai_layer_end(mut q.w.o, a.doc.layers[l].blend, a.doc.layers[l].opacity.to_f64(), mixes)
 }
 /// How many blocks are packed at once: about what every core can do in a moment.

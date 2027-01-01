@@ -1,0 +1,607 @@
+/// Text along a line. The words stay words: they can be typed again, and the letters go along when the line they stand on is given another shape.
+///
+/// The text keeps a copy of its line (`path`), so it also holds where the line was thrown away. The line itself carries a number (`leads`), the text has the same
+/// one (`of`). Nobody has to tell the text that its line was changed: once something in the drawing did, way_step compares the line with the copy, and when they
+/// differ every letter is moved from its place along the old line to its place along the new one. Letters are only moved, never made anew: each keeps its own
+/// colours, and the font does not have to be on this device.
+namespace drawslop
+
+/// off: how far along the line the words begin (or have their middle, or end: see `side`), as a share of its length. flip: they run the other way, on the other side.
+/// rise: how far above the line they stand, in sizes. at: for every letter that can be seen its middle, its line and its width, in sizes. seen: where the first node of
+/// every letter was, and after those all nodes of the first letter: that tells how the text was moved since. on: where (0, 0), (1000, 0) and (0, 1000) of the
+/// copy lie, when the line was moved together with the words; none: where they are.
+@derive(std.Json)
+pub struct OnLine { path: Path = Path {}, of: u64 = 0, off: f32 = 0.0, flip: bool = false, rise: f32 = 0.0, at: Vec<f32> = [], seen: Vec<P> = [], on: Vec<P> = [] }
+/// ask: the next tap says which line. wait: the line it was, until the next frame, or until the fonts are read. fresh: letters that no step back knows of, as long as `marks` is the same.
+/// made, steps: how the drawing was when all texts were last looked at. links: the numbers that copies got for those of their lines.
+pub struct WayHand { ask: bool = false, wait: Option<u64> = .None, fresh: Vec<u64> = [], marks: u64 = 0, made: u32 = 0, steps: [u64; 3] = [0, 0, 0], links: Vec<(u64, u64)> = [] }
+
+/// Back from where this leads.
+pub fn Mat.back(m: Mat) -> Mat {
+    let det = m.a * m.d - m.b * m.c
+    if std.f32.abs(det) < 1.0e-20 { return Mat {} }
+    let k = 1.0 / det
+    let o = Mat { a: m.d * k, b: (0.0 - m.b) * k, c: (0.0 - m.c) * k, d: m.a * k }
+    let at = o.apply(pt(m.e, m.f))
+    Mat { e: 0.0 - at.x, f: 0.0 - at.y, ..o }
+}
+fn Mat.grows(m: Mat) -> f32 { std.f32.sqrt(std.f32.abs(m.a * m.d - m.b * m.c)) }
+fn OnLine.frame(w: OnLine) -> Mat {
+    if w.on.len() != 3 { return Mat {} }
+    Mat { a: (w.on[1].x - w.on[0].x) * 0.001, b: (w.on[1].y - w.on[0].y) * 0.001, c: (w.on[2].x - w.on[0].x) * 0.001, d: (w.on[2].y - w.on[0].y) * 0.001, e: w.on[0].x, f: w.on[0].y }
+}
+fn OnLine.set_frame(mut w: OnLine, m: Mat) { w.on = [m.apply(P {}), m.apply(pt(1000.0, 0.0)), m.apply(pt(0.0, 1000.0))] }
+
+// ---- Along a line
+/// A line as the letters see it: points and how far along each lies. reach: how much of an end says which way it goes on.
+pub struct Road { p: Vec<P> = [], s: Vec<f32> = [], round: bool = false, reach: f32 = 1.0 }
+fn road_of(q: Path, flip: bool, reach: f32) -> Road {
+    let r = Road { round: q.closed, reach: fmax(reach, 0.01) }
+    let v: Vec<P> = []
+    for e in flatten(q, 0.02, 4) { v.push(e.p) }
+    if q.closed && v.len() > 0 { v.push(v[0]) }
+    let n = v.len()
+    let s: f32 = 0.0
+    for k in 0..n {
+        let p = v[if flip { n - 1 - k } else { k }]
+        if r.p.len() > 0 {
+            let d = p.dist(r.p[r.p.len() - 1])
+            if d < 0.00001 { continue }
+            s += d
+        }
+        r.p.push(p)
+        r.s.push(s)
+    }
+    r
+}
+fn Road.len(r: Road) -> f32 { if r.s.len() == 0 { 0.0 } else { r.s[r.s.len() - 1] } }
+/// The place so far along it. Past its ends an open line goes straight on, so no letter gets lost; a closed one goes round.
+fn Road.at(r: Road, s0: f32) -> P {
+    let n = r.p.len()
+    if n == 0 { return P {} }
+    if n == 1 { return r.p[0].add(pt(s0, 0.0)) }
+    let all = r.len()
+    let s = s0
+    if r.round { s = s - std.f32.floor(s / all) * all } else {
+        let near = fmin(r.reach, all)
+        if s < 0.0 { return r.p[0].add(r.heading(0.0, near).mul(s)) }
+        if s > all { return r.p[n - 1].add(r.heading(all - near, all).mul(s - all)) }
+    }
+    let lo: u64 = 0
+    let hi = n - 1
+    while hi - lo > 1 {
+        let m = (lo + hi) / 2
+        if r.s[m] <= s { lo = m } else { hi = m }
+    }
+    r.p[lo].mix(r.p[hi], clampf((s - r.s[lo]) / (r.s[hi] - r.s[lo]), 0.0, 1.0))
+}
+/// Which way it goes between two places on it.
+fn Road.heading(r: Road, from: f32, to: f32) -> P {
+    let d = r.at(to).sub(r.at(from)).unit()
+    if d.len() > 0.5 { return d }
+    // It came back to where it was.
+    let m = (from + to) * 0.5
+    let e = r.at(fmin(m + r.reach * 0.02, fmax(to, m))).sub(r.at(m)).unit()
+    if e.len() > 0.5 { e } else { pt(1.0, 0.0) }
+}
+/// How far along the nearest place lies.
+fn Road.nearest(r: Road, p: P) -> f32 {
+    let best: f32 = 1.0e30
+    let at: f32 = 0.0
+    for k in 1..r.p.len() {
+        let u = r.p[k].sub(r.p[k - 1])
+        let t = clampf(p.sub(r.p[k - 1]).dot(u) / fmax(u.dot(u), 1.0e-12), 0.0, 1.0)
+        let d = r.p[k - 1].mix(r.p[k], t).dist(p)
+        if d < best {
+            best = d
+            at = mixf(r.s[k - 1], r.s[k], t)
+        }
+    }
+    at
+}
+/// What `off` counts from.
+fn Said.hook(q: Said, r: Road) -> f32 { if r.round { 0.0 } else { match q.side { 1 => r.len() * 0.5, 2 => r.len(), _ => 0.0 } } }
+fn Said.road(q: Said) -> Road { if q.way.len() == 0 { Road {} } else { road_of(q.way[0].path, q.way[0].flip, q.size * 0.5) } }
+/// From a letter, in sizes around the middle of its foot, to where it stands. x, y, w: its place as in `at`.
+fn Said.stand(q: Said, r: Road, x: f32, y: f32, w: f32) -> Mat {
+    let k = q.size
+    if q.way.len() == 0 { return Mat { a: k, b: 0.0, c: 0.0, d: k, e: x * k, f: y * k } }
+    let s = q.hook(r) + q.way[0].off * r.len() + x * k
+    // It stands on both its feet: that is steadier on a line drawn by hand than the slope in one point.
+    let half = fmax(w, 0.2) * 0.5 * k
+    if r.round { half = fmin(half, r.len() * 0.2) }
+    let d = r.heading(s - half, s + half)
+    let c = r.at(s)
+    let h = (y - q.way[0].rise) * k
+    Mat { a: d.x * k, b: d.y * k, c: (0.0 - d.y) * k, d: d.x * k, e: c.x - d.y * h, f: c.y + d.x * h }
+}
+/// The middle of all letters, counted from where `off` is, and how wide they are together, in sizes.
+fn letters_span(at: Vec<f32>) -> (f32, f32) {
+    let lo: f32 = 1.0e9
+    let hi: f32 = -1.0e9
+    for i in 0..at.len() / 3 {
+        lo = fmin(lo, at[i * 3] - at[i * 3 + 2] * 0.5)
+        hi = fmax(hi, at[i * 3] + at[i * 3 + 2] * 0.5)
+    }
+    if lo > hi { (0.0, 0.0) } else { ((lo + hi) * 0.5, hi - lo) }
+}
+/// The line without widths and pressure.
+fn bare_way(q: Path, m: Mat) -> Path {
+    let o = Path { closed: q.closed }
+    for e in q.a { o.a.push(Anchor { p: m.apply(e.p), i: m.apply(e.i), o: m.apply(e.o) }) }
+    o
+}
+/// Of a shape with holes the longest outline.
+fn longest_way(s: Shape) -> Option<Path> {
+    let best: Option<Path> = .None
+    let most: f32 = 0.05
+    for q in s.paths {
+        if q.a.len() < 2 { continue }
+        let n: f32 = 0.0
+        let f = flatten(q, 0.5, 2)
+        for k in 1..f.len() { n += f[k].p.dist(f[k - 1].p) }
+        if n > most {
+            most = n
+            best = .Some(q.clone())
+        }
+    }
+    best
+}
+/// Whether the copy, moved by `m`, is this line. loose: how much worse than exact will do.
+fn same_way(w: Path, m: Mat, q: Path, loose: f32) -> bool {
+    if w.a.len() != q.a.len() || w.closed != q.closed { return false }
+    for k in 0..q.a.len() {
+        let (e, f) = (w.a[k], q.a[k])
+        let near = (0.01 + 0.00002 * (std.f32.abs(f.p.x) + std.f32.abs(f.p.y))) * loose
+        if m.apply(e.p).dist(f.p) > near || m.apply(e.i).dist(f.i) > near || m.apply(e.o).dist(f.o) > near { return false }
+    }
+    true
+}
+/// For each of these letters the place of the one that was nearest to it.
+fn places_for(at: Vec<f32>, seen: Vec<P>, now: Vec<P>, n: u64) -> Vec<f32> {
+    let o: Vec<f32> = []
+    for i in 0..n {
+        let best: f32 = 1.0e30
+        let b: u64 = 0
+        for j in 0..std.num.min(at.len() / 3, seen.len()) {
+            let d = seen[j].dist(now[i])
+            if d < best {
+                best = d
+                b = j
+            }
+        }
+        for z in 0..3u64 { o.push(at[b * 3 + z]) }
+    }
+    o
+}
+/// How letters went from `seen` to `now`: in the same way for most of them, or not at all to be told. n: how many letters, the rest are nodes of the first.
+fn way_moved(seen: Vec<P>, now: Vec<P>, n: u64) -> Option<Mat> {
+    let m = Mat {}
+    let same = seen.len() == now.len()
+    // Two letters alone are too few to go by.
+    let most = if n < 3 && same { now.len() } else { n }
+    for turn in 0..2u64 {
+        let good: u64 = 0
+        for i in 0..most {
+            let p = now[i]
+            let big = std.f32.abs(p.x) + std.f32.abs(p.y)
+            if m.apply(seen[i]).dist(p) <= (if turn == 0 { 0.002 + 0.000001 * big } else { 0.05 + 0.0001 * big }) { good += 1 }
+        }
+        if good * 2 > most { return .Some(m) }
+        if turn == 1 { break }
+        let k = if same { now.len() } else { n }
+        let .Some(w) = same_place(seen[0..k].to_vec(), now[0..k].to_vec()) else { return .None }
+        m = w
+    }
+    .None
+}
+
+// ---- Following
+fn App.way_seen(a: App, items: Vec<u64>) -> Vec<P> {
+    let v: Vec<P> = []
+    for i in items {
+        let s: view Shape = a.pool[i].sh
+        v.push(if s.paths.len() > 0 && s.paths[0].a.len() > 0 { s.paths[0].a[0].p } else { P {} })
+    }
+    if items.len() > 0 { v.append_copy(nodes_of(a.pool[items[0]].sh.paths)) }
+    v
+}
+/// Moves the letters of a text, and not what its recipe made of them (live_group.blood: that follows by itself), from where `was` has them to where `q` wants them, and keeps `q` with them. Part of the step that is going on.
+fn App.way_lay(mut a: App, l: u64, g: u64, was: Said, at: Vec<f32>, q: Said, to: Vec<f32>) needs { Host, std.tasks.Tasks } {
+    let items = a.live_firsts(l, g)
+    if at.len() != items.len() * 3 || to.len() != at.len() { return }
+    let (r0, r1) = (was.road(), q.road())
+    let (p0, p1) = (was.place().back(), q.place())
+    let v: Vec<Shape> = []
+    for i in 0..items.len() {
+        let m = p0.then(was.stand(r0, at[i * 3], at[i * 3 + 1], at[i * 3 + 2]).back()).then(q.stand(r1, to[i * 3], to[i * 3 + 1], to[i * 3 + 2])).then(p1)
+        let s = a.pool[items[i]].sh.clone()
+        s.map(m)
+        s.brush.size = s.brush.size * m.grows()
+        v.push(move s)
+    }
+    if a.way.marks == a.marks && same_ids(a.way.fresh, items) {
+        for i in 0..items.len() { a.pool[items[i]].sh = v[i].clone() }
+        a.rebuild_all(items)
+    } else {
+        // A step back has the letters as they were.
+        let new = a.alloc_all(move v)
+        let to_: Vec<u64> = Vec.filled(a.pool.len(), 0)
+        for i in 0..items.len() { to_[items[i]] = new[i] + 1 }
+        for i in mut a.doc.layers[l].items { if to_[i] > 0 { i = to_[i] - 1 } }
+        for k in mut a.doc.layers[l].groups { for i in mut k.items { if to_[i] > 0 { i = to_[i] - 1 } } }
+        for i in 0..items.len() { a.book.follow(items[i], [new[i]]) }
+        for i in mut a.sel { if to_[i] > 0 { i = to_[i] - 1 } }
+        a.way.fresh = new.clone()
+        a.way.marks = a.marks
+        items = move new
+    }
+    let k = q.clone()
+    if k.way.len() > 0 {
+        k.way[0].at = to.clone()
+        k.way[0].seen = a.way_seen(items)
+    }
+    a.doc.layers[l].groups[g].said = [move k]
+    a.soil(l)
+    a.nav_new = true
+    a.frames = 3
+}
+/// Has every text that stands on a line go along with what was done to it. Called for each frame, and looks only when something was changed.
+pub fn App.way_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.way.wait is .Some(id) { if a.text_.rows.len() > 0 || a.text_.here {
+        a.way.wait = .None
+        a.way_put(id)
+    } }
+    if a.lift.on || a.drag == .Erase || a.drag == .Ink || a.bend.due { return }
+    let steps: [u64; 3] = [a.marks, a.undo.len(), a.redo.len()]
+    if a.way.made == a.made && a.way.steps[0] == steps[0] && a.way.steps[1] == steps[1] && a.way.steps[2] == steps[2] { return }
+    let v: Vec<(u64, u64)> = []
+    for l in 0..a.doc.layers.len() { for g in 0..a.doc.layers[l].groups.len() {
+        let k: view Group = a.doc.layers[l].groups[g]
+        if !k.hide && k.said.len() > 0 && k.said[0].way.len() > 0 && k.items.len() > 0 { v.push((l, g)) }
+    } }
+    let late = false
+    if v.len() > 0 {
+        let lines = a.way_lines()
+        for q in v { if !a.way_follow(q.0, q.1, lines) { late = true } }
+    }
+    a.way.made = if late { 0 } else { a.made }
+    a.way.steps = steps
+}
+/// The shapes some text stands on: their numbers, the layers they are on, and which they are.
+fn App.way_lines(a: App) -> Vec<(u64, u64, u64)> {
+    let v: Vec<(u64, u64, u64)> = []
+    for l in 0..a.doc.layers.len() { for i in a.doc.layers[l].items { if a.pool[i].sh.leads is .Some(n) { v.push((n, l, i)) } } }
+    v
+}
+/// One text. False when it has to wait until the hand lets go.
+fn App.way_follow(mut a: App, l: u64, g: u64, lines: Vec<(u64, u64, u64)>) -> bool needs { Host, std.tasks.Tasks } {
+    let items = a.live_firsts(l, g)
+    let q = a.doc.layers[l].groups[g].said[0].clone()
+    let n = items.len()
+    let now = a.way_seen(items)
+    let w = q.way[0].clone()
+    let moved: Option<Mat> = .Some(Mat {})
+    if n == 0 || w.at.len() < 3 || w.seen.len() < w.at.len() / 3 {
+        // Nothing to go by, as no file of this app has it.
+        return true
+    }
+    if w.at.len() != n * 3 { w.at = places_for(w.at, w.seen, now, n) } else { moved = way_moved(w.seen, now, n) }
+    let m = moved ?? Mat {}
+    let went = m.a != 1.0 || m.b != 0.0 || m.c != 0.0 || m.d != 1.0 || m.e != 0.0 || m.f != 0.0
+    let from = w.frame()
+    let to = from.then(m)
+    // Which line: the one on its own layer, for a copy of a layer has a copy of the line. Cut in two it is not that line any more.
+    let found: Option<Path> = .None
+    let cut = false
+    if w.of > 0 {
+        let here: Vec<u64> = []
+        let all: Vec<u64> = []
+        for e in lines { if e.0 == w.of && !all.contains(e.2) { all.push(e.2) } }
+        for e in lines { if e.0 == w.of && e.1 == l && !here.contains(e.2) { here.push(e.2) } }
+        let pick = if here.len() == 1 { here.clone() } else { all.clone() }
+        if pick.len() == 1 { found = longest_way(a.pool[pick[0]].sh) } else { if pick.len() > 1 {
+            cut = true
+            for i in pick { if cut { if longest_way(a.pool[i].sh) is .Some(p) { if same_way(w.path, from, p, 1.0) || went && same_way(w.path, to, p, 8.0) {
+                cut = false
+                found = .Some(p)
+            } } } }
+        } }
+    }
+    if went { q.put(q.place().then(m)) }
+    let lay: Option<Path> = .None
+    if cut { w.of = 0 } else { if found is .Some(p) {
+        if !same_way(w.path, from, p, 1.0) {
+            if went && same_way(w.path, to, p, 8.0) {
+                // Words and line went together.
+                let (u, v) = (nodes_of([w.path.clone()]), nodes_of([p.clone()]))
+                w.set_frame(same_place(u, v) ?? to)
+            } else {
+                let new = bare_way(p, from.back())
+                // Letters that were pulled out of shape together with their line are right as they are.
+                if moved.is_some() { lay = .Some(new) } else { w.path = new }
+            }
+        }
+    } else { if went { w.set_frame(to) } } }
+    w.seen = now
+    q.way = [w.clone()]
+    if lay is .Some(p) {
+        if a.drag != .None && a.drag != .Ui && a.points_of(items) > 60000 { return false }
+        let new = q.clone()
+        new.way[0].path = p.clone()
+        a.way_lay(l, g, q, w.at, new, w.at)
+        return true
+    }
+    a.doc.layers[l].groups[g].said = [move q]
+    true
+}
+/// Copies of lines get numbers of their own, which their texts take over in regroup.
+fn App.way_copies(mut a: App, mut v: Vec<Shape>) {
+    a.way.links.clear()
+    let any = false
+    for s in v { if s.leads.is_some() { any = true } }
+    if !any { return }
+    let top = a.new_lead()
+    for s in mut v { if s.leads is .Some(n) {
+        let new: Option<u64> = .None
+        for e in a.way.links { if e.0 == n { new = .Some(e.1) } }
+        if new.is_none() {
+            new = .Some(top + a.way.links.len())
+            a.way.links.push((n, top + a.way.links.len()))
+        }
+        s.leads = new
+    } }
+}
+/// A copy of a text without its line stands by itself.
+fn App.way_copied(a: App, mut v: Vec<Said>) {
+    for q in mut v { for w in mut q.way {
+        let of: u64 = 0
+        for e in a.way.links { if e.0 == w.of { of = e.1 } }
+        w.of = of
+    } }
+}
+/// A number no line or text has.
+fn App.new_lead(a: App) -> u64 {
+    let n: u64 = 1
+    for e in a.pool { if e.sh.leads is .Some(k) { if k >= n { n = k + 1 } } }
+    for l in a.doc.layers { for g in l.groups { for q in g.said { for w in q.way { if w.of >= n { n = w.of + 1 } } } } }
+    n
+}
+
+// ---- What the buttons do
+/// The text that is selected, by itself or with one other shape: its layer, its group, and that shape.
+pub fn App.way_pair(a: App) -> Option<(u64, u64, Option<u64>)> {
+    if a.text_group() is .Some(q) { return .Some((q.0, q.1, .None)) }
+    if a.sel.len() < 2 { return .None }
+    for q in a.sel_groups() {
+        let g: view Group = a.doc.layers[q.0].groups[q.1]
+        if g.said.len() == 0 || g.items.len() + 1 != a.sel.len() { continue }
+        for i in a.sel { if !g.items.contains(i) && a.doc.layers[q.0].group_with(i).is_none() { return .Some((q.0, q.1, .Some(i))) } }
+    }
+    .None
+}
+/// The rows for it in the list of the button Shape.
+fn App.way_words(a: App) -> Vec<(u64, str)> {
+    let .Some(q) = a.way_pair() else { return [] }
+    if q.2.is_none() && a.doc.layers[q.0].groups[q.1].said[0].way.len() > 0 { return [(624001, "Flip text"), (624002, "Off the line")] }
+    [(624000, "Text on line")]
+}
+pub fn App.way_do(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(q) = a.way_pair() else { return }
+    if a.doc.layers[q.0].groups[q.1].lock { return a.say("That text is locked") }
+    if a.sel_shut() { return }
+    match id {
+        624000 => {
+            if !a.text_.asked { a.ask_fonts() }
+            a.tying = false
+            a.book.space = 0
+            if q.2 is .Some(i) { return a.way_put(i) }
+            a.way.ask = true
+            a.say("Now tap the line or shape the words should follow")
+        }
+        624001 => a.way_flip(q.0, q.1)
+        624002 => a.way_off(q.0, q.1)
+        _ => {}
+    }
+}
+/// A tap on the drawing while it asks for the line.
+pub fn App.way_tap(mut a: App, p: P) {
+    a.way.ask = false
+    let n = a.doc.layers.len()
+    for slack in [0.0f32, 12.0 * a.px() * a.dpi] { for k in 0..n {
+        let l = n - 1 - k
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost { continue }
+        let m = a.doc.layers[l].items.len()
+        for j in 0..m {
+            let i = a.doc.layers[l].items[m - 1 - j]
+            if !a.sel.contains(i) && way_fits(a.pool[i].sh) && hits(a, i, p, slack) {
+                // The next frame does it, or the one that has the fonts.
+                a.way.wait = .Some(i)
+                a.frames = 3
+                if a.text_.rows.len() == 0 && !a.text_.here { a.say("Looking for fonts") }
+                return
+            }
+        }
+    } }
+    a.say("There is no line there. Choose Text on line once more to try again")
+}
+fn way_fits(s: Shape) -> bool { !erases(s) && !smears(s) && longest_way(s).is_some() }
+/// Puts the selected text on this line.
+fn App.way_put(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.way.ask = false
+    let .Some(z) = a.way_pair() else { return }
+    let (l, g) = (z.0, z.1)
+    let home = a.layer_of(id)
+    if home.is_none() || a.doc.layers[l].groups[g].items.contains(id) { return }
+    if !way_fits(a.pool[id].sh) { return a.say("Words need a line or a shape to follow") }
+    if a.text_.rows.len() == 0 && !a.text_.here {
+        a.way.wait = .Some(id)
+        return a.say("Looking for fonts")
+    }
+    let path = longest_way(a.pool[id].sh) ?? return
+    if a.doc.layers[l].groups[g].said[0].way.len() > 0 { let _ = a.way_follow(l, g, a.way_lines()) }
+    let was = a.doc.layers[l].groups[g].said[0].clone()
+    let items = a.live_firsts(l, g)
+    let at: Vec<f32> = []
+    if was.way.len() > 0 { at = was.way[0].at.clone() } else {
+        // Where every letter stands now.
+        let here = a.font_here(was)
+        let .Some(f) = a.own_font(here) else { return a.say("The font of this text is not on this device. Choose another one with Edit text first") }
+        let m = a.text_place(l, g)
+        was.put(m)
+        here.put(m)
+        let v = said_laid(f, here)
+        let first: Vec<P> = []
+        for r in v.0 { first.push(r[0].a[0].p) }
+        at = if first.len() == items.len() { v.1.clone() } else { places_for(v.1, first, a.way_seen(items), items.len()) }
+    }
+    if at.len() != items.len() * 3 { return }
+    a.mark()
+    // The line gets its number. One that leads already leads this text too.
+    let s = a.pool[id].sh.clone()
+    let of = s.leads ?? a.new_lead()
+    let wide: f32 = 0.0
+    if s.stroke { for q in s.paths { for e in q.a { wide = fmax(wide, e.w) } } }
+    wide = wide * s.brush.size * 0.5
+    if s.leads.is_none() {
+        s.leads = .Some(of)
+        let new = a.alloc(move s)
+        a.swap_in(id, [new])
+    }
+    let q = was.clone()
+    // As large as it is on the page.
+    q.size = fmax(was.size * was.place().grows(), 0.1)
+    q.put(Mat {})
+    // Just clear of the line that is drawn.
+    let w = OnLine { path: bare_way(path, Mat {}), of: of, rise: fmin(wide / q.size + 0.05, 0.8) }
+    let r = road_of(w.path, false, q.size * 0.5)
+    let (mid, all) = letters_span(at)
+    if path.closed {
+        // Around the outside, with its middle at the top.
+        let ring = r.p.clone()
+        w.flip = area(ring) < 0.0
+        r = road_of(w.path, w.flip, q.size * 0.5)
+        let top: u64 = 0
+        for k in 0..r.p.len() { if r.p[k].y < r.p[top].y { top = k } }
+        w.off = (r.s[top] - mid * q.size) / r.len()
+        w.off = w.off - std.f32.floor(w.off)
+    } else { w.flip = r.p[r.p.len() - 1].x < r.p[0].x }
+    q.way = [move w]
+    a.way_lay(l, g, was, at, q, at)
+    a.sel = a.doc.layers[l].groups[g].items.clone()
+    a.within = .None
+    a.nodes.clear()
+    a.soil(home ?? l)
+    a.changed = true
+    a.say(if all * q.size > r.len() * 1.001 { "The words are longer than the line. Make them smaller with Edit text, or make the line longer" } else { "The words follow the line. Drag the round handle to slide them" })
+}
+/// To the other side of the line, in the same place along it.
+fn App.way_flip(mut a: App, l: u64, g: u64) needs { Host, std.tasks.Tasks } {
+    let _ = a.way_follow(l, g, a.way_lines())
+    let was = a.doc.layers[l].groups[g].said[0].clone()
+    let at = was.way[0].at.clone()
+    let r = was.road()
+    if r.len() <= 0.0 { return }
+    a.mark()
+    let q = was.clone()
+    let mid = letters_span(at).0 * q.size
+    let c = was.hook(r) + was.way[0].off * r.len() + mid
+    let off = (r.len() - c - mid - was.hook(r)) / r.len()
+    q.way[0].flip = !q.way[0].flip
+    q.way[0].off = if r.round { off - std.f32.floor(off) } else { off }
+    a.way_lay(l, g, was, at, q, at)
+}
+/// Straight again, where it stands.
+fn App.way_off(mut a: App, l: u64, g: u64) needs { Host, std.tasks.Tasks } {
+    let _ = a.way_follow(l, g, a.way_lines())
+    let was = a.doc.layers[l].groups[g].said[0].clone()
+    let at = was.way[0].at.clone()
+    let items = a.live_firsts(l, g)
+    a.mark()
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    for i in items {
+        lo = pt(fmin(lo.x, a.pool[i].lo.x), fmin(lo.y, a.pool[i].lo.y))
+        hi = pt(fmax(hi.x, a.pool[i].hi.x), fmax(hi.y, a.pool[i].hi.y))
+    }
+    let q = was.clone()
+    q.way = []
+    q.size = fmax(was.size * was.place().grows(), 0.1)
+    let low: f32 = 0.0
+    for i in 0..at.len() / 3 { low = fmax(low, at[i * 3 + 1]) }
+    let c = lo.mix(hi, 0.5)
+    q.put(Mat.shift(c.x - letters_span(at).0 * q.size, c.y + (0.35 - low * 0.5) * q.size))
+    a.way_lay(l, g, was, at, q, at)
+    a.say("The words are straight again. The line is still there")
+}
+/// How far above the line, from the text panel. Dragging the slider is one step.
+fn App.way_rise(mut a: App, by: f32) needs { Host, std.tasks.Tasks } {
+    let .Some(z) = a.text_group() else { return }
+    if a.doc.layers[z.0].groups[z.1].said[0].way.len() == 0 { return }
+    if a.doc.layers[z.0].groups[z.1].lock { return a.say("That text is locked") }
+    if a.sel_shut() { return }
+    let _ = a.way_follow(z.0, z.1, a.way_lines())
+    let was = a.doc.layers[z.0].groups[z.1].said[0].clone()
+    if a.text_.kind != 7 || a.marks != a.text_.marks {
+        a.mark()
+        a.text_.marks = a.marks
+        a.text_.kind = 7
+    }
+    let q = was.clone()
+    q.way[0].rise = by
+    let at = was.way[0].at.clone()
+    a.way_lay(z.0, z.1, was, at, q, at)
+    a.changed = true
+}
+
+// ---- The handle on the page
+/// Where the words begin on the line, and the handle a little below it on the screen.
+fn App.way_knob(a: App) -> Option<(P, P)> {
+    if a.lives.on { return .None }
+    let z = a.text_group() ?? return .None
+    let q: view Said = a.doc.layers[z.0].groups[z.1].said[0]
+    if q.way.len() == 0 || a.doc.layers[z.0].groups[z.1].lock { return .None }
+    let r = q.road()
+    if r.len() <= 0.0 { return .None }
+    let s = q.hook(r) + q.way[0].off * r.len()
+    let c = r.at(s)
+    let d = r.heading(s - r.reach * 0.2, s + r.reach * 0.2)
+    let m = q.place()
+    let at = a.screen(m.apply(c))
+    let down = a.screen(m.apply(c.add(d.perp().mul(fmax(q.size, 1.0))))).sub(at).unit()
+    .Some((m.apply(c), at.add(down.mul(34.0 * a.dpi))))
+}
+pub fn App.way_grab(mut a: App, sp: P) -> bool {
+    if a.bend.on || a.grad.on || a.lives.on { return false }
+    let .Some(k) = a.way_knob() else { return false }
+    if k.1.dist(sp) > 20.0 * a.dpi { return false }
+    a.grab = a.world(sp).sub(k.0)
+    true
+}
+pub fn App.way_slide(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
+    let .Some(z) = a.text_group() else { return }
+    if a.doc.layers[z.0].groups[z.1].said[0].way.len() == 0 { return }
+    if !a.moved {
+        let _ = a.way_follow(z.0, z.1, a.way_lines())
+        a.mark()
+        a.moved = true
+    }
+    let was = a.doc.layers[z.0].groups[z.1].said[0].clone()
+    let r = was.road()
+    if r.len() <= 0.0 { return }
+    let q = was.clone()
+    let off = (r.nearest(was.place().back().apply(p.sub(a.grab))) - was.hook(r)) / r.len()
+    q.way[0].off = off
+    let at = was.way[0].at.clone()
+    a.way_lay(z.0, z.1, was, at, q, at)
+}
+pub fn App.way_overlay(mut a: App, c: Col) {
+    let .Some(k) = a.way_knob() else { return }
+    let d = a.dpi
+    let at = a.screen(k.0)
+    a.line(at, k.1, 1.6 * d, c)
+    a.dot(at, 3.0 * d, c)
+    a.dot(k.1, 9.0 * d, c)
+    a.dot(k.1, 7.0 * d, rgb(0xffffff))
+    a.dot(k.1, 3.0 * d, c)
+}

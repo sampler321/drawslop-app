@@ -1,0 +1,273 @@
+namespace drawslop
+
+/// A key goes down and up. flags: 8 Ctrl, 16 Shift, 32 Alt, 64 when it says itself again.
+fn strike(mut a: App, key: u32, flags: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let _ = a.event(Ev { kind: 5, key: key, flags: flags })
+    let _ = a.event(Ev { kind: 6, key: key, flags: flags & 56 })
+    a.build_ui()
+}
+fn three_boxes(mut a: App) needs { Host, std.tasks.Tasks } {
+    for i in 0..3u64 {
+        let x = 200.0 + i.to_f32() * 20.0
+        let _ = a.add(Shape { paths: [poly_path([pt(x, 200.0), pt(x + 200.0, 200.0), pt(x + 200.0, 400.0), pt(x, 400.0)])], fill: true })
+    }
+    a.undo.clear()
+}
+test "the size keys are about the eraser while that is in hand, as the slider is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.erase_how = 1
+        let (b, e) = (a.brush.size, a.eraser)
+        strike(mut a, 69, 0)
+        strike(mut a, 221, 0)
+        assert a.brush.size == b && a.eraser > e
+        strike(mut a, 219, 16)
+        assert a.eraser < e
+        strike(mut a, 66, 0)
+        e = a.eraser
+        strike(mut a, 219, 0)
+        assert a.brush.size < b && a.eraser == e
+        // The round button locked on: the brush rubs out.
+        a.circ_lock = true
+        b = a.brush.size
+        strike(mut a, 221, 0)
+        assert a.brush.size == b && a.eraser > e
+        for _ in 0..200u64 { strike(mut a, 221, 80) }
+        assert a.eraser <= SIZE_MAX
+    }
+}
+test "a key does nothing to a line that is being drawn" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        three_boxes(mut a)
+        a.mark()
+        let n = a.undo.len()
+        drag_at(mut a, 1, 0, 600.0, 400.0)
+        drag_at(mut a, 2, 0, 640.0, 420.0)
+        assert a.drag == .Ink
+        for k in [69u32, 86, 76, 34, 46, 81] { strike(mut a, k, 0) }
+        strike(mut a, 90, 8)
+        strike(mut a, 69, 8)
+        assert a.drag == .Ink && a.tool == .Brush && a.undo.len() == n && a.pop == .None && a.doc.layers[0].items.len() == 3
+        drag_at(mut a, 3, 0, 700.0, 440.0)
+        strike(mut a, 69, 0)
+        assert a.tool == .Eraser
+    }
+}
+test "the menu of a Mac means a line, whatever key that has, and a moved undo stops a fill" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.mark()
+        a.new_layer("Two")
+        a.keys.put(K_UNDO, false, ctrl_key(85))
+        strike(mut a, 90, 8)
+        assert a.doc.layers.len() == 2
+        strike(mut a, 2019, 0)
+        assert a.doc.layers.len() == 1
+        // Past the end of the list, and the back button of a tablet, mean no line.
+        strike(mut a, 2999, 0)
+        a.pour.on = true
+        assert !a.pour_event(Ev { kind: 5, key: 90, flags: 8 }) && a.pour.on
+        assert a.pour_event(Ev { kind: 5, key: 85, flags: 8 }) && !a.pour.on
+        a.pour.on = true
+        assert a.pour_event(Ev { kind: 5, key: 2019 }) && !a.pour.on
+        // It can be chosen for a line that waits as well.
+        a.pop = .Keys
+        a.keys.wait = .Some(0)
+        let _ = a.event(Ev { kind: 5, key: 2031 })
+        assert a.keys.now(0).is(ctrl_key(83))
+    }
+}
+test "opacity by key: in steps of five, by number, for the eraser as well, and never nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.brush.opacity = 0.43
+        strike(mut a, 79, 0)
+        assert near_key(a.brush.opacity, 0.45) && a.toast == "Opacity 45%"
+        strike(mut a, 79, 16)
+        strike(mut a, 79, 16)
+        assert near_key(a.brush.opacity, 0.35)
+        for _ in 0..20u64 { strike(mut a, 79, 80) }
+        assert near_key(a.brush.opacity, 0.02)
+        strike(mut a, 55, 0)
+        assert near_key(a.brush.opacity, 0.7)
+        strike(mut a, 48, 0)
+        assert a.brush.opacity == 1.0
+        // What takes lines away completely knows no half.
+        a.tool = .Eraser
+        a.erase_how = 1
+        a.erase_op = 0.8
+        strike(mut a, 50, 0)
+        assert a.erase_op == 0.8 && a.brush.opacity == 1.0
+        a.erase_how = 0
+        strike(mut a, 50, 0)
+        assert near_key(a.erase_op, 0.2)
+    }
+}
+fn near_key(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+test "Q goes back and forth between two brushes, a favourite has its key, and neither touches lines that try brushes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        strike(mut a, 81, 0)
+        a.pick_brush(1)
+        a.pick_brush(4)
+        strike(mut a, 81, 0)
+        assert a.preset == 1
+        strike(mut a, 81, 0)
+        assert a.preset == 4
+        a.act(57, false)
+        assert a.preset == 4 && a.toast.contains("favourite 1")
+        a.star(2)
+        a.act(57, false)
+        assert a.preset == 2
+        three_boxes(mut a)
+        a.sel = [0]
+        a.swap = true
+        strike(mut a, 81, 0)
+        assert a.preset == 2 && a.swap_to.is_none()
+        a.second = true
+        strike(mut a, 68, 0)
+        assert !a.second && a.col.r == 0.0 && a.col2.r == 1.0
+    }
+}
+test "each key for layers is one step back, and goes past a closed folder" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(5)
+        a.undo.clear()
+        a.cur = 0
+        a.doc.folders = [Folder { id: 7, name: "F", shut: true }]
+        a.doc.layers[1].folder = 7
+        a.doc.layers[2].folder = 7
+        strike(mut a, 33, 0)
+        assert a.cur == 3
+        strike(mut a, 34, 0)
+        assert a.cur == 0
+        strike(mut a, 34, 0)
+        assert a.cur == 0 && a.toast.contains("lowest")
+        a.cur = 4
+        strike(mut a, 33, 0)
+        assert a.cur == 4 && a.undo.len() == 0
+        // 75 hide, 76 lock, 47 new, 77 delete, 78 only this, 48 merge down.
+        for i in [75u64, 76, 47, 77, 78, 48] {
+            a.cur = 4
+            let was = step_told(a)
+            a.act(i, false)
+            assert step_told(a) != was && a.undo.len() == 1
+            a.do_undo()
+            assert step_told(a) == was && a.undo.len() == 0
+            // Held down it happens once.
+            a.act(i, true)
+            assert step_told(a) == was && a.undo.len() == 0
+        }
+        // Several picked: the key is about all of them.
+        a.pop = .Layers
+        a.book.many = [a.doc.layers[3].tex, a.doc.layers[4].tex]
+        a.act(75, false)
+        assert !a.doc.layers[3].visible && !a.doc.layers[4].visible && a.undo.len() == 1
+        strike(mut a, 76, 0)
+        assert a.pop == .None
+        a.zen = true
+        strike(mut a, 76, 0)
+        assert a.pop == .Layers && !a.zen
+    }
+}
+test "one step forward and back: over one neighbour, over a group as a whole, and within a group" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        three_boxes(mut a)
+        let v = a.doc.layers[0].items.clone()
+        a.tool = .Select
+        a.sel = [v[0]]
+        strike(mut a, 221, 8)
+        assert a.doc.layers[0].items == [v[1], v[0], v[2]] && a.undo.len() == 1
+        strike(mut a, 221, 8)
+        strike(mut a, 221, 8)
+        assert a.doc.layers[0].items == [v[1], v[2], v[0]] && a.undo.len() == 2 && a.toast.contains("front")
+        strike(mut a, 219, 24)
+        assert a.doc.layers[0].items == v
+        // 1 and 2 are a group: 0 goes over both.
+        a.sel = [v[1], v[2]]
+        a.group_sel()
+        a.undo.clear()
+        a.sel = [v[0]]
+        a.act(80, false)
+        assert a.doc.layers[0].items == [v[1], v[2], v[0]] && unsound(a) == ""
+        a.within = .Some(a.doc.layers[0].groups[0].id)
+        a.sel = [v[1]]
+        a.act(80, false)
+        assert a.doc.layers[0].items == [v[2], v[1], v[0]] && a.doc.layers[0].groups[0].items == [v[2], v[1]] && unsound(a) == ""
+        // Nothing selected, then nothing happens.
+        a.act(81, false)
+        assert a.sel.len() == 0 && a.within.is_none()
+        let n = a.undo.len()
+        a.act(79, false)
+        assert a.undo.len() == n
+    }
+}
+test "what is selected fills the window, turned or mirrored, and the keys for the view keep the middle" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        three_boxes(mut a)
+        a.act(67, false)
+        assert a.toast.contains("Select")
+        for flip in [false, true] { for turn in [0.0f32, 0.7] {
+            a.flipped = flip
+            a.rot = turn
+            a.sel = a.doc.layers[0].items.clone()
+            a.act(67, false)
+            let b = a.sel_box()
+            assert a.screen(b.0.mix(b.1, 0.5)).dist(a.middle()) < 0.5 && a.rot == turn
+            for p in [b.0, b.1, pt(b.0.x, b.1.y), pt(b.1.x, b.0.y)] {
+                let s = a.screen(p)
+                assert s.x > 0.0 && s.y > a.top() && s.x < a.w && s.y < a.h
+            }
+        } }
+        let c = a.world(a.middle())
+        strike(mut a, 187, 8)
+        strike(mut a, 49, 8)
+        a.act(68, false)
+        assert near_key(a.zoom, a.dpi) && a.world(a.middle()).dist(c) < 0.1
+        strike(mut a, 82, 16)
+        assert near_key(a.rot, 0.0)
+    }
+}
+test "any keys in any order leave a drawing that is sound, and each step back is exact" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for seed in 0..6u64 {
+            let a = touch_desk()
+            three_boxes(mut a)
+            a.tool = .Select
+            let story = ""
+            for step in 0..60u64 {
+                let n = seed * 997 + step
+                let i = (rand01(n * 13 + 5) * 86.99).to_u64()
+                // Not the ones that ask for a file, or leave the drawing.
+                if i >= 31 && i <= 34 || i == 40 || i == 23 { continue }
+                a.now += 800.0
+                story = "$story $i"
+                let steps = a.undo.len()
+                let was = step_told(a)
+                let c = a.keys.now(i)
+                if c.key == 0 || c.key > 1000 { a.act(i, false) } else {
+                    let _ = a.event(Ev { kind: 5, key: c.key, flags: (if c.ctrl { 8u32 } else { 0u32 }) + (if c.shift { 16u32 } else { 0u32 }) })
+                    let _ = a.event(Ev { kind: 6, key: c.key })
+                }
+                a.typing = false
+                if step % 9 == 3 { a.sel = a.free_items(a.cur) }
+                a.build_ui()
+                let why = unsound(a)
+                if !why.is_empty() { bad = "$bad\nseed $seed:$story: $why" }
+                if a.undo.len() == steps + 1 && i != K_REDO {
+                    let now = step_told(a)
+                    a.do_undo()
+                    if step_told(a) != was { bad = "$bad\nseed $seed:$story: undo is not what was there" }
+                    a.do_redo()
+                    if step_told(a) != now { bad = "$bad\nseed $seed:$story: redo is not what came of it" }
+                }
+                if bad.len() > 500 { break }
+            }
+        }
+        assert bad == ""
+    }
+}

@@ -1,0 +1,82 @@
+/// The curve a hand can bend.
+namespace drawslop
+
+test "a straight curve gives back every pressure to the bit" {
+    for i in 0..=1000u64 {
+        let v = i.to_f32() / 1000.0
+        assert Curve {}.at(v) == v
+    }
+    assert Curve {}.at(-0.5) == -0.5 && Curve {}.at(1.5) == 1.5
+}
+test "wherever its points are dragged a curve never falls and stays between nothing and all" {
+    let c = Curve {}
+    let n: u64 = 7
+    for i in 0..3000u64 {
+        n = (n * 7919 + 104729) % 1000003
+        // Also far outside the field.
+        let to = pt((n % 1999).to_f32() / 800.0 - 0.7, ((n / 7) % 1999).to_f32() / 800.0 - 0.7)
+        c = c.moved(n % 4, to)
+        assert c.fixed().same(c)
+        let was: f32 = -1.0
+        for k in 0..=60u64 {
+            let q = c.at(k.to_f32() / 60.0)
+            assert q >= was && q >= 0.0 && q <= 1.0
+            was = q
+        }
+        // It goes through its points.
+        assert std.f32.abs(c.at(c.a.x) - c.a.y) < 0.0001 && std.f32.abs(c.at(c.b.x) - c.b.y) < 0.0001
+    }
+}
+test "the ends say what gives nothing and when all is there" {
+    let c = Curve {}.moved(0, pt(0.2, 0.05)).moved(3, pt(0.8, 0.97))
+    assert c.at(0.2) == 0.0 && c.at(0.25) > 0.0 && c.at(0.8) == 1.0 && c.at(0.75) < 1.0
+    let q = Curve {}.moved(0, pt(0.02, 0.3)).moved(3, pt(0.99, 0.7))
+    assert q.at(0.0) == 0.3 && q.at(1.0) == 0.7
+}
+test "a curve from a damaged file is put right" {
+    let none: f32 = 0.0
+    for c in [Curve { lo: pt(none / none, 3.0), a: pt(-5.0, 9.0), b: pt(0.1, -2.0), hi: pt(0.0, 0.0) }, Curve { a: pt(1.0, 1.0), b: pt(0.0, 0.0) }, Curve { lo: pt(1.0, 0.0), hi: pt(none / none, none / none) }] {
+        let q = c.fixed()
+        let was: f32 = 0.0
+        for k in 0..=100u64 {
+            let v = q.at(k.to_f32() / 100.0)
+            assert v >= was && v <= 1.0
+            was = v
+        }
+        assert was > 0.0
+    }
+    // What is in a file comes back as it was.
+    let c = Curve {}.moved(1, pt(0.2, 0.5))
+    assert (((try std.json.decode<Curve>(std.json.encode(c))).ok() ?? Curve {})).same(c)
+}
+test "softer and firmer as a curve are nearly the slider's" {
+    for f in [-1.0f32, -0.5, -0.2, 0.3, 0.7, 1.0] {
+        let c = curve_like(std.f32.pow(2.5, f))
+        for k in 4..50u64 {
+            let v = k.to_f32() / 50.0
+            assert std.f32.abs(c.at(v) - felt(v, f)) < 0.06
+        }
+    }
+    assert curve_like(1.0).plain()
+}
+test "a point of the curve follows the pen from where it lies, and a press without moving changes nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App { w: 800.0, h: 600.0, font: Vec.filled(380, Glyph {}) }
+        // The field inside is 200 by 200, its corner at 112, 312.
+        let c = Curve {}
+        a.hover = true
+        a.down = true
+        a.press = true
+        a.mouse = pt(112.0 + 72.0, 312.0 - 60.0)
+        c = a.curve_box(609999, 100.0, 100.0, 224.0, 224.0, "Curve", c, 0.5)
+        assert std.f32.abs(c.a.x - 0.33333) < 0.0001 && std.f32.abs(c.a.y - 0.33333) < 0.0001 && a.busy
+        a.press = false
+        a.mouse = a.mouse.add(pt(-20.0, -40.0))
+        c = a.curve_box(609999, 100.0, 100.0, 224.0, 224.0, "Curve", c, -1.0)
+        assert std.f32.abs(c.a.x - 0.23333) < 0.001 && std.f32.abs(c.a.y - 0.53333) < 0.001 && c.b.x == Curve {}.b.x
+        // Let go: it stays, wherever the pen goes.
+        a.down = false
+        a.mouse = pt(300.0, 120.0)
+        assert a.curve_box(609999, 100.0, 100.0, 224.0, 224.0, "Curve", c, -1.0).same(c)
+    }
+}

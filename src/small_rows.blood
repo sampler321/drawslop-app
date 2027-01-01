@@ -1,0 +1,152 @@
+/// The small settings of a brush in the Studio, see small.blood. Each stands on the page where one would look for it; which page has which is said here.
+namespace drawslop
+
+/// Whether these belong to a brush at all: live water and live oil have ways of their own, and what smudges has no strength that fades.
+pub fn Brush.takes_small(b: Brush) -> bool { b.mode != MODE_WATER && b.mode != MODE_OIL }
+
+/// The stroke as a whole: how soon it runs pale, and how calm the pressure is. Calming is done while drawing, so chosen strokes don't show it.
+pub fn App.small_stroke(mut a: App, b: Brush, mut p: Rows) -> Brush {
+    let s = b.small ?? Quirks {}
+    if b.takes_small() {
+        s.fall = a.slider(612000, p.x, p.next(ROW), p.w, "Fades along the stroke", s.fall, 0.0, 1.0, 1.0, 0)
+    }
+    if !a.restyles() { s.calm = a.slider(612001, p.x, p.next(ROW), p.w, "Calmer pressure", s.calm, 0.0, 1.0, 1.0, 0) }
+    b.with_small(s)
+}
+/// Whether the Studio changes strokes that are there already.
+fn App.restyles(a: App) -> bool { a.sel.len() > 0 }
+/// The ends: how thick they stay, and how the paint comes and goes there.
+pub fn App.small_ends(mut a: App, b: Brush, mut p: Rows) -> Brush {
+    if !b.takes_small() { return b }
+    let s = b.small ?? Quirks {}
+    s.fade_in = a.slider(612010, p.x, p.next(ROW), p.w, "Start fades in", s.fade_in, 0.0, 8.0, 2.0, 1)
+    s.fade_out = a.slider(612011, p.x, p.next(ROW), p.w, "End fades out", s.fade_out, 0.0, 8.0, 2.0, 1)
+    // Without a taper there is no point to keep thick.
+    if b.taper_in + b.taper_out > 0.0 { s.blunt = a.slider(612012, p.x, p.next(ROW), p.w, "Thickness left at the ends", s.blunt, 0.0, 1.0, 1.0, 0) }
+    b.with_small(s)
+}
+/// A setting to both sides of nothing, from -1 to 1. Pulled near its middle it is nothing at all, so that is easy to find again.
+fn App.snug_slider(mut a: App, id: u64, mut p: Rows, s: str, v: f32) -> f32 {
+    let n = a.middle_slider(id, p.x, p.next(ROW), p.w, s, v, 1.0)
+    if n != v && std.f32.abs(n) < 0.03 { 0.0 } else { n }
+}
+/// How strong a fast stroke is.
+pub fn App.small_speed(mut a: App, b: Brush, mut p: Rows) -> Brush {
+    if !b.takes_small() { return b }
+    let s = b.small ?? Quirks {}
+    s.quick = 0.0 - a.snug_slider(612020, mut p, "Speed: strength", 0.0 - s.quick)
+    b.with_small(s)
+}
+pub fn App.small_gaps(mut a: App, b: Brush, mut p: Rows) -> Brush {
+    let s = b.small ?? Quirks {}
+    s.gap = a.slider(612030, p.x, p.next(ROW), p.w, "Random gaps", s.gap, 0.0, 1.0, 1.0, 0)
+    b.with_small(s)
+}
+/// How the tip lies: another way round in every stroke, against the line, mirrored one way only, narrower here and there.
+pub fn App.small_tip(mut a: App, b: Brush, mut p: Rows) -> Brush {
+    let d = a.dpi
+    let s = b.small ?? Quirks {}
+    s.spin = a.slider(612040, p.x, p.next(ROW), p.w, "Random start turn", s.spin, 0.0, 1.0, 1.0, 0)
+    let ps = b.mode == MODE_DAB && b.dab.ps is .Some(_)
+    if b.mode == MODE_DAB && !ps {
+        s.slim = a.slider(612041, p.x, p.next(ROW), p.w, "Random narrower", s.slim, 0.0, 1.0, 1.0, 0)
+    }
+    if turns_along(b) {
+        if a.switch(612042, p.x, p.next(ROW_ON), p.w, "Turns against the line", s.against) { s.against = !s.against }
+    }
+    let q = b
+    // A round stamp looks the same in any mirror.
+    if !ps && !(b.mode == MODE_STAMP && b.tip == 0) {
+        // Textured tips have a switch of their own for both ways; an older app knows only that one, and mirrors both.
+        let own = b.mode == MODE_DAB
+        let on = if own { if b.dab.main.flip <= 0.5 { 0u64 } else { if s.flips == 0 { 3 } else { s.flips } } } else { s.flips }
+        let z = p.next(66.0)
+        a.text(0, p.x, z + 10.0 * d, "Mirror at random", a.theme().ink)
+        let names: [str; 4] = ["Off", "Sideways", "Upside down", "Both"]
+        let cw = (p.w + 6.0 * d) / 4.0
+        for i in 0..4u64 { if a.btn(612043 + i, p.x + cw * i.to_f32(), z + 24.0 * d, cw - 6.0 * d, 36.0 * d, names[i], on == i) {
+            s.flips = if own && i == 3 { 0 } else { i }
+            if own {
+                let m = b.dab.main
+                m.flip = if i > 0 { 1.0 } else { 0.0 }
+                q.dab.main = m
+            }
+        } }
+    }
+    q.with_small(s)
+}
+/// Whether its marks turn along with the line.
+fn turns_along(b: Brush) -> bool {
+    if b.mode == MODE_STAMP { return b.along > 0.5 && !b.held_turns() }
+    if b.dab.ps is .Some(p) { return p.ang.c == 7 }
+    b.dab.main.follow > 0.5 && b.dab.aim <= 0.5
+}
+/// The colour of a whole stroke. Lighter or darker only says which way marks go that differ in lightness.
+pub fn App.small_colour(mut a: App, b: Brush, mut p: Rows) -> Brush {
+    let s = b.small ?? Quirks {}
+    s.s_sat = a.slider(612050, p.x, p.next(ROW), p.w, "Strength of colour, each stroke", s.s_sat, 0.0, 1.0, 1.0, 0)
+    s.s_mix = a.slider(612051, p.x, p.next(ROW), p.w, "Second colour, each stroke", s.s_mix, 0.0, 1.0, 1.0, 0)
+    if b.dab.light > 0.0 && b.dab.ps.is_none() {
+        s.shade = a.snug_slider(612052, mut p, "Marks darker or lighter", s.shade)
+    }
+    b.with_small(s)
+}
+/// How far the two sliders beside the canvas go.
+pub fn App.small_limits(mut a: App, b: Brush, at: Rows) -> Brush {
+    let s = b.small ?? Quirks {}
+    let was = s
+    let e = b.size_span()
+    let o = b.op_span()
+    let p = Rows { ..at }
+    a.text(1, p.x, p.next(24.0) + 8.0 * a.dpi, "How far its sliders go", a.theme().ink)
+    let lo = a.slider(612070, p.x, p.next(ROW), p.w, "Smallest size", e.0, 0.5, SIZE_MAX, SIZE_CURVE, 1)
+    let hi = a.slider(612071, p.x, p.next(ROW), p.w, "Largest size", e.1, 0.5, SIZE_MAX, SIZE_CURVE, 1)
+    let thin = a.slider(612072, p.x, p.next(ROW), p.w, "Lowest opacity", o.0, 0.02, 1.0, 1.0, 0)
+    let full = a.slider(612073, p.x, p.next(ROW), p.w, "Highest opacity", o.1, 0.02, 1.0, 1.0, 0)
+    // The one that is pulled pushes the other along.
+    if lo != e.0 {
+        s.least = if lo <= 0.55 { 0.0 } else { lo }
+        if s.most > 0.0 { s.most = fmax(s.most, lo) }
+    }
+    if hi != e.1 {
+        s.most = if hi >= SIZE_MAX * 0.995 { 0.0 } else { fmax(hi, 0.5) }
+        s.least = fmin(s.least, hi)
+    }
+    if thin != o.0 {
+        s.op_least = if thin <= 0.025 { 0.0 } else { thin }
+        if s.op_most > 0.0 { s.op_most = fmax(s.op_most, thin) }
+    }
+    if full != o.1 {
+        s.op_most = if full >= 0.995 { 0.0 } else { fmax(full, 0.02) }
+        s.op_least = fmin(s.op_least, full)
+    }
+    if std.json.encode(s) == std.json.encode(was) { return b }
+    let q = b.with_small(s)
+    let f = q.size_span()
+    let g = q.op_span()
+    q.size = clampf(q.size, f.0, f.1)
+    q.opacity = clampf(q.opacity, g.0, g.1)
+    q
+}
+pub const SMALL_LIMITS: f32 = 230.0
+pub fn quirk_words(id: u64) -> (str, str) {
+    match id {
+        612000 => ("", "The paint runs out: the longer the stroke, the paler it gets. Lift the pen to start afresh.")
+        612001 => ("", "Takes sudden jumps out of how hard you press, so the line swells and thins slowly.")
+        612010 => ("", "How long a line takes to get its full strength. The width stays.")
+        612011 => ("", "How long a line takes to get pale at its end. The width stays.")
+        612012 => ("", "At 0% a line ends in a fine point. Higher keeps its ends thicker.")
+        612020 => ("", "In the middle speed changes nothing. To the left fast strokes get paler, to the right they get stronger.")
+        612030 => ("", "Makes the gaps between marks uneven, some wider and some narrower.")
+        612040 => ("", "Every new stroke starts with the tip turned another way. Within a stroke it stays.")
+        612041 => ("", "Makes some marks narrower than others.")
+        612042 => ("", "When the line turns left, the marks turn right.")
+        612043 | 612044 | 612045 | 612046 => ("", "Flips some of the marks, so they look less alike.")
+        612050 => ("", "Gives each stroke a greyer or a brighter colour.")
+        612051 => ("", "Mixes some of your second colour into each stroke, every time a different amount.")
+        612052 => ("", "Which way marks differ in lightness: to the left only darker, to the right only lighter.")
+        612070 | 612071 => ("", "The size slider beside your drawing stays between these two for this brush.")
+        612072 | 612073 => ("", "The opacity slider beside your drawing stays between these two for this brush.")
+        _ => ("", "")
+    }
+}

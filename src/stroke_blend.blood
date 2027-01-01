@@ -1,0 +1,318 @@
+/// How the paint of one brush mixes with what lies under it on its layer: the small button under the opacity slider, its list, and the same for strokes that
+/// are there already. A stroke only ever mixes with paint of its own layer: it would change whenever a layer below it did, and no other app could show it. That is
+/// why paint with nothing under it looks as always, and the app says so once. The ways themselves are in blends.blood.
+namespace drawslop
+
+const T_MIX: u64 = 616000
+const T_MIX_ROWS: u64 = 616100
+const T_MIX_LATE: u64 = 616200
+/// Paints only where nothing is yet.
+const PAINT_BEHIND: u64 = 16
+/// How long the note stays that there is nothing under a stroke.
+const MIX_NOTE: f32 = 9000.0
+
+/// fill: how fills that are made mix; it goes back to Normal with a new start. layer: the list of the Layers panel is about the layer, though something in it is picked. at: what the list of a brush was opened from, studio: whether that
+/// was Brush Studio, which can be about strokes that are there. told: the layers and ways the note was shown for; the rest is that note: the strokes, their way,
+/// since when, and the step of undo it belongs to.
+pub struct StrokeMix { fill: u64 = 0, layer: bool = false, at: Zone = Zone {}, studio: bool = false, told: Vec<(u64, u64)> = [], ids: Vec<u64> = [], m: u64 = 0, t: f32 = 0.0, marks: u64 = 0 }
+
+/// Whether paint of this brush can mix in a way of its own. Erasers, smudges and brushes that mix lay no paint that could.
+pub fn Brush.can_mix(b: Brush) -> bool { b.mode != MODE_DAB || b.dab.tool == 0 }
+pub fn Brush.mode_now(b: Brush) -> u64 { if !b.can_mix() { 0 } else { if b.mode == MODE_DAB { b.dab.blend } else { b.blend ?? 0 } } }
+pub fn Brush.set_mode(mut b: Brush, m: u64) {
+    if !b.can_mix() { return }
+    if b.mode == MODE_DAB { b.dab.blend = m } else { b.blend = if m > 0 { Option.Some(m) } else { .None } }
+}
+fn no_mix(b: Brush) -> str {
+    if b.dab.tool == 3 { return "An eraser takes paint away, so it has no blend mode" }
+    "This brush moves paint about, so it has no blend mode"
+}
+/// How a shape that is there mixes. A fill has a way of its own: the brush that was in hand when it was made says nothing about it. With an outline both go as one,
+/// but for a textured outline from before, which does it by itself.
+pub fn Shape.mode(s: Shape) -> u64 {
+    if s.wipe || s.burn.len() > 0 { return 0 }
+    if s.fill { if s.mix is .Some(m) { return m } }
+    if s.stroke && (!s.fill || s.brush.mode == MODE_DAB) { s.brush.mode_now() } else { 0 }
+}
+pub fn Shape.can_mix(s: Shape) -> bool { !s.wipe && s.burn.len() == 0 && (s.fill || s.stroke && s.brush.can_mix()) }
+pub fn Shape.set_mode(mut s: Shape, m: u64) {
+    if !s.can_mix() { return }
+    if !s.fill { return s.brush.set_mode(m) }
+    s.mix = if m > 0 { Option.Some(m) } else { .None }
+    if s.stroke { s.brush.set_mode(0) }
+}
+/// The same for what has to be painted by itself first and then laid down in its way: all but textured strokes, whose own shader sees what is under them.
+pub fn Shape.sheet_mode(s: Shape) -> u64 { if s.stroke && s.brush.mode == MODE_DAB && (!s.fill || s.mix.is_none()) { 0 } else { s.mode() } }
+/// Begins what is painted by itself and laid down in its own way. ver: the way, with 32 more when it only shows where there is paint: in there is none of that,
+/// so the strokes themselves must not ask for it. The host tells by ver that something changed.
+fn sheet_opens(mut ds: Vec<GDraw>, m: u64, inside: bool, src: u32) -> u64 {
+    ds.push(GDraw { kind: K_GROUND, ver: m.to_u32() | (if inside { 32u32 } else { 0u32 }), src: src })
+    ds.len() - 1
+}
+fn App.sheet_ends(a: App, mut ds: Vec<GDraw>, from: u64) {
+    a.ground_ends(mut ds, from)
+    for k in from + 1..ds.len() { ds[k].more = ds[k].more & 2 }
+}
+
+/// Whether the button is about fills: with the Fill tool, and for shapes that get one.
+fn App.mixes_fill(a: App) -> bool { a.tool == .Fill || a.tool == .Shape && a.shape_fill && a.shape_kind != 4 }
+fn App.hand_mode(a: App) -> u64 { if a.mixes_fill() { a.mixing.fill } else { if a.lent { a.own_brush.mode_now() } else { a.brush.mode_now() } } }
+/// The way belongs to the brush in hand, or to the fills that come. The last three stand on top of the list.
+pub fn App.mix_hand(mut a: App, m: u64) {
+    if a.mixes_fill() {
+        a.mixing.fill = m
+        a.mix_used(m)
+        return a.say("Fill: ${blend_name(m)}")
+    }
+    if !a.brush.can_mix() { return a.say(no_mix(a.brush)) }
+    a.brush.set_mode(m)
+    a.mix_used(m)
+    a.say("Brush: ${blend_name(m)}")
+}
+fn App.mix_used(mut a: App, m: u64) {
+    if m == 0 { return }
+    let n = if m == 8 { 29 } else { m }
+    a.shelf.mixes.retain { q => q != n }
+    a.shelf.mixes.insert(0, n) ?? ()
+    a.shelf.mixes.truncate(3)
+    a.shelf_new = true
+}
+/// What all that is picked has, or none when they differ.
+fn App.picked_mode(a: App) -> Option<u64> {
+    let v: Option<u64> = .None
+    for i in a.sel {
+        let m = a.pool[i].sh.mode()
+        if v is .Some(q) { if q != m { return .None } }
+        v = .Some(m)
+    }
+    .Some(v ?? 0)
+}
+/// Gives what is picked another way to mix, as one step.
+pub fn App.blend_picked(mut a: App, m: u64) needs { Host, std.tasks.Tasks } {
+    if a.sel_shut() { return }
+    let n: u64 = 0
+    for i in a.sel { if a.pool[i].sh.can_mix() { n += 1 } }
+    if n == 0 { return a.say("What you picked has no paint that can blend") }
+    let all = a.sel.len()
+    a.edit_sel_soon()
+    for k in 0..all {
+        let id = a.sel[k]
+        if a.pool[id].sh.can_mix() { a.pool[id].sh.set_mode(m) }
+    }
+    a.refresh_sel()
+    a.nav_new = true
+    a.mix_used(m)
+    a.say("Picked: ${blend_name(m)}${if n < all { ". Erasers and smudges stay as they are" } else { "" }}")
+}
+
+/// For the message after an export that has no pictures in it: which ways of strokes and fills that kind of file has not, and what they became. Those a layer lost are
+/// said already. An Illustrator file (`ai`) has strokes that paint behind below the others; a flat SVG has them in their own place.
+fn App.strokes_lost(a: App, ai: bool) -> str {
+    let o = ""
+    let seen: Vec<u64> = if ai { [PAINT_BEHIND] } else { [] }
+    for l in a.doc.layers { if l.visible { for i in l.items {
+        let m = a.pool[i].sh.mode()
+        if m == 0 || blend_known(m) || seen.contains(m) { continue }
+        seen.push(m)
+        o = "$o. Strokes in ${blend_name(m)} became ${blend_name(near_blend(m))}"
+    } } }
+    o
+}
+
+// ---- Live watercolour
+// Wet strokes that follow each other share a pool, and a pool is one sheet of paint: it mixes in one way. A stroke that mixes in another begins a new one,
+// as a dry stroke in between does.
+/// The wet strokes of a layer, a list for every pool. The last one is that which the next stroke joins, also when there is none: with the pen down (`pour`) only when
+/// the stroke under it mixes the same way.
+fn App.wet_runs(a: App, l: u64, pour: bool) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let run: Vec<u64> = []
+    for i in a.doc.layers[l].items {
+        let wet = is_wet(a.pool[i].sh)
+        if run.len() > 0 && (!wet || !a.one_pool(run[0], i)) { out.push(std.mem.replace(mut run, [])) }
+        if wet { run.push(i) }
+    }
+    if pour && run.len() > 0 && a.pool[run[0]].sh.mode() != a.brush.mode_now() { out.push(std.mem.replace(mut run, [])) }
+    out.push(move run)
+    out
+}
+fn App.one_pool(a: App, i: u64, j: u64) -> bool { a.pool[i].sh.mode() == a.pool[j].sh.mode() }
+/// The draws of one pool, painted by itself when it mixes. live: with the stroke under the pen; that is all there is when `ids` is empty.
+fn App.pool_draws(a: App, ids: Vec<u64>, live: bool, top: bool, mut ds: Vec<GDraw>) {
+    let m = if ids.len() > 0 { a.pool[ids[0]].sh.mode() } else { if live { a.brush.mode_now() } else { 0 } }
+    if m == 0 { return wet_draws(a, ids, live, top, mut ds) }
+    let from = sheet_opens(mut ds, m, false, if top { 2 } else { 0 })
+    wet_draws(a, ids, live, top, mut ds)
+    if ds.len() == from + 1 {
+        let _ = ds.remove(from) ?? GDraw {}
+        return
+    }
+    a.sheet_ends(mut ds, from)
+}
+
+// ---- The button and its list
+/// Under the opacity slider: a tap opens the list, held it goes back to Normal.
+fn App.mix_chip(mut a: App, x: f32, y: f32, w: f32, rubs: bool) {
+    let d = a.dpi
+    let t = a.theme()
+    let h = 34.0 * d
+    let b = if a.lent { a.own_brush } else { a.brush }
+    let can = !rubs && (b.can_mix() || a.mixes_fill())
+    let m = if can { a.hand_mode() } else { 0 }
+    let open = a.pop == .Mix && !a.mixing.studio
+    let o = a.over(x, y, w, h)
+    a.box(x + 3.0 * d, y, w - 6.0 * d, h, 8.0 * d, if open { t.on } else { if o && can { t.field.mix(t.ink, 0.12) } else { t.field } })
+    // Two sheets over each other; with a mode in blue, and its name.
+    let c = if open { rgb(0xffffff) } else { if m > 0 { t.on } else { if can { t.ink.fade(0.75) } else { t.ink.fade(0.25) } } }
+    a.icon(I_BLEND, x + w * 0.5, y + h * (if m > 0 { 0.36 } else { 0.5 }), (if m > 0 { 16.0 } else { 20.0 }) * d, c)
+    if m > 0 { a.text_mid(3, x + w * 0.5, y + h * 0.78, a.fitted(3, blend_name(m), w - 4.0 * d), c) }
+    if a.held(T_MIX, x, y, w, h, 450.0, 0.0) && m > 0 {
+        a.mix_hand(0)
+        a.pop = .None
+    }
+    let hit = a.tap(T_MIX, x, y, w, h)
+    a.bare(T_MIX)
+    if !hit || a.hold_id == T_MIX && a.hold_n > 0 { return }
+    if !can { return a.say(if rubs { if a.tool == .Smudge { "Smudge moves the paint that is there, so it has no blend mode" } else { "An eraser takes paint away, so it has no blend mode" } } else { no_mix(b) }) }
+    a.mix_open(Zone { x: x, y: y, w: w, h: h }, false)
+}
+fn App.mix_open(mut a: App, at: Zone, studio: bool) {
+    let shut = a.pop == .Mix && a.mixing.studio == studio
+    a.mixing.at = at
+    a.mixing.studio = studio
+    a.pop = if shut { .None } else { .Mix }
+}
+/// The same as a row in Brush Studio, with the name in full.
+fn App.mix_row(mut a: App, b: Brush, x: f32, y: f32, w: f32) {
+    if !b.can_mix() { return }
+    let d = a.dpi
+    a.text(0, x, y + 17.0 * d, "Blend mode", a.theme().ink)
+    let bw = fmin(w * 0.5, 170.0 * d)
+    if a.btn(T_MIX + 1, x + w - bw, y, bw, 34.0 * d, blend_name(b.mode_now()), a.pop == .Mix && a.mixing.studio) {
+        let s = a.studio_w() - 8.0 * d
+        a.mix_open(Zone { x: a.w - 60.0 * d - s, y: y, w: s, h: 34.0 * d }, true)
+    }
+}
+/// The list for the brush in hand, or for the strokes Brush Studio is about.
+fn App.mix_menu(mut a: App) needs { Host, std.tasks.Tasks } {
+    let picked = a.mixing.studio && a.sel.len() > 0
+    if a.mixing.studio && !a.studio {
+        a.pop = .None
+        return
+    }
+    let now: Option<u64> = if picked { a.picked_mode() } else { Option.Some(if a.mixing.studio { a.brush.mode_now() } else { a.hand_mode() }) }
+    let z = a.mixing.at
+    let bw = BLEND_WIDE * a.dpi
+    let x = if z.x < a.w * 0.5 && !a.mixing.studio { fmin(z.x + z.w + 10.0 * a.dpi, a.w - 54.0 * a.dpi - bw) } else { a.beside(z.x, bw, z.w) }
+    let .Some(m) = a.blend_table(x, z.y, now, T_MIX_ROWS, a.shelf.mixes.clone(), 0.0) else { return }
+    a.blend_try = .None
+    a.pop = .None
+    if picked { return a.blend_picked(m) }
+    if !a.mixing.studio || !a.mixes_fill() { return a.mix_hand(m) }
+    a.brush.set_mode(m)
+    a.mix_used(m)
+}
+fn mix_words(id: u64) -> (str, str) {
+    if id >= T_MIX_ROWS && id < T_MIX_ROWS + BLENDS.len() { return said(BLENDS[id - T_MIX_ROWS], BLEND_WORDS[id - T_MIX_ROWS]) }
+    if id >= T_MIX_LATE && id < T_MIX_LATE + 3 { return said("", "One of the last three you used.") }
+    match id {
+        616000 => said("Blend mode", "How your paint mixes with the paint under it, on the same layer. Tap to choose, hold to go back to Normal. Every brush keeps its own, and fills have one too.")
+        616001 => said("", "How the paint mixes with the paint under it, on the same layer.")
+        616002 => said("", "The list is about what you picked.")
+        616003 => said("", "The list is about the whole layer.")
+        616004 => said("", "Lets the layer blend instead of the stroke, so it also works on the layers below. If there is more on this layer, the stroke gets a layer of its own.")
+        _ => said("", "")
+    }
+}
+
+// ---- Nothing under it
+/// After a stroke that mixes: says it once when its layer has no paint there, and something lower down has.
+fn App.mix_look(mut a: App, from: u64) {
+    a.mixing.ids.clear()
+    if a.cur >= a.doc.layers.len() || from >= a.pool.len() { return }
+    let m = a.pool[from].sh.mode()
+    if m == 0 || m == PAINT_BEHIND { return }
+    let key = a.doc.layers[a.cur].tex
+    if a.doc.layers[a.cur].blend == m || a.mixing.told.contains((key, m)) { return }
+    let new: Vec<u64> = []
+    for i in a.doc.layers[a.cur].items { if i >= from { new.push(i) } }
+    if new.len() == 0 { return }
+    for i in a.doc.layers[a.cur].items { if i < from && a.gives_ground(i, new) { return } }
+    let low = false
+    for l in 0..a.cur { if a.doc.layers[l].visible && !low { for i in a.doc.layers[l].items { if a.gives_ground(i, new) {
+        low = true
+        break
+    } } } }
+    if !low { return }
+    a.mixing.told.push((key, m))
+    a.mixing.ids = move new
+    a.mixing.m = m
+    a.mixing.t = a.now
+    a.mixing.marks = a.marks
+}
+/// Whether there is paint of `i` where one of these lies.
+fn App.gives_ground(a: App, i: u64, ids: [u64]) -> bool {
+    if erases(a.pool[i].sh) || smears(a.pool[i].sh) { return false }
+    for k in ids { if a.boxes_meet(i, k) { return true } }
+    false
+}
+fn App.mix_told(a: App) -> bool { a.mixing.ids.len() > 0 && a.mixing.marks == a.marks && a.now >= a.mixing.t && a.now - a.mixing.t < MIX_NOTE }
+fn App.mix_note(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.mix_told() || a.drag != .None && a.drag != .Ui { return }
+    let d = a.dpi
+    let t = a.theme()
+    let name = blend_name(a.mixing.m)
+    let s = "Nothing under it on this layer, so $name does not show"
+    let go = "Set the layer to $name"
+    let bw = a.text_w(1, go) + 28.0 * d
+    // In a narrow window the button stands under the words.
+    let left = 60.0 * d
+    let right = if a.studio { a.w - 60.0 * d - a.studio_w() } else { a.w - 60.0 * d }
+    if right - left < 260.0 * d { right = a.w - 8.0 * d }
+    let one = a.text_w(1, s) + bw + 40.0 * d <= right - left
+    let ls: Vec<str> = if one { [s] } else { a.two_lines(1, s, right - left - 32.0 * d) }
+    let tw: f32 = 0.0
+    for q in ls { tw = fmax(tw, a.text_w(1, q)) }
+    let w = if one { tw + bw + 36.0 * d } else { fmax(tw, bw) + 32.0 * d }
+    let h = if one { 46.0 * d } else { 58.0 * d + 20.0 * d * ls.len().to_f32() }
+    let x = clampf((a.w - w) * 0.5, left, fmax(right - w, left))
+    // Clear of a message, which takes two lines there as well.
+    let y = a.top() + (if one { 58.0 } else { 80.0 }) * d
+    a.panel(x, y, w, h)
+    for i in 0..ls.len() { a.text(1, x + 16.0 * d, y + (if one { 23.0 } else { 20.0 }) * d + 20.0 * d * i.to_f32(), ls[i], t.ink) }
+    if a.btn(T_MIX + 4, if one { x + w - bw - 6.0 * d } else { x + 16.0 * d }, y + h - 40.0 * d, bw, 34.0 * d, go, true) { a.mix_by_layer() }
+}
+/// The layer mixes instead of the stroke. With other paint on it the stroke goes to a new layer that does.
+fn App.mix_by_layer(mut a: App) needs { Host, std.tasks.Tasks } {
+    let m = a.mixing.m
+    let ids = std.mem.replace(mut a.mixing.ids, [])
+    if ids.len() == 0 { return }
+    let .Some(l) = a.layer_of(ids[0]) else { return }
+    let more = false
+    for i in a.doc.layers[l].items { if !ids.contains(i) { more = true } }
+    if more && a.doc.layers.len() >= MOST_LAYERS { return a.say("$MOST_LAYERS layers is the most there can be") }
+    let was = a.sel.clone()
+    a.sel = ids.clone()
+    a.edit_sel_soon()
+    for k in 0..a.sel.len() { a.pool[a.sel[k]].sh.set_mode(0) }
+    a.refresh_sel()
+    let now = a.sel.clone()
+    a.cur = l
+    if more {
+        for i in now { a.doc.layers[l].items.retain { q => q != i } }
+        a.doc.layers[l].knit()
+        a.soil(l)
+        // What is clipped to this layer stays right on top of it, and what shows inside another still does.
+        let k = a.doc.layers[l].clone()
+        while !k.clip && a.cur + 1 < a.doc.layers.len() && a.doc.layers[a.cur + 1].clip { a.cur += 1 }
+        a.new_layer(blend_name(m))
+        a.doc.layers[a.cur].clip = k.clip
+        a.doc.layers[a.cur].opacity = k.opacity
+        for i in now { a.doc.layers[a.cur].items.push(i) }
+    }
+    a.doc.layers[a.cur].blend = m
+    a.soil(a.cur)
+    a.sel = move was
+    a.nav_new = true
+    a.say("Layer: ${blend_name(m)}")
+}
