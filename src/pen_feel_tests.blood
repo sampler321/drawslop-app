@@ -1,0 +1,102 @@
+/// How the pen feels: softer or firmer, for every brush.
+namespace drawslop
+
+priv fn feel_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = Brush { size: 40.0, min_size: 0.0 }
+    a.w = 1024.0
+    a.h = 768.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.build_ui()
+    a
+}
+/// A line with an even pressure. Returns what was kept of it.
+priv fn feel_line(mut a: App, dev: u32, y: f32, p: f32) -> Vec<f32> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 2000.0
+    for i in 0..30u64 {
+        a.now += 8.0
+        let k: u32 = if i == 0 { 1 } else { if i == 29 { 3 } else { 2 } }
+        let _ = a.event(Ev { kind: k, dev: dev, id: dev + 3, x: 300.0 + i.to_f32() * 10.0, y: y, p: p, t: a.now.to_u32() })
+    }
+    a.late_step(-1.0)
+    let v: Vec<f32> = []
+    let l = a.doc.layers[a.cur].items.clone()
+    for s in a.pool[l[l.len() - 1]].sh.paths { for e in s.a { v.push(e.w) } }
+    v
+}
+priv fn feel_most(v: [f32]) -> f32 {
+    let m: f32 = 0.0
+    for q in v { m = fmax(m, q) }
+    m
+}
+test "in the middle the pressure is exactly what the pen says, and the ends never move" {
+    for i in 0..=1000u64 {
+        let p = i.to_f32() / 1000.0
+        assert felt(p, 0.0) == p
+    }
+    for f in [-1.0f32, -0.4f32, 0.4f32, 1.0f32] {
+        assert felt(0.0, f) == 0.0 && felt(1.0, f) == 1.0
+        let was: f32 = 0.0
+        for i in 1..100u64 {
+            let p = i.to_f32() / 100.0
+            let q = felt(p, f)
+            // Harder is always more.
+            assert q > was && q < 1.0 && (q > p) == (f < 0.0)
+            was = q
+        }
+    }
+}
+test "a softer pen gives more with the same hand, a firmer one less, and what was drawn stays" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = feel_desk()
+        let plain = feel_line(mut a, 1, 200.0, 0.4)
+        let first = a.doc.layers[a.cur].items[0]
+        a.pen_feel = -1.0
+        let soft = feel_line(mut a, 1, 300.0, 0.4)
+        a.pen_feel = 1.0
+        let firm = feel_line(mut a, 1, 400.0, 0.4)
+        assert feel_most(soft) > feel_most(plain) * 1.2 && feel_most(firm) < feel_most(plain) * 0.8
+        let still: Vec<f32> = []
+        for s in a.pool[first].sh.paths { for e in s.a { still.push(e.w) } }
+        assert still == plain
+        // A mouse has no feel.
+        let mouse = feel_line(mut a, 0, 500.0, 0.4)
+        a.pen_feel = 0.0
+        assert feel_line(mut a, 0, 600.0, 0.4) == mouse
+    }
+}
+test "the slider in the menu sets the pen, holds on to its middle, and is there after a restart" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = feel_desk()
+        a.data = ".blood/room/pen-feel"
+        let _ = try std.sys.Fs.make_dir_all(a.data)
+        a.pop = .File
+        a.build_ui()
+        a.build_ui()
+        let z = a.lids[a.lids.len() - 1].z
+        let (x0, x1, y) = (z.x + 20.0, z.x + z.w - 20.0, z.y + 8.0 + 240.0 + 76.0 + 28.0)
+        for q in [(x1, 1.0f32), (x0, -1.0f32), ((x0 + x1) * 0.5 + 5.0, 0.0f32), (x0 + (x1 - x0) * 0.25, -0.5f32)] {
+            a.now += 1000.0
+            for k in [1u32, 3] {
+                let _ = a.event(Ev { kind: k, id: 3, x: q.0, y: y, p: 0.5 })
+                a.build_ui()
+                a.press = false
+                a.rel = false
+            }
+            assert std.f32.abs(a.pen_feel - q.1) < 0.01 && a.pop == .File
+        }
+        a.keep_kit()
+        let b = App { data: a.data.clone() }
+        b.presets = presets()
+        b.load_kit()
+        assert b.pen_feel == a.pen_feel
+        // Settings from before know nothing of it.
+        assert ((try std.json.decode<Kit>("{\"v\":1}")).ok() ?? Kit { pen_feel: 9.0 }).pen_feel == 0.0
+    }
+}

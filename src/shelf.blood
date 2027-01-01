@@ -213,9 +213,10 @@ pub fn App.find_brush(mut a: App) {
     a.typing = true
 }
 /// A character for the search field. Returns true: the interface has something new to show.
-pub fn App.type_in(mut a: App, c: u32) -> bool {
+pub fn App.type_in(mut a: App, c: u32) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.type_form(c) { return true }
     if !a.typing { return false }
+    if a.text_type(c) { return true }
     if a.naming.what > 0 { return a.name_type(c) }
     if a.pal.naming { return a.type_name(c) }
     match c {

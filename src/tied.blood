@@ -184,10 +184,12 @@ pub fn App.tie_to(mut a: App, whole: Vec<u64>) needs { Host, std.tasks.Tasks } {
     a.tie_note(id)
     a.say(if a.nothing_shows(a.sel) { "Nothing of it lies inside that shape. Move one of them, or take it back with Undo" } else { "Shows only inside it now. Both stay whole: move or change them, the mask follows" })
 }
-fn App.in_order(a: App, ids: Vec<u64>) -> Vec<u64> {
+fn App.in_order(a: App, ids: [u64]) -> Vec<u64> {
     let v: Vec<u64> = []
     let on = a.ticked(ids)
-    for l in a.doc.layers { for i in l.items { if on[i] { v.push(i) } } }
+    // A copy of a layer shares its shapes: each counts once, where layer_of says. They came twice, and what was duplicated or pasted from such a layer as well.
+    let at = a.homes()
+    for l in 0..a.doc.layers.len() { for i in a.doc.layers[l].items { if on[i] && at[i].to_u64() == l + 1 { v.push(i) } } }
     v
 }
 /// Shows what is selected whole again.

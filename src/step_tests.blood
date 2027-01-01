@@ -1,0 +1,301 @@
+/// Everything one can do, in any order, and back again: every step to undo has to be exactly the drawing that was there, and every step forward as well.
+namespace drawslop
+
+/// All there is to see of a drawing, but for the numbers its shapes happen to have.
+fn step_told(a: App) -> str {
+    let o = std.bytes.Bytes.new()
+    for l in a.doc.layers {
+        o.push_str("\n${l.name} ${l.visible} ${l.locked} ${l.clip} ${l.opacity} ${l.blend}")
+        for i in l.items {
+            let s = a.pool[i].sh.clone()
+            // The space a mask gives is worked out again whenever that is needed.
+            if s.tied > 0 { s.area = [] }
+            o.push_str(" ${mark_of(std.json.encode(s))}")
+        }
+        for g in l.groups {
+            o.push_str(" (${g.name} ${g.hide} ${g.lock}")
+            for i in g.items { for k in 0..l.items.len() { if l.items[k] == i { o.push_str(" $k") } } }
+            o.push_str(")")
+        }
+    }
+    (try std.text.from_utf8(std.bytes.Bytes.into_vec(move o))).ok() ?? ""
+}
+fn count_all(a: App) -> u64 {
+    let n: u64 = 0
+    for l in a.doc.layers { n += l.items.len() }
+    n
+}
+/// The pen goes from here to there.
+fn hand_over(mut a: App, from: P, to: P, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.build_ui()
+    for k in 0..=n {
+        let p = a.screen(from.mix(to, k.to_f32() / n.to_f32()))
+        a.now += 9.0
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { if k == n { 3 } else { 2 } }, dev: 1, id: 7, x: p.x, y: p.y, p: 0.3 + 0.4 * rand01(k * 7 + 1), t: a.now.to_u32() })
+    }
+    a.late_step(-1.0)
+}
+/// What must hold whatever was done. Empty when it does.
+fn unsound(a: App) -> str {
+    if a.doc.layers.len() == 0 || a.cur >= a.doc.layers.len() { return "no layer in use" }
+    for l in a.doc.layers {
+        let seen: Vec<bool> = Vec.filled(a.pool.len(), false)
+        for i in l.items {
+            if i >= a.pool.len() { return "a stroke that is not there" }
+            if a.pool[i].free { return "a stroke that was given away" }
+            if a.pool[i].asleep { return "a stroke that sleeps" }
+            if seen[i] { return "a stroke twice in ${l.name}" }
+            seen[i] = true
+        }
+        let held: Vec<bool> = Vec.filled(a.pool.len(), false)
+        for g in l.groups {
+            if g.items.len() == 0 { return "an empty group" }
+            if g.hide { continue }
+            for i in g.items {
+                if !seen[i] { return "a group of ${l.name} with a stroke that is not in the layer" }
+                if held[i] { return "a stroke in two groups" }
+                held[i] = true
+            }
+        }
+    }
+    let at = a.homes()
+    for i in a.sel { if at[i] == 0 { return "something is selected that is on no layer" } }
+    ""
+}
+test "whatever is done, each step back gives what was there, and each step forward what came of it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for seed in 0..40u64 {
+            let a = touch_desk()
+            a.now = 50000.0
+            a.tool = .Select
+            a.text_.asked = true
+            a.text_.here = true
+            a.text_.rows = [FontRow { file: SANS, family: "DejaVu Sans", style: "Book" }]
+            a.text_.q.file = SANS
+            let n = seed * 1000
+            let was: Vec<str> = []
+            let story = ""
+            for step in 0..60u64 {
+                n += 1
+                a.now += 700.0
+                let before = step_told(a)
+                let steps = a.undo.len()
+                let r = rand01(n * 31)
+                let q = rand01(n * 57 + 1)
+                let p = pt(100.0 + rand01(n * 7) * 1800.0, 100.0 + rand01(n * 9 + 4) * 1200.0)
+                let what = (r * 49.999).to_u64()
+                story = "$story $what"
+                let any = a.sel.len() > 0
+                match what {
+                    0 | 1 | 2 => {
+                        a.mark()
+                        let _ = a.add(Shape { paths: [poly_path([p, pt(p.x + 200.0, p.y + 20.0), pt(p.x + 150.0, p.y + 300.0 * q + 20.0), pt(p.x - 20.0, p.y + 180.0)])], fill: true, fc: Col { r: q }, stroke: what == 2 })
+                    }
+                    3 | 4 => {
+                        a.mark()
+                        let _ = a.add(Shape { paths: [Path { a: [corner_at(p), corner_at(pt(p.x + 90.0, p.y + 300.0 * q)), corner_at(pt(p.x + 190.0, p.y))] }], sc: Col { g: q }, brush: Brush { size: 10.0 + 50.0 * q } })
+                    }
+                    5 | 6 | 7 => {
+                        a.sel.clear()
+                        let v = a.free_items(a.cur)
+                        for i in v { if rand01(n * 91 + i) < 0.5 { for z in a.taken_with(i) { if !a.sel.contains(z) { a.sel.push(z) } } } }
+                    }
+                    8 => if any { a.map_sel(Mat.shift(q * 100.0 - 50.0, 20.0)) }
+                    9 => if any { a.map_sel(Mat.turn_at(p, q)) }
+                    10 => if any {
+                        let (k, had) = (a.sel.len(), count_all(a))
+                        a.duplicate_sel()
+                        if count_all(a) != had + k { bad = "$bad\nseed $seed step $step: $k duplicated, ${count_all(a) - had} came of it" }
+                    }
+                    11 => a.delete_sel()
+                    12 => if a.sel.len() > 1 { a.group_sel() }
+                    13 => if any { a.ungroup_sel() }
+                    14 => if any { a.order_sel(q < 0.5) }
+                    15 => {
+                        a.mark()
+                        a.new_layer("L$n")
+                    }
+                    16 => a.copy_layer(a.cur)
+                    17 => a.cur = (q * (a.doc.layers.len().to_f32() - 0.01)).to_u64()
+                    18 => for l in a.doc.layers.clone() { for g in l.groups { if rand01(n * 77 + g.id) < 0.5 {
+                        a.hide_group(g.id, !g.hide)
+                        break
+                    } } }
+                    19 => if any { for i in a.doc.layers[a.cur].items.clone() { if !a.sel.contains(i) && a.pool[i].sh.fill {
+                        a.tie_to(a.taken_with(i))
+                        break
+                    } } }
+                    20 => if any { a.untie() }
+                    21 => if a.sel.len() > 1 { a.bool_sel(if q < 0.5 { .Unite } else { .Subtract }) }
+                    22 => if any { a.outline_sel() }
+                    23 => if any {
+                        a.copy_sel()
+                        if q < 0.5 { a.delete_sel() }
+                        a.paste_sel()
+                    }
+                    24 => a.line_up((q * 7.999).to_u64())
+                    25 => if any {
+                        a.open_tint()
+                        a.tint.hue = q - 0.5
+                        a.run_tint()
+                        a.end_tint(q < 0.7)
+                    }
+                    26 => {
+                        for _ in 0..1 + (q * 4.0).to_u64() { a.do_undo() }
+                        if q < 0.6 { a.do_redo() }
+                        was.truncate(a.undo.len())
+                    }
+                    27 | 28 => a.tidy_now()
+                    29 => {
+                        // The second tap means it.
+                        a.merge_down()
+                        if a.undo.len() == steps { a.merge_down() }
+                    }
+                    30 => if a.sel.len() > 1 { a.join_sel() }
+                    31 => if a.doc.layers.len() > 1 {
+                        a.mark()
+                        let _ = a.doc.layers.remove(a.cur) ?? Layer {}
+                        if a.cur > 0 { a.cur -= 1 }
+                        a.sel.clear()
+                        a.touch()
+                    }
+                    32 => {
+                        a.mark()
+                        let _ = a.add(Shape { paths: [Path { a: [corner_at(p), corner_at(pt(p.x + 400.0, p.y + 100.0))] }], brush: rubber(60.0) })
+                    }
+                    33 => {
+                        a.mark()
+                        let _ = a.add(Shape { paths: [Path { a: [corner_at(p), corner_at(pt(p.x + 300.0, p.y + 100.0))] }], sc: Col { b: q }, brush: Brush { mode: MODE_WATER, size: 50.0 } })
+                    }
+                    34 => if a.doc.layers[a.cur].groups.len() > 0 {
+                        let g = a.doc.layers[a.cur].groups[0].clone()
+                        a.lock_group(g.id, !g.lock)
+                    }
+                    35 => a.meas_take(2, "${100.0 + q * 300.0}")
+                    36 | 37 => if any && a.grad_ids().len() > 0 && !a.sel_shut() {
+                        a.grad_open()
+                        if what == 37 {
+                            a.grad_add(q)
+                            a.styling = false
+                            a.grad_take((q * 3.0).to_u64())
+                            a.grad_slide(a.grad.at, rand01(n * 3))
+                            a.styling = false
+                            a.grad_drop()
+                        }
+                        a.build_ui()
+                        a.grad_close()
+                    }
+                    38 | 39 => {
+                        a.tool = .Eraser
+                        a.erase_how = (q * 2.999).to_u64()
+                        hand_over(mut a, p, pt(p.x + 700.0 * q - 300.0, p.y + 300.0), 12)
+                    }
+                    40 => {
+                        a.tool = .Cut
+                        hand_over(mut a, p, pt(p.x + 400.0, p.y + 200.0 * q), 8)
+                    }
+                    41 => {
+                        a.tool = if q < 0.5 { .Width } else { .Node }
+                        if a.sel.len() == 0 && a.free_items(a.cur).len() > 0 { a.sel = [a.free_items(a.cur)[0]] }
+                        if a.sel.len() > 0 { if a.pool[a.sel[0]].sh.paths.len() > 0 { if a.pool[a.sel[0]].sh.paths[0].a.len() > 0 {
+                            let z = a.pool[a.sel[0]].sh.paths[0].a[0].p
+                            hand_over(mut a, z, pt(z.x + 60.0, z.y + 90.0 * q), 5)
+                        } } }
+                    }
+                    42 => if any {
+                        a.bend = Bend { on: true }
+                        a.build_ui()
+                        let b = a.sel_box()
+                        hand_over(mut a, b.0, pt(b.0.x + 80.0 * q, b.0.y - 40.0), 4)
+                        a.bend = Bend {}
+                    }
+                    43 | 44 => {
+                        a.tool = .Brush
+                        let i = (rand01(n * 101) * (a.presets.len().to_f32() - 0.01)).to_u64()
+                        a.brush = a.presets[i].b
+                        a.brush.size = 6.0 + 60.0 * q
+                        hand_over(mut a, p, pt(p.x + 500.0 * q, p.y + 250.0), 14)
+                    }
+                    45 => {
+                        a.trail = [pt(p.x - 300.0, p.y), pt(p.x + 500.0, p.y + 300.0 * q)]
+                        a.mark()
+                        let _ = a.slice(a.trail.clone(), false)
+                        a.trail.clear()
+                    }
+                    46 => if any { a.map_sel(Mat.scale_at(p, -1.0, 1.0)) }
+                    47 => {
+                        a.tool = .Shape
+                        a.shape_kind = (q * 4.999).to_u64()
+                        hand_over(mut a, p, pt(p.x + 300.0, p.y + 200.0), 4)
+                    }
+                    48 => {
+                        a.open_text()
+                        a.text_menu()
+                        for c in letters("Hi ${(q * 99.0).to_u64()}") { let _ = a.type_in(c) }
+                        a.pop = .None
+                        a.typing = false
+                        a.text_.field = false
+                    }
+                    _ => {
+                        a.tool = .Fill
+                        hand_over(mut a, p, p, 1)
+                        let k: u64 = 0
+                        while a.pour.on && k < 3000 {
+                            a.pour_step(1.0e9)
+                            k += 1
+                        }
+                    }
+                }
+                a.late_step(-1.0)
+                a.tool = .Select
+                a.styling = false
+                if a.drag != .None { bad = "$bad\nseed $seed step $step: $what leaves something in the hand" }
+                {
+                }
+                for _ in 0..3u64 { a.tie_step() }
+                a.fill_bare()
+                if what != 26 {
+                    if a.undo.len() < was.len() { was.truncate(a.undo.len()) }
+                    while was.len() < a.undo.len() { was.push(if was.len() == steps { before.clone() } else { "" }) }
+                    if a.undo.len() == steps && what != 17 && step_told(a) != before { bad = "$bad\nseed $seed step $step: $what changed something without a step to undo" }
+                }
+                let wrong = unsound(a)
+                if !wrong.is_empty() {
+                    bad = "$bad\nseed $seed step $step: after $what $wrong, all:$story"
+                    break
+                }
+            }
+            if bad.contains("seed $seed ") { continue }
+            // The same when it is opened again.
+            let b = App { w: 1280.0, h: 800.0 }
+            b.sync_dirty()
+            let text = a.encode(true)
+            if !b.load_text(text) { bad = "$bad\nseed $seed: can not be opened again, all:$story" } else {
+                if b.encode(true).len() != text.len() || step_told(b).split("\n").len() != step_told(a).split("\n").len() || count_all(a) != count_all(b) { bad = "$bad\nseed $seed: another drawing when it is opened again, all:$story" }
+                let wrong = unsound(b)
+                if !wrong.is_empty() { bad = "$bad\nseed $seed: opened again $wrong, all:$story" }
+            }
+            // All the way back, and forward again.
+            let now: Vec<str> = []
+            while a.undo.len() > 0 {
+                let k = a.undo.len() - 1
+                now.push(step_told(a))
+                a.do_undo()
+                if !was[k].is_empty() && step_told(a) != was[k] {
+                    bad = "$bad\nseed $seed: step back to $k is not what was there, all:$story"
+                    break
+                }
+            }
+            while now.len() > 0 {
+                a.do_redo()
+                let t = (try now.pop()).ok() ?? ""
+                if step_told(a) != t {
+                    bad = "$bad\nseed $seed: a step forward is not what was there, all:$story"
+                    break
+                }
+            }
+        }
+        assert bad == ""
+    }
+}

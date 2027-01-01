@@ -200,6 +200,9 @@ fn App.free_lost(mut a: App) {
     for d in a.undo { note_ids(d, mut kept) }
     for d in a.redo { note_ids(d, mut kept) }
     note_ids(a.before, mut kept)
+    // What Cancel gives back.
+    for d in a.tint.redo { note_ids(d, mut kept) }
+    for d in a.tune.redo { note_ids(d, mut kept) }
     // Who sleeps needs the one it came from.
     let k = n
     while k > 0 {

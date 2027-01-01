@@ -14,15 +14,19 @@ run() { DS_DATA="$T/data" DS_SIZE=${W}x$H DS_SCRIPT="$1" DS_DIALOG="${2:-}" ${AR
 mkdir -p "$T/data"; run "$T/draw.txt" "" 20
 # Closed: the picture the next start begins with is there, whole.
 L="$T/data/Previews/$(sed 's/.*"pic":"\([^"]*\)".*/\1/' "$T/data/Previews/last.json" 2>/dev/null)"; [ -f "$L" ] && [ -s "$L" ] || { ls -l "$T/data/Previews"; echo "no picture for the next start"; exit 1; }
-for f in "png 894 129 441" "svg 1140 129 418" "slop 1140 179 279"; do
+for f in "png 894 129 441" "psd 1064 179 441" "svg 1140 129 418" "slop 1140 179 279"; do
     set -- $f; { echo "wait 1000"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 20000"; echo "snap $O/$1-after.png"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
 done
 # Names in other scripts: two brush sets, whose letters the system's own fonts have to give. letters.png is to be looked at.
 mkdir -p "$T/data/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$T/data/Brushes/$n.slopbrush"; done
 { echo "wait 3000"; tap 410 26; echo "wait 1500"; tap 200 310; echo "wait 1000"; echo "snap $O/letters.png"; echo "wait 800"; } > "$T/l.txt"; run "$T/l.txt" ""
+# An SVG that another program copied is pasted as shapes, and a picture copied here is on the clipboard.
+echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 60"><rect x="5" y="5" width="40" height="30" fill="#12ab34"/><circle cx="60" cy="40" r="15" fill="#b01030"/></svg>' | pbcopy
+printf "wait 4000\n5 0 0 8 0 0 0 86\n6 0 0 8 0 0 0 86\nwait 3000\n5 0 0 24 0 0 0 67\n6 0 0 24 0 0 0 67\nwait 5000\n" > "$T/c.txt"; (T="$T/two"; mkdir -p "$T/data"; export DS_CLIP=1; cp "$T/../c.txt" "$T/"; run "$T/c.txt"); n=$(grep -o '"fill":true' "$T/two/data/autosave.slop" | wc -l | tr -d ' '); [ "$n" = 2 ] || { tail -20 "$O/log.txt"; echo "pasted $n shapes, not 2"; exit 1; }
+osascript -e 'clipboard info' | tee "$T/info"; grep -qi "PNG" "$T/info" || { echo "no picture on the clipboard"; exit 1; }
 size() { n=$(wc -c < "$O/$1" 2>/dev/null || echo 0); [ $n -gt "$2" ] || { ls -l "$O"; tail -40 "$O/log.txt"; echo "$1 is missing or empty"; exit 1; }; echo "$1 $n"; }
 cat "$T/data/graphics.txt" >> "$O/log.txt" 2>/dev/null || true
-size drawn.png 60000; size out.png 200000; size out.svg 20000; size out.slop 3000
+size drawn.png 60000; size out.png 200000; size out.psd 300000; size out.svg 20000; size out.slop 3000
 python3 - "$O" <<'P'
 import sys,struct,zlib
 def read(p):

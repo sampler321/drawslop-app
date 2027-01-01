@@ -19,6 +19,7 @@ int32_t ds_region_go(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,si
 int32_t ds_region_ahead(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,int32_t from,float left){(void)f;(void)l;(void)nl;(void)d;(void)nd;(void)from;(void)left;return -2;}
 int32_t ds_region_get(int32_t i,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint64_t at,uint64_t row,uint8_t*o,size_t n){(void)i;(void)x;(void)y;(void)w;(void)h;(void)at;(void)row;(void)o;(void)n;return 0;}
 int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){(void)k;(void)o;(void)n;return 0;}
+int64_t ds_clip(uint32_t k,const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)k;(void)p;(void)n;(void)o;(void)m;return 0;}
 int32_t ds_texture(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
 int64_t ds_shader(const uint8_t*s,size_t n,uint8_t*e,size_t m){(void)s;(void)n;(void)e;(void)m;return 0;}
 void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;} int64_t ds_datadir(uint8_t*o,size_t n){(void)o;(void)n;return 0;}

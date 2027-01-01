@@ -74,6 +74,8 @@ pub fn App.put_doc(mut a: App, f: FileDoc) needs { Host, std.sys.Fs } {
     a.cur = a.doc.layers.len() - 1
     a.sync_dirty()
     a.touch()
+    // Another drawing is seen as it is.
+    a.flipped = false
     a.fit_view()
     a.back_here(f.here)
     a.kept_mark = a.doc_mark()
