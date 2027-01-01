@@ -1,0 +1,80 @@
+/// Copy and paste with other apps. What another app copied comes in the way a file does: an SVG as shapes, a picture as the photo to draw from. What is
+/// selected here goes out as a picture, for apps that know nothing of strokes. Which was copied last, here or elsewhere, is what Paste takes.
+namespace drawslop
+
+const CLIP_MINE: u32 = 0
+const CLIP_TAKE: u32 = 1
+const CLIP_GIVE: u32 = 2
+/// How large the longer side of a copied picture is at most, in dots.
+const CLIP_SIDE: f32 = 4096.0
+
+/// From here on what was copied in the app is the newest.
+fn clip_mine() needs { Host } {
+    let nil: Vec<u8> = []
+    let _ = Host.clip(CLIP_MINE, "", mut nil)
+}
+/// Copy, and it is known from where.
+pub fn App.copy_here(mut a: App) needs { Host } {
+    if a.sel.len() == 0 { return }
+    a.copy_sel()
+    a.was_cut = false
+    a.clip_layer = a.layer_of(a.sel[0]) ?? a.cur
+    clip_mine()
+}
+pub fn App.cut_here(mut a: App) needs { Host } {
+    if a.sel.len() == 0 || a.sel_shut() { return }
+    a.cut_sel()
+    clip_mine()
+}
+/// Paste: what another app copied, when that was later than what was copied here.
+pub fn App.paste_any(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.data.is_empty() {
+        let dir = "${a.data}/Pasted"
+        let _ = try std.sys.Fs.create_dir(dir)
+        let b: Vec<u8> = Vec.filled(1024, 0)
+        let n = Host.clip(CLIP_TAKE, dir, mut b)
+        if n > 0 && n <= 1024 {
+            b.truncate(n.to_u64())
+            if (try std.text.from_utf8(b)).ok() is .Some(p) {
+                // Only what can be laid in this drawing: anything else is opened as a file.
+                let q = p.lower()
+                if q.ends_with(".svg") { a.place_svg_file(p) } else {
+                    a.add_photo_file(p)
+                    if a.photo_ok && a.photo_in == a.doc.photo.file { a.say("Pasted as the photo to draw from") }
+                }
+                if p.starts_with("$dir/") { let _ = try std.sys.Fs.remove(p) }
+                return
+            }
+        }
+    }
+    if a.clips.len() == 0 { return a.say("Nothing to paste") }
+    a.paste_sel()
+}
+/// Puts what is selected, or else the whole page, on the clipboard as a picture.
+pub fn App.copy_picture(mut a: App) needs { Host, std.sys.Fs } {
+    if a.data.is_empty() { return }
+    let to = "${a.data}/copied.png"
+    let ok = false
+    if a.sel.len() > 0 {
+        let ids = a.sel_in_order()
+        let lo = pt(1.0e9, 1.0e9)
+        let hi = pt(-1.0e9, -1.0e9)
+        for i in ids { if a.pool[i].hi.x > a.pool[i].lo.x {
+            lo = pt(fmin(lo.x, a.pool[i].lo.x), fmin(lo.y, a.pool[i].lo.y))
+            hi = pt(fmax(hi.x, a.pool[i].hi.x), fmax(hi.y, a.pool[i].hi.y))
+        } }
+        if hi.x <= lo.x || hi.y <= lo.y { return }
+        let s = a.shot(ids, lo, hi, fmin(1.0, CLIP_SIDE / fmax(hi.x - lo.x, hi.y - lo.y)), false)
+        let nil: Vec<u8> = []
+        let _ = Host.paint_piece(GFrame {}, [], [], mut nil)
+        ok = s.w > 0 && s.h > 0 && !s.bad && (try std.sys.Fs.write_atomic(to, png_of(s))).is_ok()
+    } else {
+        let k = fmin(1.0, CLIP_SIDE / fmax(a.doc.w, a.doc.h))
+        a.sync_sheet(true)
+        ok = Host.export_as(to, fmax(a.doc.w * k, 1.0).to_u32(), fmax(a.doc.h * k, 1.0).to_u32(), [a.doc.x, a.doc.y, a.doc.w, a.doc.h, 0.0, -1.0, 0.0, 0.0, 0.0]) == 1
+    }
+    a.touch()
+    let nil: Vec<u8> = []
+    ok = ok && Host.clip(CLIP_GIVE, to, mut nil) > 0
+    a.say(if ok { if a.sel.len() > 0 { "Copied as a picture" } else { "The whole page is copied as a picture" } } else { "Could not copy that as a picture" })
+}

@@ -1,0 +1,58 @@
+/// The colour of the canvas.
+namespace drawslop
+
+priv fn ground_desk(w: f32, h: f32) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.w = w
+    a.h = h
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.pop = .Canvas
+    a.build_ui()
+    a.build_ui()
+    a
+}
+/// A tap inside the Canvas panel, from its top left corner.
+priv fn ground_tap(mut a: App, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let z = a.lids[a.lids.len() - 1].z
+    a.now += 1000.0
+    for k in [1u32, 3] {
+        let _ = a.event(Ev { kind: k, id: 3, x: z.x + x, y: z.y + y, p: 0.5 })
+        a.build_ui()
+        a.press = false
+        a.rel = false
+    }
+}
+test "the canvas takes the colour in hand, and every choice of colour is one step to undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [pt(1280.0, 800.0), pt(1024.0, 768.0)] {
+            let a = ground_desk(s.x, s.y)
+            let white = a.doc.bg.pack()
+            a.col = Col { a: 0.3, ..rgb(0x2b7bf3) }
+            let n = a.undo.len()
+            ground_tap(mut a, 34.0, 412.0)
+            assert a.doc.bg.pack() == rgb(0x2b7bf3).pack() && !a.doc.clear && a.undo.len() == n + 1 && a.changed
+            // Once more is nothing new.
+            ground_tap(mut a, 34.0, 412.0)
+            assert a.undo.len() == n + 1
+            // None, and then the fourth of the fixed ones
+            ground_tap(mut a, 34.0, 372.0)
+            assert a.doc.clear && a.undo.len() == n + 2
+            ground_tap(mut a, 18.0 + 254.0 / 8.0 * 4.5, 372.0)
+            assert a.doc.bg.pack() == rgb(0xd9e4ea).pack() && !a.doc.clear && a.undo.len() == n + 3
+            a.do_undo()
+            assert a.doc.clear
+            a.do_undo()
+            assert !a.doc.clear && a.doc.bg.pack() == rgb(0x2b7bf3).pack()
+            a.do_undo()
+            assert a.doc.bg.pack() == white
+            a.do_redo()
+            assert a.doc.bg.pack() == rgb(0x2b7bf3).pack()
+        }
+    }
+}

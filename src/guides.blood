@@ -1,0 +1,209 @@
+/// Guides: lines to draw by, over the page and never in what is exported. A grid, an isometric one, or perspective with one or two vanishing points. With `follow` on every stroke runs along them.
+namespace drawslop
+
+/// kind: 0 none, 1 a grid, 2 isometric, 3 one vanishing point, 4 two. step: how large a field is. many: how many lines go to a vanishing point. set: the points were put somewhere, by somebody or at the start.
+@derive(Copy, std.Json)
+pub struct Guide { kind: u64 = 0, step: f32 = 50.0, many: f32 = 36.0, follow: bool = false, set: bool = false, a: P = P {}, b: P = P {} }
+pub const G_SQUARE: u64 = 1
+pub const G_ISO: u64 = 2
+pub const G_ONE: u64 = 3
+pub const G_TWO: u64 = 4
+pub const GUIDES: [str; 5] = ["Off", "Grid", "Isometric", "One point", "Two points"]
+/// A stroke on its way along a guide: where it began, and which way it goes once that is clear. hold: the vanishing point in the hand.
+@derive(Copy)
+pub struct RuleAt { from: P = P {}, way: P = P {}, sure: bool = false, hold: u64 = 0 }
+const ISO_X: f32 = 0.8660254
+
+/// Its vanishing points.
+fn Guide.points(g: Guide) -> Vec<P> { if g.kind == G_ONE { [g.a] } else { if g.kind == G_TWO { [g.a, g.b] } else { [] } } }
+/// The ways one can go from here.
+pub fn Guide.ways(g: Guide, p: P) -> Vec<P> {
+    let o: Vec<P> = []
+    match g.kind {
+        1 => o = [pt(1.0, 0.0), pt(0.0, 1.0)]
+        2 => o = [pt(ISO_X, 0.5), pt(ISO_X, -0.5), pt(0.0, 1.0)]
+        3 | 4 => {
+            // With one point what faces us stays straight; with two only what stands upright.
+            o = if g.kind == G_ONE { [pt(1.0, 0.0), pt(0.0, 1.0)] } else { [pt(0.0, 1.0)] }
+            for v in g.points() { if v.dist(p) > 1.0 { o.push(v.sub(p).unit()) } }
+        }
+        _ => {}
+    }
+    o
+}
+/// The crossing of lines that is nearest, for what snaps. Perspective has none.
+pub fn Guide.near(g: Guide, p: P) -> P {
+    let s = fmax(g.step, 1.0)
+    match g.kind {
+        2 => {
+            // Columns half a field wide after the cosine, and in every other one the crossings lie half a field lower.
+            let i = std.f32.round(p.x / (s * ISO_X))
+            let odd_ = if std.f32.abs(i - std.f32.floor(i * 0.5) * 2.0) > 0.5 { 0.5 } else { 0.0 }
+            pt(i * s * ISO_X, (std.f32.round(p.y / s - odd_) + odd_) * s)
+        }
+        3 | 4 => p
+        _ => pt(std.f32.round(p.x / s) * s, std.f32.round(p.y / s) * s)
+    }
+}
+/// The part of a line through `p` along `u` that lies in a box.
+fn in_box(p: P, u: P, lo: P, hi: P) -> Option<(P, P)> {
+    let t0 = -1.0e9f32
+    let t1 = 1.0e9f32
+    for k in 0..2u64 {
+        let (q, d, l, h) = if k == 0 { (p.x, u.x, lo.x, hi.x) } else { (p.y, u.y, lo.y, hi.y) }
+        if std.f32.abs(d) < 0.000001 {
+            if q < l || q > h { return .None }
+            continue
+        }
+        let (e, f) = ((l - q) / d, (h - q) / d)
+        t0 = fmax(t0, fmin(e, f))
+        t1 = fmin(t1, fmax(e, f))
+    }
+    if t1 - t0 < 0.001 { .None } else { .Some((p.add(u.mul(t0)), p.add(u.mul(t1)))) }
+}
+/// Every line there is to see on the page; true for the horizon.
+pub fn Guide.lines(g: Guide, lo: P, hi: P) -> Vec<(P, P, bool)> {
+    let o: Vec<(P, P, bool)> = []
+    if g.kind == G_ISO {
+        let s = fmax(g.step, 4.0)
+        // Upright ones, and two ways askew: each goes a whole field further down.
+        let n = std.num.min(((hi.x - lo.x) / (s * ISO_X)).to_u64() + 1, 600u64)
+        let first = std.f32.ceil(lo.x / (s * ISO_X))
+        for k in 0..n { if in_box(pt((first + k.to_f32()) * s * ISO_X, lo.y), pt(0.0, 1.0), lo, hi) is .Some(q) { o.push((q.0, q.1, false)) } }
+        let rise = 0.5 / ISO_X
+        for way in [1.0f32, -1.0] {
+            // Where they cross x = 0.
+            let c0 = fmin(lo.y - way * rise * lo.x, lo.y - way * rise * hi.x)
+            let c1 = fmax(hi.y - way * rise * lo.x, hi.y - way * rise * hi.x)
+            let k0 = std.f32.ceil(c0 / s)
+            let m = std.num.min((fmax(c1 / s - k0, 0.0)).to_u64() + 1, 900u64)
+            for k in 0..m { if in_box(pt(0.0, (k0 + k.to_f32()) * s), pt(ISO_X, 0.5 * way), lo, hi) is .Some(q) { o.push((q.0, q.1, false)) } }
+        }
+    }
+    if g.kind >= G_ONE {
+        let n = clampf(std.f32.round(g.many), 4.0, 180.0).to_u64()
+        for v in g.points() { for k in 0..n {
+            let w = (k.to_f32() + 0.5) / n.to_f32() * 3.1415927
+            if in_box(v, pt(std.f32.cos(w), std.f32.sin(w)), lo, hi) is .Some(q) { o.push((q.0, q.1, false)) }
+        } }
+        let u = if g.kind == G_ONE { pt(1.0, 0.0) } else { g.b.sub(g.a).unit() }
+        if in_box(g.a, u, lo, hi) is .Some(q) { o.push((q.0, q.1, true)) }
+    }
+    o
+}
+/// Another kind. The first time the vanishing points go where they are mostly wanted.
+pub fn App.guide_kind(mut a: App, kind: u64) {
+    let g = a.doc.guide
+    if kind == G_ONE && (!g.set || g.kind != G_ONE) { g.a = pt(a.doc.x + a.doc.w * 0.5, a.doc.y + a.doc.h * 0.42) }
+    if kind == G_TWO && (!g.set || g.kind != G_TWO) {
+        g.a = pt(a.doc.x - a.doc.w * 0.2, a.doc.y + a.doc.h * 0.42)
+        g.b = pt(a.doc.x + a.doc.w * 1.2, a.doc.y + a.doc.h * 0.42)
+    }
+    if kind >= G_ONE { g.set = true }
+    g.kind = kind
+    a.doc.guide = g
+    a.changed = true
+}
+// ---- Strokes along them
+fn App.rules_it(a: App) -> bool { a.doc.guide.follow && a.doc.guide.kind > 0 && a.doc.guide.kind < 5 }
+pub fn App.rule_from(mut a: App, p: P) { a.rule = RuleAt { from: p } }
+/// Where the pen counts for the stroke under it: on the guide it follows. Until it is clear which that is the stroke waits where it began.
+pub fn App.ruled(mut a: App, p: P) -> P {
+    if !a.rules_it() { return p }
+    let d = p.sub(a.rule.from)
+    if !a.rule.sure {
+        if d.len() < 7.0 * a.dpi * a.px() { return a.rule.from }
+        let best: f32 = -1.0
+        for u in a.doc.guide.ways(a.rule.from) { if std.f32.abs(u.dot(d.unit())) > best {
+            best = std.f32.abs(u.dot(d.unit()))
+            a.rule.way = u
+        } }
+        a.rule.sure = true
+    }
+    a.rule.from.add(a.rule.way.mul(d.dot(a.rule.way)))
+}
+// ---- On the screen
+/// A vanishing point as it can be taken hold of: past the edge of the window it waits at that edge, and beside the panel.
+fn App.vanish_at(a: App, k: u64) -> P {
+    let q = a.screen(if k == 0 { a.doc.guide.a } else { a.doc.guide.b })
+    let m = 30.0 * a.dpi
+    pt(clampf(q.x, m + 44.0 * a.dpi, fmax(a.right_x(300.0 * a.dpi) - m, m + 60.0 * a.dpi)), clampf(q.y, a.top() + m, a.h - m))
+}
+/// The pen comes down on one of them while their panel is open.
+pub fn App.vanish_press(mut a: App, sp: P) -> bool {
+    let n: u64 = if a.pop != .Guide { 0 } else { if a.doc.guide.kind == G_ONE { 1 } else { if a.doc.guide.kind == G_TWO { 2 } else { 0 } } }
+    for k in 0..n { if sp.dist(a.vanish_at(k)) < 22.0 * a.dpi {
+        a.rule.hold = k
+        a.drag = .Vanish
+        return true
+    } }
+    false
+}
+pub fn App.vanish_move(mut a: App, p: P) {
+    let g = a.doc.guide
+    if a.rule.hold == 0 { g.a = p } else { g.b = p }
+    // Shift keeps the horizon level.
+    if a.shift && g.kind == G_TWO { if a.rule.hold == 0 { g.a.y = g.b.y } else { g.b.y = g.a.y } }
+    a.doc.guide = g
+    a.changed = true
+    a.frames = 3
+}
+pub fn App.guide_draw(mut a: App) {
+    let g = a.doc.guide
+    if g.kind < G_ISO || g.kind > G_TWO { return }
+    let m = a.view()
+    let d = a.dpi
+    let c = a.theme().on
+    // Lines closer than a few dots would only be a grey haze.
+    if g.kind == G_ISO && g.step * a.zoom < 5.0 * d { return }
+    for l in g.lines(a.doc.corner(), a.doc.far()) { a.line(m.apply(l.0), m.apply(l.1), (if l.2 { 1.6 } else { 1.0 }) * d, c.fade(if l.2 { 0.7 } else { 0.26 })) }
+    if a.pop != .Guide || g.kind < G_ONE { return }
+    for k in 0..(if g.kind == G_ONE { 1u64 } else { 2u64 }) {
+        let p = a.vanish_at(k)
+        a.dot(p, 11.0 * d, rgb(0xffffff))
+        a.dot(p, 9.0 * d, c)
+        a.dot(p, 3.0 * d, rgb(0xffffff))
+    }
+}
+pub fn App.guide_window(mut a: App) {
+    let d = a.dpi
+    let t = a.theme()
+    let w = 300.0 * d
+    let x = a.right_x(w)
+    let g = a.doc.guide
+    let flat = g.kind == G_SQUARE || g.kind == G_ISO
+    let y = a.tall_panel(x, a.top() + 10.0 * d, w, (if g.kind == 0 { 184.0 } else { if flat { 290.0 } else { 282.0 } }) * d)
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    a.text(2, ix, y + 26.0 * d, "Guides", t.ink)
+    let bw = (iw + 6.0 * d) / 3.0
+    for k in 0..5u64 {
+        let row = if k < 3 { 0u64 } else { 1u64 }
+        let col = if k < 3 { k } else { k - 3 }
+        let wide_ = if k < 3 { bw } else { (iw + 6.0 * d) / 2.0 }
+        if a.btn(3870 + k, ix + col.to_f32() * wide_, y + 48.0 * d + row.to_f32() * 50.0 * d, wide_ - 6.0 * d, 44.0 * d, GUIDES[k], g.kind == k) && g.kind != k { a.guide_kind(k) }
+    }
+    if g.kind == 0 {
+        a.text(3, ix, y + 164.0 * d, "Lines to draw by. Never in an export.", t.dim)
+        return
+    }
+    let q = y + 156.0 * d
+    if flat {
+        let s = std.f32.round(a.slider(3876, ix, q, iw, "Size", g.step, 5.0, 400.0, 2.0, 3))
+        if s != std.f32.round(g.step) {
+            a.doc.guide.step = s
+            a.changed = true
+        }
+    } else {
+        let s = std.f32.round(a.slider(3877, ix, q, iw, "Lines", g.many, 8.0, 120.0, 1.5, 3))
+        if s != std.f32.round(g.many) {
+            a.doc.guide.many = s
+            a.changed = true
+        }
+    }
+    if a.switch(3878, ix, q + 52.0 * d, iw, "Strokes follow the guides", g.follow) {
+        a.doc.guide.follow = !g.follow
+        a.changed = true
+    }
+    if flat { if a.switch(628, ix, q + 90.0 * d, iw, "Snap to grid", a.snap) { a.snap = !a.snap } } else { a.text(3, ix, q + 104.0 * d, "Drag the blue dots to move them.", t.dim) }
+}

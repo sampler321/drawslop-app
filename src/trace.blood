@@ -1306,7 +1306,8 @@ pub const SHOT_MOST: f32 = 20000000.0
 /// An export under way, a bit of it at a time. `done` is what to tell when it is over, until that was read.
 pub struct SvgJob {
     on: bool = false, path: str = "", done: str = "", more: str = "", d: Detail = Detail {}, o: std.bytes.Bytes = std.bytes.Bytes.new(), v: Vec<Piece> = [], open: bool = false
-    l: u64 = 0, base: u64 = 0, clipped: bool = false, settled: u64 = 0, at: u64 = 0, count: u64 = 0, past: u64 = 0, all: u64 = 0, bad: bool = false, stop: Zone = Zone {}
+    // folder: the one that is open in what is written
+    l: u64 = 0, folder: u64 = 0, base: u64 = 0, clipped: bool = false, settled: u64 = 0, at: u64 = 0, count: u64 = 0, past: u64 = 0, all: u64 = 0, bad: bool = false, stop: Zone = Zone {}
     // For a PDF painted layers are cut into squares, kept apart; what is written says only which one goes where. raw: painted, not
     // measured yet, and which one it is; had: which are painted; told: what was measured, until all of them are there to be written in their order.
     pdf: bool = false, tiles: Vec<PdfTile> = [], flats: Vec<FlatTile> = [], solid: Vec<u64> = [], raw: Vec<RawTile> = [], raw_at: Vec<u64> = [], had: Vec<bool> = [], told: Vec<(u64, Traced)> = []
@@ -1373,6 +1374,7 @@ pub fn App.svg_part(a: App, j: SvgJob) -> f32 {
     if j.pap.wide > 0.0 { part * 0.8 + j.pap.part() * 0.2 } else { part }
 }
 fn App.layer_head(a: App, mut j: SvgJob, l: u64) {
+    a.svg_folder(mut j, l)
     // The PDF is made from this too, and looks the names up by number.
     j.o.push_str("<g ${if j.pdf { "id=\"Layer-${l + 1}\"" } else { a.layer_tag(l) }} opacity=\"")
     put_float(mut j.o, a.doc.layers[l].opacity)
@@ -1385,6 +1387,7 @@ fn App.layer_head(a: App, mut j: SvgJob, l: u64) {
 pub fn App.svg_step(a: App, mut j: SvgJob) needs { Host, std.tasks.Tasks } {
     if j.l >= a.doc.layers.len() {
         if j.pap.on { return j.pap.step(a.doc.sheet) }
+        a.svg_folder(mut j, a.doc.layers.len())
         if !j.pdf {
             put_sheet_svg(mut j.o, j.pap, j.x, j.y, j.w, j.h)
         }

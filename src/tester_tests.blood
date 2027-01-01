@@ -108,3 +108,50 @@ test "a brush made of a textured shape keeps the texture" {
         assert !a.texture_brush([plain_], "Art")
     }
 }
+test "two fingers, the first of them on a panel, leave every button as it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk2()
+        a.now += 5000.0
+        let z = a.zones[0].clone()
+        let q = pt(z.x + z.w * 0.5, z.y + z.h * 0.5)
+        for first in [1u32, 2] {
+            for k in [(1u32, 1u32, q), (1, 2, pt(600.0, 400.0)), (2, 2, pt(640.0, 430.0)), (3, first, if first == 1 { q } else { pt(640.0, 430.0) }), (3, 3 - first, if first == 2 { q } else { pt(640.0, 430.0) })] {
+                let _ = a.event(Ev { kind: k.0, dev: 2, id: k.1, x: k.2.x, y: k.2.y, p: 0.5 })
+                a.build_ui()
+                a.press = false
+                a.rel = false
+            }
+            assert a.drag == .None && !a.down && a.hot == 0 && a.touches.len() == 0
+            // The mouse takes hold of it again.
+            let _ = a.event(Ev { kind: 1, dev: 0, id: 1, x: q.x, y: q.y, p: 0.5 })
+            assert a.drag == .Ui && a.own_dev == 0
+            let _ = a.event(Ev { kind: 3, dev: 0, id: 1, x: q.x, y: q.y })
+            a.build_ui()
+            a.press = false
+            a.rel = false
+            a.now += 5000.0
+        }
+    }
+}
+test "a second finger ends what the first was doing with the eraser, the pen tool or a selection" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for tool in [Tool.Eraser, Tool.Pen, Tool.Select, Tool.Node, Tool.Shape] {
+            let a = desk2()
+            a.now += 5000.0
+            a.finger = true
+            a.pen_seen = false
+            let p = a.add(flat_box(600.0, 400.0, 900.0, 600.0))
+            a.tool = tool
+            if tool == .Select || tool == .Node { a.sel = [p] }
+            let from = a.screen(pt(1000.0, 700.0))
+            for k in [(1u32, 1u32, from), (2, 1, from.add(pt(40.0, 10.0))), (2, 1, from.add(pt(80.0, 20.0))), (1, 2, pt(300.0, 300.0)), (2, 2, pt(340.0, 340.0)), (2, 1, from.add(pt(120.0, 60.0))), (3, 1, from.add(pt(120.0, 60.0))), (3, 2, pt(340.0, 340.0))] {
+                a.now += 30.0
+                let _ = a.event(Ev { kind: k.0, dev: 2, id: k.1, x: k.2.x, y: k.2.y, p: 0.5, t: a.now.to_u32() })
+                a.build_ui()
+                a.press = false
+                a.rel = false
+            }
+            assert a.drag == .None && a.touches.len() == 0 && a.gest == 0
+        }
+    }
+}

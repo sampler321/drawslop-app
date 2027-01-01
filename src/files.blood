@@ -74,6 +74,8 @@ pub fn App.put_doc(mut a: App, f: FileDoc) needs { Host, std.sys.Fs } {
     a.cur = a.doc.layers.len() - 1
     a.sync_dirty()
     a.touch()
+    // Another drawing is seen as it is.
+    a.flipped = false
     a.fit_view()
     a.back_here(f.here)
     a.kept_mark = a.doc_mark()
@@ -194,10 +196,15 @@ pub fn App.load_brush_file(mut a: App, p: str, mode: u64) needs { Host, std.sys.
     } else { a.say("No usable shapes in that SVG") }
 }
 pub fn App.share_brush(mut a: App) needs { Host, std.sys.Fs } {
-    let .Some(p) = a.ask(6) else { return }
     let name = if a.preset < a.presets.len() { if a.presets[a.preset].label.is_empty() && a.presets[a.preset].group >= 5 { a.presets[a.preset].name.clone() } else { shown_name(a.presets[a.preset]) } } else { "Brush" }
+    // A tablet hands it on to another app; a computer asks where it goes.
+    let hands_on = share_here()
+    let file = safe_name(name)
+    let p = if hands_on { a.share_as(file, "slopbrush") } else { a.ask_as(6, file) ?? "" }
+    if p.is_empty() { return }
     let one: Vec<Preset> = [Preset { name: move name, group: 5, b: a.brush }]
-    a.say(if write(p, a.pack_file(one, true)) { "Brush exported" } else { "Export failed" })
+    if !write(p, a.pack_file(one, true)) { return a.say("Export failed") }
+    if hands_on { let _ = Host.share(p) } else { a.say("Brush exported") }
 }
 pub fn App.keep_brushes(mut a: App) needs { std.sys.Fs } {
     if a.data.is_empty() { return }

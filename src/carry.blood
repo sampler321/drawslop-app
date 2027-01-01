@@ -2,12 +2,7 @@
 namespace drawslop
 
 /// The selected shapes, back to front.
-fn App.sel_in_order(a: App) -> Vec<u64> {
-    let v: Vec<u64> = []
-    let on = a.ticked(a.sel)
-    for l in a.doc.layers { for i in l.items { if on[i] { v.push(i) } } }
-    v
-}
+fn App.sel_in_order(a: App) -> Vec<u64> { a.in_order(a.sel) }
 pub fn App.copy_sel(mut a: App) {
     let v: Vec<Shape> = []
     let ids = a.sel_in_order()
@@ -225,13 +220,9 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         bx += bw
         if !hit { continue }
         match id {
-            940 => a.cut_sel()
-            941 => {
-                a.copy_sel()
-                a.was_cut = false
-                a.clip_layer = if a.sel.len() > 0 { a.layer_of(a.sel[0]) ?? a.cur } else { a.cur }
-            }
-            942 => a.paste_sel()
+            940 => a.cut_here()
+            941 => a.copy_here()
+            942 => a.paste_any()
             943 => a.to_layer = !a.to_layer
             946 => a.swap_open()
             947 => {

@@ -68,8 +68,8 @@ fn App.to_oven(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.tasks.T
 }
 /// Whether the other thread is free to make a tile for the lists.
 fn App.away_free(a: App) -> bool { a.scribe.there && !a.opening && !a.job.on && a.drag == .None && a.scribe.n == 0 && !a.saving.on && !a.arrive.on && !a.arrive.keeping }
-/// Those from a picture are quick, and made on the spot.
-fn travels(w: Want) -> bool { w.key >= LITTLE && w.key - LITTLE < (if w.kind == 1 { USER_GRAIN } else { USER_TIP }) }
+/// Those from a picture are quick, and made on the spot. The ones that are drawn from scratch take long, small or large: a page of papers in Brush Studio stood still for each.
+fn travels(w: Want) -> bool { (if w.key >= LITTLE { w.key - LITTLE } else { w.key }) < (if w.kind == 1 { USER_GRAIN } else { USER_TIP }) }
 /// Has the small tiles that were asked for last made there, eight at a time: by then the list may show others.
 fn App.send_small(mut a: App, racing: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let mine: Vec<Want> = []
@@ -128,8 +128,9 @@ fn App.serve(mut a: App, t: Batter, q: Baked) needs { Host } {
     }
     if q.px.len() == 0 || (if t.w.kind == 0 { a.tip_at[t.w.slot].key } else { a.grain_at[t.w.slot].key }) != t.w.key { return }
     let _ = Host.tile(t.w.kind.to_u32(), t.w.slot.to_u32(), q.w.to_u32(), q.h.to_u32(), q.px)
-    // The drawing itself never shows the small ones.
-    if !a.opening && !t.w.hand && t.w.key < LITTLE { a.touch() }
+    // The drawing itself never shows the small ones, nor those that only a list asked for.
+    let used = if t.w.kind == 0 { a.tip_at[t.w.slot].pin } else { a.grain_at[t.w.slot].pin }
+    if !a.opening && !t.w.hand && t.w.key < LITTLE && used { a.touch() }
 }
 /// Makes these tiles and hands them over. More than one are made side by side, a few at a time to stay small.
 pub fn App.bake_all(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.tasks.Tasks } {

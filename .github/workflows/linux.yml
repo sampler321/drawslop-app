@@ -25,7 +25,7 @@ jobs:
           apt-get install -y --no-install-recommends clang-19 lld-19 llvm-19 g++ pkg-config libwayland-bin wayland-protocols glslang-tools spirv-cross \
             libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libfreetype-dev libfontconfig-dev libpng-dev libjpeg62-turbo-dev zlib1g-dev \
             git file squashfs-tools desktop-file-utils curl ca-certificates libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core zenity \
-            libx11-dev libxi-dev xvfb openbox xdotool unifdef
+            libx11-dev libxi-dev xvfb openbox xdotool xclip sway wtype wl-clipboard python3 unifdef
           for t in clang clang++ ld.lld llvm-strip; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Blood
@@ -54,6 +54,8 @@ jobs:
         run: sh native/linux/smoke.sh target/linux/pack/drawslop/drawslop target/linux/smoke
       - name: It works on X11
         run: sh native/linux/x11_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: Copy and paste with other programs
+        run: useradd -m tester; for m in x11 wayland; do timeout -k 9 240 runuser -u tester -- sh native/linux/clip_smoke.sh target/linux/pack/drawslop/drawslop $m || { echo "$m ended with $?"; ps -eo pid,ppid,etimes,stat,wchan:20,args | tail -40; tail -n 40 /tmp/tmp.*/log.txt /tmp/tmp.*/x.txt; exit 1; }; done # a Wayland desktop does not start for root
       - name: It notes down when it crashes
         run: sh native/linux/crash_smoke.sh target/linux/pack/drawslop/drawslop
       - name: The AppImage updates itself
@@ -116,6 +118,8 @@ jobs:
           # Killed at any moment: no more than the last few seconds may be gone.
           BEHIND=10 python3 native/linux/kill_try.py new/drawslop/drawslop 1 2 3 4 5; BEHIND=12 HEAVY=native/speed/heavy.slop.gz python3 native/linux/kill_try.py new/drawslop/drawslop 6 7 8
           JOBS=3 STEPS=20 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random $(seq $n $((n + 19)))
+          # Two that went wrong once: a wide wet line that showed only in part, and buttons that were dead after two fingers on a panel.
+          SCALE=1.5 UNDO=1 STEPS=20 LONGEST=900 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random 80409; SCALE=1.5 STEPS=20 LONGEST=900 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random 81312
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with: { name: random, path: random }
