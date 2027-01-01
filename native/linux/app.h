@@ -259,7 +259,7 @@ static void noGraphics() {
  _exit(1);
 }
 
-static double inFrame() { return 0; }
+static double inFrame();
 /// How long the screen the window is on shows one picture, in ms.
 static double screenMs() {
  const int m = headless ? 0 : dslx_wl_mhz();
@@ -287,6 +287,11 @@ static void inStep() {
 // ---- Test script runner ("kind dev id flags x y p [key [tx ty]]", "wait MS", "snap FILE", "stat NAME", "size W H SCALE", "lost",
 // "stall MS": the computer is busy that long, and what was done meanwhile comes in one go)
 static double left_;
+/* DS_REAL=1: time goes on within a frame too, so work that is spread over frames is spread here as well; as on Windows. */
+static double inFrame() {
+  static const bool on = getenv("DS_REAL") != 0;
+  return on && left_ > 0 ? std::max(0., tick() - left_) : 0;
+}
 static std::vector<double> cpuT, wayT, gapT;
 
 static void stat(const char* n) {
@@ -385,6 +390,7 @@ static void warm() {
   C->pair(V[at], P[at]);
   at++;
  }
+ fetchReady();
 }
 
 static void drainWayland() {

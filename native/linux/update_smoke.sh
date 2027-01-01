@@ -5,7 +5,7 @@ A=$(realpath "$1"); H=$(mktemp -d); mkdir "$H/srv" "$H/d"; cp "$A" "$H/Drawslop.
 echo "appimage-$(uname -m) 0.1.99999 $(sha256sum "$H/srv/N.AppImage" | cut -d' ' -f1) http://127.0.0.1:$P/N.AppImage" > "$H/srv/latest.txt"
 python3 -m http.server $P --bind 127.0.0.1 --directory "$H/srv" > /dev/null 2>&1 & S=$!; trap 'kill $S 2>/dev/null || true; rm -rf "$H"' EXIT; sleep 2
 tap() { printf '10 0 1 0 %s %s 0\n1 0 1 0 %s %s 0.5\n3 0 1 0 %s %s 0.5\nwait 600\n' "$1" "$2" "$1" "$2" "$1" "$2"; }
-{ echo "wait 1500"; tap 1208 26; tap 1100 433; echo "wait 3000"; tap 1100 433; echo "wait 6000"; tap 1100 433; echo "wait 3000"; } > "$H/s"
+{ echo "wait 1500"; tap 1208 26; tap 1100 557; echo "wait 3000"; tap 1100 557; echo "wait 6000"; tap 1100 557; echo "wait 3000"; } > "$H/s"
 HOME="$H" DS_VERSION=0.1.1 DS_REAL=1 DS_DATA="$H/d" DS_SIZE=1280x800x1 DS_SCRIPT="$H/s" DS_UPDATE="http://127.0.0.1:$P/latest.txt" APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 "$H/Drawslop.AppImage" >> "$H/log" 2>&1 || { tail -20 "$H/log"; echo "it ended wrong"; exit 1; }
 [ "$(tail -c 6 "$H/Drawslop.AppImage")" = NEWER ] || { tail -20 "$H/log"; echo "the newer one is not in its place"; exit 1; }
 i=0; while [ "$(grep -c 'graphics ' "$H/log")" -lt 2 ]; do i=$((i+1)); [ $i -lt 40 ] || { tail -20 "$H/log"; echo "it did not start again"; exit 1; }; sleep .5; done; sleep 1
