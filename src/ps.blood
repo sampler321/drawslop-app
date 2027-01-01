@@ -29,7 +29,7 @@ pub struct Ps {
     own: bool = false
 }
 pub const TEXMODES: [str; 10] = ["Multiply", "Subtract", "Darken", "Overlay", "Colour dodge", "Colour burn", "Linear burn", "Hard mix", "Linear height", "Height"]
-pub const CONTROLS: [str; 8] = ["Off", "Fade", "Pen pressure", "Pen tilt", "Stylus wheel", "Rotation", "Initial direction", "Direction"]
+pub const CONTROLS: [str; 8] = ["Off", "Fade", "Press", "Lean", "Pen wheel", "Turn", "Start", "Along"]
 
 /// How far the steering input is open, 0..1. A pen without tilt counts as fully tilted, as in Photoshop.
 fn steer(c: Ctl, e: R, i: f32) -> f32 {
@@ -40,6 +40,7 @@ fn steer(c: Ctl, e: R, i: f32) -> f32 {
             let l = e.t.len()
             if l < 0.001 { 1.0 } else { fmin(l, 1.0) }
         }
+        5 => across_by(e.d, e.k)
         _ => 1.0
     }
 }
@@ -92,13 +93,14 @@ fn lay_ps(mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o: PsTip, id: u32, seed:
 /// The same from where `w` is, as far as `end`.
 pub fn lay_ps_on(mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o: PsTip, id: u32, seed: u64, kind: u32, mut w: Roll, end: f32) {
     // Most strokes are laid by a brush that throws nothing about: they get the same loop with all of that left out by the compiler.
-    if !just_paints(b, p, kind) { return lay_ps_as(AnyLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) }
-    if lays_plain(p, o) { lay_ps_as(PlainLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) } else { lay_ps_as(PaintLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) }
+    let from = m.v.len()
+    if !just_paints(b, p, kind) { lay_ps_as(AnyLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) } else { if lays_plain(p, o) { lay_ps_as(PlainLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) } else { lay_ps_as(PaintLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) } }
+    if kind == K_DAB { m.as_mode(from, b, t) }
 }
 /// Paint, no drops, no second tip, no pencil on its side, no larger than the brush was made, not cut.
 fn just_paints(b: Brush, p: Ps, kind: u32) -> bool {
     let cut = if b.cut is .Some(c) { c.win } else { false }
-    !cut && !p.own && p.drop == 0.0 && kind != K_DUAL && b.dab.tool != 1 && b.dab.tool != 2 && b.lead <= 0.0 && b.unit() <= 1.0
+    !cut && !p.own && p.drop == 0.0 && kind != K_DUAL && b.dab.tool != 1 && b.dab.tool != 2 && b.lead <= 0.0 && b.small.is_none() && b.unit() <= 1.0
 }
 /// And nothing at random but mirroring and the colour's tag.
 fn lays_plain(p: Ps, o: PsTip) -> bool {
@@ -159,6 +161,7 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
     // The same sums return dab after dab.
     let k_dir = Again {}
     let k_lean = Again {}
+    let k_turn = Again {}
     let k_split = Again {}
     let k_floor = Again {}
     let k_fill = Again {}
@@ -172,14 +175,20 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
     let always_y: u32 = if o.fy { 1 } else { 0 }
     // Only a pencil can lie on its side.
     let lying = !paint && !mixing && b.lead > 0.0
-    let ways = p.ang.c == 7 || steady || o.scat != 0.0 || b.lead > 0.0
+    let ways = p.ang.c == 7 || steady || o.scat != 0.0 || b.lead > 0.0 || p.by_turn()
     // A piece of a cut line lies where it lay in the whole one, so the steps before it are counted, but not worked out; behind it nothing comes.
     let stop: f32 = if b.cut is .Some(c) { if c.win && b.lead <= 0.0 { c.to } else { 1.0e30 } } else { 1.0e30 }
-    let quick = r.len() > 1 && !lying && (two || p.size.jit == 0.0) && (one <= 1.0 || mixing)
+    let x = if paint || two { Quirks {} } else { b.small ?? Quirks {} }
+    let spun = x.start_turn(seed)
+    let pales = !paint && !two && b.pales()
+    let quick = r.len() > 1 && x.gap <= 0.0 && !lying && p.size.c != 5 && (two || p.size.jit == 0.0) && (one <= 1.0 || mixing)
     while s <= end && i < 60000 {
         let e = on_way(r, s, mut k)
         if !paint && e.g > stop { break }
         let seen = paint || shows(b, e.g)
+        // The side of a lead counts its own way from the same range.
+        let real = e.t
+        if b.reach is .Some(_) { e.t = b.leaned(real) }
         if quick && !seen {
             walk_ps(r, b, t, p, two, mixing, one, short, full, floor, end, stop, mut s, mut k, mut i, mut run, mut state)
             continue
@@ -227,7 +236,7 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
             }
         }
         let wide = h
-        let laid = if lying { b.side(e.t) } else { Laid {} }
+        let laid = if lying { b.side(real) } else { Laid {} }
         // The second tip has to reach as far as the first, but it is there for its grain and loses no paint.
         if two { laid = Laid { long: 1.0 + (laid.long - 1.0) * b.dab.main.size / fmax(t.size, 0.01), tone: 1.0, push: 1.0, ..laid } }
         let sp = laid.spread(full * 2.0, t.spacing * short)
@@ -246,7 +255,11 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
                 if two || p.size.jit == 0.0 { break }
                 continue
             }
-            let g = 0.0 - t.angle
+            if pales && e.a < 0.002 {
+                if spray { wide = full * own }
+                continue
+            }
+            let g = 0.0 - t.angle + spun
             let round = t.round
             // Measured in Photoshop 2026: every dab of the second tip lands turned any way round, whatever the settings say.
             if two { g += rand01(z + 1) * 6.2831853 } else {
@@ -256,8 +269,10 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
                     2 => g += 6.2831853 * e.f
                     // Measured with poses: a tip lies square across the way the pen leans.
                     3 => if e.t.len() > 0.001 { g += lean - 1.5707963 }
+                    // Nothing where the pen did not say: older strokes stay as they are.
+                    5 => if e.k.len() > 0.01 { g += k_turn.turn(e.k) }
                     6 => g += start
-                    7 => g += dir
+                    7 => g += if x.against { 0.0 - dir } else { dir }
                     _ => {}
                 }
                 round = t.round * tall * fmax(swing(led(p.rnd, e, n), p.rnd.jit, rand_if(p.rnd.jit, z + 2)), if p.rnd.c == 0 && p.rnd.jit > 0.001 { p.rnd.min } else { 0.0 })
@@ -283,6 +298,7 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
             }
             let op = if two { 1.0 } else { sway(led(p.op, e, n), p.op.jit, rand_if(p.op.jit, z + 7)) }
             let fl = t.flow * (if two { 1.0 } else { sway(led(p.fl, e, n), p.fl.jit, rand_if(p.fl.jit, z + 8)) })
+            if pales { if mixing { fl = fl * e.a } else { op = op * e.a } }
             // Dabs less than a pixel wide still land a pixel apart, so the line pales.
             if !mixing { fl = fl * fmin(1.0, q * 2.0 / one) }
             // Where dabs would lie closer than anybody can see, one does the work of a few.
@@ -345,7 +361,7 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
             area += wr * wr * 4.0 * round * fill
         }
         // The next dab follows this one's own size, and never closer than a pixel.
-        let step = fmax(if mixing && b.dab.tool == 1 { fmax(h * 2.0 * SMEAR_STEP, 0.25 * one) } else { fmax(wide * 2.0 * short * t.spacing * sp.stride(laid, e.d), one / split) }, floor)
+        let step = fmax(if mixing && b.dab.tool == 1 { fmax(h * 2.0 * b.dab.smear_gap(), 0.25 * one) } else { fmax(wide * 2.0 * short * t.spacing * sp.stride(laid, e.d) * x.step(z0), one / split) }, floor)
         if mixing { state = next_state(state, step, b, mut run) }
         s += step
         i += 1
@@ -380,7 +396,7 @@ fn walk_ps(r: [R], b: Brush, t: Tip, p: Ps, two: bool, mixing: bool, one: f32, s
         let tip = if two { full * bare } else { full * own * mixf(p.thin, p.press, f) }
         let h = tip * ctl
         let wide = if !two && !mixing && p.drop > 0.0 { full * own } else { if two { h } else { fmax(tip * size_in(ctl, 0.0, 1.0), 0.0) } }
-        let step = fmax(if mixing && b.dab.tool == 1 { fmax(h * 2.0 * SMEAR_STEP, 0.25 * one) } else { fmax(wide * 2.0 * short * t.spacing, one) }, floor)
+        let step = fmax(if mixing && b.dab.tool == 1 { fmax(h * 2.0 * b.dab.smear_gap(), 0.25 * one) } else { fmax(wide * 2.0 * short * t.spacing, one) }, floor)
         if mixing { state = next_state(state, step, b, mut run) }
         s += step
         i += 1

@@ -17,7 +17,7 @@ fn App.look_dir(a: App) -> str { "${a.data}/Previews" }
 pub fn App.look_take(mut a: App) -> bool needs { Host, std.sys.Fs } {
     a.look.want = false
     // What is in the hand is not in its layer.
-    if a.lift.on || a.arrive.on { return false }
+    if a.lift.on || a.arrive.on || a.outing.on { return false }
     if a.data.is_empty() || a.look.on || a.opening || a.home.on || a.doc.clear || a.is_empty() || !a.drawn { return false }
     let at = written("${a.data}/autosave.slop")
     if at == 0 { return false }

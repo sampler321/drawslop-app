@@ -1,0 +1,83 @@
+namespace drawslop
+
+fn font_from(p: str, which: u64) -> Option<Font> needs { std.sys.Fs } {
+    let .Some(b) = (try std.sys.Fs.read(p)).ok() else { return .None }
+    open_font(move b, which)
+}
+/// The box of a letter in the units of its font.
+fn letter_box(f: Font, c: u32) -> [i64; 4] {
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    for q in f.rings(f.glyph(c)) {
+        let b = bounds(rings(Shape { paths: [q.clone()], fill: true, stroke: false }, 0.0005))
+        lo = pt(fmin(lo.x, b.0.x), fmin(lo.y, b.0.y))
+        hi = pt(fmax(hi.x, b.1.x), fmax(hi.y, b.1.y))
+    }
+    [std.f32.round(lo.x * f.em).to_i64(), std.f32.round(0.0 - hi.y * f.em).to_i64(), std.f32.round(hi.x * f.em).to_i64(), std.f32.round(0.0 - lo.y * f.em).to_i64()]
+}
+/// Where the fonts of the system are that the numbers below are about; without them there is nothing to test.
+const SANS: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+const INTER: str = "/usr/share/fonts/opentype/inter/Inter-Medium.otf"
+
+// The numbers come from fontTools.
+test "letters of a TrueType font have their width, their place and their outlines" {
+    provide { std.sys.Host } {
+        let .Some(f) = font_from(SANS, 0) else { return }
+        assert font_name(f.b, 0).0 == "DejaVu Sans" && font_name(f.b, 0).1 == "Book" && f.em == 2048.0
+        for q in [(65u32, 36u64, 1401.0f32, [16i64, 0, 1384, 1493]), (103, 74, 1300.0, [113, -426, 1114, 1147]), (233, 171, 1260.0, [113, -29, 1151, 1638]), (38, 9, 1597.0, [129, -29, 1534, 1520]), (0x416, 939, 2206.0, [40, 0, 2166, 1493])] {
+            assert f.glyph(q.0) == q.1 && f.step(q.1) * f.em == q.2 && letter_box(f, q.0) == q.3
+        }
+        assert f.glyph(0x6c34) == 0
+        // A and V stand closer together.
+        assert f.pair(f.glyph(65), f.glyph(86)) < -0.03 && f.pair(f.glyph(65), f.glyph(66)) == 0.0
+    }
+}
+test "letters of an OpenType font with curves of the other kind too" {
+    provide { std.sys.Host } {
+        let .Some(f) = font_from(INTER, 0) else { return }
+        for q in [(65u32, 2u64, 1452.0f32, [51i64, 0, 1401, 1490]), (103, 658, 1269.0, [96, -442, 1121, 1132]), (38, 1425, 1338.0, [96, -21, 1314, 1505]), (64, 1445, 2012.0, [113, -406, 1900, 1452])] {
+            assert f.glyph(q.0) == q.1 && f.step(q.1) * f.em == q.2 && letter_box(f, q.0) == q.3
+        }
+    }
+}
+test "a damaged font never ends the app" {
+    provide { std.sys.Host } {
+        for p in [SANS, INTER] {
+            let .Some(b) = (try std.sys.Fs.read(p)).ok() else { continue }
+            for k in 0..60u64 {
+                let v = b.clone()
+                // Some bytes changed, most of them in the lists at the start; or only a part of it.
+                for i in 0..40u64 {
+                    let at = (rand01(k * 97 + i) * (if i % 2 == 0 { 4000.0 } else { v.len().to_f32() - 1.0 })).to_u64()
+                    v[at] = (rand01(k * 31 + i * 7 + 3) * 255.0).to_u8()
+                }
+                if k % 3 == 0 { v.truncate((rand01(k + 5) * v.len().to_f32()).to_u64()) }
+                let _ = font_name(v, 0)
+                let .Some(f) = open_font(move v, 0) else { continue }
+                for c in [65u32, 103, 233, 38, 64] {
+                    let g = f.glyph(c)
+                    let _ = f.rings(g)
+                    let _ = f.step(g) + f.pair(g, g)
+                }
+            }
+        }
+    }
+}
+test "text is laid out in lines, to either side or in the middle, wherever its corners lie" {
+    provide { std.sys.Host } {
+        let .Some(f) = font_from(SANS, 0) else { return }
+        let q = Said { s: "AB\nA", size: 100.0 }
+        q.put(Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 50.0, f: 70.0 })
+        let v = said_rings(f, q)
+        assert v.len() == 3
+        assert std.f32.abs(hull(v[0]).1.y - 70.0) < 0.1 && std.f32.abs(hull(v[2]).1.y - 190.0) < 0.1 && std.f32.abs(hull(v[2]).0.x - hull(v[0]).0.x) < 0.01
+        q.side = 2
+        let r = said_rings(f, q)
+        assert hull(r[1]).1.x < 50.1 && hull(r[2]).1.x < 50.1 && hull(r[2]).0.x > hull(r[0]).0.x
+        // Turned a quarter and twice as large.
+        q.side = 0
+        q.put(Mat { a: 0.0, b: 2.0, c: -2.0, d: 0.0, e: 0.0, f: 0.0 })
+        let t = said_rings(f, q)
+        assert std.f32.abs((hull(t[0]).1.y - hull(t[0]).0.y) - 2.0 * (hull(v[0]).1.x - hull(v[0]).0.x)) < 0.05
+    }
+}

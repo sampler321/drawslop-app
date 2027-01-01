@@ -1,0 +1,80 @@
+/// Text on the page: what it says, in which letters and how it is laid out. Every letter is a filled shape like any other, so it takes colours, gradients and
+/// textures, goes into every export, and looks the same on a device that does not have the font. What was written is kept with its group, to change it later.
+namespace drawslop
+
+/// s: the words, lines apart. file, which: the font; name: how it is called, should the file not be there. size: of its square, in units of the page. side: 0 to the left,
+/// 1 in the middle, 2 to the right. lead: from line to line, in sizes; space: between letters, in sizes. a, b, c: where the corners (0, 0), (size, 0) and (0, size) of it lie.
+/// way: the line it stands on, see way.blood.
+@derive(std.Json)
+pub struct Said { s: str = "", file: str = "", which: u64 = 0, name: str = "", size: f32 = 120.0, side: u64 = 0, lead: f32 = 1.2, space: f32 = 0.0, a: P = P {}, b: P = P {}, c: P = P {}, @std.Json(omit_empty) way: Vec<OnLine> = [] }
+/// The most letters of one text.
+pub const SAID_MOST: u64 = 2000
+
+/// Where it lies on the page.
+fn Said.place(q: Said) -> Mat {
+    let k = 1.0 / fmax(q.size, 0.001)
+    Mat { a: (q.b.x - q.a.x) * k, b: (q.b.y - q.a.y) * k, c: (q.c.x - q.a.x) * k, d: (q.c.y - q.a.y) * k, e: q.a.x, f: q.a.y }
+}
+pub fn Said.put(mut q: Said, m: Mat) {
+    q.a = m.apply(pt(0.0, 0.0))
+    q.b = m.apply(pt(q.size, 0.0))
+    q.c = m.apply(pt(0.0, q.size))
+}
+/// Which letter stands where: its picture in the font, and the place of its left end on the line, in sizes. The first line stands on y = 0.
+fn laid_out(f: Font, q: Said) -> Vec<(u64, P)> {
+    let o: Vec<(u64, P)> = []
+    let y: f32 = 0.0
+    let n: u64 = 0
+    for l in q.s.split("\n") {
+        let row: Vec<(u64, P)> = []
+        let x: f32 = 0.0
+        let was: Option<u64> = .None
+        for c in letters(l) {
+            if n >= SAID_MOST { break }
+            n += 1
+            // A tab is four spaces wide.
+            let g = f.glyph(if c == 9 || c == 160 { 32 } else { c })
+            if was is .Some(w) { x += f.pair(w, g) + q.space }
+            row.push((g, pt(x, y)))
+            x += f.step(g) * (if c == 9 { 4.0 } else { 1.0 })
+            was = .Some(g)
+        }
+        let back = match q.side { 1 => x * 0.5, 2 => x, _ => 0.0 }
+        for e in row { o.push((e.0, pt(e.1.x - back, e.1.y))) }
+        y += q.lead
+    }
+    o
+}
+/// The letters as outlines on the page, one list for each that can be seen.
+pub fn said_rings(f: Font, q: Said) -> Vec<Vec<Path>> { said_laid(f, q).0 }
+/// The same, and for each of them its middle, its line and its width, in sizes.
+fn said_laid(f: Font, q: Said) -> (Vec<Vec<Path>>, Vec<f32>) {
+    let m = q.place()
+    let road = q.road()
+    let spots: Vec<f32> = []
+    let o: Vec<Vec<Path>> = []
+    let had: Map<u64, u64> = Map.new()
+    let drawn: Vec<Vec<Path>> = []
+    for e in laid_out(f, q) {
+        // Each is worked out once.
+        let k = if had.lookup(e.0) is .Some(i) { i } else {
+            let v = f.rings(e.0)
+            // Letters made of pieces that lie on each other have no holes where they do.
+            let big = 1000.0
+            for r in mut v { r.map(Mat { a: big, b: 0.0, c: 0.0, d: big, e: 0.0, f: 0.0 }) }
+            if svg_wound(v) is .Some(w) { v = w.clone() }
+            had.insert(e.0, drawn.len())
+            drawn.push(move v)
+            drawn.len() - 1
+        }
+        if drawn[k].len() == 0 { continue }
+        let v = drawn[k].clone()
+        let at = Mat { a: q.size * 0.001, b: 0.0, c: 0.0, d: q.size * 0.001, e: e.1.x * q.size, f: e.1.y * q.size }.then(m)
+        let w = f.step(e.0)
+        spots.append_copy([e.1.x + w * 0.5, e.1.y, w])
+        if q.way.len() > 0 { at = Mat { a: 0.001, b: 0.0, c: 0.0, d: 0.001, e: w * -0.5, f: 0.0 }.then(q.stand(road, e.1.x + w * 0.5, e.1.y, w)).then(m) }
+        for r in mut v { r.map(at) }
+        o.push(move v)
+    }
+    (o, spots)
+}

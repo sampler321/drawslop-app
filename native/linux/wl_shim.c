@@ -34,6 +34,8 @@ struct pen_tool {
     struct zwp_tablet_tool_v2 *tool;
     int32_t is_eraser;
     int32_t has_pressure;
+    int32_t has_turn;
+    uint32_t key; /* which pen this is, 0 when nobody tells */
 };
 
 struct touch_pt {
@@ -76,7 +78,7 @@ static struct {
 
     struct wl_cursor_theme *cursor_theme;
     struct wl_surface *cursor_surface;
-    uint32_t pointer_serial;
+    uint32_t pointer_serial, serial; /* serial: of the last key or button, which is what lets a program put something on the clipboard */
     uint32_t cursor_kind;
     uint32_t cursor_applied_serial;
     uint32_t cursor_applied_kind;
@@ -432,7 +434,7 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed
     q_push(ev);
 }
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
-    (void)data; (void)p; (void)serial;
+    (void)data; (void)p; g_wl.serial = serial;
     uint32_t bit = 0, flag = 0;
     if (button == BTN_LEFT) { bit = 1; flag = 0; }
     else if (button == BTN_RIGHT) { bit = 2; flag = 2; }
@@ -644,7 +646,7 @@ static void kb_leave(void *data, struct wl_keyboard *kb, uint32_t serial, struct
     }
 }
 static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
-    (void)data; (void)kb; (void)serial;
+    (void)data; (void)kb; g_wl.serial = serial;
     if (!g_wl.xkb_state) return;
     xkb_keycode_t xkb_code = (xkb_keycode_t)(key + 8);
     uint32_t vk = key_vk(key), said = 0;
@@ -804,7 +806,7 @@ static void touch_take(int32_t id, float *out_x, float *out_y) {
 }
 
 static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
-    (void)data; (void)t; (void)serial; (void)s;
+    (void)data; (void)t; g_wl.serial = serial; (void)s;
     float fx = (float)wl_fixed_to_double(x) * g_wl.scale;
     float fy = (float)wl_fixed_to_double(y) * g_wl.scale;
     touch_set(id, fx, fy);
@@ -871,12 +873,23 @@ static void tool_type(void *data, struct zwp_tablet_tool_v2 *tool, uint32_t type
     struct pen_tool *pt = (struct pen_tool *)data;
     if (pt) pt->is_eraser = (type == ZWP_TABLET_TOOL_V2_TYPE_ERASER) ? 1 : 0;
 }
-static void tool_hw_serial(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
-static void tool_hw_id(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+/* The number of this one pen; its two ends have the same. */
+static void tool_hw_serial(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) {
+    (void)t;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && (hi | lo)) pt->key = (lo ^ hi * 16777619u) ? (lo ^ hi * 16777619u) : 1;
+}
+/* A pen without a number of its own at least says which kind it is. */
+static void tool_hw_id(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) {
+    (void)t;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && !pt->key) pt->key = lo ^ hi * 16777619u;
+}
 static void tool_cap(void *d, struct zwp_tablet_tool_v2 *t, uint32_t c) {
     (void)t;
     struct pen_tool *pt = (struct pen_tool *)d;
     if (pt && c == ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE) pt->has_pressure = 1;
+    if (pt && c == ZWP_TABLET_TOOL_V2_CAPABILITY_ROTATION) pt->has_turn = 1;
 }
 static void tool_done(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; }
 static void tool_removed(void *d, struct zwp_tablet_tool_v2 *t) {
@@ -902,7 +915,7 @@ static void tool_prox_out(void *d, struct zwp_tablet_tool_v2 *t) {
     q_push(ev);
 }
 static void tool_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial) {
-    (void)d; (void)t; (void)serial;
+    (void)d; (void)t; g_wl.serial = serial;
     g_wl.pen_down = 1;
     g_wl.pen_pending_kind = 1;
     g_wl.pen_dirty = 1;
@@ -941,7 +954,8 @@ static void tool_wheel(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t deg, in
 static void tool_button(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, uint32_t button, uint32_t state) {
     (void)d; (void)t; (void)serial;
     if (button == BTN_STYLUS || button == BTN_STYLUS2) {
-        g_wl.pen_barrel = state ? 2u : 0u;
+        /* 512 with it: it is the second of two. */
+        g_wl.pen_barrel = state ? button == BTN_STYLUS2 ? 2u | 512u : 2u : 0u;
     }
 }
 static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
@@ -961,7 +975,9 @@ static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
     ev.p = g_wl.pen_down ? (pt && pt->has_pressure ? g_wl.pen_p : 0.5f) : 0.0f;
     ev.tx = g_wl.pen_tx;
     ev.ty = g_wl.pen_ty;
-    ev.tw = g_wl.pen_tw;
+    /* Not what another pen said last. */
+    ev.tw = pt && pt->has_turn ? g_wl.pen_tw : 0.0f;
+    ev.key = pt ? pt->key : 0;
     g_wl.pen_pending_kind = 0;
     g_wl.pen_dirty = 0;
     q_push(ev);
@@ -1001,6 +1017,8 @@ static void tseat_tool_added(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_t
             g_wl.tools[i].tool = tool;
             g_wl.tools[i].is_eraser = 0;
             g_wl.tools[i].has_pressure = 0;
+            g_wl.tools[i].has_turn = 0;
+            g_wl.tools[i].key = 0;
             zwp_tablet_tool_v2_add_listener(tool, &tool_l, &g_wl.tools[i]);
             return;
         }
@@ -1067,6 +1085,18 @@ static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o)
 static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 0); }
 static const struct wl_surface_listener surface_l = { .enter = surface_enter, .leave = surface_leave };
 
+/* What there is of the clipboard, see clip.h. */
+#define CLIP_KINDS 48
+struct clip_offer { struct wl_data_offer *o; int n; char kind[CLIP_KINDS][80]; };
+static struct {
+    struct wl_data_device_manager *mgr;
+    struct wl_data_device *dev;
+    struct wl_data_source *src; /* what this app put there, for as long as it is the last */
+    struct clip_offer *now, *next; /* what another put there, and one that is just being told about */
+    uint8_t *px; size_t len; /* the picture this app gives */
+    uint32_t at, mine; /* how often it changed, and how often that was when something was last copied in the app */
+    int own; /* X11: it is this app's */
+} g_clip;
 static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
     (void)data;
     if (strcmp(iface, wl_compositor_interface.name) == 0) {
@@ -1090,6 +1120,8 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         g_wl.tablet_mgr = wl_registry_bind(reg, name, &zwp_tablet_manager_v2_interface, 1);
     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0) {
         g_wl.words_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
+    } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+        g_clip.mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, 1);
     } else if (strcmp(iface, zwp_pointer_gestures_v1_interface.name) == 0) {
         g_wl.gestures = wl_registry_bind(reg, name, &zwp_pointer_gestures_v1_interface, 1);
         pinch_ask();
@@ -1124,6 +1156,7 @@ static int until_key(int timeout_ms) {
 }
 
 #include "x11.h"
+#include "clip.h"
 
 /* ---- Public C shim API: Wayland, or X11 when there is none ---- */
 static int32_t wl_open_(uint32_t init_w, uint32_t init_h) {
@@ -1169,6 +1202,8 @@ static int32_t wl_open_(uint32_t init_w, uint32_t init_h) {
         zwp_text_input_v3_add_listener(g_wl.words, &words_l, NULL);
     }
 
+    if (g_clip.mgr && g_wl.seat) { g_clip.dev = wl_data_device_manager_get_data_device(g_clip.mgr, g_wl.seat); wl_data_device_add_listener(g_clip.dev, &clip_dev_l, NULL); }
+
     g_wl.xdg_surface = xdg_wm_base_get_xdg_surface(g_wl.xdg_wm_base, g_wl.surface);
     xdg_surface_add_listener(g_wl.xdg_surface, &xdg_surface_l, NULL);
     g_wl.xdg_toplevel = xdg_surface_get_toplevel(g_wl.xdg_surface);
@@ -1208,6 +1243,7 @@ int32_t dslx_wl_open(uint32_t init_w, uint32_t init_h) {
 }
 
 void dslx_wl_close(void) {
+    clip_close();
     x_close();
     if (g_wl.frame_cb) wl_callback_destroy(g_wl.frame_cb);
     if (g_wl.xkb_state) xkb_state_unref(g_wl.xkb_state);

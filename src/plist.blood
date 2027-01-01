@@ -1,0 +1,222 @@
+/// Apple's settings files: the binary kind, the kind in words, and the archives programs make of their own objects with them. Everything lies flat in
+/// one list and points at other places in it, so a file that points in circles is only a file that points in circles.
+namespace drawslop
+
+pub enum PKind { None, Num, Text, Data, List, Dict, Uid }
+/// n: a number, yes as 1, or the place a Uid stands for. s: text. kids: what a list or a dict holds, keys: the places of their names. at, len: where data lies in the file.
+pub struct PVal { kind: PKind = .None, n: f64 = 0.0, s: str = "", kids: Vec<u64> = [], keys: Vec<u64> = [], at: u64 = 0, len: u64 = 0 }
+/// The first value stands for "not there". all: the objects of an archive.
+pub struct Plist { v: Vec<PVal> = [PVal {}], top: u64 = 0, all: Vec<u64> = [] }
+const P_MOST: u64 = 300000
+const P_TEXT: u64 = 30000000
+/// A dict is searched name by name. Brushes have a few hundred.
+const P_KEYS: u64 = 5000
+const P_DEEP: u64 = 64
+
+fn big_at(b: [u8], at: u64, n: u64) -> u64 {
+    let r: u64 = 0
+    for i in 0..n { r = ((r & 0xFFFFFFFFFFFFFF) << 8) | n8(b, at + i) }
+    r
+}
+/// Any of the two kinds. Nothing when it is neither, or broken.
+pub fn plist_read(b: [u8]) -> Option<Plist> {
+    let p = if b.len() > 40 && tag_is(b, 0, "bplist") { plist_binary(b) } else { plist_words(b) }
+    let .Some(q) = p else { return .None }
+    let all = q.get(q.top, "$$objects")
+    if all != 0 { q.all = q.v[all].kids.clone() }
+    .Some(q)
+}
+fn plist_binary(b: [u8]) -> Option<Plist> {
+    let t = b.len() - 32
+    let (wide, ref, n, top, table) = (n8(b, t + 6), n8(b, t + 7), big_at(b, t + 8, 8), big_at(b, t + 16, 8), big_at(b, t + 24, 8))
+    if wide < 1 || wide > 8 || ref < 1 || ref > 8 || n == 0 || n > P_MOST || top >= n || table > t || n * wide > t - table { return .None }
+    let p = Plist { top: top + 1 }
+    // Many values may lie over each other and each be as long as the file: all together they may not be more than this.
+    let room: u64 = P_MOST
+    let text: u64 = P_TEXT
+    for i in 0..n {
+        let at = big_at(b, table + i * wide, wide)
+        if at >= table { return .None }
+        let mark = n8(b, at)
+        let kind = mark >> 4
+        let len = mark & 15
+        let from = at + 1
+        if kind >= 4 && kind != 8 && len == 15 {
+            // Longer than fits in four bits: a number comes first.
+            let w = n8(b, from)
+            if (w >> 4) != 1 || (w & 15) > 3 { return .None }
+            let k: u64 = 1 << (w & 15)
+            len = big_at(b, from + 1, k)
+            from += 1 + k
+        }
+        if len > b.len() || from > b.len() { return .None }
+        let e = PVal {}
+        match kind {
+            0 => if mark == 8 || mark == 9 { e = PVal { kind: .Num, n: (mark - 8).to_f64() } }
+            1 => {
+                if len > 4 { return .None }
+                let k: u64 = 1 << len
+                let w = big_at(b, from + (if k == 16 { 8 } else { 0 }), if k == 16 { 8 } else { k })
+                // Only the long ones have a sign.
+                let below = k >= 8 && w >= 0x8000000000000000
+                e = PVal { kind: .Num, n: if below { 0.0 - (0xFFFFFFFFFFFFFFFF - w).to_f64() - 1.0 } else { w.to_f64() } }
+            }
+            2 | 3 => {
+                if len == 2 { e = PVal { kind: .Num, n: std.f32.from_bits(big_at(b, from, 4).to_u32()).to_f64() } } else { if len == 3 { e = PVal { kind: .Num, n: std.f64.from_bits(big_at(b, from, 8)) } } else { return .None } }
+            }
+            4 => {
+                if from + len > b.len() { return .None }
+                e = PVal { kind: .Data, at: from, len: len }
+            }
+            5 | 7 => {
+                if from + len > b.len() || len > text { return .None }
+                text -= len
+                e = PVal { kind: .Text, s: std.text.from_utf8_lossy(b[from..from + len]) }
+            }
+            6 => {
+                if from + len * 2 > b.len() || len * 3 > text { return .None }
+                text -= len * 3
+                e = PVal { kind: .Text, s: wide_text(b, from, len) }
+            }
+            8 => e = PVal { kind: .Uid, n: big_at(b, from, if len > 7 { 8 } else { len + 1 }).to_f64() }
+            10 | 12 | 13 => {
+                let two: u64 = if kind == 13 { 2 } else { 1 }
+                if len * two > room || two == 2 && len > P_KEYS || from + len * two * ref > b.len() { return .None }
+                room -= len * two
+                e.kind = if kind == 13 { .Dict } else { .List }
+                for j in 0..len * two {
+                    let k = big_at(b, from + j * ref, ref)
+                    if k >= n { return .None }
+                    if two == 2 && j < len { e.keys.push(k + 1) } else { e.kids.push(k + 1) }
+                }
+            }
+            _ => return .None
+        }
+        p.v.push(move e)
+    }
+    .Some(p)
+}
+/// The kind in words.
+fn plist_words(b: [u8]) -> Option<Plist> {
+    if b.len() > P_TEXT { return .None }
+    let t = (try std.text.from_utf8_slice(b)).ok() ?? return .None
+    if !t.contains("<plist") { return .None }
+    let p = Plist {}
+    // The lists and dicts we are in.
+    let open: Vec<u64> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let .Some(i) = (try t.find_from("<", at)).ok() else { break }
+        // Remarks may hold anything.
+        if std.text.matches_at(t, i, "<!--") {
+            let .Some(z) = (try t.find_from("-->", i)).ok() else { return .None }
+            at = z + 3
+            continue
+        }
+        let .Some(j) = (try t.find_from(">", i)).ok() else { return .None }
+        at = j + 1
+        let tag = cut_text(t, i + 1, j)
+        let whole = tag.ends_with("/")
+        if whole { tag = cut_text(tag, 0, tag.len() - 1) }
+        let word = tag.split(" ")[0].trim().clone()
+        if word.starts_with("?") || word.starts_with("!") || word == "plist" { continue }
+        if word == "/plist" { break }
+        if word == "/dict" || word == "/array" {
+            if open.len() == 0 { return .None }
+            let _ = (try open.pop()).ok()
+            continue
+        }
+        let e = PVal {}
+        let into = false
+        match word {
+            "dict" | "array" => {
+                e.kind = if word == "dict" { .Dict } else { .List }
+                into = !whole
+            }
+            "true" => e = PVal { kind: .Num, n: 1.0 }
+            "false" => e = PVal { kind: .Num }
+            "key" | "string" | "integer" | "real" | "date" | "data" => {
+                let s = ""
+                if !whole {
+                    let .Some(z) = (try t.find_from("</$word", at)).ok() else { return .None }
+                    s = plain_words(cut_text(t, at, z))
+                    let .Some(y) = (try t.find_from(">", z)).ok() else { return .None }
+                    at = y + 1
+                }
+                if word == "integer" || word == "real" { e = PVal { kind: .Num, n: (try std.num.parse_f64(s.trim())).ok() ?? 0.0 } } else { if word != "data" { e = PVal { kind: .Text, s: s } } }
+            }
+            _ => return .None
+        }
+        if p.v.len() > P_MOST || open.len() >= P_DEEP { return .None }
+        p.v.push(move e)
+        let me = p.v.len() - 1
+        if open.len() == 0 { if p.top == 0 { p.top = me } } else {
+            let on = open[open.len() - 1]
+            if word == "key" { p.v[on].keys.push(me) } else { p.v[on].kids.push(me) }
+        }
+        if into { open.push(me) }
+    }
+    if p.top == 0 || open.len() > 0 { return .None }
+    // A name without a value, or the other way round, would shift all that follows.
+    for q in p.v { if q.kind is .Dict { if q.keys.len() != q.kids.len() || q.keys.len() > P_KEYS { return .None } } }
+    .Some(p)
+}
+fn plain_words(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+/// What lies at a place, past the pointers of an archive. 0: nothing.
+pub fn Plist.deep(p: Plist, i: u64) -> u64 {
+    let k = i
+    for _ in 0..8 {
+        if k == 0 || k >= p.v.len() { return 0 }
+        let to: f64 = -1.0
+        match p.v[k].kind {
+            .Uid => to = p.v[k].n
+            .Text => if p.v[k].s == "$$null" { return 0 }
+            .Dict => {
+                // The same pointer, as the kind in words has it.
+                if p.v[k].keys.len() == 1 && p.v[p.v[k].keys[0]].s == "CF$$UID" { to = p.v[p.v[k].kids[0]].n }
+            }
+            _ => {}
+        }
+        if to < 0.0 { return k }
+        if !(to < p.all.len().to_f64()) { return 0 }
+        k = p.all[to.to_u64()]
+    }
+    0
+}
+/// The place of what a dict has under this name; 0 when it has not.
+pub fn Plist.get(p: Plist, at: u64, key: str) -> u64 {
+    if at == 0 || at >= p.v.len() { return 0 }
+    let d: view PVal = p.v[at]
+    if d.keys.len() != d.kids.len() { return 0 }
+    for i in 0..d.keys.len() { if p.v[d.keys[i]].s == key { return p.deep(d.kids[i]) } }
+    0
+}
+/// A number in it, if it is one that makes sense.
+pub fn Plist.num(p: Plist, at: u64, key: str) -> Option<f32> {
+    let k = p.get(at, key)
+    if p.v[k].kind is .Num { if p.v[k].n > -1.0e6 && p.v[k].n < 1.0e6 { return .Some(p.v[k].n.to_f32()) } }
+    .None
+}
+/// Text, plain or as an object of its own.
+pub fn Plist.text(p: Plist, at: u64) -> str {
+    let k = p.deep(at)
+    if p.v[k].kind is .Dict { k = p.get(k, "NS.string") }
+    if p.v[k].kind is .Text { p.v[k].s.clone() } else { "" }
+}
+/// The places of what a list holds, plain or as an object of its own.
+pub fn Plist.items(p: Plist, at: u64) -> Vec<u64> {
+    let k = p.deep(at)
+    if p.v[k].kind is .Dict { k = p.get(k, "NS.objects") }
+    if p.v[k].kind is .List { p.v[k].kids.clone() } else { [] }
+}
+/// The object an archive is about.
+pub fn Plist.root(p: Plist) -> u64 {
+    if p.all.len() == 0 { return p.deep(p.top) }
+    let top = p.get(p.top, "$$top")
+    let r = p.get(top, "root")
+    if r != 0 || top == 0 { return r }
+    if p.v[top].kids.len() > 0 { p.deep(p.v[top].kids[0]) } else { 0 }
+}

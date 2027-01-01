@@ -1,0 +1,264 @@
+/// Layers whose way of mixing SVG, PDF and Illustrator do not have (Add, Vivid light and the like, see blends.blood), for the exports with the exact look. What lies
+/// under such a layer is painted, the colour every spot of the layer gets there is worked out as the screen does it, and that is what is outlined: shapes with
+/// the same edges and the same strength as the paint, that simply lie on top. What is below stays as it is.
+namespace drawslop
+
+/// Whether a layer that mixes like this goes out in the colours it gives.
+pub fn blend_worked(b: u64) -> bool { near_blend(b) != b && near_blend(b) != 0 }
+fn App.worked(a: App, l: u64) -> bool { blend_worked(a.doc.layers[l].blend) }
+
+@inline fn blend_lum(c: Col) -> f32 { c.r * 0.3 + c.g * 0.59 + c.b * 0.11 }
+/// As light as `l`, with the kind of colour it has.
+fn blend_lit(c: Col, l: f32) -> Col {
+    let m = l - blend_lum(c)
+    let q = Col { r: c.r + m, g: c.g + m, b: c.b + m }
+    let u = blend_lum(q)
+    let n = fmin(q.r, fmin(q.g, q.b))
+    let x = fmax(q.r, fmax(q.g, q.b))
+    if n < 0.0 {
+        let k = u / (u - n)
+        q = Col { r: u + (q.r - u) * k, g: u + (q.g - u) * k, b: u + (q.b - u) * k }
+    }
+    if x > 1.0 {
+        let k = (1.0 - u) / (x - u)
+        q = Col { r: u + (q.r - u) * k, g: u + (q.g - u) * k, b: u + (q.b - u) * k }
+    }
+    q
+}
+fn blend_pure(c: Col) -> f32 { fmax(c.r, fmax(c.g, c.b)) - fmin(c.r, fmin(c.g, c.b)) }
+/// As much colour as `s`, with the kind of colour it has.
+fn blend_dyed(c: Col, s: f32) -> Col {
+    let n = fmin(c.r, fmin(c.g, c.b))
+    let w = blend_pure(c)
+    let k = if w > 0.0 { s / w } else { 0.0 }
+    Col { r: (c.r - n) * k, g: (c.g - n) * k, b: (c.b - n) * k }
+}
+@inline fn part01(v: f32) -> f32 { clampf(v, 0.0, 1.0) }
+/// One of the three colours of a spot: b what is there, s the paint on it.
+@inline fn blend_one(b: f32, s: f32, m: u64) -> f32 {
+    match m {
+        1 => b * s
+        2 => b + s - b * s
+        3 => if b < 0.5 { 2.0 * b * s } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - s) }
+        4 => fmin(b, s)
+        5 => fmax(b, s)
+        6 => part01(b / fmax(1.0 - s, 0.001))
+        7 => 1.0 - part01((1.0 - b) / fmax(s, 0.001))
+        8 => if s < 0.5 { 2.0 * b * s + b * b * (1.0 - 2.0 * s) } else { std.f32.sqrt(b) * (2.0 * s - 1.0) + 2.0 * b * (1.0 - s) }
+        9 => std.f32.abs(b - s)
+        12 => if s < 0.5 { 2.0 * b * s } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - s) }
+        13 => part01(b + s - 1.0)
+        14 => part01(b + s)
+        20 => if s < 0.5 { 1.0 - part01((1.0 - b) / fmax(2.0 * s, 0.001)) } else { part01(b / fmax(2.0 - 2.0 * s, 0.001)) }
+        21 => part01(b + 2.0 * s - 1.0)
+        22 => if s < 0.5 { fmin(b, 2.0 * s) } else { fmax(b, 2.0 * s - 1.0) }
+        23 => if b + s < 0.999 { 0.0 } else { 1.0 }
+        24 => b + s - 2.0 * b * s
+        25 => part01(b - s)
+        26 => part01(b / fmax(s, 0.001))
+        29 => {
+            let d = if s < 0.5 { b * (1.0 - b) } else { (if b < 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { std.f32.sqrt(b) }) - b }
+            b + (2.0 * s - 1.0) * d
+        }
+        _ => s
+    }
+}
+/// What a colour becomes on another one, both from 0 to 1: blendf of native/shaders.hlsl.h, word for word. They have to stay the same.
+pub fn blend_col(b: Col, s: Col, m: u64) -> Col {
+    match m {
+        10 => blend_lit(s, blend_lum(b))
+        11 => blend_lit(b, blend_lum(s))
+        18 => if blend_lum(s) < blend_lum(b) { s } else { b }
+        19 => if blend_lum(s) > blend_lum(b) { s } else { b }
+        27 => blend_lit(blend_dyed(s, blend_pure(b)), blend_lum(b))
+        28 => blend_lit(blend_dyed(b, blend_pure(s)), blend_lum(b))
+        _ => Col { r: blend_one(b.r, s.r, m), g: blend_one(b.g, s.g, m), b: blend_one(b.b, s.b, m) }
+    }
+}
+
+/// The colour a spot of paint shows where it lies on `under`, without what shines through it. Where nothing is below it is the paint itself.
+@inline fn worked_dot(under: Shot, u: u64, s: Shot, i: u64, m: u64) -> Col {
+    let a = s.px[i + 3].to_f32()
+    let c = Col { r: s.px[i].to_f32() / a, g: s.px[i + 1].to_f32() / a, b: s.px[i + 2].to_f32() / a }
+    let ba = under.px[u + 3].to_f32()
+    if ba < 1.0 || m == 0 { return c }
+    let q = blend_col(Col { r: under.px[u].to_f32() / ba, g: under.px[u + 1].to_f32() / ba, b: under.px[u + 2].to_f32() / ba }, c, m)
+    let k = ba / 255.0
+    Col { r: c.r + (q.r - c.r) * k, g: c.g + (q.g - c.g) * k, b: c.b + (q.b - c.b) * k }
+}
+/// Lines of a picture with another laid on it, as the screen lays a layer.
+fn laid_lines(under: Shot, s: Shot, op: f32, m: u64, from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled((to - from) * s.w * 4, 0)
+    let first = from * s.w * 4
+    for n in 0..(to - from) * s.w {
+        let i = first + n * 4
+        let o = n * 4
+        let sa = s.px[i + 3]
+        if sa == 0 {
+            for j in 0..4u64 { out[o + j] = under.px[i + j] }
+            continue
+        }
+        if sa == 255 && m == 0 && op >= 1.0 {
+            for j in 0..4u64 { out[o + j] = s.px[i + j] }
+            continue
+        }
+        let c = worked_dot(under, i, s, i, m)
+        let a = sa.to_f32() * op
+        let rest = 1.0 - a / 255.0
+        out[o] = clampf(c.r * a + under.px[i].to_f32() * rest + 0.5, 0.0, 255.0).to_u8()
+        out[o + 1] = clampf(c.g * a + under.px[i + 1].to_f32() * rest + 0.5, 0.0, 255.0).to_u8()
+        out[o + 2] = clampf(c.b * a + under.px[i + 2].to_f32() * rest + 0.5, 0.0, 255.0).to_u8()
+        out[o + 3] = clampf(a + under.px[i + 3].to_f32() * rest + 0.5, 0.0, 255.0).to_u8()
+    }
+    out
+}
+/// Lines of a part of `s`, from x, y on and as large as `under`, in the colours they give on it. As strong as they were.
+fn worked_lines(under: Shot, s: Shot, x: u64, y: u64, m: u64, from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled((to - from) * under.w * 4, 0)
+    for v in from..to { for h in 0..under.w {
+        let i = ((y + v) * s.w + x + h) * 4
+        let o = ((v - from) * under.w + h) * 4
+        let sa = s.px[i + 3]
+        if sa == 0 { continue }
+        let c = worked_dot(under, (v * under.w + h) * 4, s, i, m)
+        let a = sa.to_f32()
+        out[o] = (clampf(c.r, 0.0, 1.0) * a + 0.5).to_u8()
+        out[o + 1] = (clampf(c.g, 0.0, 1.0) * a + 0.5).to_u8()
+        out[o + 2] = (clampf(c.b, 0.0, 1.0) * a + 0.5).to_u8()
+        out[o + 3] = sa
+    } }
+    out
+}
+/// The lines of a picture, shared out over the cores.
+fn line_shares(h: u64) -> Vec<(u64, u64)> needs { std.tasks.Tasks } {
+    let step = h / (std.tasks.Tasks.width() * 2) + 16
+    let out: Vec<(u64, u64)> = []
+    let y: u64 = 0
+    while y < h {
+        out.push((y, if y + step < h { y + step } else { h }))
+        y += step
+    }
+    out
+}
+/// Lays a picture on another of the same size.
+fn lay_shot(mut under: Shot, s: Shot, op: f32, m: u64) needs { std.tasks.Tasks } {
+    let v = std.tasks.par_map_dynamic(line_shares(s.h), 1, { e => laid_lines(under, s, op, m, e.0, e.1) })
+    let px: Vec<u8> = Vec.with_capacity(s.w * s.h * 4)
+    for q in v { px.append_copy(q) }
+    under.px = move px
+}
+/// Gives a part of a picture, from x, y on, the colours it has on `under`.
+fn work_shot(mut s: Shot, under: Shot, x: u64, y: u64, m: u64) needs { std.tasks.Tasks } {
+    let at = line_shares(under.h)
+    let v = std.tasks.par_map_dynamic(at, 1, { e => worked_lines(under, s, x, y, m, e.0, e.1) })
+    for k in 0..v.len() { for l in at[k].0..at[k].1 {
+        let to = ((y + l) * s.w + x) * 4
+        let from = (l - at[k].0) * under.w * 4
+        for i in 0..under.w * 4 { s.px[to + i] = v[k][from + i] }
+    } }
+}
+
+/// One of the layers below: which one, what is painted for it, where, and how it lies there. base: the layer it is clipped to, or itself. holds: others are clipped to it.
+struct BackLayer { l: u64 = 0, base: u64 = 0, holds: bool = false, ds: Vec<GDraw> = [], look: GLayer = GLayer {}, op: f32 = 1.0, blend: u64 = 0, lo: P = P {}, hi: P = P {} }
+/// All that lies under a layer in an export, and how the layer mixes with it. on: whether there is anything to work out.
+struct Backing { on: bool = false, blend: u64 = 0, v: Vec<BackLayer> = [], paper: Option<Col> = .None }
+/// What lies under layer `l` in this export. Hidden layers never do, also when they go along switched off.
+fn App.bed_of(a: App, set: ExportSet, l: u64) -> Backing {
+    let o = Backing { on: a.worked(l), blend: a.doc.layers[l].blend }
+    if !o.on { return o }
+    if set.paper && !a.doc.clear { o.paper = .Some(a.paper_shade()) }
+    if set.one { return o }
+    let base = a.doc.layers.len()
+    for k in 0..l {
+        if !a.doc.layers[k].clip { base = k }
+        if !a.leaves(k, base) { continue }
+        let q = BackLayer { l: k, base: if a.doc.layers[k].clip && base < k { base } else { k }, look: a.grainy(k, GLayer {}), op: a.doc.layers[k].opacity, blend: a.doc.layers[k].blend, lo: pt(1.0e9, 1.0e9), hi: pt(-1.0e9, -1.0e9) }
+        for i in a.doc.layers[k].items {
+            if a.pool[i].hi.x <= a.pool[i].lo.x || a.pool[i].hi.y <= a.pool[i].lo.y { continue }
+            q.lo = pt(fmin(q.lo.x, a.pool[i].lo.x), fmin(q.lo.y, a.pool[i].lo.y))
+            q.hi = pt(fmax(q.hi.x, a.pool[i].hi.x), fmax(q.hi.y, a.pool[i].hi.y))
+        }
+        if q.hi.x <= q.lo.x { continue }
+        q.ds = a.draws_of(a.doc.layers[k].items, false)
+        if q.base < k { for e in mut o.v { if e.l == q.base { e.holds = true } } }
+        o.v.push(move q)
+    }
+    o
+}
+/// How large a part is worked out at a time: every layer below is painted for it, and an iPad has little room beside the picture itself.
+const BED_SIDE: u64 = 2048
+/// What of a part of a picture has paint: from and to, from the left and from above; nothing when there is none.
+fn inked_box(s: Shot, x: u64, y: u64, w: u64, h: u64) -> Option<[u64; 4]> {
+    let x0 = x + w
+    let x1 = x
+    let y0 = y + h
+    let y1 = y
+    for v in y..y + h { for u in x..x + w { if s.px[(v * s.w + u) * 4 + 3] > 0 {
+        if u < x0 { x0 = u }
+        if u >= x1 { x1 = u + 1 }
+        if v < y0 { y0 = v }
+        y1 = v + 1
+    } } }
+    if x1 <= x0 { .None } else { .Some([x0, y0, x1, y1]) }
+}
+/// Gives the painted layer the colours it has where it lies. False when what is below could not be painted.
+fn Backing.work(b: Backing, mut s: Shot) -> bool needs { Host, std.tasks.Tasks } {
+    if !b.on { return true }
+    let y: u64 = 0
+    while y < s.h {
+        let x: u64 = 0
+        let th = if s.h - y < BED_SIDE { s.h - y } else { BED_SIDE }
+        while x < s.w {
+            let tw = if s.w - x < BED_SIDE { s.w - x } else { BED_SIDE }
+            if inked_box(s, x, y, tw, th) is .Some(q) {
+                let got = b.under(pt(s.x + q[0].to_f32() / s.k, s.y + q[1].to_f32() / s.k), q[2] - q[0], q[3] - q[1], s.k)
+                if got is .Some(e) { work_shot(mut s, e, q[0], q[1], b.blend) } else { return false }
+            }
+            x += tw
+        }
+        y += th
+    }
+    true
+}
+/// A picture of all that is below, w by h pixels from `lo` on.
+fn Backing.under(b: Backing, lo: P, w: u64, h: u64, k: f32) -> Option<Shot> needs { Host, std.tasks.Tasks } {
+    let o = Shot { px: Vec.filled(w * h * 4, 0), w: w, h: h, x: lo.x, y: lo.y, k: k }
+    if b.paper is .Some(c) {
+        let v: [u8; 4] = [(part01(c.r) * 255.0 + 0.5).to_u8(), (part01(c.g) * 255.0 + 0.5).to_u8(), (part01(c.b) * 255.0 + 0.5).to_u8(), 255]
+        for i in 0..w * h { for j in 0..4u64 { o.px[i * 4 + j] = v[j] } }
+    }
+    // Half a pixel short, so that rounding never makes it one wider.
+    let hi = pt(lo.x + (w.to_f32() - 0.5) / k, lo.y + (h.to_f32() - 0.5) / k)
+    let held = Shot {}
+    let held_by = b.v.len() + (1u64 << 40)
+    for q in b.v {
+        if q.lo.x > hi.x + 2.0 || q.hi.x < lo.x - 2.0 || q.lo.y > hi.y + 2.0 || q.hi.y < lo.y - 2.0 { continue }
+        // What it is clipped to has no paint here.
+        if q.base < q.l && held_by != q.base { continue }
+        let s = landed(draws_go(q.ds, lo, hi, k, q.look))
+        if s.bad || s.w != w || s.h != h { return .None }
+        if q.base < q.l { clip_shot(mut s, held) } else { if q.holds {
+            held = s.clone()
+            held_by = q.l
+        } }
+        lay_shot(mut o, s, q.op, q.blend)
+    }
+    .Some(o)
+}
+/// The colours that flat tones for Illustrator are drawn to. Worked colours are none of those the strokes were made with, so they stay as they are; the list may not
+/// be empty, for that means only the strength of the paint is wanted.
+fn App.flat_own(a: App, b: Backing, ids: [u64]) -> Vec<Col> { if b.on { [Col { r: -9999.0, g: -9999.0, b: -9999.0 }] } else { a.own_colours(ids) } }
+/// For the message after an export with the exact look: which modes went in as the colours they give.
+fn App.blends_told(a: App, s: ExportSet) -> str {
+    if s.kind == OUT_SVG && s.how == 3 || s.kind == OUT_AI && s.strokes { return a.blends_lost() }
+    let v: Vec<str> = []
+    for l in 0..a.doc.layers.len() {
+        if !(if s.one { l == a.cur } else { a.doc.layers[l].visible && !a.doc.layers[l].ghost }) || a.doc.layers[l].items.len() == 0 || !a.worked(l) { continue }
+        let n = blend_name(a.doc.layers[l].blend)
+        if !v.contains(n) { v.push(move n) }
+    }
+    if v.len() == 0 { return "" }
+    let o = v[0].clone()
+    for i in 1..v.len() { o = "$o${if i + 1 == v.len() { " and " } else { ", " }}${v[i]}" }
+    ". $o: kept as the colours you see, as such a file has no ${if v.len() == 1 { "mode" } else { "modes" }} like that"
+}

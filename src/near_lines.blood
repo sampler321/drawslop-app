@@ -1,0 +1,512 @@
+/// Lining up with what lies around it, while something is moved or resized and while a shape, a pen point or a node is put down: an edge or a middle that comes close to
+/// that of something else, or of the page, goes exactly there and a thin line says so. So does something with the same space on both sides.
+/// Everything here goes by the page, also when that is turned or mirrored on the screen.
+namespace drawslop
+
+/// One thing to line up with: a shape, a whole group, the page (the first in the list), or a single point.
+@derive(Copy)
+struct NearBox { lo: P = P {}, hi: P = P {} }
+/// A line to show. gap: a space that is the same as another one. A line without length is a point that is met.
+@derive(Copy)
+struct NearMark { p: P = P {}, q: P = P {}, gap: bool = false }
+/// on: the switch under Guides. ready: what lies around was looked up for the drag at hand. lo, hi: what is dragged, as it was; now_lo, now_hi: as it is.
+/// xs, ys: where edges are, mx, my: where middles are, in order, each with the box it is of. spots: corners and ends of lines, from left to right.
+pub struct NearLines { on: bool = true, ready: bool = false, lo: P = P {}, hi: P = P {}, now_lo: P = P {}, now_hi: P = P {}, boxes: Vec<NearBox> = [], xs: Vec<(f32, u32)> = [], ys: Vec<(f32, u32)> = [], mx: Vec<(f32, u32)> = [], my: Vec<(f32, u32)> = [], spots: Vec<P> = [], marks: Vec<NearMark> = [] }
+
+/// How close it has to come, in dots of the screen.
+const NEAR_DOTS: f32 = 6.0
+/// With more loose lines than this on the screen it is a painting: nobody lines up with one of its strokes.
+const NEAR_LOOSE: u64 = 40
+/// From more things than this only groups and the page count.
+const NEAR_MOST: u64 = 5000
+/// Among more things than this nobody sees that two spaces are the same.
+const NEAR_GAPS: u64 = 400
+const NEAR_NONE: f32 = 1.0e9
+
+fn by_place(mut v: Vec<(f32, u32)>) { v.sort_by { p, q => if p.0 < q.0 { Ordering.Less } else { if p.0 > q.0 { Ordering.Greater } else { Ordering.Equal } } } }
+/// The first in the list that is not before x.
+fn first_from(v: [(f32, u32)], x: f32) -> u64 {
+    let (a, b) = (0u64, v.len())
+    while a < b {
+        let m = (a + b) / 2
+        if v[m].0 < x { a = m + 1 } else { b = m }
+    }
+    a
+}
+/// How far x has to go to the nearest in the list.
+fn step_to(v: [(f32, u32)], x: f32) -> f32 {
+    let k = first_from(v, x)
+    let d = NEAR_NONE
+    if k < v.len() { d = v[k].0 - x }
+    if k > 0 { if x - v[k - 1].0 < std.f32.abs(d) { d = v[k - 1].0 - x } }
+    d
+}
+fn least(a: f32, b: f32) -> f32 { if std.f32.abs(b) < std.f32.abs(a) { b } else { a } }
+fn axis_of(p: P, down: bool) -> f32 { if down { p.y } else { p.x } }
+fn axis_put(x: f32, y: f32, down: bool) -> P { if down { pt(y, x) } else { pt(x, y) } }
+
+/// Whether this can be lined up with: paint that is seen by itself.
+fn lines_up(s: Shape) -> bool { !(is_gap(s) || erases(s) || smears(s) || s.burn.len() > 0 || s.atop) }
+/// The part of the page that is on the screen.
+fn App.in_sight(a: App) -> (P, P) { bounds([[a.world(pt(0.0, 0.0)), a.world(pt(a.w, 0.0)), a.world(pt(a.w, a.h)), a.world(pt(0.0, a.h))]]) }
+/// Looks up what lies around, once for every drag. moving: what is selected is in the hand, so it doesn't count. points: for a single point, not for a box.
+fn App.near_take(mut a: App, moving: bool, points: bool) {
+    // Nothing in the hand: a box that is none.
+    let n = NearLines { on: a.near_.on, ready: true, lo: pt(1.0, 1.0) }
+    if moving && !points && a.sel.len() > 0 {
+        let b = a.paint_box([Chosen { ids: a.sel.clone() }])
+        n.lo = b.0
+        n.hi = b.1
+    }
+    n.now_lo = n.lo
+    n.now_hi = n.hi
+    if !n.on {
+        a.near_ = move n
+        return
+    }
+    n.boxes.push(NearBox { lo: a.doc.corner(), hi: a.doc.far() })
+    let (lo, hi) = a.in_sight()
+    let on: Vec<bool> = Vec.filled(a.pool.len(), false)
+    // Of several lines whose points are worked on, those without a picked one stay where they are.
+    if moving { if points { for z in a.nodes { on[a.sel[z.of]] = true } } else { for i in a.sel { on[i] = true } } }
+    let grouped: Vec<bool> = Vec.filled(a.pool.len(), false)
+    let solid: Vec<NearBox> = []
+    let loose: Vec<NearBox> = []
+    for l in a.doc.layers {
+        if !l.visible || l.ghost { continue }
+        for g in l.groups {
+            // In a group that is being worked in, or of which only a part is picked, every shape is one by itself.
+            if g.hide || a.within == .Some(g.id) { continue }
+            let part = false
+            let ids: Vec<u64> = []
+            for i in g.items {
+                if on[i] { part = true }
+                if lines_up(a.pool[i].sh) { ids.push(i) }
+            }
+            if part { continue }
+            for i in g.items { grouped[i] = true }
+            if ids.len() == 0 { continue }
+            let b = a.paint_box([Chosen { ids: move ids }])
+            if b.1.x >= b.0.x && b.1.x > lo.x && b.0.x < hi.x && b.1.y > lo.y && b.0.y < hi.y { n.boxes.push(NearBox { lo: b.0, hi: b.1 }) }
+        }
+        for i in l.items {
+            let e: view Ent = a.pool[i]
+            if on[i] || e.hi.x < lo.x || e.lo.x > hi.x || e.hi.y < lo.y || e.lo.y > hi.y || !lines_up(e.sh) { continue }
+            let free = !e.sh.fill && e.sh.tex.is_empty()
+            if points && e.sh.tex.is_empty() && n.spots.len() < 20000 { for q in e.sh.paths {
+                // Of a line its two ends, of a shape its corners. What was drawn by hand has too many points to mean one of them.
+                let m = q.a.len()
+                if m == 0 { continue }
+                if free && !q.closed {
+                    n.spots.push(q.a[0].p)
+                    n.spots.push(q.a[m - 1].p)
+                } else { if m <= 60 { for z in q.a { n.spots.push(z.p) } } }
+            } }
+            if grouped[i] { continue }
+            let b = NearBox { lo: e.lo, hi: e.hi }
+            if e.sh.area.len() > 0 {
+                let q = a.paint_box([Chosen { ids: [i] }])
+                b = NearBox { lo: q.0, hi: q.1 }
+                if b.hi.x < lo.x || b.lo.x > hi.x || b.hi.y < lo.y || b.lo.y > hi.y { continue }
+            }
+            if b.hi.x < b.lo.x { continue }
+            if free { loose.push(b) } else { solid.push(b) }
+        }
+    }
+    if solid.len() <= (if points { NEAR_LOOSE } else { NEAR_MOST }) { n.boxes.append_copy(solid) }
+    if loose.len() <= NEAR_LOOSE { n.boxes.append_copy(loose) }
+    for k in 0..n.boxes.len() { n.take_lines(k) }
+    a.near_ = move n
+    a.near_.in_order()
+}
+fn NearLines.take_lines(mut n: NearLines, k: u64) {
+    let b = n.boxes[k]
+    let i = k.to_u32()
+    n.xs.push((b.lo.x, i))
+    n.ys.push((b.lo.y, i))
+    if b.hi.x == b.lo.x && b.hi.y == b.lo.y { return }
+    n.xs.push((b.hi.x, i))
+    n.ys.push((b.hi.y, i))
+    n.mx.push(((b.lo.x + b.hi.x) * 0.5, i))
+    n.my.push(((b.lo.y + b.hi.y) * 0.5, i))
+}
+fn NearLines.in_order(mut n: NearLines) {
+    by_place(mut n.xs)
+    by_place(mut n.ys)
+    by_place(mut n.mx)
+    by_place(mut n.my)
+    n.spots.sort_by { p, q => if p.x < q.x { Ordering.Less } else { if p.x > q.x { Ordering.Greater } else { Ordering.Equal } } }
+}
+/// A point of the line in the hand, to go straight across or down from.
+fn NearLines.take_point(mut n: NearLines, p: P) {
+    n.boxes.push(NearBox { lo: p, hi: p })
+    n.take_lines(n.boxes.len() - 1)
+}
+/// Add, Shift or Alt held down: it goes freely. Shift has another meaning while resizing.
+fn App.near_rests(a: App) -> bool { !a.near_.on || a.alt || a.circle || a.shift && a.drag != .Scale }
+fn App.near_reach(a: App) -> f32 { NEAR_DOTS * a.dpi * a.px() }
+/// What counts as being on a line.
+fn App.near_sure(a: App) -> f32 { 0.02 + 0.2 * a.px() }
+
+// ---- Moving
+/// The neighbours of a box on both sides, and theirs: (left, the one before that, right, the one after that), as places in the list, 0 for none.
+fn NearLines.row(n: NearLines, lo: P, hi: P, down: bool) -> [u64; 4] {
+    let r: [u64; 4] = [0; 4]
+    if n.boxes.len() > NEAR_GAPS { return r }
+    let mid = (axis_of(lo, down) + axis_of(hi, down)) * 0.5
+    for turn in 0..2u64 { for k in 1..n.boxes.len() {
+        let b = n.boxes[k]
+        // Beside it, not over or under it.
+        if axis_of(b.hi, !down) <= axis_of(lo, !down) || axis_of(b.lo, !down) >= axis_of(hi, !down) { continue }
+        let (p, q) = (axis_of(b.lo, down), axis_of(b.hi, down))
+        let left = if turn == 0 { mid } else { if r[0] > 0 { axis_of(n.boxes[r[0]].lo, down) + 0.01 } else { 0.0 - NEAR_NONE } }
+        let right = if turn == 0 { mid } else { if r[2] > 0 { axis_of(n.boxes[r[2]].hi, down) - 0.01 } else { NEAR_NONE } }
+        if q <= left && (r[turn] == 0 || q > axis_of(n.boxes[r[turn]].hi, down)) { r[turn] = k }
+        if p >= right && (r[2 + turn] == 0 || p < axis_of(n.boxes[r[2 + turn]].lo, down)) { r[2 + turn] = k }
+    } }
+    r
+}
+/// The four spaces in that row: on its left, the one before, on its right, the one after. Less than nothing when there is none.
+fn NearLines.spaces(n: NearLines, r: [u64; 4], lo: P, hi: P, down: bool) -> [f32; 4] {
+    let s: [f32; 4] = [-1.0; 4]
+    if r[0] > 0 { s[0] = axis_of(lo, down) - axis_of(n.boxes[r[0]].hi, down) }
+    if r[1] > 0 { s[1] = axis_of(n.boxes[r[0]].lo, down) - axis_of(n.boxes[r[1]].hi, down) }
+    if r[2] > 0 { s[2] = axis_of(n.boxes[r[2]].lo, down) - axis_of(hi, down) }
+    if r[3] > 0 { s[3] = axis_of(n.boxes[r[3]].lo, down) - axis_of(n.boxes[r[2]].hi, down) }
+    s
+}
+/// How far it has to go for the same space on both sides, or the space its neighbours have between them.
+fn NearLines.even_step(n: NearLines, lo: P, hi: P, down: bool) -> f32 {
+    let r = n.row(lo, hi, down)
+    let s = n.spaces(r, lo, hi, down)
+    let d = NEAR_NONE
+    if r[0] > 0 && r[2] > 0 && s[0] + s[2] > 1.0 { d = (s[2] - s[0]) * 0.5 }
+    if s[1] > 0.5 { d = least(d, s[1] - s[0]) }
+    if s[3] > 0.5 { d = least(d, s[2] - s[3]) }
+    d
+}
+/// The step of what is moved, put right where it comes close to something.
+fn App.near_move(mut a: App, by: P) -> P {
+    if !a.near_.ready { a.near_take(true, false) }
+    a.near_.marks.clear()
+    let to = by
+    let most = a.near_reach()
+    if !a.near_rests() && a.near_.hi.x >= a.near_.lo.x {
+        let n: view NearLines = a.near_
+        let (lo, hi) = (n.lo.add(by), n.hi.add(by))
+        let c = lo.mix(hi, 0.5)
+        let dx = least(least(step_to(n.xs, lo.x), step_to(n.xs, hi.x)), step_to(n.mx, c.x))
+        let dy = least(least(step_to(n.ys, lo.y), step_to(n.ys, hi.y)), step_to(n.my, c.y))
+        // Spaces only where nothing is in line.
+        if std.f32.abs(dx) > most { dx = n.even_step(lo, hi, false) }
+        if std.f32.abs(dy) > most { dy = n.even_step(lo, hi, true) }
+        if std.f32.abs(dx) <= most { to.x += dx }
+        if std.f32.abs(dy) <= most { to.y += dy }
+    }
+    a.near_.now_lo = a.near_.lo.add(to)
+    a.near_.now_hi = a.near_.hi.add(to)
+    if !a.near_rests() { a.near_mark(true, true, true, true) }
+    to
+}
+/// The step of a picture in the hand: by whole dots of the screen it can stay as it is, but what is in line has to be that exactly.
+fn App.near_step(mut a: App, by: P) -> P {
+    let to = a.near_move(by)
+    if !a.lift.split { return to }
+    let w = a.whole_dots(by)
+    let q = pt(if to.x == by.x { w.x } else { to.x }, if to.y == by.y { w.y } else { to.y })
+    a.near_.now_lo = a.near_.lo.add(q)
+    a.near_.now_hi = a.near_.hi.add(q)
+    q
+}
+/// Notes the lines to show: for these sides of it, and for its middle when it moves as a whole.
+fn App.near_mark(mut a: App, left: bool, right: bool, top: bool, low: bool) {
+    let e = a.near_sure()
+    let whole = left && right
+    let (lo, hi) = (a.near_.now_lo, a.near_.now_hi)
+    if hi.x < lo.x { return }
+    let out: Vec<NearMark> = []
+    {
+        let n: view NearLines = a.near_
+        for down in [false, true] {
+            let (p, q) = (axis_of(lo, down), axis_of(hi, down))
+            let (s, t) = (axis_of(lo, !down), axis_of(hi, !down))
+            let was = out.len()
+            if if down { top } else { left } { n.line_at(false, p, s, t, e, down, mut out) }
+            if (if down { low } else { right }) && q - p > e { n.line_at(false, q, s, t, e, down, mut out) }
+            // As wide as the other, its middle says nothing new.
+            if whole && out.len() < was + 2 { n.line_at(true, (p + q) * 0.5, s, t, e, down, mut out) }
+            if whole && out.len() == was { n.gaps_at(lo, hi, e, down, mut out) }
+        }
+    }
+    a.near_.marks = move out
+}
+/// One line through everything that has an edge here, or its middle.
+fn NearLines.line_at(n: NearLines, mid: bool, x: f32, s0: f32, t0: f32, e: f32, down: bool, mut out: Vec<NearMark>) {
+    if mid { if down { n.line_in(n.my, x, s0, t0, e, down, mut out) } else { n.line_in(n.mx, x, s0, t0, e, down, mut out) } } else { if down { n.line_in(n.ys, x, s0, t0, e, down, mut out) } else { n.line_in(n.xs, x, s0, t0, e, down, mut out) } }
+}
+fn NearLines.line_in(n: NearLines, v: [(f32, u32)], x: f32, s0: f32, t0: f32, e: f32, down: bool, mut out: Vec<NearMark>) {
+    let (s, t) = (s0, t0)
+    let k = first_from(v, x - e)
+    let any = false
+    let at = x
+    while k < v.len() && v[k].0 <= x + e {
+        let b = n.boxes[v[k].1.to_u64()]
+        s = fmin(s, axis_of(b.lo, !down))
+        t = fmax(t, axis_of(b.hi, !down))
+        any = true
+        at = v[k].0
+        k += 1
+    }
+    if any { out.push(NearMark { p: axis_put(at, s, down), q: axis_put(at, t, down) }) }
+}
+fn NearLines.gaps_at(n: NearLines, lo: P, hi: P, e: f32, down: bool, mut out: Vec<NearMark>) {
+    let r = n.row(lo, hi, down)
+    let s = n.spaces(r, lo, hi, down)
+    let show: [bool; 4] = [false; 4]
+    for q in [(0u64, 2u64), (0, 1), (2, 3)] { if s[q.0] > 0.5 && s[q.1] > 0.5 && std.f32.abs(s[q.0] - s[q.1]) <= e * 2.0 {
+        show[q.0] = true
+        show[q.1] = true
+    } }
+    let me = NearBox { lo: lo, hi: hi }
+    if show[0] { out.push(gap_mark(n.boxes[r[0]], me, me, down)) }
+    if show[1] { out.push(gap_mark(n.boxes[r[1]], n.boxes[r[0]], me, down)) }
+    if show[2] { out.push(gap_mark(me, n.boxes[r[2]], me, down)) }
+    if show[3] { out.push(gap_mark(n.boxes[r[2]], n.boxes[r[3]], me, down)) }
+}
+/// The space between two boxes, where they lie beside each other, or else beside what is moved.
+fn gap_mark(p: NearBox, q: NearBox, me: NearBox, down: bool) -> NearMark {
+    let s = fmax(axis_of(p.lo, !down), axis_of(q.lo, !down))
+    let t = fmin(axis_of(p.hi, !down), axis_of(q.hi, !down))
+    if t < s {
+        s = axis_of(me.lo, !down)
+        t = axis_of(me.hi, !down)
+    }
+    // Not halfway: a line through the middles may run there.
+    let y = s + (t - s) * 0.3
+    NearMark { p: axis_put(axis_of(p.hi, down), y, down), q: axis_put(axis_of(q.lo, down), y, down), gap: true }
+}
+
+// ---- Resizing
+/// The side that follows the hand: where it was, or nothing when this handle leaves it alone.
+fn App.near_side(a: App, o: P, down: bool) -> Option<f32> {
+    let g = axis_of(a.grab, down) - axis_of(o, down)
+    if std.f32.abs(g) <= 0.01 || a.near_.hi.x < a.near_.lo.x { return .None }
+    let e = axis_of(if g > 0.0 { a.near_.hi } else { a.near_.lo }, down)
+    if std.f32.abs(e - axis_of(o, down)) < 0.01 { .None } else { .Some(e) }
+}
+/// How much it is stretched from `o`, put right where the side in the hand comes close to something. even: both ways the same.
+fn App.near_stretch(mut a: App, o: P, sx: f32, sy: f32, even: bool) -> (f32, f32) {
+    if !a.near_.ready { a.near_take(true, false) }
+    a.near_.marks.clear()
+    let to = (sx, sy)
+    if a.near_rests() { return to }
+    let most = a.near_reach()
+    let best = NEAR_NONE
+    for down in [false, true] {
+        let .Some(e) = a.near_side(o, down) else { continue }
+        let c = axis_of(o, down)
+        let k = if down { sy } else { sx }
+        let at = c + k * (e - c)
+        let d = if down { step_to(a.near_.ys, at) } else { step_to(a.near_.xs, at) }
+        if std.f32.abs(d) > most { continue }
+        let q = (at + d - c) / (e - c)
+        if std.f32.abs(q) < 0.01 || q * k < 0.0 { continue }
+        if !even {
+            if down { to.1 = q } else { to.0 = q }
+            continue
+        }
+        // A small step of a short side can be a large one of the long side: that would be a jump.
+        let far = std.f32.abs(std.f32.abs(q) - std.f32.abs(k)) * fmax(a.near_.hi.x - a.near_.lo.x, a.near_.hi.y - a.near_.lo.y)
+        if far > most || far >= best { continue }
+        best = far
+        let m = std.f32.abs(q)
+        to = (if sx < 0.0 { 0.0 - m } else { m }, if sy < 0.0 { 0.0 - m } else { m })
+    }
+    to
+}
+/// What was stretched, after it was: a line gets wider or thinner along with it but not in step when only one side is pulled, so what came out is measured and put right.
+fn App.near_settle(mut a: App, o: P, sx: f32, sy: f32, was: (f32, f32)) needs { Host, std.tasks.Tasks } {
+    let (kx, ky) = (sx, sy)
+    let m = Mat.scale_at(o, sx, sy)
+    let (p, q) = (m.apply(a.near_.lo), m.apply(a.near_.hi))
+    let (lo, hi) = (pt(fmin(p.x, q.x), fmin(p.y, q.y)), pt(fmax(p.x, q.x), fmax(p.y, q.y)))
+    let heavy = a.lift.on || a.points_of(a.sel) > 3000
+    let snaps = (sx != was.0, sy != was.1)
+    if !heavy && a.near_.hi.x >= a.near_.lo.x {
+        // What was tried last for each side, and where that brought it.
+        let tried: [(f32, f32); 2] = [(0.0, 0.0); 2]
+        for turn in 0..7u64 {
+            let b = a.paint_box([Chosen { ids: a.sel.clone() }])
+            lo = b.0
+            hi = b.1
+            if turn == 6 || std.f32.abs(std.f32.abs(sx) - std.f32.abs(sy)) < 0.0001 { break }
+            let off = false
+            for down in [false, true] {
+                if !(if down { snaps.1 } else { snaps.0 }) { continue }
+                let .Some(e) = a.near_side(o, down) else { continue }
+                let c = axis_of(o, down)
+                // Where that side was to come, and where it is now.
+                let to = c + (if down { sy } else { sx }) * (e - c)
+                let high = to > c
+                let got = axis_of(if high { b.1 } else { b.0 }, down)
+                let d = to - got
+                if std.f32.abs(d) < 0.005 { continue }
+                // The ends of a thick line can run ahead of the line itself: how fast this side really goes is known after one try.
+                let j = if down { 1u64 } else { 0u64 }
+                let k = if down { ky } else { kx }
+                let pace = e - c
+                if turn > 0 && std.f32.abs(k - tried[j].0) > 0.000001 {
+                    let q = (got - tried[j].1) / (k - tried[j].0)
+                    if q / pace > 0.2 && q / pace < 8.0 { pace = q }
+                }
+                tried[j] = (k, got)
+                if down { ky += d / pace } else { kx += d / pace }
+                off = true
+            }
+            if !off || std.f32.abs(kx) < 0.01 || std.f32.abs(ky) < 0.01 { break }
+            apply_base(mut a, Mat.scale_at(o, kx, ky), std.f32.sqrt(std.f32.abs(kx * ky)))
+        }
+    }
+    a.near_.now_lo = lo
+    a.near_.now_hi = hi
+    if a.near_rests() { return }
+    let (x, y) = (a.near_side(o, false), a.near_side(o, true))
+    let right = if x is .Some(e) { (e - o.x) * sx > 0.0 } else { false }
+    let low = if y is .Some(e) { (e - o.y) * sy > 0.0 } else { false }
+    a.near_mark(x.is_some() && !right, right, y.is_some() && !low, low)
+}
+
+// ---- Points
+/// Where a point close to p belongs, and the lines that say so.
+fn NearLines.meet(n: NearLines, p: P, most: f32) -> (P, Vec<NearMark>) {
+    let to = p
+    let out: Vec<NearMark> = []
+    let best = most
+    let met = false
+    // The nearest corner or end, among those that are as far to the right.
+    let (i, j) = (0u64, n.spots.len())
+    while i < j {
+        let m = (i + j) / 2
+        if n.spots[m].x < p.x - most { i = m + 1 } else { j = m }
+    }
+    while i < n.spots.len() && n.spots[i].x <= p.x + most {
+        if n.spots[i].dist(p) < best {
+            best = n.spots[i].dist(p)
+            to = n.spots[i]
+            met = true
+        }
+        i += 1
+    }
+    if !met {
+        let (dx, dy) = (least(step_to(n.xs, p.x), step_to(n.mx, p.x)), least(step_to(n.ys, p.y), step_to(n.my, p.y)))
+        if std.f32.abs(dx) <= most { to.x += dx }
+        if std.f32.abs(dy) <= most { to.y += dy }
+    }
+    if met { out.push(NearMark { p: to, q: to }) } else {
+        let e = 0.01f32
+        if to.x != p.x { n.line_at(std.f32.abs(step_to(n.xs, to.x)) > e, to.x, to.y, to.y, e, false, mut out) }
+        if to.y != p.y { n.line_at(std.f32.abs(step_to(n.ys, to.y)) > e, to.y, to.x, to.x, e, true, mut out) }
+    }
+    (to, out)
+}
+/// Where a pen point, a node or the corner of a shape comes: on the grid when that holds it, else in line with what is near.
+fn App.near_point(mut a: App, p: P) -> P {
+    let grid = a.snap && a.doc.guide.kind != G_ONE && a.doc.guide.kind != G_TWO
+    let node = a.drag == .Node
+    if !a.near_.ready {
+        a.near_take(node, true)
+        if node {
+            let q = a.pool[a.sel[a.node.of]].sh.paths[a.node.path].clone()
+            let n = q.a.len()
+            a.near_.lo = q.a[a.node.at].p
+            // The points before and after it in its own line, when those stay where they are.
+            if a.near_.on { for back in [true, false] {
+                if !q.closed && (if back { a.node.at == 0 } else { a.node.at + 1 == n }) { continue }
+                let k = (a.node.at + (if back { n - 1 } else { 1 })) % n
+                if k != a.node.at && !has_node(a.nodes, NodeId { at: k, ..a.node }) { a.near_.take_point(q.a[k].p) }
+            } }
+        } else { if a.tool == .Pen && a.near_.on {
+            let n = a.pen.a.len()
+            for k in (if n > 200 { n - 200 } else { 0 })..n { a.near_.take_point(a.pen.a[k].p) }
+        } }
+        a.near_.in_order()
+    }
+    a.near_.marks.clear()
+    let to = p
+    if grid { to = a.doc.guide.near(p) } else { if !a.near_rests() {
+        let r = a.near_.meet(p, a.near_reach())
+        to = r.0
+        a.near_.marks = r.1.clone()
+    } }
+    a.near_.now_lo = to
+    a.near_.now_hi = to
+    to
+}
+
+// ---- On the screen
+fn whole_no(v: f32) -> i64 { std.f32.round(std.f32.abs(v)).to_i64() }
+/// How far it was moved, in words. In the mirrored view right is where it is seen.
+fn App.step_said(a: App, d: P) -> str {
+    let (x, y) = (whole_no(d.x), whole_no(d.y))
+    let across = "$x ${if (d.x > 0.0) != a.flipped { "right" } else { "left" }}"
+    let down = "$y ${if d.y > 0.0 { "down" } else { "up" }}"
+    if x == 0 && y == 0 { return "" }
+    if x == 0 { down } else { if y == 0 { across } else { "$across, $down" } }
+}
+/// What to say about the drag at hand, and the box it is about. Nothing when there is nothing to say.
+fn App.near_said(a: App) -> (str, P, P) {
+    let n: view NearLines = a.near_
+    if !n.on || !n.ready { return ("", P {}, P {}) }
+    match a.drag {
+        .Move | .Node => if a.moved && n.now_hi.x >= n.now_lo.x { (a.step_said(n.now_lo.sub(n.lo)), n.now_lo, n.now_hi) } else { ("", P {}, P {}) }
+        .Scale => if n.now_hi.x >= n.now_lo.x { ("${whole_no(n.now_hi.x - n.now_lo.x)} x ${whole_no(n.now_hi.y - n.now_lo.y)}", n.now_lo, n.now_hi) } else { ("", P {}, P {}) }
+        .Shape => {
+            if a.last.dist(a.from) > 1.0e8 || a.last.dist(a.from) * a.zoom < 4.0 * a.dpi { return ("", P {}, P {}) }
+            let v: Vec<P> = []
+            for z in shape_path(a.shape_kind, a.from, a.last, a.sides, a.shift || a.circle).a { v.push(z.p) }
+            let long = if v.len() == 2 { v[0].dist(v[1]) } else { 0.0 }
+            let b = bounds([move v])
+            (if a.shape_kind == 4 { "${whole_no(long)} long" } else { "${whole_no(b.1.x - b.0.x)} x ${whole_no(b.1.y - b.0.y)}" }, b.0, b.1)
+        }
+        _ => ("", P {}, P {})
+    }
+}
+/// The lines, and a small label under what is dragged.
+pub fn App.near_show(mut a: App) {
+    if !a.near_.ready || a.drag != .Move && a.drag != .Scale && a.drag != .Node && a.drag != .Shape && a.drag != .PenPt { return }
+    let m = a.view()
+    let d = a.dpi
+    let c = rgb(0xe8368f)
+    for z in a.near_.marks.clone() {
+        let (p, q) = (m.apply(z.p), m.apply(z.q))
+        if p.dist(q) < 0.5 {
+            // Around the knob of the point itself.
+            for w in [10.0f32, 9.2] { a.ring(p.x - w * d, p.y - w * d, w * 2.0 * d, w * 2.0 * d, w * d, c) }
+            continue
+        }
+        a.line(p, q, 1.3 * d, c)
+        if z.gap {
+            let u = q.sub(p).unit().perp().mul(5.0 * d)
+            a.line(p.add(u), p.sub(u), 1.3 * d, c)
+            a.line(q.add(u), q.sub(u), 1.3 * d, c)
+        }
+    }
+    let (s, lo, hi) = a.near_said()
+    if s.is_empty() { return }
+    let b = bounds([[m.apply(lo), m.apply(pt(hi.x, lo.y)), m.apply(hi), m.apply(pt(lo.x, hi.y))]])
+    let t = a.theme()
+    let w = a.text_w(3, s) + 18.0 * d
+    let h = 24.0 * d
+    // Under it, above it where there is no room, and always on the screen.
+    let end = a.h - 70.0 * d
+    let y = b.1.y + 14.0 * d
+    if y + h > end { y = b.0.y - 14.0 * d - h }
+    y = clampf(y, a.top() + 8.0 * d, fmax(end - h, a.top() + 8.0 * d))
+    let x = clampf((b.0.x + b.1.x) * 0.5 - w * 0.5, 60.0 * d, fmax(a.w - 60.0 * d - w, 60.0 * d))
+    a.box(x, y, w, h, 7.0 * d, t.panel)
+    a.ring(x, y, w, h, 7.0 * d, t.line)
+    a.text_mid(3, x + w * 0.5, y + h * 0.5, s, t.ink)
+}
+/// Its switch, in the window of the guides.
+fn App.near_switch(mut a: App, x: f32, y: f32, w: f32) { if a.switch(618000, x, y, w, "Line up while dragging", a.near_.on) { a.near_.on = !a.near_.on } }
+fn near_words() -> (str, str) { said("", "What you move, resize or draw with Shapes and Pen jumps into line with what is near: edges, middles, the page, and even spaces. A label says how far or how large. Hold Add or Shift to go freely for a moment.") }

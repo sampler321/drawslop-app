@@ -1,0 +1,621 @@
+/// Working on the nodes of what is selected, of one line or of several at once: picking them, dragging, pushing with the arrows, lining up, bending the
+/// line between two of them, and the bar with their buttons. Only the shapes whose nodes change are made anew.
+namespace drawslop
+
+pub const I_FLAT: str = "M2.5 12H5M9 12H15M19 12H21.5M5 10H9V14H5ZM15 10H19V14H15Z"
+pub const I_UPRIGHT: str = "M12 2.5V5M12 9V15M12 19V21.5M10 5H14V9H10ZM10 15H14V19H10Z"
+/// With more nodes than this in sight only the picked ones are drawn.
+const NODES_SHOWN: u64 = 3000
+
+/// What the hand is doing to nodes. `at`: the places in the selection of the shapes that are changed, `ids`: their numbers, to see that they are still the
+/// same ones. `t`: where on the line between two nodes it was taken. `off`: a tap that was picked already lets go of it. `mark`: the undo step of the last push with an arrow.
+pub struct NodeWork { at: Vec<u64> = [], ids: Vec<u64> = [], t: f32 = 0.0, off: bool = false, mark: u64 = 0 }
+
+fn same_node(p: NodeId, q: NodeId) -> bool { p.of == q.of && p.path == q.path && p.at == q.at }
+fn has_node(v: [NodeId], q: NodeId) -> bool {
+    for z in v { if same_node(z, q) { return true } }
+    false
+}
+/// Whether there is such a node.
+fn App.node_there(a: App, q: NodeId) -> bool {
+    if q.of >= a.sel.len() { return false }
+    let s: view Shape = a.pool[a.sel[q.of]].sh
+    q.path < s.paths.len() && q.at < s.paths[q.path].a.len()
+}
+fn App.node_at(a: App, q: NodeId) -> Anchor { a.pool[a.sel[q.of]].sh.paths[q.path].a[q.at] }
+/// Forgets picked nodes that are gone.
+fn App.sound_nodes(mut a: App) {
+    let keep: Vec<NodeId> = []
+    for q in a.nodes { if a.node_there(q) { keep.push(q) } }
+    a.nodes = move keep
+}
+/// The places in the selection of the shapes that have picked nodes.
+fn App.node_shapes(a: App) -> Vec<u64> {
+    let on: Vec<bool> = Vec.filled(a.sel.len(), false)
+    for q in a.nodes { if q.of < on.len() { on[q.of] = true } }
+    let v: Vec<u64> = []
+    for k in 0..on.len() { if on[k] { v.push(k) } }
+    v
+}
+/// Which nodes of one path are picked.
+fn App.node_picks(a: App, of: u64, path: u64, n: u64) -> Vec<bool> {
+    let v: Vec<bool> = Vec.filled(n, false)
+    for q in a.nodes { if q.of == of && q.path == path && q.at < n { v[q.at] = true } }
+    v
+}
+
+// ---- Changing them
+/// Makes these shapes ready to change in place. One step to undo.
+fn App.node_edit(mut a: App, at: Vec<u64>) needs { Host, std.tasks.Tasks } {
+    a.mark()
+    let v: Vec<Shape> = []
+    let old: Vec<u64> = []
+    for k in at {
+        old.push(a.sel[k])
+        v.push(a.pool[a.sel[k]].sh.clone())
+    }
+    let new = a.alloc_all(move v)
+    for k in 0..new.len() { a.born(new[k], old[k]) }
+    a.swap_ones(old, new)
+    for k in 0..new.len() { a.sel[at[k]] = new[k] }
+    a.nw.at = at.clone()
+    a.nw.ids = move new
+}
+/// The same for a drag that is worked out from how they were.
+fn App.node_base(mut a: App, at: Vec<u64>) needs { Host, std.tasks.Tasks } {
+    a.node_edit(at)
+    a.base = []
+    for i in a.nw.ids { a.base.push(a.pool[i].sh.clone()) }
+}
+/// Whether the shapes made ready are still the ones that are selected.
+fn App.node_held(a: App) -> bool {
+    for k in 0..a.nw.at.len() {
+        let z = a.nw.at[k]
+        if z >= a.sel.len() { return false }
+        if a.sel[z] != a.nw.ids[k] { return false }
+    }
+    a.nw.at.len() > 0
+}
+/// Works them out anew. What takes long leaves out steps while the hand moves, never the last.
+fn App.node_fresh(mut a: App) needs { Host, std.tasks.Tasks } {
+    let ids = a.nw.ids.clone()
+    if a.down && ids.len() > 1 && a.points_of(ids) > 3000 { return a.refresh_soon() }
+    a.rebuild_all(ids)
+    if a.lifted() is .Some(k) { ids.retain { i => i != k } }
+    a.soil_all(ids)
+    a.hand_redo()
+}
+fn App.put_node(mut a: App, q: NodeId, e: Anchor) { a.pool[a.sel[q.of]].sh.paths[q.path].a[q.at] = e }
+fn slid(e: Anchor, d: P) -> Anchor { Anchor { p: e.p.add(d), i: e.i.add(d), o: e.o.add(d), ..e } }
+/// Moves every picked node, with its handles.
+fn App.shift_nodes(mut a: App, d: P) {
+    let v = a.nodes.clone()
+    for q in v { a.put_node(q, slid(a.node_at(q), d)) }
+    // A piece of a cut line of which every node moves stays that piece, and keeps its look.
+    for of in a.node_shapes() {
+        let id = a.sel[of]
+        for j in 0..a.pool[id].sh.paths.len() {
+            if a.pool[id].sh.paths[j].whole.len() == 0 { continue }
+            let n: u64 = 0
+            for q in v { if q.of == of && q.path == j { n += 1 } }
+            if n == a.pool[id].sh.paths[j].a.len() { for w in mut a.pool[id].sh.paths[j].whole { w.map(Mat.shift(d.x, d.y)) } }
+        }
+    }
+}
+/// An arrow pushes the picked nodes. `more`: the key is held down, and it belongs to the push before.
+fn App.push_nodes(mut a: App, d: P, more: bool) needs { Host, std.tasks.Tasks } {
+    a.sound_nodes()
+    if a.nodes.len() == 0 || (a.drag != .None && a.drag != .Ui) || a.sel_shut() { return }
+    if !(more && a.marks == a.nw.mark && a.node_held()) { a.node_edit(a.node_shapes()) }
+    a.nw.mark = a.marks
+    a.changed = true
+    a.shift_nodes(d)
+    a.node_fresh()
+}
+/// Puts the picked nodes at one height, or right above each other: in the middle of where they are. Their handles go along.
+pub fn App.level_nodes(mut a: App, flat: bool) needs { Host, std.tasks.Tasks } {
+    a.sound_nodes()
+    if a.nodes.len() < 2 || a.sel_shut() { return }
+    let sum: f64 = 0.0
+    for q in a.nodes {
+        let p = a.node_at(q).p
+        sum += (if flat { p.y } else { p.x }).to_f64()
+    }
+    let to = (sum / a.nodes.len().to_f64()).to_f32()
+    let far: f32 = 0.0
+    for q in a.nodes {
+        let p = a.node_at(q).p
+        far = fmax(far, std.f32.abs(to - (if flat { p.y } else { p.x })))
+    }
+    if far < 0.005 { return a.say("They are in line already") }
+    a.node_edit(a.node_shapes())
+    for q in a.nodes.clone() {
+        let e = a.node_at(q)
+        let d = if flat { pt(0.0, to - e.p.y) } else { pt(to - e.p.x, 0.0) }
+        // Exactly there, whatever rounding does.
+        a.put_node(q, Anchor { p: if flat { pt(e.p.x, to) } else { pt(to, e.p.y) }, ..slid(e, d) })
+    }
+    a.node_fresh()
+}
+/// The same path with the line between node `k` and the next one pulled: the place at part `t` of it goes along by `by`. A node where the line runs through
+/// smoothly stays smooth: its other handle turns along. Close to a node the pull is taken a little further on, or its handle would fly off.
+pub fn bent(q: Path, k: u64, t: f32, by: P) -> Path {
+    let out = q.clone()
+    let n = q.a.len()
+    if k >= q.segs() || by.len() == 0.0 { return out }
+    let z = (k + 1) % n
+    let u = q.a[k]
+    let v = q.a[z]
+    let t = clampf(t, 0.1, 0.9)
+    let to = cubic(u.p, u.o, v.i, v.p, t).add(by)
+    let o = u.o
+    let i = v.i
+    if o.dist(u.p) < 0.01 && i.dist(v.p) < 0.01 {
+        // A straight line gets handles first, on itself, and the same place on it has another number then.
+        o = u.p.mix(v.p, 0.3333333)
+        i = v.p.mix(u.p, 0.3333333)
+        t = t * t * (3.0 - 2.0 * t)
+    }
+    let m = 1.0 - t
+    let f = 3.0 * m * m * t
+    let g = 3.0 * m * t * t
+    let d = to.sub(cubic(u.p, o, i, v.p, t)).mul(1.0 / (f * f + g * g))
+    o = o.add(d.mul(f))
+    i = i.add(d.mul(g))
+    out.a[k].o = o
+    out.a[z].i = i
+    if u.smooth && (q.closed || k > 0) {
+        if u.i.dist(u.p) < 0.01 { out.a[k].smooth = false } else { if o.dist(u.p) > 0.001 { out.a[k].i = u.p.sub(o.sub(u.p).unit().mul(u.i.dist(u.p))) } }
+    }
+    if v.smooth && (q.closed || z + 1 < n) {
+        if v.o.dist(v.p) < 0.01 { out.a[z].smooth = false } else { if i.dist(v.p) > 0.001 { out.a[z].o = v.p.sub(i.sub(v.p).unit().mul(v.o.dist(v.p))) } }
+    }
+    out
+}
+pub fn App.delete_nodes(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.sel.len() == 0 { return }
+    a.sound_nodes()
+    if a.nodes.len() == 0 { return a.delete_sel() }
+    if a.sel_shut() { return }
+    a.node_edit(a.node_shapes())
+    let none: Vec<u64> = []
+    for k in 0..a.nw.at.len() {
+        let id = a.nw.ids[k]
+        for j in 0..a.pool[id].sh.paths.len() {
+            let gone = a.node_picks(a.nw.at[k], j, a.pool[id].sh.paths[j].a.len())
+            if gone.contains(true) { a.pool[id].sh.paths[j] = without_nodes(a.pool[id].sh.paths[j], gone) }
+        }
+        a.pool[id].sh.paths.retain { q => q.a.len() > 1 }
+        if a.pool[id].sh.paths.len() == 0 { none.push(id) }
+    }
+    a.nodes.clear()
+    if none.len() > 0 {
+        a.swap_all(none, Vec.filled(none.len(), []))
+        a.sel.retain { i => !none.contains(i) }
+        a.nw.ids.retain { i => !none.contains(i) }
+        a.nw.at.clear()
+    }
+    a.node_fresh()
+}
+/// Turns every chosen node into the same kind.
+pub fn App.set_nodes(mut a: App, to: NodeKind) needs { Host, std.tasks.Tasks } {
+    a.sound_nodes()
+    if a.nodes.len() == 0 || a.sel_shut() { return }
+    a.node_edit(a.node_shapes())
+    for q in a.nodes.clone() { a.put_node(q, turn_node(a.pool[a.sel[q.of]].sh.paths[q.path], q.at, to)) }
+    a.node_fresh()
+}
+/// Switches nodes between smooth and corner.
+pub fn App.toggle_nodes(mut a: App) needs { Host, std.tasks.Tasks } {
+    a.sound_nodes()
+    if a.nodes.len() == 0 || a.sel_shut() { return }
+    a.node_edit(a.node_shapes())
+    for q in a.nodes.clone() {
+        let was = node_kind(a.node_at(q))
+        a.put_node(q, turn_node(a.pool[a.sel[q.of]].sh.paths[q.path], q.at, if was == .Corner { .Smooth } else { .Corner }))
+    }
+    a.node_fresh()
+}
+/// What all chosen nodes are, if they are all the same.
+pub fn App.nodes_kind(a: App) -> Option<NodeKind> {
+    let out: Option<NodeKind> = .None
+    for q in a.nodes {
+        if !a.node_there(q) { return .None }
+        let k = node_kind(a.node_at(q))
+        if out is .Some(o) { if o != k { return .None } }
+        out = .Some(k)
+    }
+    out
+}
+
+// ---- Under the hand
+/// Corners that show a grip for rounding: the picked ones, or all of a simple selection when none is picked.
+pub fn App.corner_grips(a: App) -> Vec<(NodeId, P)> {
+    let out: Vec<(NodeId, P)> = []
+    if a.tool != .Node || a.sel.len() == 0 { return out }
+    let v: Vec<NodeId> = []
+    if a.nodes.len() > 0 { for q in a.nodes { if a.node_there(q) { v.push(q) } } } else {
+        for of in 0..a.sel.len() {
+            let s: view Shape = a.pool[a.sel[of]].sh
+            for j in 0..s.paths.len() {
+                if v.len() + s.paths[j].a.len() > 40 { return out }
+                for k in 0..s.paths[j].a.len() { v.push(NodeId { of: of, path: j, at: k }) }
+            }
+        }
+    }
+    for q in v {
+        let e = a.node_at(q)
+        if e.smooth { continue }
+        if corner_open(a.pool[a.sel[q.of]].sh.paths[q.path], q.at) is .Some(c) { out.push((q, e.p.add(c.0.mul(30.0 * a.px() * a.dpi)))) }
+    }
+    out
+}
+fn corner_grip(a: App, p: P) -> Option<NodeId> {
+    let best = 12.0 * a.px() * a.dpi
+    let at: Option<NodeId> = .None
+    for g in a.corner_grips() { if g.1.dist(p) < best {
+        best = g.1.dist(p)
+        at = .Some(g.0)
+    } }
+    at
+}
+/// The node closest to this place. Of two that lie on each other, one that is picked.
+fn node_near(a: App, p: P, r: f32) -> Option<NodeId> {
+    let best = r
+    let at: Option<NodeId> = .None
+    for of in 0..a.sel.len() {
+        let s: view Shape = a.pool[a.sel[of]].sh
+        for j in 0..s.paths.len() { for k in 0..s.paths[j].a.len() {
+            let d = s.paths[j].a[k].p.dist(p)
+            if d < best {
+                best = d
+                at = .Some(NodeId { of: of, path: j, at: k })
+            }
+        } }
+    }
+    for q in a.nodes { if a.node_there(q) { if a.node_at(q).p.dist(p) <= best && best < r { return .Some(q) } } }
+    at
+}
+/// The handle of a picked node closest to this place, and whether it is the one going out.
+fn handle_near(a: App, p: P, r: f32) -> Option<(NodeId, bool)> {
+    let best = r
+    let at: Option<(NodeId, bool)> = .None
+    for q in a.nodes {
+        if !a.node_there(q) { continue }
+        let e = a.node_at(q)
+        if e.i.dist(p) < best && e.i.dist(e.p) > 0.01 {
+            best = e.i.dist(p)
+            at = .Some((q, false))
+        }
+        if e.o.dist(p) < best && e.o.dist(e.p) > 0.01 {
+            best = e.o.dist(p)
+            at = .Some((q, true))
+        }
+    }
+    at
+}
+/// The selected line under the pen, and where on it: its place in the selection, the path, and segment number plus part.
+fn line_near(a: App, p: P, grab: f32) -> Option<(u64, u64, f64)> {
+    let best: f32 = 1.0e30
+    let at: Option<(u64, u64, f64)> = .None
+    for of in 0..a.sel.len() {
+        let id = a.sel[of]
+        if !on_line(a, id, p, grab * 0.6) { continue }
+        let n = nearest_on(a.pool[id].sh.paths, p)
+        let reach = grab * 0.7 + (if a.pool[id].sh.stroke { a.pool[id].sh.brush.size * 0.5 } else { 0.0 })
+        if n.2 < reach && n.2 < best {
+            best = n.2
+            at = .Some((of, n.0, n.1))
+        }
+    }
+    at
+}
+fn App.press_node(mut a: App, p: P, sp: P, grab: f32) needs { Host, std.tasks.Tasks } {
+    a.sound_nodes()
+    a.nw.off = false
+    a.nw.at.clear()
+    a.nw.ids.clear()
+    let add = a.shift || a.circle
+    if a.sel.len() > 0 {
+        let on = node_near(a, p, grab)
+        if handle_near(a, p, grab) is .Some(h) {
+            let e = a.node_at(h.0)
+            let far = if h.1 { e.o.dist(p) } else { e.i.dist(p) }
+            // Right on a node it is the node that is meant.
+            let node = if on is .Some(q) { a.node_at(q).p.dist(p) < far * 0.5 } else { false }
+            if !node {
+                a.node = h.0
+                a.drag = if h.1 { .HandleOut } else { .HandleIn }
+                return
+            }
+        }
+        if on is .Some(q) {
+            let twice = a.now - a.tap_t < 350.0 && sp.dist(a.tap_p) < 12.0 * a.dpi
+            a.tap_t = a.now
+            a.tap_p = sp
+            if has_node(a.nodes, q) { a.nw.off = add } else { if add { a.nodes.push(q) } else { a.nodes = [q] } }
+            if twice {
+                return a.toggle_nodes()
+            }
+            a.node = q
+            a.grab = a.node_at(q).p.sub(p)
+            a.drag = .Node
+            return
+        }
+        if corner_grip(a, p) is .Some(q) {
+            a.node = q
+            a.drag = .Round
+            return
+        }
+        if line_near(a, p, grab) is .Some(l) {
+            // A tap adds a node, a drag bends the line; which it is shows later.
+            let k = l.2.to_u64()
+            a.node = NodeId { of: l.0, path: l.1, at: k }
+            a.nw.t = (l.2 - k.to_f64()).to_f32()
+            a.drag = .Segment
+            return
+        }
+    }
+    if a.pick_shape(p) is .Some(id) { if !a.sel.contains(id) {
+        // With Add its nodes are there as well.
+        if add { a.sel.push(id) } else {
+            a.sel = [id]
+            a.nodes.clear()
+        }
+        return
+    } }
+    // A drag beside the line picks nodes; a tap lets go.
+    a.trail = [p]
+    a.drag = .Lasso
+}
+/// What the hand holds is still there.
+fn App.nodes_held(a: App) -> bool {
+    if !a.node_there(a.node) { return false }
+    for q in a.nodes { if !a.node_there(q) { return false } }
+    if a.drag == .Node && a.nodes.len() == 0 { return false }
+    !a.moved || a.node_held()
+}
+fn App.drag_nodes(mut a: App, p: P, far: bool) needs { Host, std.tasks.Tasks } {
+    if !a.moved && !(far || a.drag == .HandleIn || a.drag == .HandleOut) || p.dist(a.from) == 0.0 && !a.moved { return }
+    let first = !a.moved
+    a.moved = true
+    match a.drag {
+        .Node => {
+            if first { a.node_edit(a.node_shapes()) }
+            let to = p.add(a.grab)
+            let q = snapped(mut a, to)
+            a.shift_nodes(q.sub(a.node_at(a.node).p))
+        }
+        .Segment => {
+            let q = a.node
+            if first {
+                a.node_base([q.of])
+                // Its two ends show their handles.
+                let ends = [q, NodeId { at: (q.at + 1) % a.base[0].paths[q.path].a.len(), ..q }]
+                if !a.shift && !a.circle { a.nodes.clear() }
+                for e in ends { if !has_node(a.nodes, e) { a.nodes.push(e) } }
+            }
+            a.pool[a.sel[q.of]].sh.paths[q.path] = bent(a.base[0].paths[q.path], q.at, a.nw.t, p.sub(a.from))
+        }
+        .Round => {
+            if first {
+                let at = a.node_shapes()
+                if at.len() == 0 { for k in 0..a.sel.len() { at.push(k) } }
+                a.node_base(at)
+            }
+            let b: u64 = 0
+            for k in 0..a.nw.at.len() { if a.nw.at[k] == a.node.of { b = k } }
+            let .Some(c) = corner_open(a.base[b].paths[a.node.path], a.node.at) else { return }
+            let r = fmax(p.sub(a.from).dot(c.0) * c.1, 0.0)
+            for k in 0..a.nw.at.len() { for j in 0..a.base[k].paths.len() {
+                let n = a.base[k].paths[j].a.len()
+                let pick: Vec<bool> = if a.nodes.len() == 0 { Vec.filled(n, true) } else { a.node_picks(a.nw.at[k], j, n) }
+                a.pool[a.nw.ids[k]].sh.paths[j] = round_corners(a.base[k].paths[j], pick, r)
+            } }
+            a.say("Corner radius ${std.f32.round(r).to_u64()}")
+        }
+        _ => {
+            if first { a.node_edit([a.node.of]) }
+            let n = a.node_at(a.node)
+            let out = a.drag == .HandleOut
+            let keep = if out { n.i.dist(n.p) } else { n.o.dist(n.p) }
+            let far_side = n.p.sub(p.sub(n.p).unit().mul(keep))
+            let tied = n.smooth && !a.alt && !a.circle
+            let i = if out { if tied { far_side } else { n.i } } else { p }
+            let o = if out { p } else { if tied { far_side } else { n.o } }
+            a.put_node(a.node, Anchor { i: i, o: o, smooth: tied, ..n })
+        }
+    }
+    a.node_fresh()
+}
+/// A shape is no longer selected, and the nodes of the others keep their names.
+fn App.drop_shape(mut a: App, of: u64) {
+    let _ = a.sel.remove(of) ?? 0
+    a.nodes.retain { q => q.of != of }
+    for q in mut a.nodes { if q.of > of { q.of = q.of - 1 } }
+}
+/// The hand lets go of a line it did not bend: that was a tap. It gets a node there; with Add, among several lines, it is let go of.
+fn App.tap_line(mut a: App) needs { Host, std.tasks.Tasks } {
+    let add = a.shift || a.circle
+    let q = a.node
+    if add && a.sel.len() > 1 { return a.drop_shape(q.of) }
+    a.node_edit([q.of])
+    let id = a.sel[q.of]
+    a.pool[id].sh.paths[q.path] = with_node(a.pool[id].sh.paths[q.path], q.at, a.nw.t)
+    if !add { a.nodes.clear() }
+    for z in mut a.nodes { if z.of == q.of && z.path == q.path && z.at > q.at { z.at = z.at + 1 } }
+    a.nodes.push(NodeId { at: q.at + 1, ..q })
+    a.node_fresh()
+}
+/// A tap with Add on a node that was picked already lets go of that node.
+fn App.tap_node(mut a: App) {
+    if !a.nw.off { return }
+    let q = a.node
+    a.nodes.retain { z => !same_node(z, q) }
+}
+/// The loop around nodes is closed: those in it are picked. With nothing selected, or with Add, the lines they are on are taken as well.
+fn App.lasso_nodes(mut a: App, p: P) {
+    let add = a.shift || a.circle
+    if a.trail.len() > 4 {
+        let t = a.lasso()
+        if !add { a.nodes.clear() }
+        if add || a.sel.len() == 0 { a.take_lines_in(t) }
+        let had = a.nodes.clone()
+        let b = bounds([t.clone()])
+        for of in 0..a.sel.len() {
+            let s: view Shape = a.pool[a.sel[of]].sh
+            for j in 0..s.paths.len() { for k in 0..s.paths[j].a.len() {
+                let q = NodeId { of: of, path: j, at: k }
+                if node_in(t, b, s.paths[j].a[k].p) && !has_node(had, q) { a.nodes.push(q) }
+            } }
+        }
+    } else {
+        let on: Option<u64> = .None
+        for k in 0..a.sel.len() { if hits(a, a.sel[k], p, 0.0) { on = .Some(k) } }
+        if add { if on is .Some(k) { if a.sel.len() > 1 { a.drop_shape(k) } } } else {
+            a.nodes.clear()
+            if on.is_none() { a.sel.clear() }
+        }
+    }
+    a.trail.clear()
+}
+fn node_in(t: [P], b: (P, P), p: P) -> bool { p.x >= b.0.x && p.y >= b.0.y && p.x <= b.1.x && p.y <= b.1.y && inside(t, p) }
+/// Selects every line with a node inside the loop, by itself, also when it is in a group.
+fn App.take_lines_in(mut a: App, t: [P]) {
+    let b = bounds([t.to_vec()])
+    let had = a.ticked(a.sel)
+    let only = a.inside_of()
+    for l in 0..a.doc.layers.len() {
+        let y: view Layer = a.doc.layers[l]
+        if !y.visible || y.ghost || y.locked { continue }
+        if only is .Some(q) { if q.0 != l { continue } }
+        let in_it: Vec<bool> = if only is .Some(q) { a.ticked(y.groups[q.1].items) } else { [] }
+        let on: Vec<bool> = a.ticked(a.free_items(l))
+        for id in y.items {
+            if had[id] || !on[id] { continue }
+            if only.is_some() && !in_it[id] { continue }
+            let some = false
+            for q in a.pool[id].sh.paths { if !some { for e in q.a { if node_in(t, b, e.p) { some = true } } } }
+            if some {
+                had[id] = true
+                a.sel.push(id)
+            }
+        }
+    }
+}
+
+// ---- What there is to see
+/// The lines of what is selected with their nodes, and the handles of the picked ones.
+fn App.node_overlay(mut a: App, c: Col) needs { Host, std.tasks.Tasks } {
+    let d = a.dpi
+    let m = a.view()
+    a.trace_picked(1.4 * d, c)
+    // Where the ticks of each path begin, so that no list has to be searched for every node.
+    let from: Vec<u64> = []
+    let first: Vec<u64> = []
+    let all: u64 = 0
+    for id in a.sel {
+        first.push(from.len())
+        for q in a.pool[id].sh.paths {
+            from.push(all)
+            all += q.a.len()
+        }
+    }
+    let on: Vec<bool> = Vec.filled(all, false)
+    for q in a.nodes { if a.node_there(q) { on[from[first[q.of] + q.path] + q.at] = true } }
+    let see: Vec<bool> = Vec.filled(a.sel.len(), true)
+    let few = a.sel.len() == 1 || all <= NODES_SHOWN
+    if !few {
+        let n: u64 = 0
+        for k in 0..a.sel.len() {
+            see[k] = !a.out_of_sight(a.sel[k], 0.0)
+            if see[k] { for q in a.pool[a.sel[k]].sh.paths { n += q.a.len() } }
+        }
+        few = n <= NODES_SHOWN
+    }
+    for of in 0..a.sel.len() {
+        if !see[of] { continue }
+        for j in 0..a.pool[a.sel[of]].sh.paths.len() { for k in 0..a.pool[a.sel[of]].sh.paths[j].a.len() {
+            let e = a.pool[a.sel[of]].sh.paths[j].a[k]
+            let picked = on[from[first[of] + j] + k]
+            if picked {
+                for h in [e.i, e.o] { if h.dist(e.p) > 0.01 {
+                    a.line(m.apply(h), m.apply(e.p), 1.2 * d, c)
+                    knob(mut a, m.apply(h), false, false)
+                } }
+            }
+            if few || picked { knob(mut a, m.apply(e.p), picked, !e.smooth) }
+        } }
+    }
+    if a.drag == .None || a.drag == .Ui { for g in a.corner_grips() {
+        // A ring in every corner: drag it inwards to round the corner.
+        let q = m.apply(g.1)
+        a.dot(q, 6.0 * d, c)
+        a.dot(q, 4.6 * d, rgb(0xffffff))
+        a.dot(q, 2.2 * d, c)
+    } }
+}
+/// What the chosen nodes are, and what they can become. `y`: where the bar below it begins.
+fn App.node_bar(mut a: App, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    if !a.simp.told {
+        a.simp.told = true
+        a.keep_prefs()
+        a.say("Round node: smooth. Square node: corner. Switch with the buttons, or double tap the node")
+        a.toast_t += 6000.0
+    }
+    if a.drag == .Node || a.drag == .Segment || a.drag == .HandleIn || a.drag == .HandleOut { return }
+    let kind = a.nodes_kind()
+    let n = a.nodes.len()
+    let lines = a.node_shapes().len()
+    let label = if n == 1 { "1 node" } else { if lines > 1 { "$n nodes, $lines lines" } else { "$n nodes" } }
+    // Smooth, corner, break, flat, upright, delete. Lining up needs two.
+    let ws: [f32; 6] = [104.0, 100.0, 136.0, 78.0, 100.0, 96.0]
+    let ns: [str; 6] = ["Smooth", "Corner", "Break handle", "Flat", "Upright", "Delete"]
+    let ds: [str; 6] = [I_ROUND, I_SHARP, I_BREAK, I_FLAT, I_UPRIGHT, I_TRASH]
+    let ids: [u64; 6] = [930, 931, 932, 619000, 619001, 933]
+    let lw = a.text_w(0, label) + 30.0 * d
+    let most = a.bar_end() - 12.0 * d
+    // As many rows as it takes: where each button goes, from the left and from the top.
+    let at: Vec<P> = []
+    let qx = lw
+    let qy: f32 = 8.0 * d
+    let wide = lw
+    for i in 0..6u64 {
+        if n < 2 && (i == 3 || i == 4) {
+            at.push(P {})
+            continue
+        }
+        if qx + (ws[i] + 8.0) * d > most && qx > 10.0 * d {
+            qx = 10.0 * d
+            qy += 42.0 * d
+        }
+        at.push(pt(qx, qy))
+        qx += (ws[i] + 6.0) * d
+        wide = fmax(wide, qx + 2.0 * d)
+    }
+    let h = qy + 44.0 * d
+    let x = clampf(x, 6.0 * d, fmax(a.bar_end() - wide - 6.0 * d, 6.0 * d))
+    let y = y - h - 8.0 * d
+    a.panel(x, y, wide, h)
+    a.bar_top(y)
+    a.text(0, x + 16.0 * d, y + 26.0 * d, label, t.dim)
+    let go: u64 = 9
+    for i in 0..6u64 {
+        if at[i].y == 0.0 { continue }
+        let q = pt(x, y).add(at[i])
+        let on = i == 0 && kind == .Some(.Smooth) || i == 1 && kind == .Some(.Corner) || i == 2 && kind == .Some(.Broken)
+        if on { a.box(q.x - 1.5 * d, q.y - 1.5 * d, ws[i] * d + 3.0 * d, 39.0 * d, 9.5 * d, t.on) }
+        if a.word_btn(ids[i], q.x, q.y, ws[i] * d, 36.0 * d, ds[i], ns[i], true) && !on { go = i }
+    }
+    match go {
+        0 => a.set_nodes(.Smooth)
+        1 => a.set_nodes(.Corner)
+        2 => a.set_nodes(.Broken)
+        3 => a.level_nodes(true)
+        4 => a.level_nodes(false)
+        5 => a.delete_nodes()
+        _ => {}
+    }
+}

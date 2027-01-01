@@ -1,0 +1,34 @@
+/// A quick pinch shows the whole page, and a quick spread after it goes back to where one was.
+namespace drawslop
+
+/// The view before the pinch, the one it gave, and what both are about: on another drawing, a cut canvas or a turned screen they mean nothing.
+@derive(Copy)
+pub struct PinchBack { on: bool = false, pan: P = P {}, zoom: f32 = 1.0, rot: f32 = 0.0, pan1: P = P {}, zoom1: f32 = 1.0, doc: P = P {}, size: P = P {}, screen: P = P {}, flipped: bool = false }
+
+/// No longer than this from the first finger down to the last one up.
+const PINCH_MS: f32 = 260.0
+
+/// Both fingers lifted after they moved the page for `ms`.
+pub fn App.pinch_done(mut a: App, ms: f32) {
+    if !a.gst.fit || a.still || a.gest != 2 || ms >= PINCH_MS || a.was_zoom <= 0.0 { return }
+    let k = a.zoom / a.was_zoom
+    let b = a.pinch
+    // Where it began was the whole page, as the last pinch gave it.
+    let there = b.on && b.doc.dist(a.doc.corner()) + b.size.dist(pt(a.doc.w, a.doc.h)) + b.screen.dist(pt(a.w, a.h)) == 0.0 && b.flipped == a.flipped && a.was_rot == 0.0 && std.f32.abs(a.was_zoom / b.zoom1 - 1.0) < 0.002 && a.was_pan.dist(b.pan1) < 2.0 * a.dpi
+    if k < 0.5 {
+        let was = (a.was_pan, a.was_zoom, a.was_rot)
+        a.fit_view()
+        if !there { a.pinch = PinchBack { on: true, pan: was.0, zoom: was.1, rot: was.2, doc: a.doc.corner(), size: pt(a.doc.w, a.doc.h), screen: pt(a.w, a.h), flipped: a.flipped } }
+        a.pinch.pan1 = a.pan
+        a.pinch.zoom1 = a.zoom
+        a.frames = 3
+        return
+    }
+    if k <= 2.0 || !there { return }
+    a.pan = b.pan
+    a.zoom = b.zoom
+    a.rot = b.rot
+    a.pinch.on = false
+    a.view_new = true
+    a.frames = 3
+}

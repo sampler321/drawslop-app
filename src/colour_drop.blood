@@ -36,6 +36,10 @@ pub fn App.drop_on(mut a: App, id: u64, line: bool, c: Col) needs { Host, std.ta
     if !had.contains(id) { a.sel = [id] }
     a.edit_sel()
     for n in a.sel.clone() {
+        if line || !a.pool[n].sh.fill {
+            let c2 = a.pool[n].sh.sc2
+            a.dye_oil(n, c, c2)
+        }
         let s = a.pool[n].sh.clone()
         if erases(s) || smears(s) || s.burn.len() > 0 { continue }
         if line && s.stroke || !s.fill && s.tex.is_empty() { s.sc = Col { a: s.sc.a, ..c } } else {

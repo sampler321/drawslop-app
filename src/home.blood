@@ -2,19 +2,29 @@
 namespace drawslop
 
 /// at: when it was last changed, seen: when its preview was made, 0 when there is none.
-pub struct Card { name: str = "", at: i64 = 0, seen: i64 = 0 }
+/// label: what an earlier version was called.
+pub struct Card { name: str = "", at: i64 = 0, seen: i64 = 0, label: str = "" }
 /// A preview that the graphics card holds: which one, and its size.
 /// coming: it is still being read.
 pub struct Held { key: str = "", used: u64 = 0, w: f32 = 0.0, h: f32 = 0.0, coming: bool = false }
-/// asks: 0 nothing, 1 whether to delete, 2 for a name, 3 for the size of a new drawing. of: the drawing that is about. menu: the one whose small menu is open.
+/// asks: 0 nothing, 1 whether to delete, 2 for a name, 3 for the size of a new drawing. of: the drawing that is about. menu: the one whose small menu is open. old: the drawing whose earlier versions are shown.
 /// size: the size last chosen for a new drawing. dead: drawings no preview could be made of.
+/// all: every drawing there is, cards: those that are shown. choose: several are being chosen, picked: which. finding: the search field is open, find: what is in it. more: the menu on top is open.
+/// index: their order and folders, see gallery_index.blood. twins: those that are being copied. going: those the export sheet is about, go_kind and go_long: what was chosen there, see batch.blood.
+/// pile: the folder that is open, 0 for none, into: the one a new drawing goes in once it has a file, tiles: the folders on the page, where_: the folder each drawing is in, stand: its place by hand.
+/// tile_menu: the folder whose small menu is open, on_pile: the one a question is about, lift: a drawing that is dragged, see folders_home.blood.
 pub struct Home {
     on: bool = false, bin: bool = false, cards: Vec<Card> = [], ties: Ties = Ties {}, menu: str = "", menu_at: P = P {}, asks: u64 = 0, of: str = "", done: bool = false
-    held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], first: u64 = 0, size: Form = Form { w: "2400", h: "1600" }
+    held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], old: str = "", first: u64 = 0, size: Form = Form { w: "2400", h: "1600" }
+    all: Vec<Card> = [], choose: bool = false, picked: Vec<str> = [], finding: bool = false, find: str = "", more: bool = false, more_at: P = P {}, index: Gallery = Gallery {}
+    twins: Vec<str> = [], twin_at: u64 = 0, twin_ok: u64 = 0, going: Vec<str> = [], go_kind: u64 = 0, go_long: f32 = 0.0
+    pile: u64 = 0, into: u64 = 0, tiles: Vec<Tile> = [], where_: Map<str, u64> = Map.new(), stand: Map<str, u64> = Map.new(), tile_menu: u64 = 0, on_pile: u64 = 0, lift: Lifted_ = Lifted_ {}
 }
 const HOME_SCROLL: u64 = 5
 const HOME_SHEET: u64 = 6
 const HELD_MOST: u64 = 40
+/// A clock that goes back.
+const I_EARLY: str = "M4 12A8 8 0 1 0 6.5 6.2L4 8.6M4 4V8.6H8.6M12 8V12.4L15 14.2"
 pub const I_MORE: str = "M5 11.4A0.6 0.6 0 1 0 5 12.6A0.6 0.6 0 1 0 5 11.4M12 11.4A0.6 0.6 0 1 0 12 12.6A0.6 0.6 0 1 0 12 11.4M19 11.4A0.6 0.6 0 1 0 19 12.6A0.6 0.6 0 1 0 19 11.4"
 
 pub fn App.go_home(mut a: App) needs { Host, std.sys.Fs } {
@@ -28,31 +38,52 @@ pub fn App.go_home(mut a: App) needs { Host, std.sys.Fs } {
     a.aside_soon()
     a.home.on = true
     a.home.bin = false
+    a.home.old = ""
     a.home.menu = ""
     a.home.asks = 0
     a.home.dead.clear()
+    a.gallery_plain()
     while a.scroll.len() <= HOME_SCROLL { a.scroll.push(0.0) }
     a.scroll[HOME_SCROLL] = 0.0
     a.empty_bin()
+    a.tidy_places()
+    // The page opens with the folder that the open drawing is in.
+    a.home.pile = if a.kept_as.is_empty() { a.home.into } else { a.gallery().pile_of(a.kept_as) }
     a.list_cards()
     a.home.until = a.now + 3000.0
 }
 pub fn App.leave_home(mut a: App) needs { Host } {
     if !a.home.on { return }
     a.home.on = false
+    // A finger that is still on it holds nothing of the drawing.
+    if a.drag == .Ui {
+        a.drag = .None
+        a.down = false
+        a.hot = 0
+        a.scrolling = false
+    }
     a.home.menu = ""
     a.home.asks = 0
+    a.gallery_plain()
     a.typing = false
     a.form.field = 0
     a.hot = 0
     for i in 0..a.home.held.len() { let _ = Host.pic(i.to_u32(), "") }
     a.home.held.clear()
     a.home.cards.clear()
+    a.home.all.clear()
     a.view_new = true
     a.frames = 3
 }
 /// Reads which drawings there are, the newest first.
 pub fn App.list_cards(mut a: App) needs { std.sys.Fs } {
+    if !a.home.old.is_empty() {
+        let dir = a.early_dir(a.home.old, false)
+        let v = early_in(dir)
+        v.reverse()
+        a.home.all = v.map { q => Card { name: "${q.at}", at: q.at, seen: if q.pic { written("$dir/${q.at}.png") } else { 0 }, label: q.name.clone() } }
+        return a.sift()
+    }
     let bin = a.home.bin
     let v: Vec<Card> = []
     for n in a.names_in(bin) { v.push(Card { name: n.clone(), at: written(a.file_of(n, bin)), seen: written(a.preview_of(n, bin)) }) }
@@ -67,8 +98,10 @@ pub fn App.list_cards(mut a: App) needs { std.sys.Fs } {
     if bin { for q in a.home.ties.gone { when.insert(q.name.clone(), q.at) } }
     for k in 0..v.len() { if when.lookup(v[k].name) is .Some(at) { v[k].at = at } }
     v.sort_by { x, y => if x.at > y.at { Ordering.Less } else { if x.at < y.at { Ordering.Greater } else { if x.name < y.name { Ordering.Less } else { Ordering.Greater } } } }
-    a.home.cards = move v
-    a.frames = 3
+    a.home.all = move v
+    a.home.index = a.gallery()
+    a.know_places()
+    a.sift()
 }
 /// When something was changed: today and yesterday with the time, before that the date.
 pub fn when_words(at: i64, now: i64, zone: i64) -> str {
@@ -127,14 +160,14 @@ pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
             return true
         }
         5 => if e.key == 27 {
-            if a.typing {
+            if a.shut_backup() {} else { if a.typing {
                 a.typing = false
                 a.form.field = 0
             } else { if a.home.asks > 0 || !a.home.menu.is_empty() {
                 a.home.asks = 0
                 a.home.menu = ""
-            } else { if a.home.bin { a.show_bin(false) } else { a.leave_home() } } }
-        }
+            } else { if a.gallery_back() {} else { if a.home.bin || !a.home.old.is_empty() { a.show_bin(false) } else { a.leave_home() } } } } }
+        } else { if a.backup.sheet == 0 { a.gallery_key(e) } }
         13 => return a.type_form(e.key)
         8 => {
             a.w = e.x
@@ -149,16 +182,21 @@ pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
 }
 fn App.show_bin(mut a: App, bin: bool) needs { std.sys.Fs } {
     a.home.bin = bin
+    a.home.old = ""
     a.home.menu = ""
+    a.gallery_plain()
     a.scroll[HOME_SCROLL] = 0.0
     a.list_cards()
 }
 
 // ---- Previews
+/// The file and the preview of what a card stands for.
+fn App.card_file(a: App, name: str) -> str { if a.home.old.is_empty() { a.file_of(name, a.home.bin) } else { "${a.early_dir(a.home.old, false)}/$name.slop" } }
+fn App.card_seen(a: App, name: str) -> str { if a.home.old.is_empty() { a.preview_of(name, a.home.bin) } else { "${a.early_dir(a.home.old, false)}/$name.png" } }
 /// The number a preview has on the graphics card. A few are fetched per frame; until then there is none.
 fn App.held_at(mut a: App, c: Card, mut room: u64) -> Option<u64> needs { Host } {
     if c.seen == 0 { return .None }
-    let key = "${a.home.bin}/${c.seen}/${c.name}"
+    let key = "${a.home.bin}/${a.home.old}/${c.seen}/${c.name}"
     let old = a.home.held.len()
     for i in 0..a.home.held.len() {
         if a.home.held[i].key == key {
@@ -184,7 +222,7 @@ fn App.held_at(mut a: App, c: Card, mut room: u64) -> Option<u64> needs { Host }
 }
 /// Asks for a preview. It is read on another thread, and shows in the frame after it came.
 fn App.fetch(mut a: App, i: u64, c: Card) needs { Host } {
-    let z = Host.pic(i.to_u32() + 65536, a.preview_of(c.name, a.home.bin))
+    let z = Host.pic(i.to_u32() + 65536, a.card_seen(c.name))
     let n = if z > 0 { z.to_u32() } else { 0 }
     a.home.held[i].coming = z < 0
     a.home.held[i].w = (n >> 16).to_f32()
@@ -193,20 +231,21 @@ fn App.fetch(mut a: App, i: u64, c: Card) needs { Host } {
 }
 /// The preview of the drawing on the canvas is made when it is put aside, and comes a moment later.
 fn App.await_new(mut a: App) needs { std.sys.Fs } {
-    if a.home.bin || a.now > a.home.until { return }
+    if a.home.bin || !a.home.old.is_empty() || a.now > a.home.until || a.outing.on { return }
     for i in 0..a.home.cards.len() { if a.home.cards[i].name == a.kept_as {
         if a.home.cards[i].seen >= a.home.cards[i].at { return }
         // What it looked like before is not shown meanwhile.
         a.home.cards[i].seen = 0
         let at = written(a.preview_of(a.kept_as, false))
-        if at >= a.home.cards[i].at { a.home.cards[i].seen = at }
+        if at >= a.home.cards[i].at { a.card_saw(i, at) }
         a.frames = 3
         return
     } }
 }
 /// Makes the preview of the next drawing that lacks one: put here by hand, or from before there were previews.
 pub fn App.peek_next(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
-    let bin = a.home.bin
+    // What is deleted or from before no longer changes: any preview of it is the right one.
+    let bin = a.home.bin || !a.home.old.is_empty()
     let n = a.home.cards.len()
     for k in 0..n {
         // From the first one in sight on, then those above it.
@@ -215,19 +254,33 @@ pub fn App.peek_next(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         if a.home.dead.contains(c.name) || c.seen > 0 && (bin || c.seen >= c.at) { continue }
         let name = c.name.clone()
         // One that was on its way may have come.
-        let at = written(a.preview_of(name, bin))
+        let at = written(a.card_seen(name))
         if at > c.seen && (bin || at >= c.at) {
-            a.home.cards[i].seen = at
+            a.card_saw(i, at)
             a.frames = 3
             return
         }
-        if !a.peek(a.file_of(name, bin), a.preview_of(name, bin)) { a.home.dead.push(name.clone()) }
-        a.home.cards[i].seen = written(a.preview_of(name, bin))
+        if !a.peek(a.card_file(name), a.card_seen(name)) { a.home.dead.push(name.clone()) }
+        a.card_saw(i, written(a.card_seen(name)))
         if a.home.cards[i].seen == 0 { a.home.dead.push(name.clone()) }
         a.frames = 3
         a.busy_at = a.now - 500.0
         return
     }
+    // Then those that stand for a folder.
+    for k in 0..a.home.tiles.len() { if a.home.tiles[k].top is .Some(c) {
+        if a.home.dead.contains(c.name) || c.seen > 0 && c.seen >= c.at { continue }
+        let name = c.name.clone()
+        let at = written(a.card_seen(name))
+        if at <= c.seen || at < c.at {
+            if !a.peek(a.card_file(name), a.card_seen(name)) { a.home.dead.push(name.clone()) }
+            at = written(a.card_seen(name))
+            if at < c.at { a.home.dead.push(name.clone()) }
+            a.busy_at = a.now - 500.0
+        }
+        a.seen_as_of(name, at)
+        return a.make_tiles_of()
+    } }
 }
 /// Paints a drawing that is not on the canvas, behind the home screen, and keeps that as its preview.
 /// It is a second drawing in every way: the one on the canvas is never touched, its undo steps included.
@@ -284,11 +337,6 @@ fn swap_kit(mut a: App, mut b: App) {
 }
 
 // ---- What it looks like
-/// How wide the buttons beside the title are: New drawing, Open a file, Recently deleted.
-const HOME_BAR: [f32; 3] = [138.0, 114.0, 148.0]
-const HOME_BAR_SMALL: [f32; 3] = [64.0, 64.0, 84.0]
-/// Whether a title of this width stays clear of buttons this wide.
-fn home_fits(w: f32, title: f32, bar: [f32; 3]) -> bool { 62.0 + title + 16.0 <= w - 32.0 - bar[0] - bar[1] - bar[2] }
 pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi
     let t = a.theme()
@@ -298,46 +346,25 @@ pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.box(-4.0, -4.0, a.w + 8.0, a.h + 8.0, 0.0, t.desk)
     let top = 64.0 * d
     let room: u64 = 4
-    let free = a.home.asks == 0
+    let free = a.home.asks == 0 && a.backup.sheet == 0 && a.home.twins.len() == 0 && !a.home.more && a.home.tile_menu == 0
     a.grid(top, free, mut room)
     // The bar on top.
     a.box(-4.0, -4.0, a.w + 8.0, top + 4.0, 0.0, t.bar)
     a.box(0.0, top - 1.0, a.w, 1.0, 0.0, t.line)
-    let y = top * 0.5
     if a.tap(1800, 0.0, 0.0, a.w, top) {}
-    if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, 44.0 * d, false, true) { if a.home.bin { return a.show_bin(false) } else { return a.leave_home() } }
-    // In a narrow window the buttons say less, and in a very narrow one the title makes room for them.
-    let title = if a.home.bin { "Recently deleted" } else { "Your drawings" }
-    let small = !home_fits(a.w / d, a.text_w(2, title) / d, HOME_BAR)
-    let bar = if small { HOME_BAR_SMALL } else { HOME_BAR }
-    if a.home.bin || home_fits(a.w / d, a.text_w(2, title) / d, bar) { a.text(2, 62.0 * d, y, title, t.ink) }
-    if !a.home.bin {
-        let bh = 44.0 * d
-        let x = a.w - 16.0 * d
-        x -= bar[0] * d
-        if a.btn(1802, x, y - bh * 0.5, bar[0] * d, bh, if small { "New" } else { "New drawing" }, true) {
-            a.home.menu = ""
-            a.form = a.home.size.clone()
-            a.home.asks = 3
-            a.scroll[HOME_SHEET] = 0.0
-        }
-        x -= (bar[1] + 8.0) * d
-        if a.btn(1803, x, y - bh * 0.5, bar[1] * d, bh, if small { "Open" } else { "Open a file" }, false) { return a.open() }
-        x -= (bar[2] + 8.0) * d
-        // A newer version, when there is room for it beside the title.
-        let after = (78.0 + a.text_w(2, title) / d) * d
-        let there = a.newer.state == 3 || a.newer.state == 4 || (a.newer.state == 2 || a.newer.state == 6) && a.newer.is_newer()
-        if there && after + 200.0 * d < x { if a.btn(1809, after, y - bh * 0.5, 184.0 * d, bh, a.newer.says(), true) { a.newer_tap() } }
-        if a.btn(1804, x, y - bh * 0.5, bar[2] * d, bh, if small { "Deleted" } else { "Recently deleted" }, false) { return a.show_bin(true) }
-    }
+    a.home_bar(top)
+    if !a.home.on { return }
+    if a.home.choose { a.low_bar() }
     // Which version this is, in the corner.
-    if !a.newer.own.is_empty() {
+    if !a.newer.own.is_empty() && !a.home.choose {
         let v = "Drawslop ${a.newer.own}"
         let vw = a.text_w(3, v) + 20.0 * d
         a.box(10.0 * d, a.h - 36.0 * d, vw, 26.0 * d, 8.0 * d, t.desk)
         a.text(3, 20.0 * d, a.h - 23.0 * d, v, t.dim)
     }
     if !a.home.menu.is_empty() { a.card_menu() }
+    if a.home.more { a.more_menu() }
+    if a.home.tile_menu > 0 { a.tile_menu() }
     if a.home.asks > 0 {
         a.box(-4.0, -4.0, a.w + 8.0, a.h + 8.0, 0.0, Col { a: 0.45 })
         if a.tap(1805, 0.0, 0.0, a.w, a.h) {
@@ -347,9 +374,13 @@ pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         match a.home.asks {
             1 => a.ask_delete()
             2 => a.ask_name()
-            _ => a.ask_size()
+            3 => a.ask_size()
+            _ => a.gallery_asks()
         }
     }
+    if !a.home.choose { a.backup_line() }
+    a.backup_sheet()
+    a.twin_step()
 }
 fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi
@@ -364,24 +395,44 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
     let ch = ph + 66.0 * d
     let n = a.home.cards.len()
     let c = cols.to_u64()
+    let nt = a.home.tiles.len()
+    if n + nt == 0 && a.home.pile > 0 && !bin && a.home.old.is_empty() {
+        a.text_mid(2, a.w * 0.5, a.h * 0.42, "This folder is empty", t.ink)
+        return a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, a.fitted(0, "Begin a new drawing here, or move some to it.", a.w - 20.0 * d), t.dim)
+    }
+    if n + nt == 0 && !a.home.find.trim().is_empty() {
+        a.text_mid(2, a.w * 0.5, a.h * 0.42, "Nothing found", t.ink)
+        return a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, "Try a part of the name.", t.dim)
+    }
     if n == 0 {
-        a.text_mid(2, a.w * 0.5, a.h * 0.42, if bin { "Nothing here" } else { "No drawings yet" }, t.ink)
-        a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, if bin { "Deleted drawings stay here for 30 days." } else { "Tap New drawing to begin." }, t.dim)
+        a.text_mid(2, a.w * 0.5, a.h * 0.42, if !a.home.old.is_empty() { "No earlier versions yet" } else { if bin { "Nothing here" } else { "No drawings yet" } }, t.ink)
+        a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, if !a.home.old.is_empty() { "They come by themselves while you work on it." } else { if bin { "Deleted drawings stay here for 30 days." } else { "Tap New drawing to begin." } }, t.dim)
         return
     }
-    let all = ((n + c - 1) / c).to_f32() * ch + 40.0 * d
-    a.clip_to(0.0, top, a.w, a.h - top)
+    let all = ((n + nt + c - 1) / c).to_f32() * ch + 40.0 * d
+    let low = if a.home.choose { LOW_BAR * d } else { 0.0 }
+    a.clip_to(0.0, top, a.w, a.h - top - low)
+    a.lift_watch()
     let off = if free && a.home.menu.is_empty() { a.scroller(HOME_SCROLL, all) } else { a.scroll[HOME_SCROLL] }
     let open: Option<u64> = .None
     let back: Option<u64> = .None
     a.home.first = n
-    for i in 0..n {
+    let into: Option<u64> = .None
+    for i in 0..nt {
         let x = side + (i % c).to_f32() * (cw + gap)
         let y = top + 20.0 * d + (i / c).to_f32() * ch - std.f32.round(off)
         if y > a.h || y + ch < top { continue }
+        if a.tile(i, x, y, cw, ph, mut room) { into = .Some(a.home.tiles[i].id) }
+    }
+    for i in 0..n {
+        let x = side + ((i + nt) % c).to_f32() * (cw + gap)
+        let y = top + 20.0 * d + ((i + nt) / c).to_f32() * ch - std.f32.round(off)
+        if y > a.h || y + ch < top { continue }
         if i < a.home.first { a.home.first = i }
         let name = a.home.cards[i].name.clone()
-        let now = !bin && name == a.kept_as
+        let old = !a.home.old.is_empty()
+        let label = a.home.cards[i].label.clone()
+        let now = !bin && !old && name == (if a.outing.on { a.outing.back } else { a.kept_as })
         let q = Card { name: name.clone(), at: a.home.cards[i].at, seen: a.home.cards[i].seen }
         let inner = 10.0 * d
         a.box(x, y, cw, ph, 12.0 * d, if a.over(x, y, cw, ph) && !a.scrolling { t.panel.mix(t.ink, 0.06) } else { t.panel })
@@ -396,13 +447,24 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
         } }
         if !shown { a.text_mid(3, x + cw * 0.5, y + ph * 0.5, if a.home.dead.contains(name) { "No preview" } else { "..." }, t.dim) }
         let hit = a.tap(6000 + i * 2, x, y, cw, ph)
+        a.lift_press(name, x, y, cw, ph)
         let tw = cw - 48.0 * d
-        a.text(1, x + 4.0 * d, y + ph + 17.0 * d, a.fitted(1, name, tw), t.ink)
+        a.text(1, x + 4.0 * d, y + ph + 17.0 * d, if old { if label.is_empty() { when_words(q.at, a.wall, a.zone) } else { a.fitted(1, label, tw) } } else { a.fitted(1, name, tw) }, t.ink)
         let left = a.days_left(a.home.ties, name)
-        let note = if bin { if left == 1 { "1 day left" } else { "$left days left" } } else { if now { "Open now" } else { when_words(q.at, a.wall, a.zone) } }
+        let note = if old { if label.is_empty() { "Kept by itself" } else { when_words(q.at, a.wall, a.zone) } } else { if bin { if left == 1 { "1 day left" } else { "$left days left" } } else { if now { "Open now" } else { if a.home.finding && a.home.where_.lookup(name).is_some() { a.fitted(3, "In ${a.home.index.drawer(a.home.where_.lookup(name) ?? 0) ?? ""}", tw) } else { when_words(q.at, a.wall, a.zone) } } } }
         a.text(3, x + 4.0 * d, y + ph + 35.0 * d, note, if now { t.on } else { t.dim })
+        if a.home.choose {
+            a.pick_mark(name, x + cw - 23.0 * d, y + 23.0 * d)
+            if a.home.picked.contains(name) { for g in 0..3u64 { a.ring(x - g.to_f32() * 0.5 * d, y - g.to_f32() * 0.5 * d, cw + g.to_f32() * d, ph + g.to_f32() * d, 12.0 * d, t.on) } }
+            if hit { a.pick_card(name) }
+            continue
+        }
         if bin {
             if a.btn(6001 + i * 2, x + cw - 84.0 * d, y + ph + 5.0 * d, 84.0 * d, 44.0 * d, "Put back", false) { back = .Some(i) }
+            continue
+        }
+        if old {
+            if hit { open = .Some(i) }
             continue
         }
         if a.icon_btn(6001 + i * 2, I_MORE, x + cw - 20.0 * d, y + ph + 26.0 * d, 44.0 * d, a.home.menu == name, true) {
@@ -410,7 +472,13 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
             a.home.menu_at = pt(x + cw, y + ph + 48.0 * d)
         } else { if hit { open = .Some(i) } }
     }
+    a.lift_draw(side, top + 20.0 * d - std.f32.round(off), cw, ph, cw + gap, ch, c)
     a.clip_off()
+    if into is .Some(id) {
+        if a.home.menu.is_empty() { return a.open_drawer(id) }
+        a.home.menu = ""
+        return
+    }
     if back is .Some(i) {
         let to = a.unbin_past(a.home.cards[i].name)
         if !to.is_empty() { a.say("$to is back in your drawings") }
@@ -422,16 +490,17 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
             return
         }
         let name = a.home.cards[i].name.clone()
+        if !a.home.old.is_empty() { return a.show_version(a.home.old.clone(), a.home.cards[i].at) }
         if name != a.kept_as { a.open_past(name) }
         // When it could not be opened, the home screen stays and says why.
         if name == a.kept_as { a.leave_home() } else { a.list_cards() }
     }
 }
-/// Rename, Duplicate, Delete: under the three dots of a drawing.
+/// Rename, Duplicate, Move to, Earlier versions, Delete: under the three dots of a drawing.
 fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
-    let w = 190.0 * d
-    let h = 148.0 * d
+    let w = 210.0 * d
+    let h = 236.0 * d
     let x = clampf(a.home.menu_at.x - w, 8.0 * d, a.w - w - 8.0 * d)
     let y = if a.home.menu_at.y + h > a.h - 8.0 * d { a.home.menu_at.y - h - 48.0 * d } else { a.home.menu_at.y }
     let name = a.home.menu.clone()
@@ -442,11 +511,11 @@ fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
         return
     }
     a.panel(x, y, w, h)
-    let words: [str; 3] = ["Rename", "Duplicate", "Delete"]
-    let icons: [str; 3] = [I_PEN, I_COPY, I_TRASH]
-    for i in 0..3u64 {
+    let words: [str; 5] = ["Rename", "Duplicate", "Move to", "Earlier versions", "Delete"]
+    let icons: [str; 5] = [I_PEN, I_COPY, I_FOLDER, I_EARLY, I_TRASH]
+    for i in 0..5u64 {
         let ry = y + 8.0 * d + i.to_f32() * 44.0 * d
-        let c = if i == 2 { rgb(0xf2614a) } else { a.theme().ink }
+        let c = if i == 4 { rgb(0xf2614a) } else { a.theme().ink }
         if a.over(x, ry, w, 44.0 * d) { a.box(x + 6.0 * d, ry, w - 12.0 * d, 44.0 * d, 8.0 * d, a.theme().field) }
         a.icon(icons[i], x + 28.0 * d, ry + 22.0 * d, 18.0 * d, c)
         a.text(0, x + 50.0 * d, ry + 22.0 * d, words[i], c)
@@ -466,6 +535,12 @@ fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
                 if !to.is_empty() { a.say("Copied as $to") }
                 a.list_cards()
             }
+            2 => {
+                a.home.picked = [name]
+                a.scroll[HOME_SHEET] = 0.0
+                a.home.asks = ASK_MOVE
+            }
+            3 => a.show_early(name)
             _ => a.home.asks = 1
         }
         return
@@ -575,6 +650,7 @@ fn App.make_new(mut a: App) needs { Host, std.sys.Fs } {
     a.home.size = a.form.clone()
     if !a.set_aside() { return }
     a.start_new()
+    a.home.into = a.home.pile
     a.doc.w = q.0
     a.doc.h = q.1
     a.doc.dpi = dpi

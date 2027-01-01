@@ -1,0 +1,221 @@
+/// The six ways marks add up, the burning rim, light and the hard edge: see rendering.blood.
+namespace drawslop
+
+priv fn laid_with(q: Lays, d: Dab) -> Brush {
+    let b = Brush { mode: MODE_DAB, size: 40.0, min_size: 1.0, dab: d }
+    b.dab.set_lays(q)
+    b
+}
+priv fn row_marks(b: Brush, f: f32) -> Vec<Vtx> {
+    let m = Mesh {}
+    dab_stroke(mut m, [S { p: pt(0.0, 0.0), w: 1.0, f: f }, S { p: pt(300.0, 7.0), w: 1.0, f: f }], b, false, 0, 1)
+    m.v
+}
+priv fn mark_flow(v: Vtx) -> f32 { ((v.a.to_u64() >> 16) & 255).to_f32() / 255.0 }
+priv fn mark_cap(v: Vtx) -> f32 { ((v.a.to_u64() >> 8) & 255).to_f32() / 255.0 }
+/// What `n` of these marks on top of each other come to.
+priv fn piled_up(v: Vec<Vtx>, n: u64) -> f32 {
+    let left: f32 = 1.0
+    for i in 0..n { left = left * (1.0 - mark_flow(v[20 + i])) }
+    1.0 - left
+}
+
+test "a brush without any of it is in a file, and goes to the graphics card, as it always did" {
+    let d = Dab { main: Tip { build: 0.4, flow: 0.5 } }
+    assert !std.json.encode(d).contains("lays")
+    d.set_lays(Lays {})
+    assert d.lays.is_none()
+    let b = laid_with(Lays {}, d)
+    let r = dab_rows(b, Tiles {}, 0.1)
+    assert r[0].angle == 0.4 && r[3].angle == 1.0 && r[3].scale == 1.0 && r[3].amount == 0.5
+    assert b.under_flag() == 0 && b.holds_back() == b.opacity
+    // And what is there comes back from a file, also what a later version may write.
+    d.set_lays(Lays { mode: 4, rim: 2, light: true, cut: 0.3 })
+    let q = (try std.json.decode<Dab>(std.json.encode(d))).ok() ?? Dab {}
+    assert q.lays.is_some() && laid_with(q.lays ?? Lays {}, q).lays().rim == 2
+    let odd = laid_with(Lays { mode: 77, rim: 900, cut: 9.0 }, Dab { burnt: 0.5 })
+    assert dab_rows(odd, Tiles {}, 0.1)[3].amount < 1.0 && row_marks(odd, 0.5).len() > 20
+}
+test "each of the six tells the graphics card how marks add up" {
+    let want: [(f32, f32); 6] = [(0.0, 2.0), (1.0, 2.0), (1.0, 2.0), (1.0, 3.0), (1.0, 3.0), (1.0, 2.0)]
+    for i in 0..6u64 {
+        let r = dab_rows(laid_with(Lays { mode: i + 1 }, Dab { main: Tip { flow: 0.3, build: 0.5 } }), Tiles {}, 0.1)
+        assert r[0].angle == want[i].0 && r[3].angle == want[i].1 && r[3].g0 == (if i < 2 { 1.0 } else { 0.0 })
+        // Photoshop's brushes are always held back by how hard the pen presses.
+        let p = dab_rows(laid_with(Lays { mode: i + 1 }, Dab { main: Tip { flow: 0.3 }, ps: .Some(Ps {}) }), Tiles {}, 0.1)
+        assert p[0].angle == want[i].0 && p[3].angle == want[i].1
+    }
+}
+test "a light touch holds the stroke back in a uniform glaze, and weakens the marks in an intense one" {
+    let d = Dab { main: Tip { flow: 0.4, spacing: 0.1 }, p_flow: 1.0 }
+    let u = row_marks(laid_with(Lays { mode: UNIFORM_GLAZE }, d), 0.25)
+    let g = row_marks(laid_with(Lays { mode: INTENSE_GLAZE }, d), 0.25)
+    assert u.len() == g.len() && u.len() > 50
+    assert std.f32.abs(mark_flow(u[20]) - 0.4) < 0.01 && std.f32.abs(mark_cap(u[20]) - 0.25) < 0.01
+    assert mark_flow(g[20]) < 0.11 && mark_cap(g[20]) == 1.0
+    // A flow with a curve of its own holds the stroke back as well, and what the grain does with the pen changes nothing in it.
+    let s = Steer { bend: Curve {} }
+    let c = row_marks(laid_with(Lays { mode: UNIFORM_GLAZE }, Dab { feel: .Some(Feel { flow: .Some(s), grain: .Some(s) }), p_flow: 0.0, ..d }), 0.25)
+    assert std.f32.abs(mark_flow(c[20]) - 0.4) < 0.01 && mark_cap(c[20]) < 0.9
+    // Photoshop's: the opacity that follows the pen. One pass comes to what was asked for, a second to more.
+    let p = Dab { main: Tip { flow: 0.5, spacing: 0.1 }, ps: .Some(Ps { op: Ctl { c: 2 } }) }
+    let a = row_marks(laid_with(Lays { mode: UNIFORM_GLAZE }, p), 0.3)
+    assert std.f32.abs(mark_cap(a[20]) - 0.3) < 0.02 && std.f32.abs(mark_flow(a[20]) - 0.5) < 0.01
+    let e = row_marks(laid_with(Lays { mode: INTENSE_GLAZE }, p), 0.3)
+    assert mark_cap(e[20]) == 1.0 && std.f32.abs(piled_up(e, 10) - 0.3) < 0.04 && piled_up(e, 20) > 0.45
+}
+test "pressure to opacity counts on our own textured brushes with a mode, and a line that fades does so once" {
+    let d = Dab { main: Tip { flow: 0.5, spacing: 0.1 } }
+    let old = Brush { press_op: 1.0, ..laid_with(Lays {}, d) }
+    assert dab_rows(old, Tiles {}, 0.1)[3].g0 == 0.0 && !old.minds_press()
+    for m in 1..7u64 {
+        let b = Brush { press_op: 1.0, ..laid_with(Lays { mode: m }, d) }
+        let v = row_marks(b, 0.3)
+        assert b.minds_press()
+        if m <= UNIFORM_GLAZE { assert std.f32.abs(mark_cap(v[20]) - 0.3) < 0.01 && std.f32.abs(mark_flow(v[20]) - 0.5) < 0.01 } else { assert mark_cap(v[20]) == 1.0 && std.f32.abs(piled_up(v, 10) - 0.3) < 0.04 }
+        // Paler along the way: that is in the strength of the line, and the marks stay as they are.
+        let z = laid_with(Lays { mode: m }, d).with_small(Quirks { fall: 0.6 })
+        let w = row_marks(z, 1.0)
+        assert dab_rows(z, Tiles {}, 0.1)[3].g0 == 1.0 && mark_cap(w[30]) < mark_cap(w[2]) && std.f32.abs(mark_flow(w[30]) - mark_flow(w[2])) < 0.01
+    }
+    let ink = Brush { press_op: 0.5, ..laid_with(Lays { mode: UNIFORM_GLAZE }, Dab { main: Tip { tip: 3 } }) }
+    assert ink.solid_dabs() && !Brush { dab: laid_with(Lays { mode: HEAVY_GLAZE }, ink.dab).dab, ..ink }.solid_dabs()
+}
+test "opacity thins the marks of the two blending modes, and holds back the whole stroke in the others" {
+    for m in 1..7u64 {
+        let b = Brush { opacity: 0.3, ..laid_with(Lays { mode: m }, Dab { main: Tip { flow: 0.5, spacing: 0.1 } }) }
+        let v = row_marks(b, 1.0)
+        let thin = m >= UNIFORM_BLENDING
+        assert b.holds_back() == (if thin { 1.0 } else { 0.3 })
+        assert if thin { std.f32.abs(piled_up(v, 10) - 0.3) < 0.04 } else { std.f32.abs(mark_flow(v[20]) - 0.5) < 0.01 }
+    }
+    // Solid ink stays solid, until its opacity makes the marks weaker.
+    let ink = laid_with(Lays { mode: INTENSE_BLENDING }, Dab { main: Tip { tip: 3 } })
+    assert ink.solid_dabs() && !Brush { opacity: 0.5, ..ink }.solid_dabs()
+}
+test "a heavy glaze comes to what its marks would one by one" {
+    for c in [0.02f32, 0.06, 0.15] {
+        let p: f32 = 0.0
+        let all: f32 = 0.0
+        let was: f32 = 0.0
+        for _ in 0..40u64 {
+            p += c * (1.0 - p) * (1.0 - p)
+            all += c * (1.0 - all)
+            let h = heavy(c, all)
+            assert h >= was && h <= all + 0.001
+            if all < 0.96 { assert std.f32.abs(h - p) < 0.04 }
+            was = h
+        }
+    }
+    assert heavy(0.0, 0.0) == 0.0 && heavy(1.0, 1.0) == 1.0 && heavy(0.2, 1.0) == 1.0 && heavy(0.5, 0.5) == 0.5
+}
+test "every mode draws under the pen what it draws when the pen has lifted" {
+    for m in 1..7u64 { for d in [Dab { main: Tip { flow: 0.3, spacing: 0.1 }, p_flow: 0.7 }, Dab { main: Tip { flow: 0.3, spacing: 0.1 }, ps: .Some(Ps { op: Ctl { c: 2 } }) }] {
+        let b = Brush { opacity: 0.7, ..laid_with(Lays { mode: m }, d) }
+        let q: Vec<S> = []
+        for i in 0..200u64 { q.push(S { p: pt(i.to_f32() * 2.0, 40.0 * std.f32.sin(i.to_f32() * 0.05)), w: 1.0, f: 0.5 }) }
+        let all = Mesh {}
+        dab_stroke(mut all, q, b, false, 2, 77)
+        let k = LiveRun {}
+        let got: Vec<Vtx> = []
+        for i in 0..20u64 {
+            let v = k.go(q[i * 10..i * 10 + 10].to_vec(), [], b, 2, 77, [])
+            got.truncate(k.sure[0])
+            for e in v[0].v { got.push(e) }
+            k.sure[0] += v[0].segs[0].count
+        }
+        assert got.len() == all.v.len()
+        for i in 0..got.len() { assert got[i].x == all.v[i].x && got[i].a == all.v[i].a }
+    } }
+}
+test "a rim that burns and colours that mix like light look at what lies under them, in exports too" {
+    let b = laid_with(Lays { rim: 2 }, Dab { burnt: 0.6 })
+    assert b.under_flag() == 0x40000000 && dab_rows(b, Tiles {}, 0.1)[3].scale == 2.0
+    assert way_of(Shape { stroke: true, brush: b }) == .Mixed
+    // Not without a rim, and not for what lays no colour.
+    assert !laid_with(Lays { rim: 2 }, Dab {}).minds_under()
+    assert !laid_with(Lays { rim: 2, light: true }, Dab { burnt: 0.6, tool: 3 }).minds_under()
+    assert !laid_with(Lays { light: true }, Dab { tool: 2 }).minds_under()
+    assert dab_rows(laid_with(Lays { light: true }, Dab { tool: 3 }), Tiles {}, 0.1)[3].angle == 2.0
+    let l = laid_with(Lays { light: true }, Dab {})
+    assert l.minds_under() && dab_rows(l, Tiles {}, 0.1)[3].angle == 4.0
+    // Photoshop's brushes get a rim as well.
+    assert dab_rows(laid_with(Lays { rim: 2 }, Dab { burnt: 0.6, ps: .Some(Ps {}) }), Tiles {}, 0.1)[1].g0 == 0.6
+    assert dab_rows(laid_with(Lays {}, Dab { burnt: 0.6, ps: .Some(Ps {}) }), Tiles {}, 0.1)[1].g0 == 0.0
+    assert dab_rows(laid_with(Lays { cut: 0.4 }, Dab {}), Tiles {}, 0.1)[3].amount == 0.4
+}
+test "the app says it when a file can't have a burning rim" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        let _ = a.add(Shape { paths: [poly_path([pt(1.0, 1.0), pt(50.0, 1.0)])], fill: false, stroke: true, brush: laid_with(Lays { rim: 2 }, Dab { burnt: 0.6 }) })
+        for q in [(OUT_AI, 1u64, true), (OUT_SVG, 3, true), (OUT_SVG, 1, false), (OUT_PDF, 1, false)] {
+            a.job.set.kind = q.0
+            a.job.set.how = q.1
+            assert a.blends_lost().contains("Burning rims") == q.2
+        }
+    }
+}
+test "a plain line or stamp gets marks with a mode, draws as wide, and is itself again without" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_desk(Brush {})
+        for b in [Brush { size: 24.0, opacity: 0.4 }, Brush { size: 20.0, blend: .Some(1), look: Look { mat: 2 } }, Brush { size: 30.0, mode: MODE_STAMP, tip: 3, spacing: 0.3 }, Brush { mode: MODE_STAMP, spacing: 0.06, press_op: 0.6, look: Look { soft: 1.0 } }] {
+            assert can_lay(b)
+            let q = a.with_marks(b)
+            q.dab.set_lays(Lays { mode: INTENSE_BLENDING })
+            assert q.mode == MODE_DAB && q.dab.tool == 0 && q.lays().mode == INTENSE_BLENDING && q.mode_now() == b.mode_now() && q.size == b.size
+            assert sans_marks(q).mode == MODE_DAB
+            // As wide as it was: a tip fills a little less than its picture.
+            if b.mode == MODE_RIBBON { assert std.f32.abs(q.dab.main.size * 0.94 - 1.0) < 0.01 }
+            q.dab.set_lays(Lays {})
+            assert std.json.encode(sans_marks(q)) == std.json.encode(b)
+        }
+        // A brush that always had marks keeps them, and artwork never gets any.
+        assert sans_marks(laid_with(Lays {}, Dab {})).mode == MODE_DAB
+        assert !can_lay(Brush { mode: MODE_ART, tip: 6 }) && !can_lay(Brush { mode: MODE_WATER }) && !can_lay(Brush { look: Look { mat: 11 } }) && !can_lay(Brush { line: .Some(LineStyle { dash: 3.0 }) })
+        // In Brush Studio: a tap there, and a tap back.
+        let home = a.brush
+        for want in [MODE_DAB, MODE_RIBBON] {
+            a.build_ui()
+            a.build_ui()
+            let at = P {}
+            for e in studio_controls(mut a) { if e.0 == T_RENDER + 5 { at = pt(e.1.x + e.1.w * 0.5, e.1.y + e.1.h * 0.5) } }
+            assert at.x > 0.0
+            studio_press(mut a, at)
+            assert a.brush.mode == want && a.page == (if want == MODE_DAB { 1 } else { 0 })
+        }
+        assert std.json.encode(a.brush) == std.json.encode(home)
+    }
+}
+test "Procreate's three switches and its older numbers find their mode" {
+    assert procreate_mode(false, true, false) == LIGHT_GLAZE && procreate_mode(false, true, true) == UNIFORM_GLAZE
+    assert procreate_mode(false, false, false) == INTENSE_GLAZE && procreate_mode(false, false, true) == HEAVY_GLAZE
+    assert procreate_mode(true, false, true) == UNIFORM_BLENDING && procreate_mode(true, false, false) == INTENSE_BLENDING
+    assert procreate_old_mode(1) == INTENSE_GLAZE && procreate_old_mode(2) == LIGHT_GLAZE && procreate_old_mode(0) == INTENSE_BLENDING
+}
+test "the pictures in Brush Studio choose a mode, a second tap lets go of it, and all of it has words" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for d in [Dab { main: Tip { flow: 0.3 } }, Dab { main: Tip { flow: 0.3 }, ps: .Some(Ps {}) }] {
+            let a = studio_desk(laid_with(Lays {}, d))
+            a.page = 1
+            a.build_ui()
+            let at = P {}
+            for e in studio_controls(mut a) { if e.0 == T_RENDER + 3 { at = pt(e.1.x + e.1.w * 0.5, e.1.y + e.1.h * 0.5) } }
+            assert at.x > 0.0
+            for want in [HEAVY_GLAZE, 0] {
+                studio_press(mut a, at)
+                assert a.brush.lays().mode == want
+            }
+        }
+        let a = studio_desk(laid_with(Lays {}, Dab {}))
+        for i in 0..6u64 { assert !explain(T_RENDER + i, "", .Brush).0.is_empty() && !explain(T_RENDER + i, "", .Brush).1.is_empty() }
+        for i in [T_BURN, T_BURN + 3, T_LIGHT, T_CUT, T_BURN_ROWS, T_BURN_ROWS + 1, T_BURN_ROWS + 30] { assert !explain(i, "x", .Brush).1.is_empty() }
+        // A brush that mixes has no such row, and none of the pages falls over.
+        for tool in 0..4u64 { for page in 0..13u64 {
+            a.brush = laid_with(Lays { mode: 2, rim: 3, light: true }, Dab { tool: tool, burnt: 0.5 })
+            a.page = page
+            a.rim_open = page % 2 == 1
+            a.build_ui()
+            assert a.brush.dab.tool == tool
+        } }
+    }
+}

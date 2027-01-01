@@ -83,15 +83,14 @@ pub fn Shape.as_fill(s: Shape, move ps: Vec<Path>) -> Shape {
     let g = grain_size(s.brush, s.lie)
     let l = s.lie.clone()
     if l.len() > 6 { l[6] = 1.0 }
-    Shape { paths: move ps, fill: true, fc: s.sc.fade(s.brush.opacity), fc2: s.sc2, flook: sized_grain(s.brush, g).look, stroke: false, seed: s.seed, atop: s.atop, area: s.area.clone(), grow: s.grow, lie: move l }
+    Shape { paths: move ps, fill: true, fc: s.sc.fade(s.brush.opacity), fc2: s.sc2, flook: sized_grain(s.brush, g).look, stroke: false, seed: s.seed, atop: s.atop, area: s.area.clone(), grow: s.grow, lie: move l, mix: if s.mode() > 0 { Option.Some(s.mode()) } else { .None } }
 }
+/// The brush with its grain growing along, or no longer.
+pub fn other_growth(b: Brush) -> Brush { Brush { grain_by: if homed(b).grows() { 1 } else { 2 }, ..homed(b) } }
 /// The two switches under a brush's grain.
 pub fn App.grain_rows(mut a: App, from: Brush, x: f32, y: f32, w: f32) -> Brush {
     let b = from
-    if a.switch(1066, x, y, w, "Grain grows with the brush", b.grows()) {
-        b = homed(b)
-        b.grain_by = if b.grows() { 1 } else { 2 }
-    }
+    if a.switch(1066, x, y, w, "Grain grows with the brush", b.grows()) { b = other_growth(b) }
     if a.switch(1067, x, y + 44.0 * a.dpi, w, "New grain with every stroke", !b.one_grain) { b.one_grain = !b.one_grain }
     b
 }

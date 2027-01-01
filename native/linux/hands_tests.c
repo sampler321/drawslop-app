@@ -155,7 +155,9 @@ int main(void) {
     {
         g_wl.scale = 1; g_wl.pen_in_prox = 0; g_wl.pen_pending_kind = 0; g_wl.pen_dirty = 0; g_wl.mods = 0;
         struct x_dev q = { .id = 9, .pen = 1, .eraser = 1, .turns = 1, .at = { 2, 3, 4, 5 }, .lo = { 0, -64, -64, -900 }, .hi = { 2048, 63, 63, 899 } };
-        q.tool.is_eraser = 1; q.tool.has_pressure = 1;
+        q.tool.is_eraser = 1; q.tool.has_pressure = 1; q.tool.has_turn = 1;
+        tool_hw_id(&q.tool, 0, 0, 2083); IS(q.tool.key == 2083);
+        tool_hw_serial(&q.tool, 0, 0, 77); tool_hw_id(&q.tool, 0, 0, 2083); IS(q.tool.key == 77);
         g_x.dev[0] = q; g_x.devs = 1;
         double v[6] = { 0, 0, 1024, 30, -20, -900 };
         unsigned char m[1] = { 63 };
@@ -163,7 +165,7 @@ int main(void) {
         x.mods.effective = ControlMask;
         XGenericEventCookie c = { .evtype = XI_ButtonPress, .data = &x };
         x_input(&c);
-        IS(next() && e.kind == 1 && e.dev == 1 && e.x == 100.5f && e.y == 50.25f && fabsf(e.p - .5f) < .001f && e.tx == 30 && e.ty == -20 && e.flags == (1 | 8) && fabsf(e.tw - 180) < .1f);
+        IS(next() && e.kind == 1 && e.dev == 1 && e.x == 100.5f && e.y == 50.25f && fabsf(e.p - .5f) < .001f && e.tx == 30 && e.ty == -20 && e.flags == (1 | 8) && e.key == 77 && fabsf(e.tw - 180) < .1f);
         double w[1] = { 2048 };
         m[0] = 4; x.evtype = c.evtype = XI_Motion; x.detail = 0; x.valuators.values = w; x.mods.effective = 0; x.event_x = 101;
         x_input(&c);
@@ -171,6 +173,10 @@ int main(void) {
         x.evtype = c.evtype = XI_ButtonRelease; x.detail = 1; m[0] = 0;
         x_input(&c);
         IS(next() && e.kind == 3 && e.p == 0 && !next());
+        /* A pen that can not tell says nothing, also after one that could. */
+        g_x.dev[0].tool.has_turn = g_x.dev[0].turns = 0; x.evtype = c.evtype = XI_Motion; x.detail = 0; x.event_x = 103; m[0] = 0;
+        x_input(&c);
+        IS(next() && e.tw == 0 && !next());
     }
     printf(bad ? "%d failed\n" : "all good\n", bad);
     return bad != 0;
