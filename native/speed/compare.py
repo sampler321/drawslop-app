@@ -17,15 +17,15 @@ def fingers(dx, dy, z=1, n=60):
     for i in range(1, n + 1): o += [f'2 2 {q} 0 {W / 2 + dx * i // n + (q * 2 - 3) * 120 * (1 + (z - 1) * i / n):.2f} {H / 2 + dy * i // n} 0.5' for q in (1, 2)]
     return o + [f'3 2 {q} 0 {W / 2 + dx + (q * 2 - 3) * 120 * z:.2f} {H / 2 + dy} 0.5' for q in (1, 2)] + ['wait 2500']
 def drag(): # everything selected, and moved with the mouse
-    o = tap(W / 2 - 93, 26) + key(27) + key(65, 8) + ['wait 600', f'10 0 1 0 {W / 2} {H / 2} 0', f'1 0 1 0 {W / 2} {H / 2} 0.5']
+    o = tap(W / 2 - 69, 26) + key(27) + key(65, 8) + ['wait 600', f'10 0 1 0 {W / 2} {H / 2} 0', f'1 0 1 0 {W / 2} {H / 2} 0.5']
     return o + [f'2 0 1 0 {W / 2 + i * 4} {H / 2 + i * 2} 0.5' for i in range(1, 41)] + [f'3 0 1 0 {W / 2 + 160} {H / 2 + 80} 0', 'wait 2500'] + key(90, 8) + ['wait 2000']
 def smudge(n=90): # the last of the live brushes takes paint along
-    o = tap(410, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + ['1 1 1 0 300 400 0.6']
+    o = tap(387, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + ['1 1 1 0 300 400 0.6']
     return o + ['2 1 1 0 %.1f %.1f 0.7' % (300 + 600 * i / n, 400 + 150 * math.sin(i / 6)) for i in range(1, n + 1)] + ['3 1 1 0 900 400 0', 'wait 1500']
 def pen(a, b, h, n=40): return [f'1 1 7 0 {a[0]} {a[1]} 0.5'] + [f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + h * math.sin(i / 6):.1f} 0.6' for i in range(1, n + 1)] + [f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 60']
-def erase(): return tap(456, 26) + key(27) + pen((300, 420), (900, 420), 60, 60) + pen((350, 250), (800, 600), 40, 60) + ['wait 2500']
+def erase(): return tap(479, 26) + key(27) + pen((300, 420), (900, 420), 60, 60) + pen((350, 250), (800, 600), 40, 60) + ['wait 2500']
 def water(): # lines over watercolour that still runs
-    o = tap(410, 26) + tap(200, 235) + tap(500, 175) + key(27) + pen((300, 300), (560, 420), 40) + pen((330, 420), (600, 300), 50) + tap(410, 26) + tap(200, 279) + tap(500, 253) + key(27)
+    o = tap(387, 26) + tap(200, 235) + tap(500, 175) + key(27) + pen((300, 300), (560, 420), 40) + pen((330, 420), (600, 300), 50) + tap(387, 26) + tap(200, 279) + tap(500, 253) + key(27)
     for i in range(4): o += pen((250 + i * 60, 250 + i * 20), (900, 300 + i * 70), 30)
     return o + ['wait 5000']
 STEPS = {

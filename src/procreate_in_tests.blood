@@ -1,0 +1,133 @@
+/// Procreate's brushes as they come into the app: as sets, with a name that is a file, twice the same, and from files that are broken or mean harm.
+namespace drawslop
+
+fn pro_set_file(name: str, n: u64) -> Vec<u8> {
+    let all: Vec<Zipped> = []
+    let ids: Vec<Pv> = []
+    for i in 0..n {
+        for q in pro_parts("B$i/", "Brush $i", [("plotSpacing", nr(0.1 + i.to_f64() * 0.1))]) { all.push(q.clone()) }
+        ids.push(.Text { s: "B$i" })
+    }
+    all.push(Zipped { name: "B0/Grain.png", d: half_png() })
+    all.push(Zipped { name: "brushset.plist", d: binary_plist(.Dict { v: [("name", .Text { s: name.clone() }), ("brushes", .List { v: move ids })] }) })
+    zip_of(all)
+}
+fn pro_bring(mut a: App, file: str, b: Vec<u8>) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let p = "${a.data}/$file"
+    let _ = try std.sys.Fs.write_atomic(p, b)
+    a.import_set(p)
+}
+test "a Procreate set comes in under its own name, and once however often it is brought in" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("procreate-in")
+        let b = pro_set_file("../../Wild: Inks", 3)
+        let said = pro_bring(mut a, "Inks (1).brushset", b)
+        assert said.starts_with("3 Procreate brushes added. Check that the maker")
+        assert a.sets.len() == 1 && !a.sets[0].starts_with(".") && !a.sets[0].contains("/") && a.sets[0].contains("Wild")
+        assert there("${a.data}/Brushes/${a.sets[0]}.slopbrush")
+        let n = a.presets.len()
+        let _ = pro_bring(mut a, "again.BRUSHSET", b)
+        assert a.sets.len() == 1 && a.presets.len() == n
+        // At the next start it is all there, with its grain that stays as it is.
+        let c = App {}
+        c.data = a.data.clone()
+        c.load_sets()
+        assert c.sets == a.sets && c.presets.len() == 3 && c.grains.len() == 1 && (c.grains[0].tiled ?? false)
+        assert pic_px(c.grains[0], c.data).len() == 4
+        let _ = try std.sys.Fs.remove_tree(a.data)
+    }
+}
+test "loose Procreate brushes gather in one set, without doubles" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("procreate-loose")
+        let one = zip_of(pro_parts("", "One", [("plotSpacing", nr(0.1))]))
+        let said = pro_bring(mut a, "one.brush", one)
+        assert said.starts_with("1 Procreate brush added.") && a.sets == [IMPORTED]
+        let _ = pro_bring(mut a, "two.brush", zip_of(pro_parts("", "Two", [("plotSpacing", nr(0.2))])))
+        let _ = pro_bring(mut a, "one copy.brush", one)
+        let n: u64 = 0
+        for p in a.presets { if p.group == 6 { n += 1 } }
+        assert a.sets == [IMPORTED] && n == 2
+        // With what is different about them in a file beside the sets. A zip under any other name does as well.
+        let said = pro_bring(mut a, "three.zip", zip_of([Zipped { name: "Brush.archive", d: pro_archive("Three", []) }]))
+        assert said.contains("1 not exactly as there")
+        assert (drawn_text("${a.data}/Brushes/three - import notes.txt") ?? "").contains("    Three")
+        assert pro_bring(mut a, "no.brush", bytes_to("not a zip")) == "No brushes found in that file"
+        assert pro_bring(mut a, "no.brush", zip_of([Zipped { name: "Brush.archive", d: bytes_to("?") }])) == "Those brushes could not be read"
+        let _ = try std.sys.Fs.remove_tree(a.data)
+    }
+}
+test "Procreate files are known by their ending, in any letters" {
+    for p in ["a.brush", "b.BrushSet", "c d.BRUSHLIBRARY"] { assert is_procreate(p) }
+    for p in ["a.slopbrush", "brush", "a.brush.png", "a.abr"] { assert !is_procreate(p) }
+}
+/// Everything that came out holds together: pictures that are there, numbers that are numbers.
+fn pro_sound(k: AbrKit) -> bool {
+    for s in k.sets { for p in s.presets {
+        let b = p.b
+        for t in [b.dab.main, b.dab.second] {
+            if t.tip >= USER_TIP && t.tip - USER_TIP >= k.tips.len() || t.tip >= TIP_KINDS.len() && t.tip < USER_TIP { return false }
+            if t.grain >= USER_GRAIN && t.grain - USER_GRAIN >= k.grains.len() { return false }
+            if !(t.spacing >= 0.01 && t.spacing <= 4.0 && t.size > 0.0 && t.flow > 0.0 && t.count >= 1.0 && t.count <= 16.0 && t.gscale > 0.0 && t.angle >= 0.0 && t.depth >= 0.0) { return false }
+        }
+        if !(b.size >= PRO_SMALL && b.size <= PRO_LARGE && b.curve > 0.0 && b.opacity > 0.0) || p.name.is_empty() { return false }
+    } }
+    true
+}
+test "broken Procreate files: cut off, or with any byte changed" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // Not deflated, so that the changes land in the settings and the pictures too.
+        let plain = pro_joined([pro_parts("A/", "First", [("dynamicsPressureSizeCurve", pro_curve(["{0, 0}", "{1, 1}"])), ("maxSize", nr(1.0))]), pro_parts("A/Sub01/", "", []), [Zipped { name: "A/Grain.png", d: half_png() }, Zipped { name: "brushset.plist", d: binary_plist(.Dict { v: [("name", .Text { s: "S" }), ("brushes", .List { v: [.Text { s: "A" }] })] }) }]])
+        for i in 0..plain.len() { plain[i].how = 0 }
+        let whole = zip_of(plain)
+        let n: u64 = 0
+        while n < whole.len() {
+            assert pro_sound(pro_read(whole[0..n].to_vec()))
+            n += 97
+        }
+        let s: u64 = 815
+        let good: u64 = 0
+        for i in 0..1000 {
+            let b = whole.clone()
+            for _ in 0..(1 + i % 4) {
+                s = (s * 1103515245 + 12345) % 2147483648
+                let at = (s / 8) % b.len()
+                s = (s * 1103515245 + 12345) % 2147483648
+                b[at] = (match (s / 64) % 4 { 0 => 0, 1 => 255, 2 => 127, _ => (s / 1024) % 256 }).to_u8()
+            }
+            let k = pro_read(b)
+            assert pro_sound(k)
+            if k.sets.len() > 0 { good += 1 }
+        }
+        assert good > 100
+    }
+}
+test "a Procreate file that means harm: bombs, endless counts, and names that lead elsewhere" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // A picture that is black for ever, in many brushes: each a little different, or it would be unpacked once.
+        let all: Vec<Zipped> = []
+        for i in 0..6u64 {
+            let l: Vec<u8> = Vec.filled(4001 * 4000, 0)
+            l[1] = i.to_u8() + 1
+            all.push(Zipped { name: "B$i/Brush.archive", d: pro_archive("B$i", []) })
+            all.push(Zipped { name: "B$i/Shape.png", d: png_raw(4000, 4000, 8, 0, l, []), how: 0 })
+        }
+        let k = ProBag { kit: AbrKit { app: "Procreate" }, room: 40000000 }
+        let o = pro_box(zip_inside(zip_of(all)))
+        k.unpack(mut o, "S", 0)
+        pack_up("", mut k.tips, mut k.kit.tips, true)
+        // Two fitted in the room there was; the others got a tip of our own.
+        assert k.kit.sets[0].presets.len() == 6 && k.kit.tips.len() == 2 && pro_sound(k.kit)
+        // Names: with lines in them, without end, or none at all; and a path in place of a picture's name.
+        let long = ""
+        for _ in 0..500 { long.push("é\n") }
+        let k = pro_read(zip_of(pro_joined([pro_parts("a/", long, [("bundledShapePath", .Text { s: "../../../etc/passwd" })]), pro_parts("b/", "", [])])))
+        assert k.sets[0].presets[0].name.len() <= 200 && !k.sets[0].presets[0].name.contains("\n") && k.sets[0].presets[1].name == "Brush 2"
+        // Brushes without end: as many as a library can have, and no more.
+        let item = pro_archive("x", [])
+        let many: Vec<Zipped> = []
+        for i in 0..5200u64 { many.push(Zipped { name: "$i/Brush.archive", d: item.clone(), how: 0 }) }
+        let k = pro_read(zip_of(many))
+        assert k.sets[0].presets.len() == 1 && k.same == PRO_MOST - 1
+    }
+}

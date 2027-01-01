@@ -1,0 +1,135 @@
+namespace drawslop
+
+test "live groups stay true and every step back is right, whatever is done to them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        let seen: u64 = 0
+        for seed in 0..12u64 {
+            let a = touch_desk()
+            a.now = 50000.0
+            a.tool = .Select
+            let n = seed * 1000 + 17
+            let was: Vec<str> = []
+            let story = ""
+            for step in 0..45u64 {
+                n += 1
+                a.now += 700.0
+                let before = step_told(a)
+                let steps = a.undo.len()
+                let q = rand01(n * 57 + 1)
+                let p = pt(300.0 + rand01(n * 7) * 1400.0, 200.0 + rand01(n * 9 + 4) * 1000.0)
+                let what = (rand01(n * 31) * 25.999).to_u64()
+                story = "$story $what"
+                let any = a.sel.len() > 0
+                match what {
+                    0 | 1 => {
+                        a.mark()
+                        let _ = a.add(Shape { paths: [poly_path([p, pt(p.x + 100.0, p.y + 20.0), pt(p.x + 80.0, p.y + 150.0 * q + 20.0), pt(p.x - 20.0, p.y + 90.0)])], fill: true, fc: Col { r: q }, stroke: what == 1 })
+                    }
+                    2 => {
+                        a.mark()
+                        let _ = a.add(Shape { paths: [Path { a: [corner_at(p), corner_at(pt(p.x + 90.0, p.y + 200.0 * q))] }], sc: Col { g: q }, brush: Brush { size: 10.0 + 20.0 * q, min_size: 1.0 } })
+                    }
+                    3 | 4 | 5 => {
+                        a.within = .None
+                        a.sel.clear()
+                        for i in a.free_items(a.cur) { if rand01(n * 91 + i) < 0.4 { for z in a.taken_with(i) { if !a.sel.contains(z) { a.sel.push(z) } } } }
+                    }
+                    6 | 7 => if count_all(a) < 120 { a.live_repeat() }
+                    8 | 9 => if count_all(a) < 200 { a.live_edge() }
+                    10 => a.live_blend()
+                    11 => if a.lives.on { a.live_kind(1 + (q * 2.999).to_u64()) }
+                    12 => if a.lives.on { if a.live_here() is .Some(z) {
+                        let k = a.doc.layers[z.0].groups[z.1].live[a.lives.at]
+                        a.live_set(Live { n: 1 + (q * 6.0).to_u64(), m: 1 + (rand01(n * 3) * 4.0).to_u64(), upright: q < 0.5, grow: k.grow + q * 4.0, ease: q - 0.5, ..k }, .None)
+                    } }
+                    13 => a.live_less((q * 1.999).to_u64())
+                    14 => if q < 0.3 { a.live_bake() }
+                    // Into a group, and its first shape changed.
+                    15 | 16 | 17 => if a.live_group() is .Some(z) {
+                        let i = a.live_firsts(z.0, z.1)[0]
+                        if a.go_inside(i) {
+                            if what == 15 { a.map_sel(Mat.shift(q * 60.0 - 30.0, 12.0)) } else { if what == 16 { a.map_sel(Mat.turn_at(p, q)) } else { a.duplicate_sel() } }
+                        }
+                    }
+                    18 => if any { a.map_sel(Mat.turn_at(p, q)) }
+                    19 => if any { a.map_sel(Mat.scale_at(p, 0.6 + q, if q < 0.5 { -1.0 } else { 1.0 })) }
+                    20 => if any && count_all(a) < 200 { a.duplicate_sel() }
+                    21 => {
+                        a.tool = .Eraser
+                        a.erase_how = (q * 2.999).to_u64()
+                        hand_over(mut a, p, pt(p.x + 500.0 * q - 200.0, p.y + 200.0), 8)
+                    }
+                    22 => if any {
+                        a.copy_sel()
+                        if q < 0.3 { a.delete_sel() }
+                        if count_all(a) < 200 { a.paste_sel() }
+                    }
+                    23 => if any { for i in a.doc.layers[a.cur].items.clone() { if !a.sel.contains(i) && a.pool[i].sh.fill {
+                        a.tie_to(a.taken_with(i))
+                        break
+                    } } }
+                    24 => {
+                        for _ in 0..1 + (q * 3.0).to_u64() { a.do_undo() }
+                        if q < 0.6 { a.do_redo() }
+                        was.truncate(a.undo.len())
+                    }
+                    _ => if any { if q < 0.5 { a.ungroup_sel() } else { a.group_sel() } }
+                }
+                a.late_step(-1.0)
+                a.tool = .Select
+                a.styling = false
+                a.down = false
+                for _ in 0..3u64 { live_settle(mut a) }
+                a.fill_bare()
+                if what != 24 {
+                    if a.undo.len() < was.len() { was.truncate(a.undo.len()) }
+                    while was.len() < a.undo.len() { was.push(if was.len() == steps { before.clone() } else { "" }) }
+                    if a.undo.len() > steps + 1 && (what < 14 || what > 20) && what != 22 { bad = "$bad\nseed $seed step $step: $what is ${a.undo.len() - steps} steps to undo" }
+                    if a.undo.len() == steps && step_told(a) != before { bad = "$bad\nseed $seed step $step: $what changed something without a step to undo" }
+                }
+                if a.any_live() { seen += 1 }
+                let wrong = unsound(a)
+                if wrong.is_empty() && !live_true(a) { wrong = "a live group is not what it should be" }
+                // It rests when nothing happens.
+                let made = a.made
+                live_settle(mut a)
+                if a.made != made && wrong.is_empty() { wrong = "it does not come to rest" }
+                if !wrong.is_empty() {
+                    bad = "$bad\nseed $seed step $step: after $what $wrong, all:$story"
+                    break
+                }
+            }
+            if bad.contains("seed $seed ") { continue }
+            let b = App { w: 1280.0, h: 800.0 }
+            b.sync_dirty()
+            if !b.load_text(a.encode(true)) { bad = "$bad\nseed $seed: can not be opened again, all:$story" } else {
+                live_settle(mut b)
+                if count_all(a) != count_all(b) || !live_true(b) { bad = "$bad\nseed $seed: another drawing when it is opened again, all:$story" }
+            }
+            let now: Vec<str> = []
+            while a.undo.len() > 0 {
+                let k = a.undo.len() - 1
+                now.push(step_told(a))
+                a.do_undo()
+                live_settle(mut a)
+                if !was[k].is_empty() && step_told(a) != was[k] {
+                    bad = "$bad\nseed $seed: step back to $k is not what was there, all:$story"
+                    break
+                }
+            }
+            while now.len() > 0 {
+                a.do_redo()
+                live_settle(mut a)
+                let t = (try now.pop()).ok() ?? ""
+                if step_told(a) != t {
+                    bad = "$bad\nseed $seed: a step forward is not what was there, all:$story"
+                    break
+                }
+            }
+        }
+        assert bad == ""
+        // Live groups were there for a good part of it.
+        assert seen > 100
+    }
+}

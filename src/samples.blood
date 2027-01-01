@@ -1,0 +1,372 @@
+/// Pictures of brushes for the list of brushes. Each sample is a real stroke, painted by the engine once, and after that it is only laid where its row is: painting every stroke in sight
+/// again for every picture while the list moved took a tablet longer than all the rest of the frame. Small bits of work at a time, on the other thread where that can be, and what was
+/// made stays on the disk for the next start. Until a picture is there a faint line holds its place.
+namespace drawslop
+
+/// Raise this when strokes come out differently than before: the pictures on the disk are then made again.
+pub const SAMPLE_V: u64 = 1
+/// Their places among the pictures of the interface. Those below are of the home screen, those above of the history.
+const SAMPLE_FROM: u64 = 40
+pub const SAMPLE_MOST: u64 = 48
+/// How many rows beyond those in sight are made ready while the list stands still, each way.
+const SAMPLE_AHEAD: u64 = 12
+/// Room around a sample, in points, for marks that fall beside the line.
+const SAMPLE_RIM: f32 = 8.0
+/// How many pictures the disk may hold.
+const SAMPLE_FILES: u64 = 3000
+
+/// What a sample shows. key: all that makes it look as it does, as one number. i: the brush. kept: whether it is worth a file.
+pub struct SampleAsk { key: u64 = 0, i: u64 = 0, w: f32 = 0.0, h: f32 = 0.0, c: Col = Col {}, kept: bool = true }
+/// One that is there.
+@derive(Copy)
+pub struct Sample { key: u64 = 0, used: u64 = 0 }
+/// What was worked out of a brush in the list, as long as it is still that brush.
+pub struct SampleKnown { b: Brush = Brush {}, for_: u64 = 0, key: u64 = 0 }
+/// One that the graphics card is painting.
+struct SampleGoing { key: u64 = 0, id: i32 = 0, at: u64 = 0, w: u64 = 0, h: u64 = 0, kept: bool = true }
+/// For the other thread: pictures to read, pictures to write, wet strokes to paint, and the folder.
+pub struct SampleJob { dir: str = "", read: Vec<SampleFile> = [], write: Vec<SampleFile> = [], wet: Vec<SampleWet> = [], first: bool = false }
+/// px: red, green, blue and cover, as they are laid down. Empty: there is none on the disk.
+pub struct SampleFile { key: u64 = 0, w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
+pub struct SampleWet { key: u64 = 0, s: Vec<S> = [], b: Brush = Brush {}, real: f32 = 0.0, v: Vec<Vtx> = [] }
+/// all: those there, each in its place. new: looked for on the disk and not there. bad: how often painting it failed. wets: wet strokes that are worked out and still have to be painted.
+/// away: the other thread is at it. seen: when the list was last open. sure: the graphics card has all it needs to paint; since: when that was first asked. told: what it cost, for the log.
+pub struct Samples {
+    all: Vec<Sample> = [], known: Vec<SampleKnown> = [], asks: Vec<SampleAsk> = [], going: Vec<SampleGoing> = [], new: Map<u64, bool> = Map.new(), bad: Map<u64, u64> = Map.new()
+    wets: Vec<SampleWet> = [], files: Vec<SampleFile> = [], away: bool = false, begun: bool = false, seen: f32 = 0.0, sure: bool = false, since: f32 = 0.0, told: SampleTold = SampleTold {}
+}
+/// What the list cost while it moved.
+@derive(Copy)
+pub struct SampleTold { on: bool = false, n: u64 = 0, sum: f32 = 0.0, most: f32 = 0.0, gap: f32 = 0.0, last: f32 = 0.0, painted: u64 = 0, read: u64 = 0, rows: u64 = 0, blank: u64 = 0 }
+
+/// Whether this brush can be shown by a picture: not when it paints with an image or a shader that may be another one tomorrow.
+fn can_sample(b: Brush) -> bool { b.look.mat != 14 && b.look.mat != 15 }
+/// Whether the second colour shows in it.
+pub fn two_inks(b: Brush) -> bool {
+    if b.mode == MODE_DAB { return b.dab.dapples() || b.look.mat > 0 || (if b.small is .Some(x) { x.s_mix > 0.0 } else { false }) }
+    b.mode == MODE_OIL || b.col_jit > 0.0 || b.look.mat > 3
+}
+@overflow(wrap) fn mixed_in(h: u64, v: u64) -> u64 { (h ^ v) * 1099511628211 }
+/// All of a brush but its colour, as a number that is the same after the next start: tips, papers and artwork count for what they are, not for their place in a list.
+fn App.sample_mark(a: App, b: Brush) -> u64 {
+    let h = mark_of(std.json.encode(Brush { tip: 0, dab: Dab { main: Tip { tip: 0, grain: 0, ..b.dab.main }, second: Tip { tip: 0, grain: 0, ..b.dab.second }, ..b.dab }, ..b }))
+    h = mixed_in(h, if b.tip >= 6 && b.tip - 6 < a.art.len() { a.art[b.tip - 6].key } else { b.tip })
+    for t in [b.dab.main, b.dab.second] {
+        h = mixed_in(h, if t.tip >= USER_TIP && t.tip - USER_TIP < a.tips.len() { a.tips[t.tip - USER_TIP].key } else { t.tip })
+        h = mixed_in(h, if t.grain >= USER_GRAIN && t.grain - USER_GRAIN < a.grains.len() { a.grains[t.grain - USER_GRAIN].key } else { t.grain })
+    }
+    mixed_in(h, SAMPLE_V)
+}
+/// The number of brush `i` at this size and in this colour. The brush itself is only taken apart when it is another one than the last time.
+fn App.sample_key(mut a: App, i: u64, w: f32, h: f32, c: Col) -> u64 {
+    while a.samples.known.len() <= i { a.samples.known.push(SampleKnown {}) }
+    if a.samples.known[i].key == 0 || a.samples.known[i].b != a.presets[i].b {
+        let b = a.presets[i].b
+        a.samples.known[i] = SampleKnown { b: b, key: a.sample_mark(b), for_: if two_inks(b) { 1 } else { 0 } }
+    }
+    let k = mixed_in(mixed_in(a.samples.known[i].key, w.to_u64() * 65536 + h.to_u64()), c.pack().to_u64() * 4096 + (a.dpi * 64.0).to_u64())
+    if a.samples.known[i].for_ == 1 { k = mixed_in(k, a.col2.pack().to_u64()) }
+    (k >> 2) | 1
+}
+fn App.sample_rim(a: App) -> f32 { std.f32.round(SAMPLE_RIM * a.dpi) }
+/// The stroke of brush `i` from the list, in colour `c`. live: it is painted right here until its picture is there, for the one row that was just tapped.
+pub fn App.sample_row(mut a: App, i: u64, x: f32, y: f32, w0: f32, h0: f32, c: Col, live: bool) {
+    let (w, h) = (std.f32.round(w0), std.f32.round(h0))
+    let b = a.presets[i].b
+    if w < 4.0 || h < 4.0 || !can_sample(b) { return a.preview(b, x, y, w0, h0, c, true) }
+    let key = a.sample_key(i, w, h, c)
+    a.samples.told.rows += 1
+    for k in 0..a.samples.all.len() { if a.samples.all[k].key == key {
+        a.samples.all[k].used = a.stamp
+        let r = a.sample_rim()
+        let (l, u) = (std.f32.round(x) - r, std.f32.round(y) - r)
+        let (e, f) = (l + w + r * 2.0, u + h + r * 2.0)
+        a.pic_on((SAMPLE_FROM + k).to_u32(), [pt(l, u), pt(e, u), pt(e, f), pt(l, f)], 1.0)
+        return
+    } }
+    // Something is in its way: painted where it stands, as it always was.
+    if (a.samples.bad.lookup(key) ?? 0) > 2 { return a.preview(b, x, y, w0, h0, c, true) }
+    a.samples.asks.push(SampleAsk { key: key, i: i, w: w, h: h, c: c, kept: !live })
+    if live { return a.preview(b, x, y, w0, h0, c, true) }
+    a.samples.told.blank += 1
+    a.box(x + 2.0 * a.dpi, y + h * 0.5 - a.dpi, w - 4.0 * a.dpi, 2.0 * a.dpi, a.dpi, c.fade(0.12))
+}
+/// The rows just beyond those in sight, `from` to `to`, while nothing moves: the list can be pushed on and they are there.
+pub fn App.samples_ahead(mut a: App, from: u64, to: u64, w0: f32, h0: f32, c: Col) {
+    if a.down || a.fling < 99 || a.samples.asks.len() > 0 || a.wheel != 0.0 { return }
+    let (w, h) = (std.f32.round(w0), std.f32.round(h0))
+    if w < 4.0 || h < 4.0 { return }
+    for n in 0..SAMPLE_AHEAD * 2 {
+        let r = if n % 2 == 0 { to + n / 2 } else { if from > n / 2 { from - 1 - n / 2 } else { a.rows.len() } }
+        if r >= a.rows.len() || a.rows[r] >= a.presets.len() { continue }
+        let i = a.rows[r]
+        if !can_sample(a.presets[i].b) || i == a.preset { continue }
+        let key = a.sample_key(i, w, h, c)
+        let there = (a.samples.bad.lookup(key) ?? 0) > 2
+        for q in mut a.samples.all { if q.key == key {
+            q.used = a.stamp
+            there = true
+        } }
+        if !there { a.samples.asks.push(SampleAsk { key: key, i: i, w: w, h: h, c: c }) }
+    }
+}
+/// Gives a finished picture a place: an empty one, or that of the one nobody looked at for longest.
+fn App.sample_lands(mut a: App, key: u64, w: u64, h: u64, px: [u8]) needs { Host } {
+    let at = a.samples.all.len()
+    for k in 0..a.samples.all.len() { if a.samples.all[k].key == key || a.samples.all[k].key == 0 { at = k } }
+    if at == a.samples.all.len() {
+        if at < SAMPLE_MOST { a.samples.all.push(Sample {}) } else {
+            at = 0
+            for k in 0..a.samples.all.len() { if a.samples.all[k].used < a.samples.all[at].used { at = k } }
+        }
+    }
+    if Host.tile(2, (SAMPLE_FROM + at).to_u32(), w.to_u32(), h.to_u32(), px) == 1 { a.samples.all[at] = Sample { key: key, used: a.stamp } } else {
+        a.samples.all[at] = Sample {}
+        a.samples.bad.insert(key, (a.samples.bad.lookup(key) ?? 0) + 1)
+    }
+}
+/// Once a frame, after the interface was laid out: a little of what the list asked for.
+pub fn App.sample_step(mut a: App) needs { Host } {
+    let asks = std.mem.replace(mut a.samples.asks, [])
+    if asks.len() > 0 { a.samples.seen = a.now }
+    let moving = a.down || a.fling < 99
+    // What the graphics card was given some frames ago is ready by now, so nobody waits for it.
+    let n: u64 = 0
+    while a.samples.going.len() > 0 && a.samples.going[0].at + 3 <= a.stamp && n < (if moving { 1 } else { 3 }) {
+        let g = a.samples.going.remove(0) ?? break
+        n += 1
+        let px: Vec<u8> = Vec.filled(g.w * g.h * 4, 0)
+        if Host.piece_get(g.id, 0, 0, g.w.to_u32(), g.h.to_u32(), 0, g.w * 4, mut px) == 0 {
+            a.samples.bad.insert(g.key, (a.samples.bad.lookup(g.key) ?? 0) + 1)
+            continue
+        }
+        a.sample_lands(g.key, g.w, g.h, px)
+        if g.kept && !a.data.is_empty() { a.samples.files.push(SampleFile { key: g.key, w: g.w, h: g.h, px: move px }) }
+    }
+    if asks.len() == 0 {
+        if a.samples.going.len() > 0 { a.frames = 3 }
+        if a.samples.files.len() > 0 { a.sample_send([], []) }
+        a.samples_rest()
+        return
+    }
+    a.frames = 3
+    // Nothing of this goes before the pen, a drawing that opens or a file that is being made.
+    if a.opening || a.job.on || a.out_go > 0 || a.drag == .Ink { return }
+    // Right after the very first start the graphics card still learns how to paint. Asked for a sample now it would hold up everything until it can.
+    if !a.samples.sure {
+        let i = GInfo {}
+        Host.info(mut i)
+        if a.samples.since == 0.0 { a.samples.since = a.now }
+        a.samples.sure = i.tick == 0.0 || a.now - a.samples.since > 4000.0
+    }
+    let read: Vec<SampleFile> = []
+    let wet: Vec<SampleWet> = []
+    let most: u64 = if moving { 1 } else { 3 }
+    let some: u64 = 0
+    let at = a.end
+    let from = now_ms()
+    for q in asks {
+        let busy = false
+        for g in a.samples.going { if g.key == q.key { busy = true } }
+        if busy || q.i >= a.presets.len() { continue }
+        let b = a.presets[q.i].b
+        if q.kept && a.scribe.there && !a.data.is_empty() && !a.samples.new.contains(q.key) {
+            if read.len() < 8 { read.push(SampleFile { key: q.key, w: q.w.to_u64() + a.sample_rim().to_u64() * 2, h: q.h.to_u64() + a.sample_rim().to_u64() * 2 }) }
+            continue
+        }
+        if b.mode == MODE_WATER {
+            let there = false
+            for v in a.samples.wets { if v.key == q.key { there = true } }
+            if !there {
+                let z = row_brush(b, q.h, a.dpi)
+                let s = row_line(b, z, q.w, q.h, true)
+                let one = SampleWet { key: q.key, s: move s, b: Brush { size: z.size, ..b }, real: b.size }
+                if a.scribe.there { if wet.len() < 4 { wet.push(move one) } } else { if some < most {
+                    some += 1
+                    a.samples.wets.push(wet_worked(move one))
+                } }
+                continue
+            }
+        }
+        if !a.samples.sure || some >= most || some > 0 && now_ms() - from > 3.0 { continue }
+        if a.sample_go(q, mut at) { some += 1 }
+    }
+    if !a.samples.away && (read.len() > 0 || wet.len() > 0 || a.samples.files.len() > 3) { a.sample_send(move read, move wet) }
+}
+fn App.sample_send(mut a: App, move read: Vec<SampleFile>, move wet: Vec<SampleWet>) {
+    if a.samples.away || !a.scribe.there { return }
+    a.samples.away = true
+    a.arrive.jobs.push(.Samples { j: SampleJob { dir: if a.data.is_empty() { "" } else { "${a.data}/Samples" }, read: move read, write: std.mem.replace(mut a.samples.files, []), wet: move wet, first: !a.samples.begun } })
+    a.samples.begun = true
+}
+/// Has the graphics card paint a sample by itself, with the small tips and papers of the lists. False when those are not there yet, or there is no room this frame.
+fn App.sample_go(mut a: App, q: SampleAsk, mut at: u64) -> bool needs { Host } {
+    if a.slot + ROWS > UI_ROWS { return false }
+    let b = a.presets[q.i].b
+    let z = row_brush(b, q.h, a.dpi)
+    let id = a.slot
+    a.slot += ROWS
+    let m = Mesh {}
+    let c2 = a.col2
+    let was = a.little
+    a.little = true
+    a.lacks = false
+    let wet = false
+    if b.mode == MODE_WATER {
+        for k in 0..a.samples.wets.len() { if a.samples.wets[k].key == q.key {
+            let v = a.samples.wets.remove(k) ?? SampleWet {}
+            if v.v.len() > 0 {
+                for e in v.v { m.v.push(Vtx { s: id.to_u32(), ..e }) }
+                m.segs.push(Seg { kind: K_STAMP, count: v.v.len(), row: id.to_u32() })
+                wet = true
+            }
+            break
+        } }
+    }
+    a.brush_rows(id, q.c, if wet { q.c } else { c2 }, if wet { Brush { mode: MODE_STAMP, size: z.size } } else { z }, 0.37, [])
+    a.little = was
+    // Grain of print ink has a tile of its own, see ink_step.
+    if a.lacks || b.look.mat > 15 && !a.ink_there { return false }
+    if !wet { stroke_mesh(mut m, row_line(b, z, q.w, q.h, true), z.dyed(q.c), false, id.to_u32(), 11, a.art) }
+    if m.v.len() == 0 {
+        a.samples.bad.insert(q.key, 9)
+        return false
+    }
+    let ds: Vec<GDraw> = []
+    for g in m.segs {
+        // Here it paints on nothing: what a mixing brush would pick up, and what an eraser takes away, is not there. It shows its own marks, as in the lists.
+        if g.kind == K_MIX { for i in g.start..g.start + g.count { m.v[i].t = 0.0 } }
+        let e = seg_box(m.v, g)
+        ds.push(GDraw { kind: if g.kind == K_MIX { K_DAB } else { g.kind }, start: (at + g.start).to_u32(), count: g.count.to_u32(), row: g.row & 0xbfffffff, cost: g.cost, ver: a.made + 1 + a.slot.to_u32(), x0: e.0.x, y0: e.0.y, x1: e.1.x, y1: e.1.y })
+    }
+    let r = a.sample_rim()
+    let (w, h) = (q.w + r * 2.0, q.h + r * 2.0)
+    let ok = Host.verts(at, m.v, 0) != 0
+    at += m.v.len()
+    Host.shapes(a.table)
+    let got = if ok { Host.piece_go(GFrame { m2: r, m5: r, w: w, h: h, ax: -10000.0, ay: -10000.0, aw: 20000.0, ah: 20000.0, ba: 0.0 }, [GLayer { count: ds.len().to_u32() }], ds) } else { 0 }
+    if got <= 0 {
+        a.samples.bad.insert(q.key, (a.samples.bad.lookup(q.key) ?? 0) + 1)
+        return true
+    }
+    a.samples.told.painted += 1
+    a.samples.going.push(SampleGoing { key: q.key, id: got, at: a.stamp, w: w.to_u64(), h: h.to_u64(), kept: q.kept })
+    true
+}
+/// The list was closed a while ago: the graphics card gets its memory back.
+fn App.samples_rest(mut a: App) needs { Host } {
+    if a.pop == .Brushes {
+        a.samples.seen = a.now
+        return
+    }
+    if a.samples.all.len() == 0 || a.now - a.samples.seen < 20000.0 || a.samples.going.len() > 0 { return }
+    for k in 0..a.samples.all.len() { let _ = Host.tile(2, (SAMPLE_FROM + k).to_u32(), 0, 0, []) }
+    a.samples.all.clear()
+    a.samples.wets.clear()
+    if a.samples.new.len() > 4000 { a.samples.new = Map.new() }
+}
+
+// ---- On the other thread
+fn wet_worked(move q: SampleWet) -> SampleWet {
+    q.v = wet_picture(q.s, q.b, 11, q.real)
+    q
+}
+pub fn samples_worked(move j: SampleJob) -> SampleJob needs { std.sys.Fs, std.tasks.Tasks } {
+    let q = move j
+    if !q.dir.is_empty() {
+        if q.write.len() > 0 { let _ = try std.sys.Fs.create_dir(q.dir) }
+        for f in q.write { let _ = try std.sys.Fs.write_atomic("${q.dir}/${f.key}.smp", sample_packed(f)) }
+        q.write.clear()
+        if q.first { samples_swept(q.dir) }
+        for f in mut q.read { f.px = sample_opened((try std.sys.Fs.read("${q.dir}/${f.key}.smp")).ok() ?? [], f.w, f.h) }
+    }
+    if q.wet.len() > 0 {
+        let all = std.mem.replace(mut q.wet, [])
+        q.wet = std.tasks.par_map_dynamic(all, 1, { e => wet_worked(SampleWet { key: e.key, s: e.s.clone(), b: e.b, real: e.real }) })
+    }
+    q
+}
+/// Too many of them: a third goes, whichever those are. What is looked at again is made again.
+fn samples_swept(dir: str) needs { std.sys.Fs } {
+    let all: Vec<str> = []
+    for e in (try std.sys.Fs.list(dir)).ok() ?? [] { if e.name.ends_with(".smp") { all.push(e.name.clone()) } }
+    if all.len() <= SAMPLE_FILES { return }
+    for k in 0..all.len() { if k % 3 == 0 { let _ = try std.sys.Fs.remove("$dir/${all[k]}") } }
+}
+/// A picture as a file: its size, its colour when it has only one, and how strong the paint is at every dot; else all of it.
+pub fn sample_packed(f: SampleFile) -> Vec<u8> {
+    let n = f.w * f.h
+    if n == 0 || f.px.len() != n * 4 { return [] }
+    let top: u64 = 0
+    for i in 0..n { if f.px[i * 4 + 3] > f.px[top * 4 + 3] { top = i } }
+    let most = f.px[top * 4 + 3].to_u64()
+    let c: [u64; 3] = [0, 0, 0]
+    if most > 0 { for k in 0..3u64 { c[k] = std.num.min((f.px[top * 4 + k].to_u64() * 255 + most / 2) / most, 255) } }
+    let one = true
+    for i in 0..n { for k in 0..3u64 {
+        let is = f.px[i * 4 + k].to_u64()
+        let as_ = (c[k] * f.px[i * 4 + 3].to_u64() + 127) / 255
+        if is > as_ + 1 || as_ > is + 1 { one = false }
+    } }
+    let o: Vec<u8> = [if one { 1 } else { 0 }, (f.w % 256).to_u8(), (f.w / 256).to_u8(), (f.h % 256).to_u8(), (f.h / 256).to_u8(), c[0].to_u8(), c[1].to_u8(), c[2].to_u8()]
+    let raw: Vec<u8> = Vec.with_capacity(if one { n } else { n * 4 })
+    for k in (if one { 3u64 } else { 0u64 })..4 { for i in 0..n { raw.push(f.px[i * 4 + k]) } }
+    for b in std.compress.deflate.deflate_zlib(raw) { o.push(b) }
+    o
+}
+/// The picture in such a file; empty when it is not one, or not of this size.
+pub fn sample_opened(b: Vec<u8>, w: u64, h: u64) -> Vec<u8> {
+    let n = w * h
+    if b.len() < 9 || n == 0 || b[0] > 1 || b[1].to_u64() + b[2].to_u64() * 256 != w || b[3].to_u64() + b[4].to_u64() * 256 != h { return [] }
+    let one = b[0] == 1
+    let size = if one { n } else { n * 4 }
+    let raw = (try std.compress.deflate.inflate_zlib(b.slice(8, b.len()), std.compress.deflate.Options { max_out: size })).ok() ?? []
+    if raw.len() != size { return [] }
+    let o: Vec<u8> = Vec.with_capacity(n * 4)
+    let c: [u64; 3] = [b[5].to_u64(), b[6].to_u64(), b[7].to_u64()]
+    for i in 0..n {
+        if one {
+            let s = raw[i].to_u64()
+            for k in 0..3u64 { o.push(((c[k] * s + 127) / 255).to_u8()) }
+            o.push(raw[i])
+        } else { for k in 0..4u64 { o.push(raw[k * n + i]) } }
+    }
+    o
+}
+/// The other thread is done.
+pub fn App.samples_came(mut a: App, move j: SampleJob) needs { Host } {
+    let q = move j
+    a.samples.away = false
+    for f in q.read {
+        if f.px.len() == 0 { a.samples.new.insert(f.key, true) } else {
+            a.samples.told.read += 1
+            a.sample_lands(f.key, f.w, f.h, f.px)
+        }
+    }
+    while q.wet.len() > 0 {
+        let v = q.wet.pop() ?? break
+        a.samples.wets.push(move v)
+    }
+    // Those the list ran past before they were painted.
+    while a.samples.wets.len() > 24 { let _ = a.samples.wets.remove(0) ?? SampleWet {} }
+}
+
+// ---- What it cost
+/// Counts what every frame of a list that moves takes, and says so in the log when it rests: how many frames, how much work of the app was in one, the longest from one to the next, how many
+/// samples were painted and read meanwhile, and how many rows went by with a faint line. rested: the app waited for something to do before this frame.
+fn App.list_told(mut a: App, rested: bool, from: u64) needs { Host } {
+    let q = a.samples.told
+    let on = (a.pop == .Brushes || a.pop == .Words) && (a.fling < 99 || a.down && a.scrolling)
+    if !on {
+        if q.on && q.n > 7 { Host.note("list: ${q.n} frames, work ${tenths(q.sum / q.n.to_f32())} ms, most ${tenths(q.most)}, longest from one to the next ${tenths(q.gap)}; ${q.painted} samples painted, ${q.read} read, ${q.blank} of ${q.rows} rows without theirs") }
+        if q.on || q.rows > 0 { a.samples.told = SampleTold {} }
+        return
+    }
+    let took = (std.perf.now_ns() - from).to_f32() / 1.0e6
+    if !q.on { q = SampleTold { on: true } } else { if !rested { q.gap = fmax(q.gap, a.now - q.last) } }
+    q.last = a.now
+    q.n += 1
+    q.sum += took
+    q.most = fmax(q.most, took)
+    a.samples.told = q
+}

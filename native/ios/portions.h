@@ -41,7 +41,7 @@ static bool ownGround(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,si
   if(d[x].kind==4){const DsDraw*y=x+1<z&&d[x+1].kind==5&&d[x+1].count?&d[x+1]:nullptr;if(costOf(d[x],m,s)>left*.2f&&!aside(d[x],m,s)&&!fill(s,c,m,d[x],y,left)){whole=false;break;}}
   size_t e=portion(s,m,d,x,z,left);run(s,c,m,d,x,e,s.ownJob,true);s.ownAt=e-from;}
  layerAt=at;if(!whole)return false;
- Box r=roomOf(s);if(!r.empty()){id<MTLRenderCommandEncoder>o=onto(s.back,true,r);[o setScissorRect:rect(r)];[o setFragmentTexture:s.ownJob atIndex:0];quad(o,pOver);[o endEncoding];}
+ Box r=roomOf(s);if(d[q].ver)layMixed(s.back,s.ownJob,d[q].ver,sheetBox(s,m,d,q,z));else if(!r.empty()){id<MTLRenderCommandEncoder>o=onto(s.back,true,r);[o setScissorRect:rect(r)];[o setFragmentTexture:s.ownJob atIndex:0];quad(o,pOver);[o endEncoding];}
  s.ownK=0;s.ownJob=nil;return true;}
 /// Goes on with the job of a layer: what is on it from jobAt on, into s.back. True when it is finished.
 static bool onwards(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t k,float&left){
@@ -49,7 +49,10 @@ static bool onwards(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size
  if((s.band||s.in)&&!holds(s,d,a+s.heldAt,k))drop(s);
  while(left>0&&a+s.jobAt<k){size_t q=a+s.jobAt;
   if(s.band){ground();if(strip(s,c,m,d,q,a+s.bandEnd,left)){s.band=0;painted(s,d,a,a+s.bandEnd);}else continue;}
-  else if(!s.in&&d[q].kind==GROUND){size_t z=std::min(k,q+1+(size_t)d[q].count);ground();if(!ownGround(s,c,m,d,q,z,left))return false;painted(s,d,a,z);}
+  else if(!s.in&&d[q].kind==GROUND){size_t z=std::min(k,q+1+(size_t)d[q].count);ground();
+   // Light strokes that mix with what is under them: as many as go on one sheet, in one go.
+   if(d[q].ver){const size_t y=sheetRow(s,m,d,q,k);const float c_=costOf(d[q],m,s)+costAll(d,q+1,z,m,s)+(y>z?costAll(d,z,y,m,s)-costOf(d[q],m,s)*(float)std::count_if(d+z,d+y,[](const DsDraw&x){return x.kind==GROUND;}):0);if(s.ownK==0&&c_<=left){left-=c_;run(s,c,m,d,q,y,s.back,true);painted(s,d,a,y);continue;}}
+   if(!ownGround(s,c,m,d,q,z,left))return false;if(d[q].ver)left-=costOf(d[q],m,s);painted(s,d,a,z);}
   else{size_t end=s.in?a+s.inEnd:k;
    if(!s.in&&d[q].kind==8){size_t f=q;while(f<k&&d[f].kind==8)f++;
     if(f<k&&(d[f].more&2)){size_t to=maskEnd(d,f,k);bool mix=false;int many=0;for(size_t i=f;i<to;i++){mix|=d[i].kind==7;many+=d[i].kind!=5;}

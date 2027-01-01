@@ -1,0 +1,242 @@
+namespace drawslop
+
+/// A pen stroke with the tool in hand.
+fn trio_draw(mut a: App, from: P, to: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for i in 0..=12u64 {
+        let q = a.screen(from.mix(to, i.to_f32() / 12.0))
+        a.now += 8.0
+        let _ = a.event(Ev { kind: if i == 0 { 1 } else { if i == 12 { 3 } else { 2 } }, dev: 1, id: 7, x: q.x, y: q.y, p: if i == 12 { 0.0 } else { 0.6 }, t: i.to_u32() * 8 })
+        a.press = false
+        a.rel = false
+    }
+    a.late_step(-1.0)
+}
+fn trio_key(mut a: App, k: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let _ = a.event(Ev { kind: 5, key: k })
+    let _ = a.event(Ev { kind: 6, key: k })
+    a.build_ui()
+}
+fn trio_line(mut a: App) needs { Host } { let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(300.0, 400.0)), corner_at(pt(700.0, 400.0))] }], brush: Brush { size: 40.0, min_size: 1.0 } }) }
+fn flag_tone(px: Vec<f32>, p: P, k: f32) -> f32 { px[((p.y / k * 0.5 + 0.5) * 512.0).to_u64() * TILE + ((p.x / k * 0.5 + 0.5) * 512.0).to_u64()] }
+/// A stamp nobody's library has.
+fn trio_art() -> Art { Art { name: "Flag", tris: [pt(-1.0, -1.0), pt(1.0, 0.0), pt(-1.0, 1.0), pt(0.0, 0.0), pt(1.5, 0.5), pt(1.5, -0.5)] } }
+
+test "every kind of brush smudges: one undo step, a path of its own, and the brush in hand stays what it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let art = a.take_art(trio_art())
+        a.mark()
+        trio_line(mut a)
+        let all: Vec<Brush> = [
+            Brush { size: 30.0 }, Brush { size: 30.0, round: 0.3, angle: 0.7, look: Look { mat: 2 } }, Brush { size: 30.0, mode: MODE_STAMP, tip: 3, spacing: 0.9, scatter: 0.4 }
+            Brush { size: 30.0, mode: MODE_STAMP, tip: art, spacing: 0.05 }, Brush { size: 30.0, mode: MODE_ART, tip: art }, Brush { size: 30.0, mode: MODE_PATTERN, tip: art }
+            Brush { size: 30.0, mode: MODE_WATER }, Brush { size: 30.0, mode: MODE_OIL }, Brush { size: 30.0, mode: MODE_DAB, dab: Dab { main: Tip { tip: 5, grain: 2, spacing: 0.5, count: 6.0 }, dual: 2, blend: 1, hue: 0.4, wet: 0.5 } }
+            Brush { size: 30.0, mode: MODE_DAB, dab: Dab { ps: .Some(Ps { op: Ctl { c: 2 }, each: false, wetedge: true }) } }, Brush { size: 30.0, mode: MODE_DAB, dab: Dab { tool: 3 } }, Brush { size: 30.0, mode: MODE_DAB, dab: Dab { tool: 2 } }
+        ]
+        for b in all {
+            a.tool = .Smudge
+            a.sync_trio()
+            a.brush = Brush { opacity: 0.5, ..b }
+            let was = std.json.encode(a.brush)
+            let n = a.doc.layers[0].items.len()
+            let steps = a.undo.len()
+            trio_draw(mut a, pt(400.0, 380.0), pt(600.0, 420.0))
+            assert a.undo.len() == steps + 1 && a.doc.layers[0].items.len() == n + 1
+            let id = a.doc.layers[0].items[n]
+            let s = a.pool[id].sh.clone()
+            assert s.stroke && !s.wipe && smears(s) && s.brush.dab.blend == 0 && s.brush.dab.dual == 0 && s.brush.opacity == 1.0
+            let f = s.brush.dab.main.flow
+            assert if s.brush.dab.gap.is_some() { f >= 0.02 && f < 0.5 * SMUDGE_MOST } else { std.f32.abs(f - 0.5 * SMUDGE_MOST) < 0.001 }
+            assert a.pool[id].segs.len() == 1 && a.pool[id].segs[0].kind == K_MIX && a.pool[id].segs[0].count > 3
+            assert std.json.encode(Brush { dab: Dab { by_dab: false, ..a.brush.dab }, ..a.brush }) == was && !a.trio.smears && !a.lent
+            a.do_undo()
+            assert a.doc.layers[0].items.len() == n
+        }
+    }
+}
+test "a smudge keeps tip, grain and turn of its brush, and marks that lie apart stay apart" {
+    let b = Brush { mode: MODE_DAB, size: 50.0, opacity: 1.0, dab: Dab { main: Tip { tip: 12, grain: 4, depth: 0.8, turn: 0.4, side: 0.6, spacing: 0.5, count: 3.0 }, p_flow: 0.7 } }
+    let q = smearing(b, 1, 1.0)
+    let t = q.dab.main
+    assert t.tip == 12 && t.grain == 4 && t.depth == 0.8 && t.turn == 0.4 && t.side == 0.6 && t.count == 3.0 && q.dab.p_flow == 0.7 && q.size == 50.0
+    assert q.dab.gap == .Some(0.5) && t.flow > 0.8 && t.flow < SMUDGE_MOST
+    b.dab.main.spacing = 0.04
+    b.dab.main.count = 9.0
+    let f = smearing(b, 1, 1.0)
+    // A spray laid in fine steps would take hundreds of times the work.
+    assert f.dab.gap.is_none() && f.dab.main.count == 1.0
+    let way: Vec<S> = []
+    for i in 0..41u64 { way.push(S { p: pt(i.to_f32() * 10.0, 0.0), w: 1.0, f: 1.0 }) }
+    let n: [u64; 2] = [0, 0]
+    for i in 0..2u64 {
+        let m = Mesh {}
+        dab_stroke(mut m, way, [Brush { min_size: 1.0, ..q }, Brush { min_size: 1.0, ..f }][i], false, 0, 7)
+        n[i] = m.v.len()
+    }
+    assert n[0] > 20 && n[0] < 80 && n[1] > 200 && n[1] < 400
+    // The smudging brushes there were move in the steps they always had, and nothing new is written for them.
+    assert Dab { tool: 1 }.smear_gap() == SMEAR_STEP && !std.json.encode(Dab {}).contains("gap")
+}
+test "strength follows the slider, and a smudging brush starts at its own" {
+    let b = Brush { mode: MODE_DAB, dab: Dab { tool: 1, load: 1.0, main: Tip { flow: 0.485, spacing: 0.3 } } }
+    assert std.f32.abs(smudge_start(b) - 0.5) < 0.001 && smudge_start(Brush {}) == SMUDGE_START
+    let q = smearing(Brush { opacity: smudge_start(b), ..b }, 1, 1.0)
+    assert std.f32.abs(q.dab.main.flow - 0.485) < 0.001 && q.dab.load == 1.0 && q.dab.gap.is_none()
+    for o in [-1.0f32, 0.0, 1.0, 9.0] {
+        let f = smearing(Brush { opacity: o }, 1, 1.0).dab.main.flow
+        assert f > 0.0 && f < 1.0
+    }
+}
+test "a stamp becomes a tip of its own shape, as large as it was" {
+    let t = stamp_tip(trio_art().tris, "x")
+    let px = fill_parts(t.0.parts)
+    assert flag_tone(px, pt(-0.5, 0.0), t.1) > 0.9 && flag_tone(px, pt(1.2, 0.0), t.1) > 0.9 && flag_tone(px, pt(0.6, 0.9), t.1) < 0.1 && flag_tone(px, pt(1.2, 1.2), t.1) < 0.1
+    let none = stamp_tip([], "x")
+    assert none.0.parts[0].n.len() == 0 && none.1 > 0.0
+}
+test "Paint, Smudge and Erase each remember their brush, size and strength, also after a restart" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.pick_brush(3)
+        a.brush.size = 41.0
+        trio_key(mut a, 83)
+        assert a.tool == .Smudge && a.presets[a.preset].name == "Smudge" && a.trio.now == 1
+        // Picking from the list is for the tool in hand.
+        a.pick_brush(7)
+        assert a.tool == .Smudge && a.preset == 7 && std.f32.abs(a.brush.opacity - smudge_start(a.presets[7].b)) < 0.001
+        a.brush.size = 82.0
+        a.brush.opacity = 0.33
+        trio_key(mut a, 69)
+        a.erase_how = 3
+        a.build_ui()
+        assert a.trio.now == 2 && a.brush.size == 41.0
+        a.pick_brush(9)
+        a.brush.size = 23.0
+        assert a.tool == .Eraser
+        let k = a.kit()
+        trio_key(mut a, 66)
+        assert a.preset == 3 && a.brush.size == 41.0
+        trio_key(mut a, 83)
+        assert a.preset == 7 && a.brush.size == 82.0 && a.brush.opacity == 0.33
+        // The same brush with Paint was never that strong or that large.
+        trio_key(mut a, 66)
+        a.pick_brush(7)
+        assert a.brush.size == a.presets[7].b.size && a.brush.opacity == a.presets[7].b.opacity
+        assert k.brush.presets[0].b.size == 41.0 && k.others.tools == [1u64, 2]
+        let b = touch_desk()
+        let f = (try std.json.decode<TrioFile>(std.json.encode(k.others))).ok() ?? TrioFile {}
+        b.load_trio(f)
+        trio_key(mut b, 83)
+        assert b.preset == 7 && b.brush.size == 82.0 && b.brush.opacity == 0.33
+        // A file that makes no sense changes nothing.
+        b.load_trio(TrioFile { tools: [1, 2], held: ["x"] })
+        assert b.brush.size == 82.0
+    }
+}
+test "a smudge where no paint is makes no step, and a second finger or a locked layer leaves the brush alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        trio_line(mut a)
+        trio_key(mut a, 83)
+        let b = std.json.encode(a.brush)
+        let steps = a.undo.len()
+        trio_draw(mut a, pt(300.0, 700.0), pt(600.0, 720.0))
+        assert a.undo.len() == steps && a.doc.layers[0].items.len() == 1 && std.json.encode(a.brush) == b
+        a.doc.layers[0].locked = true
+        trio_draw(mut a, pt(400.0, 380.0), pt(600.0, 420.0))
+        assert a.doc.layers[0].items.len() == 1 && std.json.encode(a.brush) == b && a.drag == .None
+        a.doc.layers[0].locked = false
+        // The tool changes while the pen is still down.
+        let q = a.screen(pt(400.0, 400.0))
+        let _ = a.event(Ev { kind: 1, dev: 1, id: 7, x: q.x, y: q.y, p: 0.5 })
+        assert a.trio.smears
+        trio_key(mut a, 66)
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: q.x + 30.0, y: q.y })
+        a.build_ui()
+        let _ = a.event(Ev { kind: 10, dev: 0, x: q.x, y: q.y })
+        assert !a.trio.smears && a.trio.now == 0 && a.brush.dab.tool != 1
+    }
+}
+test "held, Smudge and Eraser take along the brush in hand; a second tap opens the list" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.pick_brush(5)
+        a.brush.size = 66.0
+        let step: f32 = 46.0
+        let x = 600.0 - step * 5.5 + step
+        for i in 0..2u64 {
+            let cx = x + step * i.to_f32()
+            drag_at(mut a, 1, 0, cx, 26.0)
+            a.now += 600.0
+            drag_at(mut a, 2, 0, cx, 26.0)
+            assert a.tool == (if i == 0 { Tool.Smudge } else { .Eraser }) && a.preset == 5 && a.brush.size == 66.0
+            drag_at(mut a, 3, 0, cx, 26.0)
+            assert a.pop == .None
+            a.build_ui()
+            a.now += 900.0
+            drag_at(mut a, 1, 0, cx, 26.0)
+            drag_at(mut a, 3, 0, cx, 26.0)
+            assert a.pop == (if i == 0 { Pop.Brushes } else { .Erase })
+            a.build_ui()
+            a.pop = .None
+        }
+        assert a.erase_how == 3
+    }
+}
+test "the eraser rubs out with any brush: soft edge, grain and shape stay" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        trio_line(mut a)
+        a.tool = .Eraser
+        a.erase_how = 3
+        a.sync_trio()
+        for b in [Brush { size: 30.0, mode: MODE_STAMP, look: Look { soft: 1.0 } }, Brush { size: 30.0, mode: MODE_DAB, dab: Dab { main: Tip { tip: 2, grain: 3 } } }, Brush { size: 30.0, look: Look { mat: 3 } }] {
+            a.brush = b
+            let n = a.doc.layers[0].items.len()
+            trio_draw(mut a, pt(400.0, 380.0), pt(600.0, 420.0))
+            assert a.doc.layers[0].items.len() == n + 1
+            let s = a.pool[a.doc.layers[0].items[n]].sh.clone()
+            assert erases(s) && s.brush.look.soft == b.look.soft && s.brush.look.mat == b.look.mat && s.brush.dab.main.grain == b.dab.main.grain && a.brush.size == 30.0
+        }
+    }
+}
+test "the other end of the pen has the eraser's brush, and a saved brush does not take the strength of a smudge for its opacity" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        trio_line(mut a)
+        a.tool = .Eraser
+        a.erase_how = 3
+        a.sync_trio()
+        a.brush = Brush { size: 77.0 }
+        trio_key(mut a, 66)
+        for flag in [1u32, 0] {
+            for i in 0..3u64 {
+                let q = a.screen(pt(400.0 + i.to_f32() * 60.0, 400.0))
+                let _ = a.event(Ev { kind: [1u32, 2, 3][i], dev: 1, id: 7, x: q.x, y: q.y, p: 0.6, flags: flag })
+            }
+            let v = a.doc.layers[0].items.clone()
+            let s = a.pool[v[v.len() - 1]].sh.clone()
+            assert erases(s) == (flag == 1) && (s.brush.size == 77.0) == (flag == 1) && a.brush.size != 77.0
+        }
+        trio_key(mut a, 83)
+        a.brush.opacity = 0.2
+        assert a.for_list(a.brush).opacity == a.presets[a.preset].b.opacity
+        trio_key(mut a, 66)
+        a.brush.opacity = 0.2
+        assert a.for_list(a.brush).opacity == 0.2
+    }
+}
+test "the strength of a smudging brush in Brush Studio and the slider next to the canvas are one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        trio_key(mut a, 83)
+        let b = a.brush
+        b.dab.main.flow = 0.25
+        let q = a.one_strength(b)
+        assert std.f32.abs(smearing(q, 1, 1.0).dab.main.flow - 0.25) < 0.001
+        // Anything else that changes leaves the slider alone.
+        assert a.one_strength(Brush { size: 9.0, ..a.brush }).opacity == a.brush.opacity
+        trio_key(mut a, 66)
+        assert a.one_strength(b).opacity == b.opacity
+    }
+}

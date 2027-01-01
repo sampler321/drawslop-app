@@ -19,6 +19,7 @@ fn has_sides(s: Shape) -> bool { s.stroke && s.brush.mode != MODE_WATER }
 fn slants(b: Brush) -> bool { b.mode == MODE_RIBBON || b.mode == MODE_OIL }
 /// Notes that a shape was moved by m. Its paths are where they belong already.
 fn Shape.turn_over(mut s: Shape, m: Mat) {
+    if s.stroke { s.brush = headed_by(s.brush, m) }
     let k = turned_over(m)
     if k == 0 { return }
     // Halftone and hatching are laid at an angle to the canvas.

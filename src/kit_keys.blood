@@ -44,5 +44,6 @@ pub fn shelf_now(mut s: Shelf) {
     for i in 0..s.fav.len() { s.fav[i] = key_now(s.fav[i]) }
     for i in 0..s.recent.len() { s.recent[i] = key_now(s.recent[i]) }
     for i in 0..s.hands.len() { s.hands[i].key = key_now(s.hands[i].key) }
+    for i in 0..s.bends.len() { s.bends[i].key = key_now(s.bends[i].key) }
     for i in 0..s.names.len() { s.names[i].key = key_now(s.names[i].key) }
 }

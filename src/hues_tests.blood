@@ -1,0 +1,363 @@
+namespace drawslop
+
+priv fn hue_slab(x: f32, y: f32, s: f32, c: u32) -> Shape { Shape { paths: [poly_path([pt(x, y), pt(x + s, y), pt(x + s, y + s), pt(x, y + s)])], fill: true, stroke: false, fc: rgb(c) } }
+priv fn has_hue(c: Col, h: u32) -> bool { alike(c, rgb(h)) }
+/// Red large, blue a line, a gradient from red to green half see-through, a look with red as its second colour, and an eraser.
+priv fn hue_page(mut a: App) needs { Host, std.tasks.Tasks } {
+    let _ = a.add(hue_slab(100.0, 100.0, 400.0, 0xe03030))
+    let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(600.0, 100.0)), corner_at(pt(900.0, 120.0))] }], sc: rgb(0x3050e0).fade(0.4), brush: Brush { size: 20.0 } })
+    let _ = a.add(Shape { fc: rgb(0x112233), grad: Grad { kind: G_LINE, a: pt(600.0, 300.0), b: pt(700.0, 300.0), stops: [Shade { at: 0.0, c: rgb(0xe03030).fade(0.5) }, Shade { at: 1.0, c: rgb(0x20a040) }] }, ..hue_slab(600.0, 300.0, 100.0, 0) })
+    let _ = a.add(Shape { fc2: rgb(0xe03030), flook: Look { mat: 7 }, ..hue_slab(600.0, 500.0, 60.0, 0xf0d020) })
+    let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 700.0)), corner_at(pt(500.0, 700.0))] }], sc: rgb(0xe03030), brush: rubber(30.0) })
+}
+priv fn hue_swatch(a: App, h: u32) -> u64 {
+    for i in 0..a.tint.kin.heads.len() { if has_hue(unpacked(a.tint.kin.heads[i]), h) { return i } }
+    assert false
+    0
+}
+priv fn hue_press(mut a: App, x: f32, y: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    drag_at(mut a, 1, 0, x, y)
+    a.now += 60.0
+    drag_at(mut a, 3, 0, x, y)
+    a.now += 60.0
+    a.build_ui()
+}
+/// Where the mouse finds a control, its middle; none when it is not on the screen.
+priv fn find_knob(mut a: App, id: u64) -> Option<P> needs { Host, std.sys.Host, std.tasks.Tasks } {
+    a.hover = true
+    let y: f32 = a.top() + 12.0
+    while y < a.h - 4.0 {
+        let x = a.w - 440.0
+        while x < a.w - 50.0 {
+            a.mouse = pt(x, y)
+            a.build_ui()
+            if a.tell.id == id { return .Some(pt(a.tell.box.x + a.tell.box.w * 0.5, a.tell.box.y + a.tell.box.h * 0.5)) }
+            x += 30.0
+        }
+        y += 15.0
+    }
+    .None
+}
+test "the colours of a drawing are found wherever they show, the largest first, and not in what rubs out" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        hue_page(mut a)
+        a.open_tint()
+        assert a.tint.all && a.tint.kin.heads.len() == 4 && a.tint.kin.all.len() == 4
+        assert has_hue(unpacked(a.tint.kin.heads[0]), 0xe03030)
+        // Nothing drawn, or only an eraser: no swatches, and nothing breaks.
+        let b = touch_desk()
+        b.open_tint()
+        assert b.tint.kin.heads.len() == 0
+        b.tint.hue = 0.3
+        b.run_tint()
+        b.end_tint(true)
+        assert b.undo.len() == 0
+    }
+}
+test "of very many colours there are sixteen swatches at most, and every colour goes with the nearest" {
+    let t = Tally {}
+    for i in 0..3000u64 { t.add(rgb((i * 5591 % 0xffffff).to_u32()), 1.0 + (i % 7).to_f32()) }
+    let k = t.kin()
+    assert k.heads.len() == 16 && k.to.len() == k.all.len() && k.all.len() == 3000
+    for i in 0..k.all.len() { for h in k.heads { assert apart(k.heads[k.to[i]], k.all[i]) <= apart(h, k.all[i]) + 0.0001 } }
+    // Shades that hardly differ don't take all places.
+    let s = Tally {}
+    for i in 0..60u64 { s.add(rgb(0x204060 + i.to_u32()), 50.0) }
+    s.add(rgb(0xff8000), 1.0)
+    let q = s.kin()
+    let found = false
+    for h in q.heads { if h == rgb(0xff8000).pack() { found = true } }
+    assert found && q.heads.len() < 16
+}
+test "one colour changes everywhere: fills, lines, gradients and second colours, each as see-through as it was, in one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        hue_page(mut a)
+        a.mark()
+        a.new_layer("Locked")
+        let shut = a.add(hue_slab(0.0, 0.0, 20.0, 0xe03030))
+        a.doc.layers[a.cur].locked = true
+        let was = step_told(a)
+        let ids = a.doc.layers[0].items.clone()
+        let n = a.undo.len()
+        a.open_tint()
+        let i = hue_swatch(a, 0xe03030)
+        a.tint_mine(i, .Some(rgb(0x8020c0)))
+        a.run_tint()
+        a.tint_mine(i, .Some(rgb(0x9030d0)))
+        a.run_tint()
+        a.end_tint(true)
+        let now = a.doc.layers[0].items.clone()
+        assert a.undo.len() == n + 1 && has_hue(a.pool[now[0]].sh.fc, 0x9030d0)
+        // The blue line and the eraser were not even touched.
+        assert now[1] == ids[1] && now[4] == ids[4] && now[0] != ids[0]
+        let g = a.pool[now[2]].sh.grad.stops.clone()
+        assert has_hue(g[0].c, 0x9030d0) && g[0].c.a == 0.5 && has_hue(g[1].c, 0x20a040)
+        assert has_hue(a.pool[now[3]].sh.fc2, 0x9030d0) && has_hue(a.pool[now[3]].sh.fc, 0xf0d020)
+        assert has_hue(a.pool[shut].sh.fc, 0xe03030) && a.doc.layers[1].items[0] == shut
+        a.do_undo()
+        assert step_told(a) == was && a.undo.len() == n
+        // Cancelled, or ended where it began: as if nothing had been, and what was undone can still be done again.
+        for keep in [false, true] {
+            a.open_tint()
+            a.tint.hue = 0.25
+            a.run_tint()
+            if keep {
+                a.tint.hue = 0.0
+                a.run_tint()
+            }
+            a.end_tint(keep)
+            assert step_told(a) == was && a.undo.len() == n && a.redo.len() == 1
+        }
+        a.do_redo()
+        assert has_hue(a.pool[a.doc.layers[0].items[0]].sh.fc, 0x9030d0)
+    }
+}
+test "a colour that is kept stays as it is under sliders, harmony and palette" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        hue_page(mut a)
+        a.open_tint()
+        let i = hue_swatch(a, 0x3050e0)
+        a.tint_mine(i, .Some(rgb(0x3050e0)))
+        for how in 0..8u64 {
+            a.tint.how = how
+            a.tint.hue = 0.2
+            a.tint.aim(a.pal.k.sets)
+            a.run_tint()
+            let items = a.doc.layers[0].items.clone()
+            assert has_hue(a.pool[items[1]].sh.sc, 0x3050e0) && a.pool[items[1]].sh.sc.a == 0.4 && !has_hue(a.pool[items[0]].sh.fc, 0xe03030)
+        }
+        a.end_tint(false)
+        assert has_hue(a.pool[a.doc.layers[0].items[0]].sh.fc, 0xe03030)
+    }
+}
+test "two layers that share their shapes both get the colour" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        for i in 0..6u64 { let _ = a.add(hue_slab(i.to_f32() * 50.0, 0.0, 40.0, 0xe03030)) }
+        a.copy_layer(0)
+        a.open_tint()
+        a.tint_mine(0, .Some(rgb(0x20a040)))
+        a.run_tint()
+        a.end_tint(true)
+        assert a.doc.layers.len() == 2
+        for l in a.doc.layers { assert l.items.len() == 6; for i in l.items { assert has_hue(a.pool[i].sh.fc, 0x20a040) } }
+    }
+}
+test "a brush with colours of its own follows, in a copy, and the brush itself stays as it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let rag: Vec<Shape> = []
+        for i in 0..2u64 { rag.push(hue_slab(i.to_f32() * 10.0, 0.0, 10.0, if i == 0 { 0xc8352b } else { 0x36a573 })) }
+        assert a.colour_brush(rag, "Stripes")
+        let tip = a.brush.tip
+        let _ = a.add(Shape { paths: [poly_path([pt(0.0, 0.0), pt(200.0, 0.0)])], sc: rgb(0x123456), brush: a.brush })
+        a.open_tint()
+        // The colour of the stroke can't be seen, so it is no swatch.
+        assert a.tint.kin.heads.len() == 2
+        a.tint_mine(hue_swatch(a, 0xc8352b), .Some(rgb(0x0000ff)))
+        a.run_tint()
+        a.end_tint(true)
+        let b = a.pool[a.doc.layers[0].items[0]].sh.brush
+        assert b.tip != tip && a.art[tip - 6].swap.len() == 0
+        let seen = inked(a.art[b.tip - 6], b, [rgb(0xc8352b).pack(), rgb(0x36a573).pack()])
+        assert seen[0] == rgb(0x0000ff).pack() && seen[1] == rgb(0x36a573).pack()
+        // A second time begins from there.
+        a.open_tint()
+        assert a.tint.kin.heads.len() == 2
+        a.tint_mine(hue_swatch(a, 0x0000ff), .Some(rgb(0xffff00)))
+        a.run_tint()
+        a.end_tint(true)
+        let c = a.pool[a.doc.layers[0].items[0]].sh.brush
+        assert inked(a.art[c.tip - 6], c, [rgb(0xc8352b).pack()])[0] == rgb(0xffff00).pack()
+    }
+}
+test "a harmony gives the hues it promises, keeps light and dark, and leaves grey alone" {
+    let v = [rgb(0xd03020), rgb(0xf0d020), rgb(0x2040c0), rgb(0x30a040), rgb(0x808080), rgb(0xffffff), rgb(0)]
+    let none: Vec<bool> = Vec.filled(v.len(), false)
+    for how in 1..7u64 { for mix in 0..4u64 {
+        let o = in_harmony(v, none, how, mix)
+        let base = v[0].to_hsv().0
+        assert o[4].is_none() && o[5].is_none() && o[6].is_none()
+        for i in 0..4u64 {
+            let c = o[i] ?? v[i]
+            assert std.f32.abs(lightness(c) - lightness(v[i])) < 0.01
+            let ok = false
+            for h in harmony_hues(how) {
+                let e = std.f32.abs(round_wheel(base + h) - c.to_hsv().0)
+                if e < 0.01 || e > 0.99 { ok = true }
+            }
+            assert ok
+        }
+    } }
+    assert !alike(in_harmony(v, none, 3, 0)[0] ?? v[0], in_harmony(v, none, 3, 1)[0] ?? v[0])
+    // Round the colour that is kept, when there is one.
+    let kept = none.clone()
+    kept[2] = true
+    let q = in_harmony(v, kept, 1, 0)
+    assert q[2].is_none() && std.f32.abs((q[0] ?? v[0]).to_hsv().0 - v[2].to_hsv().0) < 0.01
+    // Nothing to do, and nothing known.
+    assert in_harmony([], [], 3, 0).len() == 0 && in_harmony(v, none, 99, 5)[0].is_none() && in_harmony([rgb(0x777777)], [false], 2, 1)[0].is_none()
+}
+test "a palette keeps light light and dark dark, and two colours two while it has enough" {
+    let v = [rgb(0xf0e0a0), rgb(0x301020), rgb(0x8060a0), rgb(0x6080a0)]
+    let none: Vec<bool> = Vec.filled(4, false)
+    for n in [1u64, 2, 3, 4, 5, 24] {
+        let pal: Vec<Col> = []
+        for i in 0..n { pal.push(rgb(BASIC[(i * 7) % 24])) }
+        let o = by_palette(v, none, pal)
+        for i in 0..4u64 { for j in 0..4u64 {
+            let p = o[i] ?? v[i]
+            let q = o[j] ?? v[j]
+            let there = false
+            for c in pal { if alike(c, p) { there = true } }
+            assert there
+            if lightness(v[i]) < lightness(v[j]) { assert lightness(p) <= lightness(q) }
+            if n >= 4 && i != j { assert !alike(p, q) }
+        } }
+    }
+    assert by_palette(v, none, [])[0].is_none() && by_palette([], [], [rgb(0)]).len() == 0
+    let kept = none.clone()
+    kept[1] = true
+    assert by_palette(v, kept, [rgb(0xff0000)])[1].is_none()
+}
+test "the same colour is also found in gradients and second colours, and not where it doesn't show" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        hue_page(mut a)
+        let _ = a.add(Shape { fc2: rgb(0xe03030), ..hue_slab(800.0, 500.0, 60.0, 0x101010) })
+        a.sel = [a.doc.layers[0].items[0]]
+        assert a.select_same(false) && a.sel.len() == 3
+        a.change_same(rgb(0x20c0c0), rgb(0xe03030))
+        let v = a.doc.layers[0].items.clone()
+        assert has_hue(a.pool[v[2]].sh.grad.stops[0].c, 0x20c0c0) && a.pool[v[2]].sh.grad.stops[0].c.a == 0.5 && has_hue(a.pool[v[2]].sh.grad.stops[1].c, 0x20a040)
+        assert has_hue(a.pool[v[3]].sh.fc2, 0x20c0c0) && has_hue(a.pool[v[3]].sh.fc, 0xf0d020) && has_hue(a.pool[v[5]].sh.fc2, 0xe03030)
+    }
+}
+test "in the window: a swatch, a harmony and a palette by hand, in a large and in a low window, and Cancel brings all back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for size in [(1200.0f32, 900.0f32), (700.0, 620.0)] {
+            let a = touch_desk()
+            a.w = size.0
+            a.h = size.1
+            hue_page(mut a)
+            let was = step_told(a)
+            a.all_colours()
+            a.build_ui()
+            a.build_ui()
+            assert a.pop == .Tint && a.tint.on
+            let p = find_knob(mut a, 622010) ?? P {}
+            assert p.x > 0.0
+            hue_press(mut a, p.x, p.y)
+            assert a.tint.pick == .Some(0)
+            let f = find_knob(mut a, 622060) ?? P {}
+            assert f.x > 0.0
+            hue_press(mut a, f.x, f.y)
+            assert a.tint.mine[0].is_some() && !has_hue(a.pool[a.doc.layers[0].items[0]].sh.fc, 0xe03030) && a.undo.len() == 1
+            hue_press(mut a, p.x, p.y)
+            assert a.tint.pick.is_none()
+            let h = find_knob(mut a, 622031) ?? P {}
+            hue_press(mut a, h.x, h.y)
+            let o = find_knob(mut a, 622042) ?? P {}
+            hue_press(mut a, o.x, o.y)
+            assert a.tint.page == 1 && a.tint.how == 3
+            let q = find_knob(mut a, 622032) ?? P {}
+            hue_press(mut a, q.x, q.y)
+            let u = find_knob(mut a, 622052) ?? P {}
+            hue_press(mut a, u.x, u.y)
+            assert a.tint.how == 7 && a.undo.len() == 1
+            // Everything in it has a name.
+            for id in 622010..622014u64 { assert !explain(id, "", .Select).0.is_empty() }
+            a.end_tint(false)
+            a.pop = .None
+            a.build_ui()
+            assert step_told(a) == was && a.undo.len() == 0
+        }
+    }
+}
+test "every picture in the colours window has a name" {
+    for id in [622000u64, 622001, 622010, 622025, 622050, 622051, 622060, 622061, 622063, 622070, 622077, 622080] {
+        let q = explain(id, "", .Select)
+        assert !q.0.is_empty() && !q.1.is_empty()
+    }
+}
+test "a live group stays live when its colours change: what was drawn, its extra outline, and the steps between two shapes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for whole in [true, false] {
+            let a = live_desk([pennant(200.0, 200.0)])
+            a.live_edge()
+            live_settle(mut a)
+            let n = a.undo.len()
+            if whole { a.sel.clear() }
+            let edge = a.doc.layers[0].groups[0].live[0].col
+            a.pop = .Tint
+            a.open_tint()
+            assert a.tint.kin.heads.len() == 2
+            // Only the outline, then the shape as well.
+            let e: u64 = 0
+            for z in 0..2u64 { if alike(unpacked(a.tint.kin.heads[z]), edge) { e = z } }
+            assert alike(unpacked(a.tint.kin.heads[e]), edge)
+            a.tint_mine(e, .Some(rgb(0x20a040)))
+            a.run_tint()
+            live_settle(mut a)
+            for k in a.tint.ids { assert a.doc.layers[0].items.contains(k) }
+            let i = hue_swatch(a, 0xcc0000)
+            a.tint_mine(i, .Some(rgb(0x3050e0)))
+            a.run_tint()
+            a.end_tint(true)
+            a.pop = .None
+            live_settle(mut a)
+            assert a.undo.len() == n + 1 && a.doc.layers[0].groups[0].live.len() == 1 && live_true(a)
+            assert has_hue(a.doc.layers[0].groups[0].live[0].col, 0x20a040) && has_hue(a.pool[a.live_copies(0, 0)[0]].sh.fc, 0x20a040) && has_hue(a.pool[a.live_firsts(0, 0)[0]].sh.fc, 0x3050e0)
+            a.do_undo()
+            live_settle(mut a)
+            assert alike(a.doc.layers[0].groups[0].live[0].col, edge) && live_true(a)
+        }
+        let b = live_desk([pennant(200.0, 200.0), Shape { fc: rgb(0x3050e0), ..pennant(500.0, 200.0) }])
+        b.live_blend()
+        live_settle(mut b)
+        b.sel.clear()
+        b.pop = .Tint
+        b.open_tint()
+        assert b.tint.kin.heads.len() == 2 && b.tint.ids.len() == 7
+        b.tint_mine(hue_swatch(b, 0x3050e0), .Some(rgb(0xf0d020)))
+        b.run_tint()
+        live_settle(mut b)
+        b.end_tint(true)
+        b.pop = .None
+        live_settle(mut b)
+        assert b.doc.layers[0].groups[0].live.len() == 1 && b.doc.layers[0].items.len() == 7 && live_true(b)
+    }
+}
+test "oil painted with two colours shows both as swatches, and one of them changes without the other" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let blue = rgb(0x2040c0)
+        let gold = rgb(0xf0c020)
+        let px: Vec<u8> = []
+        for i in 0..TRACKS * 4 { for c in (if i % TRACKS < TRACKS / 2 { [0x20u8, 0x40, 0xc0, 255] } else { [0xf0u8, 0xc0, 0x20, 255] }) { px.push(c) } }
+        let b = Brush { size: 60.0, mode: MODE_OIL, head: .Some(Head { kind: 1, two: true }) }
+        for same in [false, true] {
+            let a = touch_desk()
+            let i = a.add(Shape { paths: [Path { a: [corner_at(pt(60.0, 150.0)), corner_at(pt(600.0, 150.0))] }], sc: blue, sc2: gold, brush: b, oil: pack_px(px) })
+            if same {
+                a.sel = [i]
+                a.same = Same { on: true, c: gold, ids: [i] }
+                a.change_same(rgb(0x20a040), gold)
+            } else {
+                a.open_tint()
+                assert a.tint.kin.heads.len() == 2
+                a.tint_mine(hue_swatch(a, 0xf0c020), .Some(rgb(0x20a040)))
+                a.run_tint()
+                a.end_tint(true)
+            }
+            let s = a.pool[a.doc.layers[0].items[0]].sh.clone()
+            assert alike(s.sc, blue) && has_hue(s.sc2, 0x20a040)
+            let n = oil_px(s.oil)
+            assert n.len() == px.len() && n[2] > 180 && n[0] < 45
+            let k = (TRACKS - 1) * 4
+            assert n[k] < 45 && n[k + 1] > 150 && n[k + 1] < 170
+        }
+    }
+}

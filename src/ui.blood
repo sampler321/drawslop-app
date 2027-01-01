@@ -126,6 +126,7 @@ fn App.draw_icon(mut a: App, d: str, cx: f32, cy: f32, size: f32, c: Col) {
     }
 }
 pub const I_BRUSH: str = "M9.5 14.5L18.6 4.6A1.6 1.6 0 0 1 21 6.8L11.8 16M9.5 14.5C7 14 5.6 15.6 5.4 17.6C5.2 19 4.4 19.8 3 20.2C6 21.6 11 20.8 11.8 16L9.5 14.5"
+pub const I_SMUDGE: str = "M8.6 13.2V4.9A1.7 1.7 0 0 1 12 4.9V10.2L16.9 11.4A2.4 2.4 0 0 1 18.7 14.2L17.9 18.6H10.4L6.1 14.9A1.5 1.5 0 0 1 8.6 13.2M3 21.8C6 20.2 8 22.8 11 21.8C14 20.8 16 22.8 21 21.4"
 pub const I_ERASER: str = "M8.5 20L3.6 15.1A1.6 1.6 0 0 1 3.6 12.9L12.9 3.6A1.6 1.6 0 0 1 15.1 3.6L20.4 8.9A1.6 1.6 0 0 1 20.4 11.1L11.5 20ZM8 8.5L15.5 16M11.5 20H20"
 pub const I_PEN: str = "M12 2.5L17.5 12L14.8 18H9.2L6.5 12ZM12 2.5V11M12 11A1.6 1.6 0 1 0 12 14.2A1.6 1.6 0 1 0 12 11M9 21.3H15"
 pub const I_SELECT: str = "M5 3L19 11.5L12.4 13L9 19.5Z"
@@ -164,7 +165,7 @@ pub const I_DROP: str = "M12 3C15.5 7.5 18 10.6 18 14.4A6 6 0 0 1 6 14.4C6 10.6 
 pub const I_PREV: str = "M14.5 6L8.5 12L14.5 18"
 pub const I_BACKWARD: str = "M14.5 6L8.5 12L14.5 18"
 pub const I_NEXT: str = "M9.5 6L15.5 12L9.5 18"
-pub const I_CLIP: str = "M9 4V15M9 15L5.5 11.5M9 15L12.5 11.5M4 20H20"
+pub const I_CLIP: str = "M18.5 3.5H12V10.6M8.8 7.4L12 10.6L15.2 7.4M4 16.8L12 12.9L20 16.8L12 20.7Z"
 pub const I_UNITE: str = "M4 4H14V10H20V20H10V14H4Z"
 pub const I_MINUS: str = "M14 4H4V14H10V10H14ZM10 14V20H20V10H14"
 pub const I_INTER: str = "M10 10H14V14H10ZM4 4H14V10M10 14H4V4M20 20H10V14M14 10H20V20"
@@ -254,6 +255,15 @@ priv fn show_val(v: f32, kind: u64) -> str {
         }
         2 => "${std.f32.round(v * 57.29578).to_i64()} deg"
         4 => "${std.f32.round(std.f32.pow(2.0, v) * 100.0).to_i64()}%"
+        // A part of the colour wheel
+        6 => "${std.f32.round(v * 360.0).to_i64()} deg"
+        // Which of two it is nearer to
+        99 => if v == 0.0 { "Even" } else { "${if v < 0.0 { "The last" } else { "The first" }}, ${std.f32.round(std.f32.abs(v) * 100.0).to_i64()}%" }
+        // Its name says it
+        7 => ""
+        // To both sides of a middle
+        5 => if v == 0.0 { "Normal" } else { "${std.f32.round(std.f32.abs(v) * 100.0).to_i64()}% ${if v < 0.0 { "softer" } else { "firmer" }}" }
+        611 => "${if v > 0.0 { "+" } else { "" }}${std.f32.round(v * 100.0).to_i64()}%"
         _ => "${std.f32.round(v).to_i64()}"
     }
 }
@@ -356,13 +366,15 @@ pub fn App.scroller(mut a: App, k: u64, content: f32) -> f32 {
         a.fling_v = 0.0
         a.fling_y = a.mouse.y
         a.fling_t = a.now
+        a.slide.n = 0
+        a.slide.feel(a.now, 0.0 - a.mouse.y)
     }
     if on {
         if a.wheel != 0.0 {
             a.scroll[k] -= a.wheel * 60.0 * a.dpi
             a.fling = 99
         }
-        if a.down && !a.busy && std.f32.abs(a.mouse.y - a.press_at.y) > 9.0 * a.dpi && (a.scrolling || std.f32.abs(a.mouse.x - a.press_at.x) < std.f32.abs(a.mouse.y - a.press_at.y) + 30.0 * a.dpi) {
+        if a.down && !a.busy && !a.list_waits() && std.f32.abs(a.mouse.y - a.press_at.y) > 9.0 * a.dpi && (a.scrolling || std.f32.abs(a.mouse.x - a.press_at.x) < std.f32.abs(a.mouse.y - a.press_at.y) + 30.0 * a.dpi) {
             a.scrolling = true
             a.typing = false
             a.scroll[k] -= a.mouse.y - a.press_at.y - (if a.press_at.y < a.mouse.y { 9.0 } else { -9.0 }) * a.dpi
@@ -372,34 +384,38 @@ pub fn App.scroller(mut a: App, k: u64, content: f32) -> f32 {
             a.fling_v = mixf(a.fling_v, (a.fling_y - a.mouse.y) / dt, clampf(dt / 30.0, 0.2, 0.8))
             a.fling_y = a.mouse.y
             a.fling_t = a.now
+            a.slide.feel(a.now, 0.0 - a.mouse.y)
         }
-        if a.rel && a.scrolling && a.now - a.fling_t < 60.0 && std.f32.abs(a.fling_v) > 0.15 * a.dpi {
+        if a.rel && a.scrolling && a.now - a.fling_t < 60.0 && a.flicked() {
             a.fling = k
             a.fling_t = a.now
+            a.glide_from(a.scroll[k])
         }
     }
     let most = fmax(content - z.h, 0.0)
     if a.fling == k && !a.down {
-        a.scroll[k] += a.fling_v * dt
-        a.fling_v = a.fling_v * std.f32.pow(0.998, dt)
-        // Slow lists get some drag as well: without it the last few points take another second.
-        let v = std.f32.abs(a.fling_v)
-        if v < 0.5 * a.dpi { a.fling_v = a.fling_v * fmax(1.0 - 0.0006 * a.dpi * dt / fmax(v, 0.001), 0.0) }
+        if a.slide.ms > 0.0 { a.scroll[k] = a.glide_at() } else {
+            a.scroll[k] += a.fling_v * dt
+            a.fling_v = a.fling_v * std.f32.pow(0.998, dt)
+            // Slow lists get some drag as well: without it the last few points take another second.
+            let v = std.f32.abs(a.fling_v)
+            if v < 0.5 * a.dpi { a.fling_v = a.fling_v * fmax(1.0 - 0.0006 * a.dpi * dt / fmax(v, 0.001), 0.0) }
+        }
         a.fling_t = a.now
         a.frames = 3
-        if std.f32.abs(a.fling_v) < 0.02 * a.dpi || a.scroll[k] < 0.0 || a.scroll[k] > most { a.fling = 99 }
+        if (if a.slide.ms > 0.0 { a.now - a.slide.t >= a.slide.ms } else { std.f32.abs(a.fling_v) < 0.02 * a.dpi }) || a.scroll[k] < 0.0 || a.scroll[k] > most { a.fling = 99 }
     }
     a.scroll[k] = clampf(a.scroll[k], 0.0, most)
     a.scroll[k]
 }
-/// A real stroke, drawn by the engine, so previews always tell the truth.
-pub fn App.preview(mut a: App, b: Brush, x: f32, y: f32, w: f32, h: f32, c: Col, wave: bool) {
-    if a.slot + ROWS > UI_ROWS { return }
-    flush(mut a, 0, 0)
+/// The brush a sample `h` high is painted with: as large as fits, with its grain to match.
+pub fn row_brush(b: Brush, h: f32, dpi: f32) -> Brush {
     let q = b
     if q.mode == MODE_WATER { q.mode = MODE_RIBBON }
-    q.size = clampf(b.size * a.dpi * 0.8, 2.5, h * (if b.mode == MODE_STAMP && b.scatter > 0.3 { 0.34 } else { 0.5 }))
+    q.size = clampf(b.size * dpi * 0.8, 2.5, h * (if b.mode == MODE_STAMP && b.scatter > 0.3 { 0.34 } else { 0.5 }))
     q.size_jit = b.size_jit
+    // A head is recognised by its ends and gaps, which need some room.
+    if b.head_kind() > 0 && b.size > 20.0 { q.size = fmin(b.size * dpi * 0.8, h * 0.66) }
     if b.mode == MODE_DAB {
         // Paper grain shrinks with the sample, so the row shows the brush, not a corner of it.
         let k = fmax(q.size / fmax(b.size, 1.0), 0.45)
@@ -408,6 +424,10 @@ pub fn App.preview(mut a: App, b: Brush, x: f32, y: f32, w: f32, h: f32, c: Col,
         let wide = 1.0 + (b.dab.main.side + b.dab.main.run) * 1.4
         q.size = fmin(q.size, h * 0.62 / wide)
     }
+    q
+}
+/// The line of a sample, in a box of its own from 0, 0.
+pub fn row_line(b: Brush, q: Brush, w: f32, h: f32, wave: bool) -> Vec<S> {
     let s: Vec<S> = []
     for i in 0..=36u64 {
         let t = i.to_f32() / 36.0
@@ -415,6 +435,15 @@ pub fn App.preview(mut a: App, b: Brush, x: f32, y: f32, w: f32, h: f32, c: Col,
         let f = if wave { 0.15 + 0.85 * std.f32.sin(t * 3.1415927) } else { 0.9 }
         s.push(S { p: pt(q.size * 0.4 + t * (w - q.size * 0.8), h * 0.5 - v), w: b.width_at(f), f: f })
     }
+    s
+}
+/// A real stroke, drawn by the engine, so previews always tell the truth. Those of the list of brushes are pictures, see samples.blood.
+pub fn App.preview(mut a: App, b: Brush, x: f32, y: f32, w: f32, h: f32, c: Col, wave: bool) {
+    if a.slot + ROWS > UI_ROWS { return }
+    flush(mut a, 0, 0)
+    let q = row_brush(b, h, a.dpi)
+    let s = row_line(b, q, w, h, wave)
+    if b.mode == MODE_WATER && a.wet_shown(s, Brush { size: q.size, ..b }, 11, b.size, pt(std.f32.round(x), std.f32.round(y)), c) { return }
     let id = a.slot
     a.slot += ROWS
     {
@@ -533,6 +562,8 @@ pub fn App.draw_pad(mut a: App, b: Brush, c: Col) {
         all.push(move s)
     }
     for i in 0..all.len() {
+        // Wet paint as it dries, but for the line under the pen and very long ones.
+        if b.mode == MODE_WATER && !a.pad_on && !(i < mine.len() && mine[i].closed) && a.wet_shown(all[i], q, if own is .Some(k) { (a.pool[k].sh.seed * 1000.0).to_u64() } else { 11 + i }, b.size, P {}, c) { continue }
         let m = Mesh {}
         stroke_mesh(mut m, all[i], q.dyed(c), i < mine.len() && mine[i].closed, id.to_u32(), if own is .Some(k) { (a.pool[k].sh.seed * 1000.0).to_u64() } else { 11 + i }, a.art)
         mesh_ui(mut a, m)

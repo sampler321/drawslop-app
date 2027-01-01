@@ -1,0 +1,112 @@
+/// The steps that were left, and going back to them.
+namespace drawslop
+
+test "who goes far back and draws on can still go to what was there, and back again" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        put_bars(mut a, 12)
+        let far = step_told(a)
+        assert a.left_many() == 0 && !a.go_left()
+        assert a.step_to(4)
+        put_bars(mut a, 2)
+        let near = step_told(a)
+        assert a.left_many() == 8 && a.undo.len() == 6 && a.redo.len() == 0
+        // What only waits there is not given to others.
+        a.tidy_now()
+        assert a.go_left() && step_told(a) == far && a.undo.len() == 12 && unsound(a).is_empty()
+        assert a.left_many() == 2 && a.name_steps(1.0e9) && all_said(a) == "/12 brush strokes/Start"
+        a.tidy_now()
+        assert a.go_left() && step_told(a) == near && a.undo.len() == 6 && a.left_many() == 8 && unsound(a).is_empty()
+        // Also from before the place where the ways part.
+        assert a.step_to(1) && a.go_left() && step_told(a) == far
+        for k in 0..12u64 { a.do_undo() }
+        assert count_all(a) == 0
+    }
+}
+test "a small step back leaves nothing behind, and one further back than the fork forgets it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        put_bars(mut a, 10)
+        let _ = a.step_to(7)
+        put_bars(mut a, 1)
+        assert a.left_many() == 0
+        let _ = a.step_to(3)
+        put_bars(mut a, 1)
+        assert a.left_many() == 5
+        // Another try from the same place keeps them.
+        a.do_undo()
+        put_bars(mut a, 1)
+        assert a.left_many() == 5
+        let _ = a.step_to(1)
+        put_bars(mut a, 1)
+        assert a.left_many() == 0 && !a.go_left()
+        a.reset()
+        assert a.left.v.len() == 0
+    }
+}
+test "colours that were only tried keep nothing aside, and lose nothing ahead" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        put_bars(mut a, 12)
+        let far = step_told(a)
+        let _ = a.step_to(4)
+        a.sel = [a.doc.layers[0].items[0]]
+        a.open_tint()
+        a.tint.hue = 0.3
+        a.run_tint()
+        assert a.left_many() == 8
+        a.end_tint(false)
+        assert a.left_many() == 0 && a.redo.len() == 8 && a.step_to(12) && step_told(a) == far
+    }
+}
+test "the place of the fork moves along when the oldest steps fall off" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        put_bars(mut a, 10)
+        let far = step_told(a)
+        let _ = a.step_to(3)
+        for k in 0..MOST_STEPS - 1 {
+            a.mark()
+            a.doc.layers[0].visible = k % 2 == 1
+        }
+        assert a.left.at == 1 && a.go_left() && step_told(a) == far && a.undo.len() == 8
+        let _ = a.go_left()
+        for k in 0..2u64 { a.give_ground(Col { b: 0.5 + 0.5 * k.to_f32() }, false) }
+        assert a.left_many() == 0
+    }
+}
+test "swapping ways in a long session gives each of them just as it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for seed in 20..24u64 {
+            let a = many_steps(seed)
+            for k in 0..6u64 {
+                let all = a.undo.len()
+                if all < 12 { continue }
+                let was: Vec<str> = []
+                let ends = step_told(a)
+                let n = all - 6 - (rand01(seed * 9 + k) * 5.0).to_u64()
+                let _ = a.step_to(n)
+                put_bars(mut a, 1 + k % 3)
+                let other = step_told(a)
+                if k % 2 == 0 { a.tidy_now() }
+                if !a.go_left() || step_told(a) != ends { bad = "$bad\nseed $seed round $k: the way that was left is another" }
+                // Every step of it, back to the fork and ahead.
+                while a.undo.len() > n {
+                    was.push(step_told(a))
+                    a.do_undo()
+                }
+                while was.len() > 0 {
+                    a.do_redo()
+                    let then = (try was.pop()).ok() ?? ""
+                    if step_told(a) != then { bad = "$bad\nseed $seed round $k: a step is another" }
+                }
+                a.tidy_now()
+                if k % 3 == 0 { if !a.go_left() || step_told(a) != other { bad = "$bad\nseed $seed round $k: the new way is another" } }
+                let wrong = unsound(a)
+                if !wrong.is_empty() { bad = "$bad\nseed $seed round $k: $wrong" }
+            }
+        }
+        assert bad == ""
+    }
+}

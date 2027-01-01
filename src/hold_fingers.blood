@@ -1,0 +1,98 @@
+/// Fingers that are held still: two go on undoing, three go on redoing, and one takes the colour that is under it. A hand that only rests must never
+/// change anything by this, so the pen always comes first: what a resting hand undid is put back as soon as the pen lands.
+namespace drawslop
+
+/// How long fingers lie still before they undo again, and how long it then takes each time. In ms.
+const AGAIN_AFTER: f32 = 650.0
+const AGAIN_EACH: f32 = 130.0
+/// How long one finger lies still before it takes a colour.
+const PICK_AFTER: f32 = 450.0
+/// For so long after the pen was near, a hand on the glass is only a hand.
+const PEN_NEAR: f32 = 1500.0
+
+/// done: steps taken by the fingers that are down now. next: when the next one is due. The rest is how it was before the first of them.
+pub struct HoldOn { done: u64 = 0, next: f32 = 0.0, redo: bool = false, cur: u64 = 0, sel: Vec<u64> = [], within: Option<u64> = .None, pen: Path = Path {}, pen_live: bool = false, pen_on: Option<u64> = .None }
+
+/// What the fingers that are down could still come to mean by being held: 0 nothing, 1 taking a colour, 2 undo or redo again.
+fn App.hold_means(a: App) -> u64 {
+    let n = a.touches.len()
+    if n == 0 || n > 3 || n != a.gest || a.gest_moved || a.palm || a.home.on || a.help || a.naming.what > 0 || a.typing || a.merge.on || a.pour.on || a.now - a.pen_t < PEN_NEAR { return 0 }
+    for q in a.touches { if q.at.dist(q.first) > 9.0 * a.dpi { return 0 } }
+    if n > 1 {
+        if !a.gst.taps || !a.gst.again || a.drag != .None || a.lift.on || a.gone_first() { return 0 }
+        // They have to come down together. A hand and a finger that joins it later do not.
+        let (lo, hi) = (a.touches[0].seen, a.touches[0].seen)
+        let (at, to) = (a.touches[0].t, a.touches[0].t)
+        for q in a.touches {
+            lo = fmin(lo, q.seen)
+            hi = fmax(hi, q.seen)
+            at = std.num.min(at, q.t)
+            to = std.num.max(to, q.t)
+        }
+        if (if at > 0 { (to - at).to_f32() } else { hi - lo }) > PAIR_MS { return 0 }
+        // Nothing left to take back: no more looking either.
+        if n == 2 && a.undo.len() == 0 && !a.pen_live || n == 3 && a.redo.len() == 0 { return 0 }
+        return 2
+    }
+    if !a.gst.pick || a.own_dev != 2 || a.own_id != a.touches[0].id || a.lent { return 0 }
+    if a.drag == .Pan { return if a.pan.dist(a.was_pan) < 9.0 * a.dpi { 1 } else { 0 } }
+    if a.drag != .Ink || a.ink.snapped { return 0 }
+    // A dot, or something small that is being written, is no finger that waits.
+    let way: f32 = 0.0
+    for k in 1..a.ink.nibs.len() { way += a.ink.nibs[k].p.dist(a.ink.nibs[k - 1].p) }
+    if way * a.zoom < 18.0 * a.dpi { 1 } else { 0 }
+}
+/// Whether to look again soon, though nothing comes in: a finger that lies still says nothing.
+pub fn App.hold_waits(a: App) -> bool { a.hold_means() > 0 }
+/// Once per round, after everything that came in was heard.
+pub fn App.fingers_held(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let what = a.hold_means()
+    if what == 0 { return }
+    let last: f32 = -1.0e9
+    for q in a.touches { last = fmax(last, q.seen) }
+    if what == 1 {
+        if a.now - last < PICK_AFTER { return }
+        // The first dot of a line, or the page that was moved a little: as if it never was.
+        cancel(mut a)
+        a.view_was()
+        a.pick_ok = false
+        a.drag = .Pick
+        a.frames = 3
+        return
+    }
+    if a.now - last < AGAIN_AFTER || a.hold_on.done > 0 && a.now < a.hold_on.next { return }
+    let redo = a.gest == 3
+    if a.hold_on.done == 0 { a.hold_on = HoldOn { redo: redo, cur: a.doc.layers[a.cur].tex, sel: a.sel.clone(), within: a.within, pen: a.pen.clone(), pen_live: a.pen_live, pen_on: a.pen_on } }
+    let was = (a.undo.len(), a.pen.a.len())
+    if redo { a.do_redo() } else { a.do_undo() }
+    // The path that was being drawn is gone: it stops there, and does not run on into the drawing.
+    a.hold_on.next = if was.1 > 0 && !a.pen_live { 1.0e30 } else { a.now + AGAIN_EACH }
+    if a.undo.len() == was.0 && a.pen.a.len() == was.1 { return }
+    a.hold_on.done += 1
+    let n = a.hold_on.done
+    a.say(if n == 1 { if redo { "Redo" } else { "Undo" } } else { if redo { "Redo $n" } else { "Undo $n" } })
+    a.frames = 3
+}
+/// The page lies again where it was when the first finger came down.
+fn App.view_was(mut a: App) {
+    a.pan = a.was_pan
+    a.zoom = a.was_zoom
+    a.rot = a.was_rot
+    a.view_new = true
+}
+/// It was a hand that rested, not fingers that meant it: all its steps are taken back, and the same layer is in use again.
+pub fn App.hold_back(mut a: App) {
+    let h = std.mem.replace(mut a.hold_on, HoldOn {})
+    if h.done == 0 { return }
+    if h.pen_live {
+        a.pen = h.pen.clone()
+        a.pen_live = true
+        a.pen_on = h.pen_on
+    } else { for _ in 0..h.done { if h.redo { a.do_undo() } else { a.do_redo() } } }
+    for k in 0..a.doc.layers.len() { if a.doc.layers[k].tex == h.cur { a.cur = k } }
+    a.sel = h.sel.clone()
+    a.within = h.within
+    a.view_was()
+    a.toast_t = -9999.0
+    a.frames = 3
+}

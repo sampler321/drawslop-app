@@ -1,0 +1,205 @@
+namespace drawslop
+
+fn text_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App { w: 1280.0, h: 800.0, font: Vec.filled(380, Glyph { adv: 7.0 }) }
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.text_.asked = true
+    a.text_.here = true
+    a.text_.rows = [FontRow { file: SANS, family: "DejaVu Sans", style: "Book" }]
+    a.text_.q.file = SANS
+    a
+}
+fn type_all(mut a: App, s: str) needs { Host, std.sys.Fs, std.tasks.Tasks } { for c in letters(s) { let _ = a.type_in(if c == 10 { 13 } else { c }) } }
+fn items_box(a: App) -> (P, P) {
+    let v: Vec<Path> = []
+    for i in a.sel { for q in a.pool[i].sh.paths { v.push(q.clone()) } }
+    hull(v)
+}
+test "text is typed on the page, is one step to undo, and its words can be changed after it was moved and turned" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Hi there\nyou")
+        // Spaces are no shapes.
+        assert a.doc.layers[a.cur].items.len() == 10 && a.undo.len() == 1 && a.sel.len() == 10
+        let .Some(q) = a.text_group() else { assert false; return }
+        assert a.doc.layers[q.0].groups[q.1].said[0].s == "Hi there\nyou" && a.doc.layers[q.0].groups[q.1].name == "Hi there you"
+        // Moved, turned and made larger, by hand.
+        let was = items_box(a)
+        let m = Mat.turn_at(was.0, 0.7).then(Mat.scale_at(was.0, 1.5, 1.5)).then(Mat.shift(37.0, -12.0))
+        a.map_sel(m)
+        let first = a.pool[a.sel[0]].sh.paths[0].a[0].p
+        let _ = a.type_in(33)
+        assert a.sel.len() == 11
+        // What was there is where it was, and the new letter stands behind it, turned as the rest.
+        let now = a.pool[a.sel[0]].sh.paths[0].a[0].p
+        assert now.dist(first) < 0.1
+        let u = a.pool[a.sel[7]].sh.paths
+        assert u.len() > 0
+        a.do_undo()
+        a.text_menu()
+        assert a.sel.len() == 10 && a.text_.v.len() == 12
+        // Emptied and begun anew it stays in its place.
+        for _ in 0..20u64 { let _ = a.type_in(8) }
+        assert a.doc.layers[a.cur].items.len() == 0
+        type_all(mut a, "Ho")
+        assert a.sel.len() == 2 && a.pool[a.sel[0]].sh.paths[0].a[0].p.dist(first) < 0.1
+    }
+}
+test "text keeps its words in the file, in copies, and its colour when the words change" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Abc")
+        for i in a.sel { a.pool[i].sh.fc = Col { r: 1.0 } }
+        let _ = a.type_in(100)
+        for i in a.sel { assert a.pool[i].sh.fc.r == 1.0 }
+        a.copy_sel()
+        a.paste_sel()
+        let .Some(q) = a.text_group() else { assert false; return }
+        assert a.doc.layers[q.0].groups.len() == 2 && a.doc.layers[q.0].groups[q.1].said[0].s == "Abcd"
+        // The copy is changed by itself.
+        a.open_text()
+        a.text_menu()
+        let _ = a.type_in(101)
+        assert a.sel.len() == 5 && a.doc.layers[q.0].items.len() == 9
+        let b = App {}
+        b.sync_dirty()
+        assert b.load_text(a.encode(true))
+        let said: Vec<str> = []
+        for g in b.doc.layers[0].groups { for s in g.said { said.push(s.s.clone()) } }
+        assert said.len() == 2 && said.contains("Abcd") && said.contains("Abcde")
+    }
+}
+test "the caret goes through the lines and letters go in where it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "one\ntwo words\nend")
+        for k in [38u32, 36] { assert a.text_key(k) }
+        type_all(mut a, "X")
+        assert spelled(a.text_.v) == "one\nXtwo words\nend"
+        for k in [35u32, 46] { assert a.text_key(k) }
+        assert spelled(a.text_.v) == "one\nXtwo wordsend"
+        assert a.text_key(38) && a.text_.caret == 3
+        assert a.text_key(27) && !a.typing && !a.text_type(65)
+    }
+}
+test "text whose font lies elsewhere here stays where it was moved to, and the caret goes where it is put" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        for cut in [false, true] {
+            let a = text_desk()
+            a.open_text()
+            type_all(mut a, "Moved")
+            a.map_sel(Mat.turn_at(pt(100.0, 100.0), 0.5).then(Mat.shift(300.0, 80.0)))
+            let .Some(q) = a.text_group() else { assert false; return }
+            let first = a.pool[a.sel[0]].sh.paths[0].a[0].p
+            if cut {
+                // One letter thrown away by hand.
+                let all = a.sel.clone()
+                a.sel = [all[2]]
+                a.delete_sel()
+                a.sel = a.doc.layers[q.0].groups[q.1].items.clone()
+                assert a.sel.len() == 4
+            } else {
+                a.doc.layers[q.0].groups[q.1].said[0].file = "/gone/there.ttf"
+                a.doc.layers[q.0].groups[q.1].said[0].name = "DejaVu Sans Book"
+            }
+            a.open_text()
+            a.text_menu()
+            a.text_.caret = 1
+            a.text_menu()
+            assert a.text_.caret == 1
+            let _ = a.type_in(97)
+            assert spelled(a.text_.v) == "Maoved" && a.sel.len() == 6
+            assert a.pool[a.sel[0]].sh.paths[0].a[0].p.dist(first) < 0.1
+        }
+    }
+}
+test "text stays a mask, and stays masked, when its words change" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        let big = a.add(Shape { paths: [poly_path([pt(0.0, 0.0), pt(900.0, 0.0), pt(900.0, 500.0), pt(0.0, 500.0)])], fill: true, stroke: false })
+        let paint = a.add(Shape { paths: [poly_path([pt(10.0, 10.0), pt(800.0, 10.0), pt(800.0, 450.0), pt(10.0, 450.0)])], fill: true, stroke: false })
+        a.open_text()
+        type_all(mut a, "Hi")
+        let words = a.sel.clone()
+        a.sel = [paint]
+        a.tie_to(words)
+        a.tie_step()
+        let held = a.sel[0]
+        let id = a.pool[held].sh.tied
+        assert id > 0
+        for g in a.doc.layers[0].groups { if g.said.len() > 0 { a.sel = g.items.clone() } }
+        a.tie_to([big])
+        a.tie_step()
+        let inside = a.pool[a.sel[0]].sh.tied
+        assert inside > 0
+        a.open_text()
+        a.text_menu()
+        let _ = a.type_in(33)
+        for _ in 0..3u64 { a.tie_step() }
+        assert a.sel.len() == 3
+        for i in a.sel { assert a.pool[i].sh.tied == inside && a.pool[i].sh.gives.contains(id) && a.pool[i].sh.area.len() > 0 }
+        // The paint shows in the new letter too.
+        let far: f32 = 0.0
+        for i in a.sel { far = fmax(far, a.pool[i].hi.x) }
+        let edge: f32 = 0.0
+        for i in a.doc.layers[0].items { if a.pool[i].sh.tied == id { for r in a.pool[i].sh.area { for p in r { edge = fmax(edge, p.x) } } } }
+        assert std.f32.abs(far - edge) < 1.0
+    }
+}
+test "a font that is brought in later writes no old text again, and locked text stays as it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Hello")
+        a.sel.clear()
+        a.pop = .None
+        a.take_font(a.text_.rows[0].clone())
+        assert a.doc.layers[a.cur].items.len() == 5
+        a.sel = a.doc.layers[a.cur].groups[0].items.clone()
+        a.open_text()
+        a.text_menu()
+        a.doc.layers[a.cur].locked = true
+        let _ = a.type_in(33)
+        a.text_menu()
+        assert a.doc.layers[a.cur].items.len() == 5 && a.text_.v.len() == 5
+        a.doc.layers[a.cur].locked = false
+        a.lock_group(a.doc.layers[a.cur].groups[0].id, true)
+        a.text_menu()
+        assert a.sel.len() == 0
+    }
+}
+test "a drawing from a stranger can not have a file read that is no font of this device" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(b) = (try std.sys.Fs.read(SANS)).ok() else { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Hello")
+        let .Some(q) = a.text_group() else { assert false; return }
+        // It is there and it is a font, but none that was found here.
+        let evil = "/tmp/drawslop-evil-font.ttf"
+        let _ = try std.sys.Fs.write(evil, b)
+        a.doc.layers[q.0].groups[q.1].said[0].file = evil.clone()
+        a.doc.layers[q.0].groups[q.1].said[0].name = "Nobody Knows"
+        a.open_text()
+        a.text_menu()
+        assert a.own_font(a.text_.q).is_none() && a.text_.font.b.len() == 0
+        let _ = a.type_in(33)
+        assert a.doc.layers[q.0].groups[q.1].said[0].s == "Hello" && a.sel.len() == 5
+        // Choosing one that is there makes it whole again.
+        a.take_font(a.text_.rows[0].clone())
+        let _ = a.type_in(33)
+        assert a.doc.layers[q.0].groups[q.1].said[0].name == "DejaVu Sans Book"
+        let _ = try std.sys.Fs.remove(evil)
+    }
+}

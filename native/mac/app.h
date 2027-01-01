@@ -19,7 +19,7 @@ static uint32_t vk(NSEvent*e){NSString*s=e.charactersIgnoringModifiers.uppercase
 static std::mutex om;static NSString*handed;
 static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say(8);}
 @interface Canvas:NSView @end
-@implementation Canvas{bool rubs,penNear;uint32_t held;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
+@implementation Canvas{bool rubs,penNear;uint32_t held,penKey;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
 -(instancetype)initWithFrame:(NSRect)f{self=[super initWithFrame:f];self.wantsLayer=YES;self.layerContentsRedrawPolicy=NSViewLayerContentsRedrawNever;[self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];return self;}
 -(CALayer*)makeBackingLayer{return ML=[CAMetalLayer layer];}
 -(BOOL)isFlipped{return YES;}
@@ -35,7 +35,7 @@ static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say
 /// `k`: 1 down, 2 move, 3 up, 10 hover.
 -(void)send:(NSEvent*)n kind:(uint32_t)k flag:(uint32_t)b{bool pen=n.subtype==NSEventSubtypeTabletPoint;NSPoint p=[self convertPoint:n.locationInWindow fromView:nil];float s=(float)self.window.backingScaleFactor;DsEv e={};e.kind=k;e.dev=pen?1:0;e.id=pen?7:1;e.flags=mods(n.modifierFlags)|b;e.x=(float)p.x*s;e.y=(float)p.y*s;e.p=.5f;e.t=(uint32_t)(std::max(0.,n.timestamp-t0_)*1000);
  // The tilt goes from -1 to 1, up is positive; the app takes degrees, down is positive.
- if(pen){e.p=k==10?.5f:(float)n.pressure;e.tx=(float)n.tilt.x*64;e.ty=(float)n.tilt.y*-64;if(rubs)e.flags|=1;}post(e);}
+ if(pen){e.p=k==10?.5f:(float)n.pressure;e.tx=(float)n.tilt.x*64;e.ty=(float)n.tilt.y*-64;e.tw=n.rotation;if(rubs)e.flags|=1;e.key=penKey;}post(e);}
 -(uint32_t)button:(NSEvent*)e{return e.type==NSEventTypeRightMouseDown||e.type==NSEventTypeLeftMouseDown&&(e.modifierFlags&NSEventModifierFlagControl)?2:e.type==NSEventTypeOtherMouseDown?4:1;}
 /// One button at a time: a second one while the first is down is passed over. held: 1 left, 2 right, 4 middle.
 -(void)press:(NSEvent*)e{if(held)return;held=[self button:e];[self send:e kind:1 flag:held&6];}
@@ -52,7 +52,8 @@ static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say
 -(void)otherMouseUp:(NSEvent*)e{[self lift:e of:4];}
 -(void)mouseMoved:(NSEvent*)e{if(!held)[self send:e kind:10 flag:0];}
 -(void)mouseExited:(NSEvent*)e{if(!held)say(14);}
--(void)tabletProximity:(NSEvent*)e{penNear=e.enteringProximity;rubs=penNear&&e.pointingDeviceType==NSPointingDeviceTypeEraser;if(!penNear&&!held)say(14);}
+/// Which pen it is, so that it gets its own settings: the number of this one pen, or else nothing.
+-(void)tabletProximity:(NSEvent*)e{penNear=e.enteringProximity;if(penNear){uint64_t u=e.uniqueID?:e.pointingDeviceSerialNumber;penKey=(uint32_t)u^(uint32_t)(u>>32)*16777619u;}rubs=penNear&&e.pointingDeviceType==NSPointingDeviceTypeEraser;if(!penNear&&!held)say(14);}
 /// The window lost the keys or the mouse: what is down will never lift.
 -(void)letGo{if(held){held=0;DsEv e={};e.kind=11;for(uint32_t pen:{0u,1u}){e.dev=pen;e.id=pen?7:1;e.t=nowms();post(e);}}for(uint32_t k:{16u,17u,18u,32u})say(6,k);was=0;}
 // A wheel zooms, as on Windows. A trackpad says how far the fingers went, so the page goes along; with Command it zooms.
@@ -79,7 +80,7 @@ static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say
 -(BOOL)validateMenuItem:(NSMenuItem*)m{return YES;}
 // A drawing dropped on the window.
 -(NSURL*)dropped:(id<NSDraggingInfo>)i{return[i.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}].firstObject;}
--(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i{return[@[@"slop",@"svg"] containsObject:[self dropped:i].pathExtension.lowercaseString]?NSDragOperationCopy:NSDragOperationNone;}
+-(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i{return[@[@"slop",@"svg",@"ttf",@"otf",@"ttc",@"slopbrush",@"abr",@"ai",@"brush",@"brushset",@"brushlibrary"] containsObject:[self dropped:i].pathExtension.lowercaseString]?NSDragOperationCopy:NSDragOperationNone;}
 -(BOOL)performDragOperation:(id<NSDraggingInfo>)i{NSURL*u=[self dropped:i];if(!u)return NO;handOver(u.path);return YES;}
 @end
 static Canvas*C;
@@ -89,39 +90,50 @@ API void ds_cursor(uint32_t k){static uint32_t l=99;if(k==l)return;l=k;onMain(^{
 API int32_t ds_fullscreen(void){onMain(^{[W toggleFullScreen:nil];});return 1;}
 static void titled(NSString*s){onMain(^{W.title=s.length?s:@"Drawslop";});}
 API void ds_reveal(const uint8_t*p,size_t n){NSURL*u=[NSURL fileURLWithPath:str(p,n)];onMain(^{NSURL*t=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"];if(t)[NSWorkspace.sharedWorkspace openURLs:@[u] withApplicationAtURL:t configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];else[NSWorkspace.sharedWorkspace openURL:u];});}
-API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 0;NSURL*u=[NSURL fileURLWithPath:str(p,n)];onMain(^{[NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[u]];});return 0;}
+API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 0;NSMutableArray*v=[NSMutableArray array];for(NSString*s in [str(p,n) componentsSeparatedByString:@"\n"])if(s.length)[v addObject:[NSURL fileURLWithPath:s]];onMain(^{[NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:v];});return 0;}
 API int32_t ds_put(const uint8_t*,size_t,const uint8_t*,size_t){return -1;}
+API int32_t ds_backup(uint32_t,const uint8_t*,size_t,const uint8_t*,size_t){return -1;}
 API int64_t ds_datadir(uint8_t*o,size_t n){@autoreleasepool{return out(dataDir(),o,n);}}
 API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(om);NSString*s=handed;handed=nil;return s?out(s,o,n):0;}
+#include "../ios/clip.h"
 /// The app waits here while the window for a file is up.
-API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min(k,10u);if(const char*e=getenv("DS_DIALOG"))return out(@(e),o,n);static NSString*const X[]={@"slop",@"slop",@"svg",@"png",@"svg",@"png",@"slopbrush",@"slopbrush",@"pdf",@"jpg",@"ai"};bool save=k==0||k==2||k==3||k==6||k>=8;size_t m=0;while(m<n&&o[m])m++;NSString*name=m?str(o,m):@"Untitled";
+API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min(k,14u);if(const char*e=getenv("DS_DIALOG"))return out(@(e),o,n);static NSString*const X[]={@"slop",@"slop",@"svg",@"png",@"svg",@"png",@"slopbrush",@"slopbrush",@"pdf",@"jpg",@"ai",@"psd",@"ttf",@"ase",@"slop"};bool save=k==0||k==2||k==3||k==6||(k>=8&&k<12);size_t m=0;while(m<n&&o[m])m++;NSString*name=m?str(o,m):@"Untitled";
  __block NSString*r=nil;dispatch_semaphore_t s=dispatch_semaphore_create(0);
  onMain(^{NSSavePanel*p=save?[NSSavePanel savePanel]:[NSOpenPanel openPanel];UTType*own=[UTType typeWithFilenameExtension:X[k]];
   if(save){p.nameFieldStringValue=[name.pathExtension.lowercaseString isEqual:X[k]]?name:[name stringByAppendingPathExtension:X[k]];p.canCreateDirectories=YES;p.extensionHidden=NO;if(own)p.allowedContentTypes=@[own];}
   else if(k==5)p.allowedContentTypes=@[UTTypeImage];
-  // Brushes come as several kinds of file, .slopbrush, .abr and .ai: the app tells them apart itself.
-  else if(k!=7&&own)p.allowedContentTypes=@[own];
+  // A folder, for backups or an export.
+  else if(k==14){NSOpenPanel*f=(NSOpenPanel*)p;f.canChooseFiles=NO;f.canChooseDirectories=YES;f.canCreateDirectories=YES;f.prompt=@"Choose";}
+  // Brushes come as several kinds of file, .slopbrush, .brush, .brushset, .abr and .ai: the app tells them apart itself.
+  else if(k==12)p.allowedContentTypes=@[UTTypeFont];
+  else if(k!=7&&k!=13&&own)p.allowedContentTypes=@[own];
   [p beginSheetModalForWindow:W completionHandler:^(NSModalResponse q){if(q==NSModalResponseOK)r=p.URL.path;[W makeFirstResponder:C];dispatch_semaphore_signal(s);}];});
  dispatch_semaphore_wait(s,DISPATCH_TIME_FOREVER);return r?out(r,o,n):0;}}
 API int32_t ds_open(void){@autoreleasepool{if(!gpu()){onMain(^{NSAlert*a=[NSAlert new];a.messageText=@"Drawslop could not start its graphics";a.informativeText=@"Your drawings are safe. Restart the Mac and try again. If that does not help, there is more about it in graphics.txt in the folder Drawslop.";[a runModal];exit(1);});for(;;)sleep(1000);}return 1;}}
 // Tests: a script that plays in the window.
 static std::mutex sm;static NSString*snapTo;static dispatch_semaphore_t snapped;
+/// Where the time of a picture goes, for `stat` too: making it, waiting for the screen, for the chip, and for a picture to draw in.
+static struct{int n=0,late=0,drawn=0;double work=0,tick=0,chip=0,next=0,most=0;}waits;
+static void nextTold(double ms){if(!tests||ms<0)return;waits.drawn++;waits.next+=ms;waits.most=std::max(waits.most,ms);}
 /// For `stat` in a script: how many pictures there were, and how long the longest pauses between two of them.
 static std::mutex gapM;static std::vector<float>gapV;
 static void gaps(){if(!tests)return;static double was;const double t=CACurrentMediaTime();std::lock_guard<std::mutex>g(gapM);if(was&&t-was<.4)gapV.push_back((float)((t-was)*1000));was=t;}
 static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep((useconds_t)(ms*1000));continue;}
-  if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);{std::lock_guard<std::mutex>g(gapM);std::sort(gapV.begin(),gapV.end());if(size_t k=gapV.size())printf("GAPS %s: %zu pictures, usual %.1f ms, of ten the slowest %.1f, longest %.1f; speed %.2f\n",w,k,gapV[k/2],gapV[k*9/10],gapV[k-1],pace()/1e6);gapV.clear();}fflush(stdout);ms_=m;px_=x;continue;}
+  if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);{std::lock_guard<std::mutex>g(gapM);std::sort(gapV.begin(),gapV.end());if(size_t k=gapV.size())printf("GAPS %s: %zu pictures, usual %.1f ms, of ten the slowest %.1f, longest %.1f; speed %.2f\n",w,k,gapV[k/2],gapV[k*9/10],gapV[k-1],pace()/1e6);gapV.clear();}if(waits.n)printf("WAITS %s: %d rounds, %d late; each %.2f ms work (of these %.2f for one of %d pictures to draw in, longest %.2f), %.2f for the screen, %.2f for the chip\n",w,waits.n,waits.late,waits.work/waits.n,waits.drawn?waits.next/waits.drawn:0,waits.drawn,waits.most,waits.tick/waits.n,waits.chip/waits.n);waits={};fflush(stdout);ms_=m;px_=x;continue;}
   if(!strncmp(b,"anew",4)){bad=2;continue;} // as after a failed frame: all is made again, to compare with
   if(sscanf(b,"snap %399s",w)==1){{std::lock_guard<std::mutex>g(sm);snapTo=@(w);}dispatch_semaphore_signal(wake);dispatch_semaphore_wait(snapped,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC));continue;}
-  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
+  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
  fclose(f);printf("SCRIPT done\n");fflush(stdout);say(9);}
 static void snapNow(){NSString*to;{std::lock_guard<std::mutex>g(sm);to=snapTo;snapTo=nil;}if(!to)return;bool ok=shot&&png(to,shot,false,0,0);printf("snap %s %s, window %.0f x %.0f at %.1f\n",to.UTF8String,ok?"saved":"FAILED",cw,ch,dpi);fflush(stdout);dispatch_semaphore_signal(snapped);}
 API int64_t ds_peek(DsEv*o,size_t n){onlyBar=true;std::lock_guard<std::mutex>g(qm);size_t k=std::min(n,Q.size());for(size_t i=0;i<k;i++)if(Q[i].kind==8){cw=Q[i].x;ch=Q[i].y;}memcpy(o,Q.data(),k*sizeof(DsEv));Q.erase(Q.begin(),Q.begin()+k);return(int64_t)k;}
 API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  // Another screen with other pixels: the letters are made anew, the app notices by itself.
  if(float d=newDpi.exchange(0);d>0&&d!=dpi){finish();dpi=d;fonts();force_=true;}
- if(shown){shown=false;gaps();while(!dispatch_semaphore_wait(tick,DISPATCH_TIME_NOW)){}dispatch_semaphore_wait(tick,dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC));
-  if(!begun&&!dispatch_semaphore_wait(inflight,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC)))dispatch_semaphore_signal(inflight);}
+ if(shown){shown=false;gaps();const double t0=CACurrentMediaTime();
+  // A tick that came while this picture was made: with DS_TICK=1 the next one begins at once, without waiting for another.
+  static const bool go=getenv("DS_TICK");int late=0;while(!dispatch_semaphore_wait(tick,DISPATCH_TIME_NOW))late++;if(!go||!late)dispatch_semaphore_wait(tick,dispatch_time(DISPATCH_TIME_NOW,40*NSEC_PER_MSEC));const double t1=CACurrentMediaTime();
+  if(!begun&&!dispatch_semaphore_wait(inflight,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC)))dispatch_semaphore_signal(inflight);
+  if(tests){static double was;const double t2=CACurrentMediaTime();waits.n++;waits.late+=late>0;waits.work+=was?(t0-was)*1000:0;waits.tick+=(t1-t0)*1000;waits.chip+=(t2-t1)*1000;was=t2;}}
  const double from=CACurrentMediaTime();static double lull;static bool rested;
  for(;;){snapNow();{std::lock_guard<std::mutex>g(qm);if(!Q.empty()){lull=0;rested=false;while(!dispatch_semaphore_wait(wake,DISPATCH_TIME_NOW)){}size_t k=std::min(n,Q.size());for(size_t i=0;i<k;i++)if(Q[i].kind==8){cw=Q[i].x;ch=Q[i].y;}memcpy(o,Q.data(),k*sizeof(DsEv));Q.erase(Q.begin(),Q.begin()+k);return(int64_t)k;}}
   if(!wait){lull=0;rested=false;return 0;}double t=CACurrentMediaTime();if(!lull)lull=t;if(!rested&&t-lull>1.5){rested=true;@autoreleasepool{rest();}}

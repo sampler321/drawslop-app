@@ -1,0 +1,438 @@
+/// Folders on the home page, and drawings in the order you put them in. A folder is only a name in library.json, see gallery_index.blood: no drawing is moved on the disk for it,
+/// so taking a folder apart, or losing that file, never costs a drawing.
+namespace drawslop
+
+pub const ASK_MOVE: u64 = 8
+pub const ASK_FOLDER: u64 = 9
+pub const ASK_RENAME: u64 = 10
+pub const ASK_APART: u64 = 11
+/// A folder in the sheet of Move to, and in its small menu.
+const G_TO: u64 = 603200
+const G_TILE: u64 = 603400
+const G_TILE_MORE: u64 = 603600
+const G_FMENU: u64 = 603060
+const TILES: u64 = 200
+pub const I_FOLDER: str = "M3.5 6H9.5L11.5 8.5H20.5V19H3.5Z"
+
+/// A folder as it is shown: how many drawings are in it, and the newest of them for its picture.
+pub struct Tile { id: u64 = 0, name: str = "", n: u64 = 0, top: Option<Card> = .None }
+
+// ---- What is where
+/// The folder a drawing is in; 0 for none, also when that folder is gone.
+pub fn Gallery.pile_of(g: Gallery, name: str) -> u64 {
+    for p in g.places { if p.name == name { return if g.drawer(p.pile).is_some() { p.pile } else { 0 } } }
+    0
+}
+/// The name of a folder.
+pub fn Gallery.drawer(g: Gallery, id: u64) -> Option<str> {
+    for p in g.piles { if p.id == id { return .Some(p.name.clone()) } }
+    .None
+}
+fn Gallery.put(mut g: Gallery, name: str, pile: u64) {
+    g.places.retain { p => p.name != name }
+    if pile > 0 { g.places.push(Place { name: name.clone(), pile: pile }) }
+}
+/// Puts these drawings in a folder, 0 for none. False when that could not be kept.
+pub fn App.put_in(mut a: App, names: Vec<str>, pile: u64) -> bool needs { std.sys.Fs } {
+    let g = a.gallery()
+    for n in names { g.put(n, pile) }
+    a.keep_gallery(g)
+}
+/// A new drawing goes in the folder that was open when it was begun. Without a folder there is nothing to write.
+pub fn App.put_new(mut a: App, name: str, pile: u64) needs { std.sys.Fs } { if pile > 0 && a.gallery().drawer(pile).is_some() { let _ = a.put_in([name.clone()], pile) } }
+/// A drawing got another name: it stays where it is.
+pub fn App.place_moves(mut a: App, from: str, to: str) needs { std.sys.Fs } {
+    let g = a.gallery()
+    let any = false
+    for p in g.places { if p.name == from { any = true } }
+    if !any { return }
+    g.places.retain { p => p.name != to }
+    for p in mut g.places { if p.name == from { p.name = to.clone() } }
+    let _ = a.keep_gallery(g)
+}
+/// A copy stands in the folder of what it is a copy of.
+pub fn App.place_copied(mut a: App, from: str, to: str) needs { std.sys.Fs } { a.put_new(to, a.gallery().pile_of(from)) }
+/// A name for a folder that no other has, whatever the capitals: an export makes real folders of them.
+fn Gallery.free_drawer(g: Gallery, base: str, but: u64) -> str {
+    let b = safe_name(base)
+    let q = b.clone()
+    let n: u64 = 1
+    while true {
+        let had = false
+        for p in g.piles { if p.id != but && p.name.lower() == q.lower() { had = true } }
+        if !had { return q }
+        n += 1
+        q = "$b $n"
+    }
+    q
+}
+/// Makes a folder and returns its number, 0 when it could not be kept. A number is never used twice, as a deleted drawing remembers the one it was in.
+pub fn App.new_drawer(mut a: App, name: str) -> u64 needs { std.sys.Fs } {
+    let g = a.gallery()
+    let id: u64 = if a.wall > 0 { (a.wall / 1000000).to_u64() } else { 1 }
+    for p in g.piles { if p.id >= id { id = p.id + 1 } }
+    let q = g.free_drawer(name, 0)
+    g.piles.push(Drawer { id: id, name: move q })
+    if a.keep_gallery(g) { id } else { 0 }
+}
+/// Takes a folder apart. Its drawings stay, outside it.
+pub fn App.drop_drawer(mut a: App, id: u64) -> bool needs { std.sys.Fs } {
+    let g = a.gallery()
+    g.piles.retain { p => p.id != id }
+    g.places.retain { p => p.pile != id }
+    a.keep_gallery(g)
+}
+/// Forgets the places of drawings that are not there any more. Only with a list of the folder that could be read, and has something in it.
+pub fn App.tidy_places(mut a: App) needs { std.sys.Fs } {
+    let g = a.gallery()
+    if g.places.len() == 0 { return }
+    let .Some(v) = (try std.sys.Fs.list("${a.data}/Drawings")).ok() else { return }
+    let has: std.Map<str, bool> = std.Map.new()
+    for e in v { if e.name.ends_with(".slop") { has.insert(stem_of(e.name), true) } }
+    if has.len() == 0 { return }
+    // The one on the canvas may still be on its way to the disk.
+    if !a.kept_as.is_empty() { has.insert(a.kept_as.clone(), true) }
+    let n = g.places.len()
+    let keep: Vec<Place> = []
+    for p in g.places { if has.lookup(p.name).is_some() { keep.push(p.clone()) } }
+    if keep.len() == n { return }
+    g.places = move keep
+    let _ = a.keep_gallery(g)
+}
+/// For an export of drawings from more than one place: the folder each goes in. From one place they all go beside each other.
+pub fn App.tops_of(a: App, names: Vec<str>) -> Vec<str> {
+    let g: view Gallery = a.home.index
+    let v: Vec<u64> = []
+    for n in names { v.push(g.pile_of(n)) }
+    let mixed = false
+    for p in v { if p != v[0] { mixed = true } }
+    if !mixed { return [] }
+    let o: Vec<str> = []
+    for p in v { o.push(if g.drawer(p) is .Some(s) { safe_name(s) } else { "" }) }
+    o
+}
+
+// ---- What is shown
+/// The folders on the page, in the order of their names, and which drawings belong on it.
+pub fn App.make_tiles_of(mut a: App) {
+    a.home.tiles.clear()
+    if a.home.bin || !a.home.old.is_empty() || a.home.pile > 0 || !a.home.find.trim().is_empty() { return }
+    let at: std.Map<u64, u64> = std.Map.new()
+    for p in a.home.index.piles {
+        at.insert(p.id, a.home.tiles.len())
+        a.home.tiles.push(Tile { id: p.id, name: p.name.clone() })
+    }
+    if a.home.tiles.len() == 0 { return }
+    // The newest come first in the list of all.
+    for c in a.home.all { if a.home.where_.lookup(c.name) is .Some(p) { if at.lookup(p) is .Some(i) {
+        a.home.tiles[i].n += 1
+        if a.home.tiles[i].top.is_none() { a.home.tiles[i].top = .Some(c.clone()) }
+    } } }
+    a.home.tiles.sort_by { x, y => if name_first(x.name, y.name) { Ordering.Less } else { if x.id == y.id { Ordering.Equal } else { Ordering.Greater } } }
+}
+/// Looks up once where every drawing is: that is asked for each of them.
+pub fn App.know_places(mut a: App) {
+    a.home.where_ = std.Map.new()
+    a.home.stand = std.Map.new()
+    for p in a.home.index.places {
+        if p.pile > 0 && a.home.index.drawer(p.pile).is_some() { a.home.where_.insert(p.name.clone(), p.pile) }
+        if p.at > 0 { a.home.stand.insert(p.name.clone(), p.at) }
+    }
+    if a.home.pile > 0 && a.home.index.drawer(a.home.pile).is_none() { a.home.pile = 0 }
+}
+pub fn App.open_drawer(mut a: App, id: u64) {
+    a.home.pile = id
+    a.home.menu = ""
+    a.scroll[HOME_SCROLL] = 0.0
+    a.sift()
+}
+/// A folder among the drawings: two sheets, with its newest drawing in front.
+pub fn App.tile(mut a: App, i: u64, x: f32, y: f32, cw: f32, ph: f32, mut room: u64) -> bool needs { Host } {
+    let d = a.dpi
+    let t = a.theme()
+    let onto = a.home.lift.on && a.home.lift.onto == a.home.tiles[i].id
+    let up = a.over(x, y, cw, ph) && !a.scrolling
+    let back = if up || onto { t.panel.mix(t.ink, 0.16) } else { t.panel.mix(t.ink, 0.1) }
+    // The tab, and the folder itself.
+    a.box(x, y, cw * 0.42, 30.0 * d, 10.0 * d, back)
+    a.box(x, y + 12.0 * d, cw, ph - 12.0 * d, 12.0 * d, back)
+    let px = x + 12.0 * d
+    let py = y + 24.0 * d
+    let pw = cw - 24.0 * d
+    let pt_ = ph - 36.0 * d
+    a.box(px, py, pw, pt_, 7.0 * d, t.panel)
+    if onto { for g in 0..3u64 { a.ring(x - g.to_f32() * 0.5 * d, y - g.to_f32() * 0.5 * d, cw + g.to_f32() * d, ph + g.to_f32() * d, 12.0 * d, t.on) } }
+    let shown = false
+    let top = a.home.tiles[i].top.clone()
+    if top is .Some(c) { if a.held_at(c, mut room) is .Some(s) { if a.home.held[s].w > 0.0 {
+        let k = fmin((pw - 12.0 * d) / a.home.held[s].w, (pt_ - 12.0 * d) / a.home.held[s].h)
+        let w = std.f32.round(a.home.held[s].w * k)
+        let h = std.f32.round(a.home.held[s].h * k)
+        a.pic_image(s.to_u32(), std.f32.round(px + (pw - w) * 0.5), std.f32.round(py + (pt_ - h) * 0.5), w, h)
+        shown = true
+    } } }
+    if !shown { a.icon(I_FOLDER, px + pw * 0.5, py + pt_ * 0.5, 34.0 * d, t.dim.fade(0.6)) }
+    let hit = a.tap(G_TILE + i % TILES, x, y, cw, ph)
+    let name = a.home.tiles[i].name.clone()
+    a.reads(G_TILE + i % TILES, name)
+    a.text(1, x + 4.0 * d, y + ph + 17.0 * d, a.fitted(1, name, cw - 48.0 * d), t.ink)
+    let n = a.home.tiles[i].n
+    a.text(3, x + 4.0 * d, y + ph + 35.0 * d, if n == 0 { "Empty" } else { so_many(n) }, t.dim)
+    let id = a.home.tiles[i].id
+    if a.icon_btn(G_TILE_MORE + i % TILES, I_MORE, x + cw - 20.0 * d, y + ph + 26.0 * d, 44.0 * d, a.home.tile_menu == id, !a.home.choose) {
+        a.home.menu = ""
+        a.home.tile_menu = if a.home.tile_menu == id { 0 } else { id }
+        a.home.menu_at = pt(x + cw, y + ph + 48.0 * d)
+        return false
+    }
+    // While drawings are chosen a folder only stands there.
+    if a.home.choose { a.box(x - 2.0, y - 2.0, cw + 4.0, ph + 46.0 * d, 0.0, t.desk.fade(0.6)) }
+    hit && !a.home.choose
+}
+/// Rename, Export, Take apart: under the three dots of a folder.
+pub fn App.tile_menu(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let w = 210.0 * d
+    let h = 148.0 * d
+    let x = clampf(a.home.menu_at.x - w, 8.0 * d, a.w - w - 8.0 * d)
+    let y = if a.home.menu_at.y + h > a.h - 8.0 * d { a.home.menu_at.y - h - 48.0 * d } else { a.home.menu_at.y }
+    if a.press && !a.over(x, y, w, h) && !a.over(a.home.menu_at.x - 44.0 * d, a.home.menu_at.y - 48.0 * d, 48.0 * d, 52.0 * d) {
+        a.home.tile_menu = 0
+        a.hot = 1805
+        return
+    }
+    a.panel(x, y, w, h)
+    let id = a.home.tile_menu
+    let words: [str; 3] = ["Rename", "Export", "Take apart"]
+    let icons: [str; 3] = [I_PEN, I_SHARE, I_FOLDER]
+    for i in 0..3u64 {
+        let ry = y + 8.0 * d + i.to_f32() * 44.0 * d
+        if a.over(x, ry, w, 44.0 * d) { a.box(x + 6.0 * d, ry, w - 12.0 * d, 44.0 * d, 8.0 * d, a.theme().field) }
+        a.icon(icons[i], x + 28.0 * d, ry + 22.0 * d, 18.0 * d, a.theme().ink)
+        a.text(0, x + 50.0 * d, ry + 22.0 * d, words[i], a.theme().ink)
+        if !a.tap(G_FMENU + i, x, ry, w, 44.0 * d) { continue }
+        a.home.tile_menu = 0
+        a.home.on_pile = id
+        match i {
+            0 => a.name_folder(ASK_RENAME, a.home.index.drawer(id) ?? "")
+            1 => {
+                let v: Vec<str> = []
+                for c in a.home.all { if a.home.where_.lookup(c.name) == .Some(id) { v.push(c.name.clone()) } }
+                if v.len() == 0 { a.say("There is nothing in this folder") } else { a.ask_export(v) }
+            }
+            _ => a.ask_about(ASK_APART)
+        }
+        return
+    }
+}
+
+// ---- Questions
+/// Asks for the name of a folder.
+fn App.name_folder(mut a: App, why: u64, name: str) {
+    a.ask_about(why)
+    a.home.done = false
+    a.form.name = name.clone()
+    a.form.go_to(4)
+    a.write_here()
+}
+/// Which folder the chosen drawings go to.
+pub fn App.ask_move(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let rows: Vec<(u64, str)> = []
+    for p in a.home.index.piles { rows.push((p.id, p.name.clone())) }
+    rows.sort_by { x, y => if name_first(x.1, y.1) { Ordering.Less } else { if x.0 == y.0 { Ordering.Equal } else { Ordering.Greater } } }
+    let w = fmin(360.0 * d, a.w - 16.0 * d)
+    let h = (120.0 + (rows.len() + 1).to_f32() * 48.0) * d
+    let x = (a.w - w) * 0.5
+    let y = fmax((a.h - h) * 0.4, 8.0 * d)
+    if a.tap(1806, x, y, w, h) {}
+    y = a.tall_sheet(HOME_SHEET, x, y, w, h)
+    a.text(2, x + 20.0 * d, y + 32.0 * d, "Move to", t.ink)
+    let shut = a.icon_btn(G_TO, I_CLOSE, x + w - 32.0 * d, y + 32.0 * d, 44.0 * d, false, true)
+    let to: Option<u64> = .None
+    for i in 0..=rows.len() {
+        let ry = y + (58.0 + i.to_f32() * 48.0) * d
+        if a.over(x, ry, w, 48.0 * d) { a.box(x + 10.0 * d, ry + 2.0 * d, w - 20.0 * d, 44.0 * d, 8.0 * d, t.field) }
+        a.icon(if i == 0 { I_HOME } else { I_FOLDER }, x + 34.0 * d, ry + 24.0 * d, 20.0 * d, t.ink)
+        a.text(0, x + 58.0 * d, ry + 24.0 * d, if i == 0 { "Your drawings, in no folder" } else { a.fitted(0, rows[i - 1].1, w - 80.0 * d) }, t.ink)
+        if a.tap(G_TO + 1 + i % TILES, x, ry, w, 48.0 * d) { to = .Some(if i == 0 { 0 } else { rows[i - 1].0 }) }
+    }
+    let new = a.btn(G_TO + TILES, x + 20.0 * d, y + h - 58.0 * d, w - 40.0 * d, 44.0 * d, "New folder", rows.len() == 0)
+    a.tall_end()
+    if shut {
+        a.home.asks = 0
+        if !a.home.choose { a.home.picked.clear() }
+    }
+    if new { return a.name_folder(ASK_FOLDER, "Folder") }
+    if to is .Some(id) { a.move_chosen(id) }
+}
+fn App.move_chosen(mut a: App, id: u64) needs { std.sys.Fs } {
+    a.home.asks = 0
+    let v = a.home.picked.clone()
+    if !a.put_in(v, id) { return a.say("Could not move them. There may be no space left") }
+    let where_ = a.home.index.drawer(id)
+    a.choose_end()
+    a.list_cards()
+    a.say(if where_ is .Some(s) { "${so_many(v.len())} moved to $s" } else { "${so_many(v.len())} moved out of the folder" })
+}
+pub fn App.ask_folder_name(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let new = a.home.asks == ASK_FOLDER
+    let w = fmin(400.0 * d, a.w - 16.0 * d)
+    let h = 184.0 * d
+    let x = (a.w - w) * 0.5
+    let y = fmin(90.0 * d, fmax(a.h - h - 8.0 * d, 8.0 * d))
+    a.panel(x, y, w, h)
+    if a.tap(1806, x, y, w, h) {}
+    a.text(2, x + 24.0 * d, y + 34.0 * d, if new { "New folder" } else { "Rename folder" }, t.ink)
+    let s = a.form.name.clone()
+    a.type_box(1822, 4, x + 24.0 * d, y + 60.0 * d, w - 48.0 * d, s)
+    let bw = (w - 58.0 * d) * 0.5
+    let by = y + h - 62.0 * d
+    let no = a.btn(1823, x + 24.0 * d, by, bw, 44.0 * d, "Cancel", false)
+    let yes = a.btn(1824, x + 34.0 * d + bw, by, bw, 44.0 * d, if new { "Make folder" } else { "Rename" }, true) || a.home.done
+    if !no && !yes { return }
+    a.home.asks = 0
+    a.home.done = false
+    a.typing = false
+    a.form.field = 0
+    if no || a.form.name.trim().is_empty() {
+        if !a.home.choose { a.home.picked.clear() }
+        return
+    }
+    if new {
+        let id = a.new_drawer(a.form.name.clone())
+        if id == 0 { return a.say("Could not make the folder. There may be no space left") }
+        if a.home.picked.len() > 0 { a.move_chosen(id) } else { a.list_cards() }
+        return
+    }
+    let g = a.gallery()
+    let id = a.home.on_pile
+    let q = g.free_drawer(a.form.name, id)
+    for p in mut g.piles { if p.id == id { p.name = q.clone() } }
+    if !a.keep_gallery(g) { a.say("Could not rename it") }
+    a.list_cards()
+}
+pub fn App.ask_apart(mut a: App) needs { Host, std.sys.Fs } {
+    let id = a.home.on_pile
+    let n: u64 = 0
+    for c in a.home.all { if a.home.where_.lookup(c.name) == .Some(id) { n += 1 } }
+    let r = a.ask_sure("Take ${a.home.index.drawer(id) ?? "it"} apart?", if n == 0 { "The folder is empty. Only its name goes." } else { "Only the folder goes. ${if n == 1 { "The drawing in it stays" } else { "The $n drawings in it stay" }}, with your other drawings." }, "Keep it", "Take apart", false)
+    if r == 0 { return }
+    a.home.asks = 0
+    if r == 1 { return }
+    a.say(if a.drop_drawer(id) { "The folder is gone, the drawings are here" } else { "Could not take it apart" })
+    a.list_cards()
+}
+
+// ---- By hand
+/// A drawing that is being dragged. from: where it was pressed, since: when, near: the place among the cards it would go to, onto: the folder it would go in, 0 for none.
+pub struct Lifted_ { held: bool = false, on: bool = false, name: str = "", at: P = P {}, since: f32 = 0.0, near: Option<u64> = .None, onto: u64 = 0 }
+/// How long a finger or a pen holds a drawing before it comes loose, in ms. A mouse takes it along at once.
+const LOOSE_MS: f32 = 380.0
+/// Whether a drawing can go anywhere: in a folder, or to another place.
+fn App.can_lift(a: App) -> bool { !a.home.bin && a.home.old.is_empty() && !a.home.choose && a.home.asks == 0 && !a.home.more && a.home.menu.is_empty() && a.home.tile_menu == 0 && a.home.twins.len() == 0 && !a.outing.on && !a.job.on && a.job.done.is_empty() && (a.home.tiles.len() > 0 || a.by_hand_now()) }
+fn App.by_hand_now(a: App) -> bool { a.home.index.sort == BY_HAND && a.home.find.trim().is_empty() }
+/// Before the cards are drawn: a list that is dragged in does not scroll by itself.
+pub fn App.lift_watch(mut a: App) {
+    let l = a.home.lift.clone()
+    if !l.held { return }
+    if !a.can_lift() || !a.down && !a.rel || a.scrolling && !l.on {
+        a.home.lift = Lifted_ {}
+        return
+    }
+    let far = a.mouse.dist(l.at)
+    if !l.on {
+        let mouse = a.own_dev == 0
+        if mouse && far > 7.0 * a.dpi || !mouse && a.now - l.since > LOOSE_MS && far < 9.0 * a.dpi {
+            a.home.lift.on = true
+            // Letting go does not open it.
+            a.hot = 0
+        } else { a.frames = 3 }
+    }
+    if a.home.lift.on || a.own_dev == 0 { a.busy = true }
+    if a.home.lift.on { a.frames = 3 }
+}
+/// The press on a card.
+pub fn App.lift_press(mut a: App, name: str, x: f32, y: f32, w: f32, h: f32) { if a.press && !a.scrolling && a.can_lift() && a.over(x, y, w, h) { a.home.lift = Lifted_ { held: true, name: name.clone(), at: a.mouse, since: a.now } } }
+/// The drawing under the hand, and where it goes when it is let go. `cell`: the left top, the width and the height of a card, its steps across and down, and how many go in a row.
+pub fn App.lift_draw(mut a: App, x0: f32, y0: f32, cw: f32, ph: f32, sx: f32, sy: f32, cols: u64) needs { Host, std.sys.Fs } {
+    if !a.home.lift.on { return }
+    let d = a.dpi
+    let t = a.theme()
+    let m = a.mouse
+    let nt = a.home.tiles.len()
+    let n = a.home.cards.len()
+    a.home.lift.onto = 0
+    a.home.lift.near = .None
+    let fx = (m.x - x0) / sx
+    let fy = (m.y - y0) / sy
+    if fy >= 0.0 && fx > -0.5 {
+        let c = clampf(std.f32.floor(fx), 0.0, (cols - 1).to_f32())
+        let i = std.f32.floor(fy).to_u64() * cols + c.to_u64()
+        if i < nt && m.x < x0 + c * sx + cw { a.home.lift.onto = a.home.tiles[i].id } else { if i >= nt && a.by_hand_now() {
+            // The left half of a card is the place before it.
+            let k = i - nt + (if fx - c > cw / sx * 0.5 { 1 } else { 0 })
+            a.home.lift.near = .Some(if k > n { n } else { k })
+        } }
+    }
+    if a.home.lift.near is .Some(k) {
+        // A line where it will stand.
+        let at = nt + k
+        let end = k > 0 && at % cols == 0
+        let g = if end { at - 1 } else { at }
+        let lx = x0 + (g % cols).to_f32() * sx + (if end { cw + (sx - cw) * 0.5 } else { 0.0 - (sx - cw) * 0.5 })
+        a.box(lx - 2.0 * d, y0 + (g / cols).to_f32() * sy, 4.0 * d, ph, 2.0 * d, t.on)
+    }
+    // Near the top or the bottom the page goes along.
+    let edge = 50.0 * d
+    let v = if m.y < 64.0 * d + edge { 0.0 - (64.0 * d + edge - m.y) } else { if m.y > a.h - edge { m.y - a.h + edge } else { 0.0 } }
+    a.scroll[HOME_SCROLL] = fmax(a.scroll[HOME_SCROLL] + clampf(v * 0.25, -14.0 * d, 14.0 * d), 0.0)
+    let w = cw * 0.6
+    let h = ph * 0.6
+    a.shadow(m.x - w * 0.5, m.y - h * 0.5, w, h, 10.0 * d)
+    a.box(m.x - w * 0.5, m.y - h * 0.5, w, h, 10.0 * d, t.panel)
+    a.ring(m.x - w * 0.5, m.y - h * 0.5, w, h, 10.0 * d, t.on)
+    let name = a.home.lift.name.clone()
+    let shown = false
+    let none: u64 = 0
+    for i in 0..n { if a.home.cards[i].name == name { let c = a.home.cards[i].clone(); if a.held_at(c, mut none) is .Some(s) { if a.home.held[s].w > 0.0 {
+        let k = fmin((w - 12.0 * d) / a.home.held[s].w, (h - 12.0 * d) / a.home.held[s].h)
+        a.pic_image(s.to_u32(), m.x - a.home.held[s].w * k * 0.5, m.y - a.home.held[s].h * k * 0.5, a.home.held[s].w * k, a.home.held[s].h * k)
+        shown = true
+    } } } }
+    if !shown { a.text_mid(1, m.x, m.y, a.fitted(1, name, w - 16.0 * d), t.ink) }
+    if !a.rel { return }
+    let l = std.mem.replace(mut a.home.lift, Lifted_ {})
+    if l.onto > 0 {
+        if a.put_in([l.name.clone()], l.onto) { a.say("${l.name} moved to ${a.home.index.drawer(l.onto) ?? ""}") } else { a.say("Could not move it. There may be no space left") }
+        return a.list_cards()
+    }
+    if l.near is .Some(k) { a.stand_at(l.name, k) }
+}
+/// Puts a drawing before the one that is number `k` now. All that are shown get a number then, so their order no longer hangs on when they were changed.
+pub fn App.stand_at(mut a: App, name: str, k: u64) needs { std.sys.Fs } {
+    let v: Vec<str> = []
+    let was = ""
+    for i in 0..a.home.cards.len() {
+        if i == k { v.push(name.clone()) }
+        if a.home.cards[i].name != name { v.push(a.home.cards[i].name.clone()) }
+        was = "$was${a.home.cards[i].name}\n"
+    }
+    if k >= a.home.cards.len() { v.push(name.clone()) }
+    let now = ""
+    for n in v { now = "$now$n\n" }
+    if now == was { return }
+    let g = a.gallery()
+    let at: std.Map<str, u64> = std.Map.new()
+    for i in 0..v.len() { at.insert(v[i].clone(), i + 1) }
+    for p in mut g.places { if at.lookup(p.name) is .Some(i) {
+        p.at = i
+        at.insert(p.name.clone(), 0)
+    } }
+    for n in v { if at.lookup(n) is .Some(i) { if i > 0 { g.places.push(Place { name: n.clone(), at: i }) } } }
+    if !a.keep_gallery(g) { a.say("Could not keep that order. There may be no space left") }
+    a.list_cards()
+}

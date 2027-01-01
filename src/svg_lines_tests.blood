@@ -1,0 +1,52 @@
+/// Ends, corners, dashes and markers of lines in an SVG.
+namespace drawslop
+
+priv fn lines_in(body: str) -> Vec<Shape> { import_svg("<svg>$body</svg>") }
+priv fn within_of(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
+priv fn style_in(s: Shape) -> LineStyle { s.brush.line ?? LineStyle { head_size: 0.0 } }
+
+test "ends and corners come in as they are told" {
+    let v = lines_in("<g fill='none' stroke='#000' stroke-width='4'><path d='M0 0H50'/><path d='M0 0H50' stroke-linecap='square'/><path d='M0 0H50V50' style='stroke-linecap:round;stroke-linejoin:bevel'/><path d='M0 0H50V50' stroke-linecap='round' stroke-linejoin='round'/><path d='M0 0H50V50' stroke-miterlimit='1.2'/><circle r='20'/><rect width='40' height='30'/></g>")
+    assert v.len() == 7
+    assert style_in(v[0]).cap == 1 && style_in(v[1]).cap == 2 && style_in(v[2]).cap == 0 && style_in(v[2]).join == 2
+    // Round all over, and a circle: nothing to tell.
+    assert v[3].brush.line.is_none() && v[5].brush.line.is_none()
+    assert style_in(v[4]).join == 1 && within_of(style_in(v[4]).miter, 1.2, 0.001) && style_in(v[6]).join == 1
+}
+test "dashes stay live, in widths of the line, and long rows of them become pieces" {
+    let v = lines_in("<g fill='none' stroke='#00f' stroke-width='4' transform='scale(3)'><path d='M0 0H100' stroke-dasharray='8 4 2'/><path d='M0 0H100' stroke-dasharray='8 4' stroke-dashoffset='2'/><path d='M0 0H100' stroke-dasharray='1 2 3 4 5 6 7 8'/><path d='M0 0H100' pathLength='10' stroke-dasharray='1 1'/></g>")
+    let a = style_in(v[0])
+    assert v.len() == 4 && within_of(v[0].brush.size, 12.0, 0.01)
+    assert within_of(a.dash, 2.0, 0.001) && within_of(a.gap, 1.0, 0.001) && within_of(a.dash2, 0.5, 0.001) && within_of(a.gap2, 2.0, 0.001) && within_of(a.dash3, 1.0, 0.001) && within_of(a.gap3, 0.5, 0.001) && a.exact
+    assert within_of(style_in(v[1]).off, 0.5, 0.001)
+    assert v[2].fill && !v[2].stroke && v[2].paths.len() > 8
+    // A tenth of the line each.
+    assert within_of(style_in(v[3]).dash, 2.5, 0.01) && solid_stroke(v[3]).len() == 5
+}
+test "a marker that is an arrow like the app's own becomes one" {
+    let v = lines_in("<defs><marker id='a' viewBox='0 0 10 10' refX='10' refY='5' markerWidth='5' markerHeight='5' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z'/></marker></defs><path d='M10 10H90' stroke='#000' stroke-width='2' fill='none' marker-start='url(#a)' marker-end='url(#a)'/><path d='M10 50H90' stroke='#f00' stroke-width='2' fill='none' marker-end='url(#a)'/>")
+    // The second has an arrow in another colour than its line.
+    assert v.len() == 3
+    let l = style_in(v[0])
+    assert l.head == 1 && l.tail == 1 && within_of(l.head_size, 5.0, 0.01)
+    assert style_in(v[1]).head == 0 && v[2].fill
+    let b = bounds(rings(v[2], 0.05))
+    assert within_of(b.1.x, 90.0, 0.01) && within_of(b.0.x, 80.0, 0.01) && within_of(b.0.y, 45.0, 0.01) && within_of(b.1.y, 55.0, 0.01)
+}
+test "any other marker comes in as what it draws, turned and at its place" {
+    let v = lines_in("<style>.l{marker:url(#d)}</style><marker id='d' refX='1' refY='1' markerWidth='2' markerHeight='2' markerUnits='userSpaceOnUse'><circle cx='1' cy='1' r='1' fill='context-stroke'/></marker><g stroke='#0f0' fill='none'><polyline class='l' points='0,0 50,0 50,50'/></g>")
+    assert v.len() == 4 && v[0].stroke
+    let at = [pt(0.0, 0.0), pt(50.0, 0.0), pt(50.0, 50.0)]
+    for i in 0..3u64 {
+        let b = bounds(rings(v[i + 1], 0.02))
+        assert b.0.mix(b.1, 0.5).dist(at[i]) < 0.02 && within_of(b.1.x - b.0.x, 2.0, 0.03) && within_of(v[i + 1].fc.g, 1.0, 0.01)
+    }
+    // Downwards, off its line to the right; what sticks out of its frame is not seen.
+    let w = lines_in("<marker id='m' markerWidth='4' markerHeight='4' orient='auto'><rect y='1' width='9' height='2' fill='#00f'/></marker><path d='M0 0V50' stroke='#000' stroke-width='2' marker-end='url(#m)'/>")
+    let b = bounds(rings(w[w.len() - 1], 0.02))
+    assert within_of(b.0.x, -6.0, 0.02) && within_of(b.1.x, -2.0, 0.02) && within_of(b.0.y, 50.0, 0.02) && within_of(b.1.y, 58.0, 0.02)
+}
+test "markers that are missing, empty or use themselves do no harm" {
+    let v = lines_in("<marker id='z' markerWidth='0'><path d='M0 0H1V1'/></marker><marker id='s'><path d='M0 0H1V1' marker-end='url(#s)'/></marker><path d='M0 0H50' stroke='#000' marker-end='url(#gone)'/><path d='M0 0H50' stroke='#000' marker-end='url(#z)'/><path d='M0 0' stroke='#000' marker-start='url(#s)'/>")
+    assert v.len() >= 2 && v.len() < 40
+}

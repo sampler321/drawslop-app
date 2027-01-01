@@ -1,0 +1,195 @@
+/// The page Tip in Brush Studio for live brushes: a row of heads to choose from, and the few things to set on the one in hand.
+namespace drawslop
+
+/// The heads an oil brush can have, in the order they are shown.
+pub const OIL_HEADS: [u64; 7] = [HEAD_ROUND, HEAD_FILBERT, HEAD_FLAT, HEAD_BRIGHT, HEAD_ANGLED, HEAD_FAN, HEAD_RAKE]
+/// The first of the pictures, and the other controls of the page.
+const HEAD_TAP: u64 = 614000
+const HEAD_SPLIT: u64 = 614020
+const HEAD_COUNT: u64 = 614021
+const HEAD_TWO: u64 = 614030
+const HEAD_DIRTY: u64 = 614031
+
+/// Which head a brush shows: one from before there were any is round or flat by its ends.
+pub fn Brush.shown_head(b: Brush) -> u64 {
+    let k = b.head_kind()
+    if k > 0 || b.mode != MODE_OIL { k } else { if b.look.soft > 0.3 { HEAD_ROUND } else { HEAD_FLAT } }
+}
+/// The brush with another head on it. How it mixes, its size and its thickness stay; what the head itself is like comes with it.
+pub fn Brush.with_head(b: Brush, kind: u64) -> Brush {
+    let was = b.head ?? Head {}
+    let h = Head { kind: kind, two: was.two, dirty: was.dirty, trail: 0.3 }
+    let q = Brush { round: 1.0, angle: 1.5708, ..b }
+    match kind {
+        HEAD_FILBERT => {
+            h.long = 1.55
+            q.round = 0.6
+        }
+        HEAD_FLAT => q.round = 0.28
+        HEAD_BRIGHT => {
+            h.split = 0.42
+            h.hairs = 9.0
+            h.trail = 0.0
+            q.round = 0.4
+        }
+        HEAD_ANGLED => {
+            h.slant = 0.8
+            q.round = 0.25
+            q.angle = 2.1
+        }
+        HEAD_FAN => {
+            h.split = 0.58
+            h.hairs = 15.0
+            q.round = 0.4
+        }
+        HEAD_RAKE => {
+            h.split = 0.7
+            h.hairs = 7.0
+            h.trail = 0.0
+            q.round = 0.5
+        }
+        _ => {}
+    }
+    Brush { head: .Some(h), ..q }
+}
+/// A short, straight stroke of a head, as large as its place lets it be.
+fn App.head_picture(mut a: App, from: Brush, x: f32, y: f32, w: f32, h: f32, c: Col) {
+    if a.slot + ROWS > UI_ROWS || y > a.clip.y + a.clip.h || y + h < a.clip.y { return }
+    flush(mut a, 0, 0)
+    let b = Brush { size: h * 0.8, min_size: 1.0, round: 1.0, opacity: 1.0, load: 1.0, taper_in: 0.0, taper_out: 0.0, look: Look { rough: fmin(from.look.rough, 0.3), ..from.look }, ..from }
+    if b.head is .Some(z) { b.head = .Some(Head { two: false, ..z }) }
+    let room = b.size * 0.5 * b.past_ends() + 2.0 * a.dpi
+    let id = a.slot
+    a.slot += ROWS
+    a.brush_rows(id, c, c, b, 0.37, [])
+    let s: Vec<S> = []
+    for i in 0..=6u64 { s.push(S { p: pt(mixf(x + room, x + w - room, i.to_f32() / 6.0), y + h * 0.5), f: 0.75 }) }
+    let m = Mesh {}
+    stroke_mesh(mut m, s, b, false, id.to_u32(), 11, a.art)
+    mesh_ui(mut a, m)
+}
+const HEAD_TALL: f32 = 78.0
+/// The pictures of `kinds`, four in a row. Gives the head that is chosen, and how high they are.
+pub fn App.head_tiles(mut a: App, b: Brush, kinds: [u64], x: f32, y: f32, w: f32, c: Col) -> (Brush, f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let cw = w / 4.0
+    let on = b.shown_head()
+    let r = b
+    for i in 0..kinds.len() {
+        let k = kinds[i]
+        let bx = x + (i % 4).to_f32() * cw
+        let by = y + (i / 4).to_f32() * HEAD_TALL * d
+        a.box(bx + 1.0 * d, by, cw - 6.0 * d, 54.0 * d, 9.0 * d, if on == k { t.on } else { t.field })
+        a.box(bx + 3.5 * d, by + 2.5 * d, cw - 11.0 * d, 49.0 * d, 7.0 * d, rgb(0xf4f3f0))
+        a.head_picture(b.with_head(k), bx + 5.0 * d, by + 6.0 * d, cw - 14.0 * d, 42.0 * d, c)
+        a.text_mid(3, bx + cw * 0.5 - 2.0 * d, by + 64.0 * d, HEAD_NAMES[k], if on == k { t.ink } else { t.dim })
+        let hit = a.tap(HEAD_TAP + k, bx, by, cw, (HEAD_TALL - 3.0) * d)
+        a.reads(HEAD_TAP + k, HEAD_NAMES[k])
+        if hit && on != k { r = b.with_head(k) }
+    }
+    (r, ((kinds.len() + 3) / 4).to_f32() * HEAD_TALL * d)
+}
+/// The page for oil. A brush without a head gets one as soon as its hairs part.
+pub fn App.oil_tip_page(mut a: App, from: Brush, mut p: Rows, sel: bool) -> Brush {
+    let c = if sel && a.sel.len() > 0 { a.pool[a.sel[0]].sh.sc } else { a.col }
+    let ink = if c.r + c.g + c.b > 2.2 { rgb(0x2b6bd3) } else { Col { a: 1.0, ..c } }
+    let e = a.head_tiles(from, OIL_HEADS, p.x, p.y, p.w, ink)
+    let b = e.0
+    p.y += e.1 + 6.0 * p.d
+    let h = b.head ?? Head {}
+    let split = a.slider(HEAD_SPLIT, p.x, p.next(ROW), p.w, "Split hairs", h.split, 0.0, 1.0, 1.0, 0)
+    if split != h.split {
+        if h.kind == 0 { h.kind = b.shown_head() }
+        h.split = split
+        b.head = .Some(h)
+    }
+    // Parts that only these two have; without gaps there is nothing to count.
+    if (h.kind == HEAD_FAN || h.kind == HEAD_RAKE) && h.split > 0.0 {
+        let n = std.f32.round(a.slider(HEAD_COUNT, p.x, p.next(ROW), p.w, if h.kind == HEAD_RAKE { "Teeth" } else { "Bundles of hair" }, h.bundles(), 3.0, 24.0, 1.0, 3))
+        if n != std.f32.round(h.bundles()) {
+            h.hairs = n
+            b.head = .Some(h)
+        }
+    }
+    b.round = a.slider(750, p.x, p.next(ROW), p.w, "Roundness", b.round, 0.04, 1.0, 1.0, 0)
+    // A round brush can be held any way.
+    if b.round < 0.995 { b.angle = a.slider(751, p.x, p.next(ROW), p.w, "Angle", b.angle, 0.0, 3.1415927, 1.0, 2) }
+    b
+}
+/// What is on an oil brush before it touches: two colours, or what the last stroke left. Only for the brush in hand: a stroke that is there has had its paint.
+pub fn App.oil_load_rows(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let b = from
+    let h = b.head ?? Head {}
+    if a.switch(HEAD_TWO, p.x, p.next(ROW_ON), p.w, "Both colours on the brush", h.two) { b.head = .Some(Head { two: !h.two, ..h }) }
+    if a.switch(HEAD_DIRTY, p.x, p.next(ROW_ON), p.w, "Starts with paint from the last stroke", h.dirty) { b.head = .Some(Head { dirty: !h.dirty, ..h }) }
+    // A head that says nothing leaves no trace.
+    if b.head is .Some(z) { if z.kind == 0 && !z.two && !z.dirty { b.head = .None } }
+    b
+}
+pub fn head_words(id: u64) -> (str, str) {
+    if id >= HEAD_TAP && id <= HEAD_TAP + 10 {
+        return said("", match id - HEAD_TAP {
+            1 => "Hairs in a round point. Good for most things."
+            2 => "Flat, with a round end like a tongue. Soft edges, lovely for petals and faces."
+            3 => "A straight edge. Wide across, thin along its edge."
+            4 => "Short and stiff. Thick paint with deep furrows."
+            5 => "The end is cut at an angle, for sharp corners and lines that go from thick to thin."
+            6 => "Hairs spread like a fan. Press lightly and they part: grass, hair, fur."
+            7 => "A comb: separate lines next to each other."
+            _ => "Another shape for your brush."
+        })
+    }
+    match id {
+        HEAD_SPLIT => said("", "How far the hairs stand apart. The less you press, the wider the gaps.")
+        HEAD_COUNT => said("", "Into how many parts the brush falls.")
+        HEAD_TWO => said("", "Your colour on one side of the brush, your second colour on the other.")
+        HEAD_DIRTY => said("", "The brush isn't washed between strokes: the last colours come along for a bit.")
+        _ => said("", "")
+    }
+}
+
+// ---- Another colour for a stroke that was painted with two
+/// The colours of a stroke before its first change of this kind, and what came of it last: so sliding through the colours takes nothing away for good.
+pub struct Dyed { id: u64 = 0, was: str = "", c: Col = Col {}, c2: Col = Col {}, made: str = "" }
+/// Every colour along it is some of the one, some of the other, and what the brush met. The first two change.
+fn dye_two(kept: str, c: Col, c2: Col, to: Col, to2: Col) -> str {
+    let px = oil_px(kept)
+    let a = to_pig(c)
+    let b = to_pig(c2)
+    let x = to_pig(to)
+    let y = to_pig(to2)
+    let u: [f32; 3] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    let l = u[0] * u[0] + u[1] * u[1] + u[2] * u[2]
+    for k in 0..px.len() / 4 {
+        let p = to_pig(Col { r: px[k * 4].to_f32() / 255.0, g: px[k * 4 + 1].to_f32() / 255.0, b: px[k * 4 + 2].to_f32() / 255.0 })
+        let t = if l > 0.000001 { clampf(((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1] + (p[2] - a[2]) * u[2]) / l, 0.0, 1.0) } else { 0.5 }
+        let o: [f32; 3] = [0.0, 0.0, 0.0]
+        for i in 0..3u64 { o[i] = p[i] - mixf(a[i], b[i], t) + mixf(x[i], y[i], t) }
+        let q = from_pig(o)
+        px[k * 4] = oil_byte(q.r)
+        px[k * 4 + 1] = oil_byte(q.g)
+        px[k * 4 + 2] = oil_byte(q.b)
+    }
+    pack_px(px)
+}
+/// Call it before a shape gets other colours: a stroke painted with two has them along its line too.
+pub fn App.dye_oil(mut a: App, id: u64, to: Col, to2: Col) {
+    let b = a.pool[id].sh.brush
+    if b.mode != MODE_OIL || a.pool[id].sh.oil.is_empty() || !a.pool[id].sh.stroke { return }
+    if b.head is .Some(h) { if !h.two { return } } else { return }
+    let now = a.pool[id].sh.oil.clone()
+    let at: Option<u64> = .None
+    for i in 0..a.dyes.len() { if a.dyes[i].id == id && a.dyes[i].made == now { at = .Some(i) } }
+    let k = at ?? a.dyes.len()
+    if at.is_none() {
+        // Enough for what one selects to recolour; the oldest go.
+        if a.dyes.len() > 200 { a.dyes.clear() }
+        k = a.dyes.len()
+        a.dyes.push(Dyed { id: id, was: now, c: a.pool[id].sh.sc, c2: a.pool[id].sh.sc2 })
+    }
+    let made = dye_two(a.dyes[k].was, a.dyes[k].c, a.dyes[k].c2, to, to2)
+    a.dyes[k].made = made.clone()
+    a.pool[id].sh.oil = move made
+    a.oil_place(id)
+}

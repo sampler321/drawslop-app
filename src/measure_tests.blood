@@ -1,0 +1,85 @@
+namespace drawslop
+
+test "numbers put what is selected where they say, as large as they say, and turn it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App { w: 1280.0, h: 800.0 }
+        a.sync_dirty()
+        a.reset()
+        let p = a.add(Shape { paths: [poly_path([pt(100.0, 200.0), pt(300.0, 200.0), pt(300.0, 250.0), pt(100.0, 250.0)])], fill: true, stroke: false })
+        a.sel = [p]
+        for q in [(0u64, "40", 40.0f32, 200.0f32, 200.0f32, 50.0f32), (1, "-10.5", 40.0, -10.5, 200.0, 50.0), (2, "400", 40.0, -10.5, 400.0, 100.0), (3, "50", 40.0, -10.5, 200.0, 50.0), (4, "90", 115.0, -85.5, 50.0, 200.0)] {
+            a.meas_take(q.0, q.1)
+            let b = a.meas_box()
+            assert std.f32.abs(b.0.x - q.2) < 0.1 && std.f32.abs(b.0.y - q.3) < 0.1 && std.f32.abs(b.1.x - b.0.x - q.4) < 0.1 && std.f32.abs(b.1.y - b.0.y - q.5) < 0.1
+        }
+        // By itself, and what is no number does nothing.
+        a.measure.tied = false
+        a.meas_take(2, "75")
+        let b = a.meas_box()
+        assert std.f32.abs(b.1.x - b.0.x - 75.0) < 0.1 && std.f32.abs(b.1.y - b.0.y - 200.0) < 0.1
+        let n = a.undo.len()
+        for s in ["", "-", ".", "0"] { a.meas_take(3, s) }
+        a.meas_take(2, "75")
+        assert a.undo.len() == n
+    }
+}
+test "strokes come out as wide as the number says too, with their left side where it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App { w: 1280.0, h: 800.0 }
+        a.sync_dirty()
+        a.reset()
+        let p = a.add(Shape { paths: [Path { a: [corner_at(pt(200.0, 200.0)), corner_at(pt(260.0, 240.0))] }], sc: Col {}, brush: Brush { size: 40.0 } })
+        a.sel = [p]
+        for tied in [true, false] { for q in [(2u64, "300"), (3, "150"), (2, "90")] {
+            a.measure.tied = tied
+            let was = a.meas_box()
+            let n = a.undo.len()
+            a.meas_take(q.0, q.1)
+            let b = a.meas_box()
+            let want: f32 = if q.1 == "300" { 300.0 } else { if q.1 == "150" { 150.0 } else { 90.0 } }
+            let now = if q.0 == 2 { b.1.x - b.0.x } else { b.1.y - b.0.y }
+            assert std.f32.abs(now - want) < want * 0.004 && b.0.dist(was.0) < 0.3
+            assert a.undo.len() == n + 1
+        } }
+    }
+}
+test "a number nobody finished is for nothing that is selected later, and Esc drops it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        a.sel = [lined_block(mut a, 100.0, 100.0, 100.0, 60.0)]
+        a.pop = .Measure
+        a.build_ui()
+        let typed = fn_type(mut a)
+        assert typed
+        a.pop = .None
+        a.build_ui()
+        a.sel = [lined_block(mut a, 400.0, 100.0, 100.0, 60.0)]
+        a.pop = .Measure
+        a.build_ui()
+        a.build_ui()
+        let b = a.meas_box()
+        assert std.f32.abs(b.1.x - b.0.x - 100.0) < 0.1
+        assert fn_type(mut a)
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        a.build_ui()
+        a.build_ui()
+        let c = a.meas_box()
+        assert std.f32.abs(c.1.x - c.0.x - 100.0) < 0.1 && a.pop == .Measure
+        // Enter takes it.
+        assert fn_type(mut a)
+        let _ = a.type_meas(13)
+        a.build_ui()
+        let d = a.meas_box()
+        assert std.f32.abs(d.1.x - d.0.x - 500.0) < 0.5
+    }
+}
+/// Types 500 in the field for the width.
+fn fn_type(mut a: App) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.typing = true
+    a.form.field = F_MEAS + 2
+    a.form.anew = true
+    a.build_ui()
+    for c in [53u32, 48, 48] { let _ = a.type_meas(c) }
+    a.build_ui()
+    a.measure.text == "500" && a.measure.field == 3
+}

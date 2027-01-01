@@ -1,0 +1,400 @@
+namespace drawslop
+
+fn way_words_on(line: Shape, s: str) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = text_desk()
+    let id = a.add(line.clone())
+    a.open_text()
+    type_all(mut a, s)
+    a.pop = .None
+    a.typing = false
+    a.sel.push(id)
+    a.shape_row_do(624000)
+    a.way_step()
+    a
+}
+fn thin_line(v: Vec<P>) -> Shape { Shape { paths: [Path { a: [corner_at(v[0]), corner_at(v[1])] }], brush: Brush { size: 4.0 } } }
+/// The text there is, and its letters.
+fn way_text(a: App) -> (Said, Vec<u64>) {
+    for l in a.doc.layers { for g in l.groups { if g.said.len() > 0 { return (g.said[0].clone(), g.items.clone()) } } }
+    (Said {}, [])
+}
+fn way_line_of(a: App) -> u64 {
+    for l in a.doc.layers { for i in l.items { if a.pool[i].sh.leads.is_some() { return i } } }
+    999999
+}
+/// How far the nearest node of every letter is from its line, the least and the most over all letters. Capitals stand on theirs with two feet.
+fn feet_off(a: App) -> (f32, f32) {
+    let line = a.pool[way_line_of(a)].sh.paths.clone()
+    let (lo, hi) = (1.0e9f32, 0.0f32)
+    for i in way_text(a).1 {
+        let n: f32 = 1.0e9
+        for p in nodes_of(a.pool[i].sh.paths) { n = fmin(n, nearest_on(line, p).2) }
+        lo = fmin(lo, n)
+        hi = fmax(hi, n)
+    }
+    (lo, hi)
+}
+fn way_ring(c: P, r: f32) -> Path {
+    let k = r * 0.5522848
+    Path { closed: true, a: [
+        Anchor { p: pt(c.x + r, c.y), i: pt(c.x + r, c.y - k), o: pt(c.x + r, c.y + k) }
+        Anchor { p: pt(c.x, c.y + r), i: pt(c.x + k, c.y + r), o: pt(c.x - k, c.y + r) }
+        Anchor { p: pt(c.x - r, c.y), i: pt(c.x - r, c.y + k), o: pt(c.x - r, c.y - k) }
+        Anchor { p: pt(c.x, c.y - r), i: pt(c.x - k, c.y - r), o: pt(c.x + k, c.y - r) }
+    ] }
+}
+fn way_mid(a: App) -> P {
+    let v: Vec<Path> = []
+    for i in way_text(a).1 { for q in a.pool[i].sh.paths { v.push(q.clone()) } }
+    let b = hull(v)
+    b.0.mix(b.1, 0.5)
+}
+test "words stand on a sloping line, can be typed again there, and one step takes each thing back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        // Drawn from right to left: they can still be read.
+        let a = way_words_on(thin_line([pt(1900.0, 900.0), pt(300.0, 300.0)]), "HIH")
+        let q = way_text(a).0
+        assert q.way.len() == 1 && q.way[0].flip && a.undo.len() == 2 && a.sel.len() == 3
+        let clear = q.way[0].rise * q.size
+        let f = feet_off(a)
+        assert std.f32.abs(f.0 - clear) < 0.1 && std.f32.abs(f.1 - clear) < 0.1
+        let v = way_text(a).1
+        assert a.pool[v[0]].lo.x < a.pool[v[2]].lo.x && a.pool[v[0]].lo.y < a.pool[v[2]].lo.y
+        // Typed on.
+        a.open_text()
+        a.text_menu()
+        assert a.text_.q.way.len() == 1
+        type_all(mut a, "TH")
+        assert way_text(a).0.s == "HIHTH" && way_text(a).1.len() == 5 && way_text(a).0.way.len() == 1
+        let f = feet_off(a)
+        assert std.f32.abs(f.0 - clear) < 0.1 && std.f32.abs(f.1 - clear) < 0.1
+        assert a.undo.len() == 3
+        a.do_undo()
+        a.way_step()
+        assert way_text(a).0.s == "HIH"
+        a.do_undo()
+        a.way_step()
+        assert way_text(a).0.way.len() == 0 && way_line_of(a) == 999999
+    }
+}
+test "the words go along when a node of the line is moved, also without their font, in the same step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 800.0), pt(1900.0, 800.0)]), "HIH")
+        a.text_.rows = []
+        a.text_.font = Font {}
+        let red = way_text(a).1[1]
+        a.pool[red].sh.fc = Col { r: 1.0 }
+        let clear = way_text(a).0.way[0].rise * way_text(a).0.size
+        let was = way_mid(a)
+        a.tool = .Node
+        a.sel = [way_line_of(a)]
+        let undo = a.undo.len()
+        let n = a.doc.layers[0].items.len()
+        for y in [700.0f32, 500.0, 200.0] {
+            if y == 700.0 { a.edit_sel() }
+            a.pool[a.sel[0]].sh.paths[0].a[1].p = pt(1900.0, y)
+            a.pool[a.sel[0]].sh.paths[0].a[1].i = pt(1900.0, y)
+            a.pool[a.sel[0]].sh.paths[0].a[1].o = pt(1900.0, y)
+            a.refresh_sel()
+            a.way_step()
+            let f = feet_off(a)
+            assert std.f32.abs(f.0 - clear) < 0.15 && std.f32.abs(f.1 - clear) < 0.15
+        }
+        assert way_mid(a).dist(was) > 20.0 && a.undo.len() == undo + 1 && a.doc.layers[0].items.len() == n
+        // Each letter keeps its own colour.
+        assert a.pool[way_text(a).1[1]].sh.fc.r == 1.0 && a.pool[way_text(a).1[0]].sh.fc.r < 0.5
+        // Nothing changed: nothing is done.
+        let made = a.made
+        for _ in 0..3u64 { a.way_step() }
+        assert a.made == made
+        a.do_undo()
+        a.way_step()
+        assert way_mid(a).dist(was) < 0.01
+        a.do_redo()
+        a.way_step()
+        assert way_mid(a).dist(was) > 20.0
+    }
+}
+test "around a circle the words stand outside with their middle on top, and flipped they are inside" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let c = pt(1000.0, 800.0)
+        for way in 0..2u64 {
+            let ring = way_ring(c, 500.0)
+            if way == 1 { flip_path(mut ring) }
+            let a = way_words_on(Shape { paths: [ring], fill: true, stroke: false }, "HIIH")
+            let m = way_mid(a)
+            assert std.f32.abs(m.x - c.x) < 3.0 && m.y < c.y - 500.0
+            for i in way_text(a).1 { for p in nodes_of(a.pool[i].sh.paths) { assert p.dist(c) > 499.0 } }
+            a.shape_row_do(624001)
+            let m = way_mid(a)
+            assert std.f32.abs(m.x - c.x) < 3.0 && m.y > c.y - 500.0 && m.y < c.y - 300.0
+            for i in way_text(a).1 { for p in nodes_of(a.pool[i].sh.paths) { assert p.dist(c) < 501.0 } }
+            // Straight again they are as wide as they were written.
+            a.shape_row_do(624002)
+            assert way_text(a).0.way.len() == 0
+            let low: Vec<f32> = []
+            for i in way_text(a).1 { low.push(a.pool[i].hi.y) }
+            for y in low { assert std.f32.abs(y - low[0]) < 0.1 }
+        }
+    }
+}
+test "words longer than their line go straight on, and none are lost" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 800.0), pt(420.0, 800.0)]), "HHHHHHHH")
+        let v = way_text(a).1
+        assert v.len() == 8
+        for k in 1..8u64 { assert a.pool[v[k]].lo.x > a.pool[v[k - 1]].hi.x && std.f32.abs(a.pool[v[k]].hi.y - a.pool[v[0]].hi.y) < 0.1 }
+    }
+}
+test "the handle slides the words along the line, in one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 800.0), pt(1900.0, 800.0)]), "HIH")
+        a.tool = .Select
+        let was = way_mid(a)
+        let undo = a.undo.len()
+        let .Some(k) = a.way_knob() else { assert false; return }
+        let by = 400.0 * a.zoom
+        a.press_canvas(Ev { kind: 1, x: k.1.x, y: k.1.y, p: 0.5 }, false)
+        assert a.drag == .Slide
+        for i in 1..=8u64 {
+            a.move_canvas(Ev { kind: 2, x: k.1.x + by * i.to_f32() / 8.0, y: k.1.y + 3.0, p: 0.5 }, false)
+            a.way_step()
+        }
+        a.release_canvas(Ev { kind: 3, x: k.1.x + by, y: k.1.y, p: 0.5 }, false)
+        a.way_step()
+        assert way_mid(a).dist(was.add(pt(400.0, 0.0))) < 1.0 && a.undo.len() == undo + 1
+        // Typing goes on from there.
+        a.open_text()
+        a.text_menu()
+        type_all(mut a, "I")
+        assert way_mid(a).x > was.x + 400.0
+        a.do_undo()
+        a.do_undo()
+        a.way_step()
+        assert way_mid(a).dist(was) < 0.01
+    }
+}
+test "words and line stay together when both are moved, in a copy of both, and in the file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 400.0), pt(1500.0, 800.0)]), "HIH")
+        let clear = way_text(a).0.way[0].rise * way_text(a).0.size
+        a.sel.push(way_line_of(a))
+        let m = Mat.turn_at(pt(600.0, 600.0), 0.4).then(Mat.shift(60.0, 40.0))
+        let want = m.apply(a.pool[a.sel[0]].sh.paths[0].a[0].p)
+        a.map_sel(m)
+        a.way_step()
+        assert a.pool[way_text(a).1[0]].sh.paths[0].a[0].p.dist(want) < 0.01
+        // The copy has a line of its own.
+        a.duplicate_sel()
+        a.way_step()
+        let gs = a.doc.layers[0].groups.clone()
+        assert gs.len() == 2 && gs[0].said[0].way[0].of != gs[1].said[0].way[0].of && gs[1].said[0].way[0].of > 0
+        let first = a.pool[gs[0].items[0]].sh.paths[0].a[0].p
+        assert first.dist(want) < 0.01
+        // Opened again, the line is changed: only its own words go along, and they stand on it.
+        let b = text_desk()
+        assert b.load_text(a.encode(true))
+        b.way_step()
+        let line = way_line_of(b)
+        assert b.pool[b.doc.layers[0].groups[0].items[0]].sh.paths[0].a[0].p.dist(want) < 0.01
+        let other = b.pool[b.doc.layers[0].groups[1].items[0]].sh.paths[0].a[0].p
+        b.sel = [line]
+        b.map_sel(Mat.turn_at(pt(600.0, 600.0), -0.3))
+        b.way_step()
+        let f = feet_off(b)
+        assert std.f32.abs(f.0 - clear) < 0.2 && std.f32.abs(f.1 - clear) < 0.2
+        assert b.pool[b.doc.layers[0].groups[1].items[0]].sh.paths[0].a[0].p.dist(other) < 0.01
+    }
+}
+test "without their line the words stay as they are: thrown away, cut in two, copied alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        for how in 0..3u64 {
+            let a = way_words_on(thin_line([pt(300.0, 400.0), pt(1500.0, 800.0)]), "HIH")
+            let was = way_mid(a)
+            let line = way_line_of(a)
+            if how == 0 {
+                a.sel = [line]
+                a.delete_sel()
+            }
+            if how == 1 {
+                a.mark()
+                let s = a.pool[line].sh.clone()
+                let v: Vec<u64> = []
+                for z in split_path(s.paths[0], 0.3) { v.push(a.alloc(piece_of(s, s.paths[0], z))) }
+                assert v.len() == 2
+                a.swap_in(line, v)
+            }
+            if how == 2 {
+                a.duplicate_sel()
+                let g = a.doc.layers[0].groups[1].clone()
+                assert g.said[0].way.len() == 1 && g.said[0].way[0].of == 0
+                a.doc.layers[0].groups.retain { k => k.id == g.id }
+                was = way_mid(a)
+                a.sel = [line]
+                a.map_sel(Mat.shift(0.0, 300.0))
+            }
+            a.way_step()
+            assert way_mid(a).dist(was) < 0.01
+            // And still can be typed, along the same way.
+            a.sel = way_text(a).1
+            a.open_text()
+            a.text_menu()
+            type_all(mut a, "I")
+            assert way_text(a).1.len() == 4 && way_text(a).0.way.len() == 1 && way_mid(a).dist(was) < 120.0
+        }
+    }
+}
+test "moved off by hand the words keep that distance, and a letter thrown away stays away when the line changes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 800.0), pt(1900.0, 800.0)]), "HIHIH")
+        a.map_sel(Mat.shift(30.0, -50.0))
+        a.way_step()
+        let was = way_mid(a)
+        let gone = way_text(a).1[2]
+        let right = a.pool[way_text(a).1[3]].lo.x
+        a.sel = [gone]
+        a.delete_sel()
+        a.way_step()
+        assert way_text(a).1.len() == 4
+        a.sel = [way_line_of(a)]
+        a.map_sel(Mat.shift(0.0, 200.0))
+        a.way_step()
+        assert way_mid(a).dist(was.add(pt(0.0, 200.0))) < 0.1 && std.f32.abs(a.pool[way_text(a).1[2]].lo.x - right) < 0.1
+    }
+}
+test "text that is not on a line is written in files as before, and a broken line in a file does no harm" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "HI")
+        let s = a.encode(true)
+        assert !s.contains("\"way\"") && !s.contains("\"leads\"")
+        let bad: Vec<OnLine> = [OnLine {}, OnLine { of: 3, at: [1.0, 2.0] }, OnLine { of: 1, at: [0.0, 0.0, 0.0], seen: [P {}] }, OnLine { path: Path { a: [Anchor {}, Anchor {}], closed: true }, at: [0.0, 0.0, 1.0, 1.0, 0.0, 1.0], seen: [P {}, P {}], on: [P {}, P {}, P {}] }]
+        for w in bad {
+            let b = text_desk()
+            let _ = b.add(Shape { leads: .Some(1) })
+            assert b.load_text(s)
+            b.doc.layers[0].groups[0].said[0].way = [w.clone()]
+            b.sel = b.doc.layers[0].groups[0].items.clone()
+            b.tool = .Select
+            b.way_step()
+            b.way_overlay(Col {})
+            for id in [624001u64, 624002] { b.shape_row_do(id) }
+            b.way_step()
+            b.open_text()
+            b.text_menu()
+            type_all(mut b, "I")
+            assert way_text(b).1.len() == 3
+        }
+    }
+}
+test "the line is asked for with a tap, and a line of its own it is not" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        let _ = a.add(thin_line([pt(300.0, 1200.0), pt(1900.0, 1200.0)]))
+        a.open_text()
+        type_all(mut a, "HI")
+        a.pop = .None
+        // It is in the list of the button Shape.
+        assert a.shape_rows()[0].0 == 624000
+        a.shape_row_do(624000)
+        assert a.way.ask
+        let p = a.screen(pt(900.0, 1200.0))
+        a.press_canvas(Ev { kind: 1, x: p.x, y: p.y, p: 0.5 }, false)
+        a.release_canvas(Ev { kind: 3, x: p.x, y: p.y, p: 0.5 }, false)
+        a.way_step()
+        assert !a.way.ask && way_text(a).0.way.len() == 1 && a.sel.len() == 2
+        // Beside everything: nothing happens, and the text stays picked.
+        a.shape_row_do(624002)
+        a.shape_row_do(624000)
+        let p = a.screen(pt(900.0, 100.0))
+        a.press_canvas(Ev { kind: 1, x: p.x, y: p.y, p: 0.5 }, false)
+        a.release_canvas(Ev { kind: 3, x: p.x, y: p.y, p: 0.5 }, false)
+        a.way_step()
+        assert !a.way.ask && way_text(a).0.way.len() == 0 && a.sel.len() == 2
+    }
+}
+test "a shape made from the line does not take the words along" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(Shape { paths: [way_ring(pt(1000.0, 800.0), 500.0)], fill: true, stroke: false }, "HI")
+        let was = way_mid(a)
+        let s = a.pool[way_line_of(a)].sh.clone()
+        let _ = a.add(cut_like(s, [way_ring(pt(400.0, 400.0), 200.0)]))
+        a.way_step()
+        assert way_text(a).0.way[0].of > 0 && way_mid(a).dist(was) < 0.01
+    }
+}
+test "an extra outline around words on a line goes along with them, and is no letter" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 800.0), pt(1900.0, 800.0)]), "HIH")
+        live_settle(mut a)
+        a.live_edge()
+        live_settle(mut a)
+        a.live_shut()
+        assert a.live_firsts(0, 0).len() == 3 && a.doc.layers[0].groups[0].items.len() == 6
+        let clear = way_text(a).0.way[0].rise * way_text(a).0.size
+        let letter = a.pool[a.live_firsts(0, 0)[1]].sh.paths[0].a[0].p
+        // The line is turned.
+        a.sel = [way_line_of(a)]
+        a.map_sel(Mat.turn_at(pt(300.0, 800.0), -0.4))
+        a.way_step()
+        live_settle(mut a)
+        assert live_true(a) && a.live_copies(0, 0).len() == 3 && way_text(a).0.way[0].at.len() == 9
+        let line = a.pool[way_line_of(a)].sh.paths.clone()
+        for i in a.live_firsts(0, 0) {
+            let n: f32 = 1.0e9
+            for p in nodes_of(a.pool[i].sh.paths) { n = fmin(n, nearest_on(line, p).2) }
+            assert std.f32.abs(n - clear) < 0.2
+        }
+        // The handle, and typing on.
+        let was = a.pool[a.live_firsts(0, 0)[1]].sh.paths[0].a[0].p
+        assert was.dist(letter) > 10.0
+        a.sel = a.doc.layers[0].groups[0].items.clone()
+        a.tool = .Select
+        let .Some(k) = a.way_knob() else { assert false; return }
+        let undo = a.undo.len()
+        a.press_canvas(Ev { kind: 1, x: k.1.x, y: k.1.y, p: 0.5 }, false)
+        for i in 1..=4u64 {
+            a.move_canvas(Ev { kind: 2, x: k.1.x + 30.0 * i.to_f32(), y: k.1.y - 12.0 * i.to_f32(), p: 0.5 }, false)
+            a.way_step()
+            let _ = a.live_step()
+            assert a.live_copies(0, 0).len() == 3 && live_true(a)
+        }
+        a.release_canvas(Ev { kind: 3, x: k.1.x + 120.0, y: k.1.y - 48.0, p: 0.5 }, false)
+        a.way_step()
+        live_settle(mut a)
+        assert a.undo.len() == undo + 1 && live_true(a) && a.pool[a.live_firsts(0, 0)[1]].sh.paths[0].a[0].p.dist(was) > 100.0
+        a.open_text()
+        a.text_menu()
+        type_all(mut a, "I")
+        a.way_step()
+        live_settle(mut a)
+        assert a.live_firsts(0, 0).len() == 4 && a.live_copies(0, 0).len() == 4 && way_text(a).0.way[0].at.len() == 12 && live_true(a)
+    }
+}
+test "copies that a repeat makes of the line lead no words" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = way_words_on(thin_line([pt(300.0, 800.0), pt(1500.0, 800.0)]), "HIH")
+        let was = way_mid(a)
+        a.sel = [way_line_of(a)]
+        a.live_repeat()
+        live_settle(mut a)
+        a.way_step()
+        let n: u64 = 0
+        for i in a.doc.layers[0].items { if a.pool[i].sh.leads.is_some() { n += 1 } }
+        assert n == 1 && way_text(a).0.way[0].of > 0 && way_mid(a).dist(was) < 0.01
+    }
+}

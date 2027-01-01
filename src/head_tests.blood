@@ -1,0 +1,269 @@
+/// Heads of live brushes: brushes without one stay as they were, and a head comes back from a file and turns over in a mirror.
+namespace drawslop
+
+fn read_brush(s: str) -> Brush { if (try std.json.decode<Brush>(s)).ok() is .Some(b) { b } else { Brush {} } }
+test "a brush without a head says nothing about it, and one with a head keeps it" {
+    let b = Brush { mode: MODE_OIL, size: 30.0 }
+    assert !std.json.encode(b).contains("head")
+    assert b.head_kind() == 0 && b.in_mirror(Mat { a: -1.0 }).head.is_none()
+    let h = Brush { head: .Some(Head { kind: HEAD_ANGLED, slant: 0.7, split: 0.25, hairs: 9.0 }), ..b }
+    let z = read_brush(std.json.encode(h))
+    assert std.json.encode(z) == std.json.encode(h) && z.head_kind() == HEAD_ANGLED
+    // Something a later version wrote is passed over, as an older one passes over the head.
+    let later = read_brush(std.json.encode(h).replace("\"slant\"", "\"soon\""))
+    assert later.head_kind() == HEAD_ANGLED && later.size == 30.0
+}
+test "a mirror image holds its head the other way round, a turned one turns it along" {
+    let b = Brush { mode: MODE_OIL, angle: 0.4, head: .Some(Head { kind: HEAD_ANGLED, slant: 0.7 }) }
+    let m = b.in_mirror(Mat { a: -1.0 })
+    assert (m.head ?? Head {}).slant == 0.0 - 0.7 && std.f32.abs(m.angle - (3.1415927 - 0.4)) < 0.001
+    let t = b.in_mirror(Mat.turn_at(pt(5.0, 9.0), 1.0))
+    assert (t.head ?? Head {}).slant == 0.7 && std.f32.abs(t.angle - 1.4) < 0.001
+    assert b.in_mirror(Mat {}).angle == 0.4
+    assert Brush { angle: 0.4 }.in_mirror(Mat { a: -1.0 }).angle == 0.4
+}
+fn level_line(y: f32, f: f32, x1: f32) -> Vec<S> {
+    let q: Vec<S> = []
+    for i in 0..=60u64 { q.push(S { p: pt(mixf(60.0, x1, i.to_f32() / 60.0), y), w: 1.0, f: f }) }
+    q
+}
+fn oil_of(name: str) -> Brush {
+    for p in presets() { if p.name == name { return p.b } }
+    Brush {}
+}
+fn oily_cells(q: Bed) -> f32 {
+    let n: f32 = 0.0
+    for i in 0..q.w * q.h { if q.c[i * 4 + 3] > 0.0 { n += 1.0 } }
+    n
+}
+test "where a rake or a fan has gaps it picks nothing up and lays nothing down" {
+    let red = rgb(0xc02020)
+    for name in ["Live Oil Rake", "Live Oil Fan"] {
+        let b = Brush { round: 1.0, size: 80.0, min_size: 1.0, ..oil_of(name) }
+        let full = Brush { head: .None, ..b }
+        let sums: Vec<f32> = []
+        for e in [b, full] {
+            let q = Bed.sized(700.0, 300.0)
+            let o = Carry.start(e, red, 0.3)
+            o.run(mut q, spine(level_line(150.0, 0.35, 600.0), e, false), e, true)
+            sums.push(oily_cells(q))
+        }
+        // Clearly less than a closed brush, but paint all the same.
+        assert sums[0] < sums[1] * 0.8 && sums[0] > sums[1] * 0.2
+        let q = Bed.sized(700.0, 300.0)
+        for i in 0..q.w * q.h { q.c[i * 4 + 3] = 1.0 }
+        let o = Carry.start(b, red, 0.3)
+        o.run(mut q, spine(level_line(150.0, 0.35, 600.0), b, false), b, true)
+        let clean: u64 = 0
+        for j in 0..TRACKS { if o.fill[j] < 0.05 {
+            clean += 1
+            for i in 0..3u64 { assert std.f32.abs(o.deep[j * 3 + i] - o.own[i]) < 0.3 }
+        } }
+        // A fan has more bundles than there are tracks to follow, so few of those are wholly between two.
+        if name == "Live Oil Rake" { assert clean > 2 }
+    }
+}
+test "the ends: a tongue reaches furthest in its middle, a slanted one on one side" {
+    let f = Head { kind: HEAD_FILBERT }
+    assert f.past(0.0, 1.0, 0.3) > 1.4 && f.past(0.95, 1.0, 0.3) < 0.6 && f.past(1.0, 1.0, 0.3) == 0.0
+    let s = Head { kind: HEAD_ANGLED, slant: 0.8 }
+    assert s.past(1.0, 1.0, 0.0) > s.past(-1.0, 1.0, 0.0) + 1.5
+    assert s.past(1.0, -1.0, 0.0) < s.past(-1.0, -1.0, 0.0) - 1.5
+    // The band has room for all of it, whatever is in the file.
+    for k in 1..=12u64 { for g in [-9.0f32, 0.0, 0.8, 9.0] { for l in [-3.0f32, 0.0, 1.5, 50.0] {
+        let b = Brush { mode: MODE_OIL, head: .Some(Head { kind: k, slant: g, long: l, hairs: 900.0, split: 5.0 }) }
+        let h = b.head ?? Head {}
+        for i in 0..=20u64 { for side in [-1.0f32, 1.0] {
+            let v = i.to_f32() / 10.0 - 1.0
+            let e = h.past(v, side, 0.4)
+            assert e >= 0.0 && e <= b.past_ends() + 0.001
+            assert h.bundles() <= 24.0
+        } }
+    } } }
+}
+test "old oil: the same row, band and paint as a brush that knows nothing of heads" {
+    let b = Brush { mode: MODE_OIL, size: 40.0, look: Look { rough: 0.35 } }
+    let g = b.head_row(lie_row([], b, 1.0, false))
+    assert g.follow == 0.0 && g.rough == 0.0 && g.scale == 1.0 && g.amount == 0.5 && g.seed == 0.0
+    assert b.past_ends() == 1.0 && b.lag() == 0.0
+    let m = Mesh {}
+    oil_mesh(mut m, level_line(100.0, 0.5, 400.0), b, false, 3, 0.0)
+    let e = seg_box(m.v, m.segs[0])
+    assert e.0.x == 40.0 && e.1.x == 420.0
+    // A head that says nothing of its shape is as good as none.
+    let z = Brush { head: .Some(Head { dirty: true }), ..b }
+    assert oil_cover(z, 0.1, 9.0) == oil_cover(b, 0.1, 9.0) && z.past_ends() == 1.0 && z.head_row(GShape {}).follow == 0.0
+}
+test "a live stroke of every new oil is the finished one, also with hairs that trail" {
+    for name in ["Live Oil Filbert", "Live Oil Angled", "Live Oil Fan", "Live Oil Rigger", "Live Oil Two-colour"] {
+        let b = Brush { taper_in: 0.0, taper_out: 0.0, size: 24.0, ..oil_of(name) }
+        assert b.lag() > 0.0
+        let q: Vec<S> = []
+        for k in 0..300u64 { q.push(S { p: pt(300.0 + 200.0 * std.f32.sin(k.to_f32() * 0.03), 300.0 + 150.0 * std.f32.sin(k.to_f32() * 0.08)), w: 0.8, f: 0.5 }) }
+        let k = LiveRun {}
+        let out: Vec<Vtx> = []
+        let at: u64 = 0
+        let reach: f32 = 1.0
+        while at < q.len() {
+            let to = if at + 7 > q.len() { q.len() } else { at + 7 }
+            let tail: Vec<S> = []
+            if to < q.len() { tail.push(S { p: q[to - 1].p.add(pt(4.0, 5.0)), w: 1.0, f: 1.0 }) }
+            reach = fmax(k.len - 9.0, 1.0)
+            let m = k.oil_on(q[at..to], tail, b, 3, 1.7, reach)
+            out.truncate(k.sure[0])
+            for e in m.v { out.push(e) }
+            k.sure[0] += m.segs[0].count
+            at = to
+        }
+        let m = Mesh {}
+        oil_mesh(mut m, q, b, false, 3, reach)
+        assert m.v.len() == out.len() && out.len() > 1000
+        for i in 0..out.len() { assert std.f32.abs(m.v[i].x - out[i].x) + std.f32.abs(m.v[i].y - out[i].y) + std.f32.abs(m.v[i].u - out[i].u) + std.f32.abs(m.v[i].a - out[i].a) < 0.001 }
+    }
+}
+test "hairs lag behind in a turn, never far, and lie straight again after it" {
+    let b = Brush { mode: MODE_OIL, size: 20.0, head: .Some(Head { kind: HEAD_FLAT, trail: 0.5 }) }
+    let q: Vec<S> = []
+    for i in 0..40u64 { q.push(S { p: pt(i.to_f32() * 3.0, 0.0), w: 1.0, f: 0.6 }) }
+    for i in 1..60u64 { q.push(S { p: pt(117.0, i.to_f32() * 3.0), w: 1.0, f: 0.6 }) }
+    let r = spine(q, b, false)
+    let straight_on = spine(q, Brush { head: .None, ..b }, false)
+    let most: f32 = 1.0
+    for i in 0..r.len() {
+        assert std.f32.abs(r[i].d.len() - 1.0) < 0.001
+        most = fmin(most, r[i].d.dot(straight_on[i].d))
+    }
+    assert most > 0.8 && most < 0.9
+    assert r[r.len() - 1].d.dot(pt(0.0, 1.0)) > 0.999
+}
+test "two colours lie side by side, are kept with the stroke, and can both be changed" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let blue = rgb(0x2050c0)
+    let gold = rgb(0xe0b020)
+    let b = Brush { min_size: 1.0, round: 1.0, ..oil_of("Live Oil Two-colour") }
+    let q = Bed.sized(700.0, 300.0)
+    let o = Carry.start(b, blue, 0.3)
+    o.load_two(gold, false)
+    o.run(mut q, spine(level_line(150.0, 0.7, 600.0), b, false), b, true)
+    let kept = o.keep(540.0)
+    let px = oil_px(kept)
+    assert px.len() > TRACKS * 8
+    let end = px.len() - TRACKS * 4
+    assert px[end + 2] < 90 && px[end] > 180 && px[end + (TRACKS - 1) * 4 + 2] > 150 && px[end + (TRACKS - 1) * 4] < 80
+    // In a mirror the sides change.
+    let z = Carry.start(b, blue, 0.3)
+    z.load_two(gold, true)
+    assert std.f32.abs(z.c[0] - z.own[0]) < 0.01 && std.f32.abs(o.each[(TRACKS - 1) * 3] - o.own[0]) < 0.01
+    let a = App { w: 1200.0, h: 800.0 }
+    a.sync_dirty()
+    a.reset()
+    let i = a.alloc(Shape { paths: [Path { a: [corner_at(pt(60.0, 150.0)), corner_at(pt(600.0, 150.0))] }], sc: blue, sc2: gold, brush: b, oil: kept, seed: 0.3 })
+    assert a.pool[i].oil.n > 0
+    let green = rgb(0x20a040)
+    // Through a colour that is the same as the other and on: nothing of the two gets lost.
+    a.dye_oil(i, gold, gold)
+    a.pool[i].sh.sc = gold
+    a.dye_oil(i, green, gold)
+    a.pool[i].sh.sc = green
+    let n = oil_px(a.pool[i].sh.oil)
+    assert n.len() == px.len()
+    assert n[end + (TRACKS - 1) * 4 + 1] > 120 && n[end + (TRACKS - 1) * 4 + 2] < 110 && n[end] > 180
+    // Back again: as it was, but for rounding.
+    a.dye_oil(i, blue, gold)
+    let back = oil_px(a.pool[i].sh.oil)
+    for k in 0..px.len() { assert (back[k].to_i64() - px[k].to_i64()) < 4 && (px[k].to_i64() - back[k].to_i64()) < 4 }
+} }
+test "an unwashed brush begins with what was left in it and paints itself clean" {
+    let b = Brush { min_size: 1.0, head: .Some(Head { dirty: true }), ..oil_of("Live Oil Round") }
+    let red = to_pig(rgb(0xc02020))
+    let left: Vec<f32> = []
+    for _ in 0..TRACKS { for i in 0..3u64 { left.push(red[i]) } }
+    let o = Carry.start(b, rgb(0x2050c0), 0.3)
+    o.soil_with(left)
+    o.soil_with([1.0])
+    let q = Bed.sized(900.0, 300.0)
+    o.run(mut q, spine(level_line(150.0, 0.7, 800.0), b, false), b, true)
+    let px = oil_px(o.keep(740.0))
+    assert px[0] > px[2] && px[px.len() - TRACKS * 4 + 2] > px[px.len() - TRACKS * 4]
+}
+test "when the picture of oil colours is full, strokes that are gone make room, and then all keep fewer colours" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = App { w: 1200.0, h: 800.0 }
+    a.sync_dirty()
+    a.reset()
+    let one: Vec<u8> = Vec.filled(1000 * TRACKS * 4, 90)
+    let kept = pack_px(one)
+    let s = Shape { paths: [Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(90.0, 0.0))] }], brush: Brush { mode: MODE_OIL }, oil: kept }
+    // Eight shelves do to see it.
+    let rows: u64 = 8
+    a.oils.most = rows * TRACKS
+    for _ in 0..rows / 2 { let _ = a.alloc(s.clone()) }
+    for i in 0..a.pool.len() { a.pool[i].free = true }
+    for _ in 0..rows { let _ = a.alloc(s.clone()) }
+    for i in 0..a.pool.len() { if !a.pool[i].free { assert a.pool[i].oil.n > 1 } }
+    assert a.oils.turn > 0 && a.oils.turn < 4
+} }
+test "a head picked in the Studio brings its own shape and keeps how the brush mixes" {
+    let old = oil_of("Live Oil Chunky")
+    assert old.shown_head() == HEAD_ROUND && oil_of("Live Oil Flat").shown_head() == HEAD_FLAT
+    for k in OIL_HEADS {
+        let b = old.with_head(k)
+        assert b.shown_head() == k && b.size == old.size && b.wet == old.wet && b.look.amount == old.look.amount
+        assert !head_words(HEAD_TAP + k).1.is_empty()
+    }
+    for id in [HEAD_SPLIT, HEAD_COUNT, HEAD_TWO, HEAD_DIRTY] { assert !explain(id, "", .Brush).1.is_empty() }
+}
+test "in Illustrator a fan keeps its gaps, and a brush with two colours its colours" {
+    for name in ["Live Oil Fan", "Live Oil Rake", "Live Oil Scumble"] { assert oil_of(name).gappy() && !drags(Shape { brush: oil_of(name), oil: "x" }) }
+    for name in ["Live Oil Round", "Live Oil Flat", "Live Oil Filbert", "Live Oil Two-colour"] { assert !oil_of(name).gappy() && drags(Shape { brush: oil_of(name), oil: "x" }) }
+    // Two heads are two brushes there.
+    assert look_key(oil_of("Live Oil Fan")) != look_key(oil_of("Live Oil Fan").with_head(HEAD_RAKE))
+}
+/// kind, v, l, how much paint, seed; then what the text of the shader gives for bundle, parted and headed there.
+test "what one sees and what the brush picks up go by the same sums" {
+    let heads: [Head; 6] = [Head { kind: 2, split: 0.05 }, Head { kind: 3, split: 0.3 }, Head { kind: 4, split: 0.42, hairs: 9.0 }, Head { kind: 5, split: 0.06, hairs: 12.0, slant: 0.8 }, Head { kind: 6, split: 0.58, hairs: 15.0 }, Head { kind: 7, split: 0.7, hairs: 7.0 }]
+    for e in [
+        (2u64, -0.83f32, 0.0f32, 1.0f32, 0.37f32, 0.5311f32, 0.0054f32, 0.8645f32),
+        (2, 0.12, 3.4, 0.6, 0.37, 0.2045, 0.0340, 1.5388),
+        (2, 0.57, 21.5, 0.3, 0.911, 0.2101, 0.0491, 1.2735),
+        (3, -0.83, 0.0, 1.0, 0.37, 0.5311, 0.0321, 0.3300),
+        (3, 0.12, 3.4, 0.6, 0.37, 0.2045, 0.2041, 0.3300),
+        (3, 0.57, 21.5, 0.3, 0.911, 0.2101, 0.2949, 0.3300),
+        (4, -0.83, 0.0, 1.0, 0.37, 0.4656, 0.0450, 0.2255),
+        (4, 0.12, 3.4, 0.6, 0.37, 0.5771, 0.2857, 0.2360),
+        (4, 0.57, 21.5, 0.3, 0.911, 0.5256, 0.4128, 0.2027),
+        (5, -0.83, 0.0, 1.0, 0.37, 0.5438, 0.0064, 0.2360),
+        (5, 0.12, 3.4, 0.6, 0.37, 0.6544, 0.0408, 0.9960),
+        (5, 0.57, 21.5, 0.3, 0.911, 0.9417, 0.0590, 1.3560),
+        (6, -0.83, 0.0, 1.0, 0.37, 0.0159, 0.2285, 0.8610),
+        (6, 0.12, 3.4, 0.6, 0.37, 0.6723, 0.3189, 1.3091),
+        (6, 0.57, 21.5, 0.3, 0.911, 0.2513, 0.7534, 1.0421),
+        (7, -0.83, 0.0, 1.0, 0.37, 0.9984, 0.4141, 0.4237),
+        (7, 0.12, 3.4, 0.6, 0.37, 0.1762, 0.6534, 0.3869),
+        (7, 0.57, 21.5, 0.3, 0.911, 0.8972, 0.5597, 0.2899)
+    ] {
+        let h = heads[e.0 - 2]
+        assert std.f32.abs(h.bundle(e.1, e.2, e.4) - e.5) < 0.001
+        assert std.f32.abs(h.parted(e.1, e.2, e.3, e.4) - e.6) < 0.001
+        assert std.f32.abs(h.past(e.1, 1.0, e.4) - e.7) < 0.001
+    }
+}
+test "hairs that trail never tear a stroke open, in a tight curve or at a corner" {
+    let b = Brush { mode: MODE_OIL, size: 60.0, head: .Some(Head { kind: HEAD_FAN, split: 0.5, trail: 0.5 }) }
+    let q: Vec<S> = []
+    for i in 0..120u64 { q.push(S { p: pt(i.to_f32() * 2.0, 40.0 * std.f32.sin(i.to_f32() * 0.1)), w: 1.0, f: 0.6 }) }
+    for i in 1..30u64 { q.push(S { p: pt(238.0, 40.0 * std.f32.sin(11.9) + i.to_f32() * 4.0), w: 1.0, f: 0.6 }) }
+    let m = Mesh {}
+    oil_mesh(mut m, q, b, false, 3, 0.0)
+    // Every piece begins with the side the one before it ended with.
+    for k in 1..m.v.len() / 3 {
+        let all = false
+        for i in 0..3u64 { for j in 0..3u64 {
+            let x = m.v[k * 3 + i]
+            let y = m.v[k * 3 - 3 + j]
+            if std.f32.abs(x.x - y.x) + std.f32.abs(x.y - y.y) < 0.01 { all = true }
+        } }
+        assert all
+    }
+}
+test "no brush with a head has a slider that does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for name in ["Live Oil Fan", "Live Oil Angled"] { assert studio_liars(oil_of(name)) == "" } }
+}

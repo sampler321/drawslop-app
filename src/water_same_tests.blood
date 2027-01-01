@@ -1,0 +1,34 @@
+/// The live water there was before brushes had heads stays what it was, dot for dot. The numbers come from the code of before.
+namespace drawslop
+
+priv fn print_of(mut h: u64, v: u64) { h = (h * 1000003 + v % 1000003 + 7) % 999999999989 }
+priv fn old_water(size: f32, flow: f32, n: u64) -> u64 {
+    let b = Brush { mode: MODE_WATER, size: size, min_size: 0.6, opacity: flow, smooth: 0.25 }
+    let p = Pool {}
+    p.suit(size, 1600.0)
+    let h: u64 = 1469
+    for k in 0..2u64 {
+        let q: Vec<S> = []
+        for i in 0..n {
+            let t = i.to_f32()
+            q.push(S { p: pt(100.0 + t * 4.0, 120.0 + k.to_f32() * 30.0 + (i % 9).to_f32() * 3.0), w: 0.6 + 0.05 * (i % 7).to_f32(), f: 0.4 + 0.05 * (i % 7).to_f32() })
+        }
+        let d = Drip { lines: [spine(q, b, false)], start: true, due: 3 }
+        d.rounded()
+        p.stroke(d.lines[0], b, rgb(if k == 0 { 0x2040c0 } else { 0xd0a020 }), 20)
+        for c in soak_text([d], 0, 5, 9).chars() { print_of(mut h, c.to_u64()) }
+        let m = Mesh {}
+        stroke_mesh(mut m, q, b, false, 1, 77, [])
+        for v in m.v { print_of(mut h, (v.x * 64.0 + 100000.0).to_u64() * 7 + (v.y * 64.0 + 100000.0).to_u64()) }
+    }
+    for _ in 0..30u64 { p.tick() }
+    for v in p.c { print_of(mut h, (v * 65536.0 + 100000.0).to_u64()) }
+    let px: Vec<u8> = Vec.filled(p.w * p.h * 4, 0)
+    p.pixels(pig_table(), mut px, 0, 0, p.w, p.h)
+    for v in px { print_of(mut h, v.to_u64()) }
+    h
+}
+test "live water without a head is what it was before there were heads" {
+    let got = [old_water(40.0, 1.0, 40), old_water(150.0, 0.45, 30)]
+    assert got[0] == 751509034076 && got[1] == 133099646228
+}
