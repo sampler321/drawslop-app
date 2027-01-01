@@ -6,9 +6,10 @@
 namespace drawslop
 
 /// own: it keeps its own ground. What shows inside paint, rubs out or smudges in it has to do with the paint of the group only, not with what lies under it.
+/// said: what is written in it, when its shapes are the letters of a text, see wording.blood.
 /// id is its own in the whole drawing. gap: the shape that keeps the place of a hidden group.
 @derive(std.Json)
-pub struct Group { id: u64 = 0, name: str = "", hide: bool = false, lock: bool = false, gap: u64 = 0, items: Vec<u64> = [], own: bool = false }
+pub struct Group { id: u64 = 0, name: str = "", hide: bool = false, lock: bool = false, gap: u64 = 0, items: Vec<u64> = [], own: bool = false, @std.Json(omit_empty) said: Vec<Said> = [] }
 
 /// A shape with nothing in it.
 pub fn is_gap(s: Shape) -> bool { !s.fill && !s.stroke && s.paths.len() == 0 && s.tex.is_empty() && s.burn.len() == 0 }
@@ -176,7 +177,7 @@ pub fn App.groups_among(a: App, ids: Vec<u64>) -> Vec<Group> {
         if !some { continue }
         let mine = a.ticked(g.items)
         for i in 0..ids.len() { if mine[ids[i]] { at.push(i) } }
-        if at.len() == g.items.len() { v.push(Group { name: g.name.clone(), lock: false, items: move at, id: g.id, own: g.own }) }
+        if at.len() == g.items.len() { v.push(Group { name: g.name.clone(), lock: false, items: move at, id: g.id, own: g.own, said: g.said.clone() }) }
     } }
     v
 }
@@ -186,7 +187,8 @@ pub fn App.regroup(mut a: App, l: u64, from: Vec<Group>, ids: Vec<u64>, own: boo
         let v: Vec<u64> = []
         for k in g.items { if k < ids.len() { v.push(ids[k]) } }
         if v.len() == 0 { continue }
-        let made = Group { id: if own { g.id } else { a.new_group_id() }, name: if own { g.name.clone() } else { a.copy_name(g.name) }, items: move v, own: g.own }
+        let v_all = v.len() == g.items.len()
+        let made = Group { id: if own { g.id } else { a.new_group_id() }, name: if own { g.name.clone() } else { a.copy_name(g.name) }, items: move v, own: g.own, said: if v_all { g.said.clone() } else { [] } }
         a.doc.layers[l].groups.push(move made)
     }
 }
@@ -729,7 +731,9 @@ pub fn App.group_tag(mut a: App) {
 pub fn App.group_words(a: App) -> Vec<(u64, str)> {
     let mask: (u64, str) = if a.is_tied() { (9110, "Remove mask") } else { (9109, if a.tying { "Tap the shape" } else { "Mask inside" }) }
     let own: (u64, str) = (3830, "Gradient")
-    if a.sel_group().is_some() { [(9102, "Ungroup"), (9103, "Hide"), (9104, "Lock"), mask, own] } else { [(9101, "Group"), mask, own] }
+    let tint: (u64, str) = (3855, "Colours")
+    if a.text_group().is_some() { return [(9111, "Edit text"), (9102, "Ungroup"), (9103, "Hide"), (9104, "Lock"), mask, own, tint] }
+    if a.sel_group().is_some() { [(9102, "Ungroup"), (9103, "Hide"), (9104, "Lock"), mask, own, tint] } else { [(9101, "Group"), mask, own, tint] }
 }
 pub fn App.group_do(mut a: App, id: u64) needs { Host, std.tasks.Tasks } {
     let one = a.sel_group()
@@ -748,7 +752,9 @@ pub fn App.group_do(mut a: App, id: u64) needs { Host, std.tasks.Tasks } {
         9106 => a.free_all(false)
         9109 => a.tie_ask()
         9110 => a.untie()
+        9111 => a.open_text()
         3830 => a.grad_open()
+        3855 => a.pop = if a.pop == .Tint { .None } else { .Tint }
         _ => {}
     }
 }

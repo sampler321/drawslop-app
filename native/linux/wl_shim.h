@@ -40,6 +40,10 @@ void    dslx_wl_idle(void);
 void    dslx_wl_frame_ask(void);
 void    dslx_wl_frame_wait(uint32_t most_ms);
 int32_t dslx_wl_pop_event(DsEv *out);
+/* The clipboard, see ds_clip. take: the file that was made for it in this folder, or that it names. give: a PNG. Both answer whether it worked. */
+void    dslx_clip_mine(void);
+int32_t dslx_clip_take(const char *dir, char *path, size_t n);
+int32_t dslx_clip_give(const char *png);
 #ifdef __cplusplus
 }
 #endif
