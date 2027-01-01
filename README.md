@@ -12,25 +12,6 @@ A vector drawing app for iPad, Android tablets, Windows, Mac and Linux that feel
 
 Downloads: <https://drawslop.pages.dev>. What does not work yet: [docs/KNOWN-PROBLEMS.md](docs/KNOWN-PROBLEMS.md).
 
-## Open it on a Mac
-
-Drawslop is not registered with Apple, so macOS stops it the first time. You only do this once:
-
-1. Open `Drawslop-mac.dmg` and drag Drawslop to Applications.
-2. Open it there. macOS says it was "Not Opened": click **Done**.
-3. Open System Settings → Privacy & Security, scroll down to Drawslop, click **Open Anyway** and confirm.
-
-**Why?** Registering costs $99 a year, and Drawslop is free, so we do not pay it.
-
-**Is it safe?** The source is here and GitHub builds the released app from it, but you have to trust us and this download more than with a registered app:
-
-- Apple has not scanned it for malware, and cannot block it later if something turns out to be wrong.
-- macOS cannot tell who made it. If someone replaced the download with a harmful one, the warning would look the same. So only get it from <https://drawslop.pages.dev> or the releases here. `SHA256SUMS.txt` in each release shows whether a file is the one that was released.
-- Updates inside the app are checked against a list on our website, not by Apple. Someone who took over the website could send you a harmful one.
-- Like many Mac apps from outside the App Store, it is not sandboxed: it can reach most of what your account can.
-
-**Open Anyway** is only for Drawslop. It does not turn off the protection of your Mac for other apps.
-
 ## Try it
 
 1. Pick a brush (B), draw, and hold still at the end of a stroke to snap it to a clean shape.
@@ -87,7 +68,7 @@ native/android/build.sh       # target/android/Drawslop.apk, signed with a key m
 **Mac** (experimental, macOS 14 or newer, Apple and Intel processors; needs Xcode's command line tools):
 
 ```sh
-native/mac/build.sh           # target/mac/Drawslop.app, and a .dmg and .zip of it
+native/mac/build.sh           # target/mac/Drawslop.app
 ```
 
 **Linux** (experimental, 64-bit Intel/AMD or ARM; Wayland or X11, needs OpenGL ES 3.2):
