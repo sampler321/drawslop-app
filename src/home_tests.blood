@@ -240,19 +240,19 @@ test "brush, size and colours are back after a restart" {
     }
 }
 test "the title of the home page never runs under the buttons" {
-    // A whole window, half an iPad, a third of one; "Your drawings" is about 130 wide.
-    assert home_fits(1194.0, 130.0, HOME_BAR) && !home_fits(600.0, 130.0, HOME_BAR)
-    assert home_fits(507.0, 130.0, HOME_BAR_SMALL) && !home_fits(320.0, 130.0, HOME_BAR_SMALL)
+    // A whole window, an iPad that stands, half of one, a third of one; "Your drawings" is about 130 wide.
+    assert home_bar_for(1194.0, 130.0) == 0 && home_bar_for(810.0, 130.0) == 1 && home_bar_for(507.0, 130.0) == 2
+    assert home_fits(507.0, 130.0, 2) && !home_fits(320.0, 130.0, 2)
     // Even there the buttons stay clear of the arrow back, which ends at 54.
-    assert 320.0 - 32.0 - HOME_BAR_SMALL[0] - HOME_BAR_SMALL[1] - HOME_BAR_SMALL[2] >= 54.0
+    assert 320.0 - 16.0 - bar_width(2) >= 54.0
 }
 test "a set renamed only in capitals leaves no second file where the disk tells them apart" {
     // This disk does, as on tablets; that of a Mac or a PC does not.
-    provide { Host, std.sys.MemFs } {
+    provide { Host, std.sys.MemFs, std.tasks.PoolTasks } {
         let a = desk_of("capitals")
         a.sets = ["ink"]
         a.presets.push(Preset { name: "Pen", group: 6 })
-        a.keep_group(6)
+        assert a.keep_group(6)
         a.name_it(3, 6)
         for c in letters("Ink") { let _ = a.type_in(c) }
         a.name_done(true)
@@ -326,7 +326,7 @@ test "brushes and palettes that can not be read are put by, not written over" {
         assert a.toast.starts_with("Your own brushes could not be read")
         a.load_paints()
         assert a.pal.k.sets.len() == 1
-        a.keep_brushes()
+        assert a.keep_brushes()
         for n in ["brushes.json", "paints.json"] { assert ((try std.sys.Fs.read_text("${a.data}/damaged $n")).ok() ?? "") == "{\"half\":[1,2" }
         // What is right stays where it is.
         a.toast = ""

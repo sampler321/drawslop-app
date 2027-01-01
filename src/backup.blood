@@ -1,0 +1,601 @@
+/// A backup of your drawings, brushes and settings in a folder you choose, and getting it back. It goes one way, never throws anything away there, and never writes over a drawing here.
+/// Everything lies in "Drawslop backup", in a folder for each device, and there in one for each month: what changed in January is in January, and only replaced within that month.
+/// So older states stay, without anything ever being cleared out.
+namespace drawslop
+
+pub const BACKUP: str = "Drawslop backup"
+/// What counts as a setting. Only files named here go along: a folder of the app can hold things that are nobody else's business, such as a key. A new file with settings has to be added here.
+pub const SETTINGS: [str; 11] = [
+    "pens.json", "gestures.json", "keys2.json",
+    "shelf.json", "paints.json", "keys.json", "export.json", "inside.json", "simplify.json", "hand.json", "brush-shader.hlsl"
+]
+fn is_setting(n: str) -> bool {
+    for q in SETTINGS { if q == n { return true } }
+    false
+}
+/// Where settings wait that were brought back: they are put in place at the next start, before anything is read.
+const WAITING: str = "Settings to bring back"
+const BEFORE: str = "Settings from before"
+const BACK_GONE: str = "I can't reach the folder"
+const BACK_FULL: str = "I can't write in the folder. Is it full?"
+const BACK_NONE: str = "There is no backup in that folder"
+/// How long the other thread works at it in one go, in nanoseconds. A file is never cut in two.
+const BACK_NS: i64 = 400000000
+
+/// What was copied: a file in the folder of the app, its date and size then, and where the copy is. pics: what a set of brushes needs besides.
+@derive(std.Json)
+pub struct Copied { name: str = "", at: i64 = 0, len: u64 = 0, to: str = "", @std.Json(omit_empty) pics: Vec<u64> = [] }
+/// Kept in backup.json, on this device only. called: the name of the folder for people. mine: the folder of this device in it, id tells it from another one of that name.
+@derive(std.Json)
+pub struct BackNote { v: u64 = 1, folder: str = "", called: str = "", mine: str = "", id: str = "", last: i64 = 0, count: u64 = 0, done: Vec<Copied> = [] }
+/// Lies in the backup itself, in the folder of the device: whose it is, and from when every drawing is. of, ver: for a version somebody gave a name, which drawing it is of and that name.
+@derive(std.Json)
+pub struct BackDate { to: str = "", at: i64 = 0, @std.Json(omit_empty) of: str = "", @std.Json(omit_empty) ver: str = "" }
+@derive(std.Json)
+pub struct BackList { v: u64 = 1, id: str = "", files: Vec<BackDate> = [] }
+/// Something in a backup. dev: the device it is from. rel: where, seen from that one's folder. newest: no later one of that name. here: 0 not in your drawings, 1 one of that name is, 2 the same one is.
+pub struct Found { dev: str = "", kind: str = "", rel: str = "", name: str = "", month: str = "", at: i64 = 0, len: u64 = 0, newest: bool = false, here: u64 = 0, of: str = "", ver: str = "" }
+pub struct BackDue { src: str = "", kind: str = "", at: i64 = 0, len: u64 = 0, of: str = "", ver: str = "" }
+/// What it goes by in the list of what was copied. A version with another name is another one.
+fn BackDue.key(q: BackDue) -> str { if q.ver.is_empty() { q.src.clone() } else { "${q.src}|${q.ver}" } }
+/// The name of its copy, without the ending.
+fn BackDue.stem(q: BackDue) -> str { if q.ver.is_empty() { back_stem(q.src) } else { safe_name("${q.of}, ${q.ver}") } }
+/// A drawing that came back and has no name here yet.
+/// pile: the folder on the home page it was in.
+pub struct Returned { file: str = "", name: str = "", at: i64 = 0, pile: str = "" }
+/// A version that came back: where it lies now, of which drawing, from when and its name. And under which name a drawing came back.
+pub struct BackVersion { file: str = "", of: str = "", at: i64 = 0, ver: str = "" }
+pub struct BackNamed { from: str = "", to: str = "" }
+/// Of the folders on the home page only who is in which one; a backup of a newer version may say more.
+@derive(std.Json)
+pub struct PileName { id: u64 = 0, name: str = "" }
+@derive(std.Json)
+pub struct PilePlace { name: str = "", pile: u64 = 0 }
+@derive(std.Json)
+pub struct PileList { piles: Vec<PileName> = [], places: Vec<PilePlace> = [] }
+/// Work for the other thread, which goes there and back until all is done. what: 0 make a backup, 1 look what is in one, 2 bring back.
+pub struct BackTask {
+    what: u64 = 0, data: str = "", sys: u64 = 0, zone: i64 = 0, wall: i64 = 0, folder: str = "", called: str = "", note: BackNote = BackNote {}
+    begun: bool = false, done: bool = false, why: str = "", at: u64 = 0, all: u64 = 0, made: u64 = 0, bad: Vec<str> = [], row: u64 = 0
+    list: BackList = BackList {}, have: std.Map<str, u64> = std.Map.new(), due: Vec<BackDue> = []
+    found: Vec<Found> = [], same: u64 = 0, came: Vec<Returned> = [], crates: Vec<Crate> = [], own: Vec<BrushFile> = [], shapes: Vec<Keepsake> = [], fonts: u64 = 0, settings: u64 = 0, piles: PileList = PileList {}, vers: Vec<BackVersion> = [], got: Vec<BackNamed> = []
+}
+
+// ---- The folder. On a tablet only the system can reach it, see ds_backup in native/host.h; elsewhere it is a folder like any other.
+fn back_place(folder: str, rel: str) -> str { "$folder\n$rel" }
+fn back_reach(folder: str) -> bool needs { Depot, std.sys.Fs } {
+    if folder.is_empty() { return false }
+    match Depot.backup(0, folder, "") {
+        1 => true
+        0 => false
+        _ => if (try std.sys.Fs.stat(folder)).ok() is .Some(s) { s.kind is .Dir } else { false }
+    }
+}
+/// Copies a file into it. What is there under that name stays whole until the new one is.
+fn back_put(file: str, folder: str, rel: str) -> bool needs { Depot, std.sys.Fs } {
+    match Depot.backup(1, file, back_place(folder, rel)) {
+        1 => return true
+        0 => return false
+        _ => {}
+    }
+    let to = "$folder/$rel"
+    let _ = try std.sys.Fs.make_dir_all(cut_text(to, 0, to.rfind("/") ?? 0))
+    let part = "$to.part"
+    if copy_over(file, part) && (try std.sys.Fs.rename(part, to)).is_ok() { return true }
+    let _ = try std.sys.Fs.remove(part)
+    false
+}
+/// Copies a file piece by piece, so a large one does not have to fit in memory. Blood's own way needs a newer Android than many tablets have.
+fn copy_over(from: str, to: str) -> bool needs { std.sys.Fs } { (try copy_all(from, to)).ok() ?? false }
+fn copy_all(from: str, to: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = std.sys.Fs.open(from, .Read)?
+    defer std.sys.Fs.close_quiet(move a)
+    let b = std.sys.Fs.open(to, .Truncate)?
+    let ok = (try copy_into(a, b)).ok() ?? false
+    // Some drives only say when a file is closed that it did not fit.
+    std.sys.Fs.close(move b)?
+    ok
+}
+fn copy_into(a: std.os.Fd, b: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = std.sys.Fs.size(a)?
+    let at: u64 = 0
+    while at < n {
+        let k = if n - at < 4194304 { n - at } else { 4194304 }
+        std.sys.Fs.write_all(b, std.sys.Fs.read_exact_at(a, at, k)?)?
+        at += k
+    }
+    std.sys.Fs.size(b)? == n
+}
+fn back_get(folder: str, rel: str, file: str) -> bool needs { Depot, std.sys.Fs } {
+    match Depot.backup(2, back_place(folder, rel), file) {
+        1 => true
+        0 => false
+        _ => copy_over("$folder/$rel", file)
+    }
+}
+/// All files in a part of it with their sizes, by where they are seen from there. None when it is not there.
+fn back_files(folder: str, rel: str, data: str) -> Option<std.Map<str, u64>> needs { Depot, std.sys.Fs } {
+    let o: std.Map<str, u64> = std.Map.new()
+    let aside = "$data/Previews/backup.list"
+    let _ = try std.sys.Fs.make_dir_all("$data/Previews")
+    match Depot.backup(3, back_place(folder, rel), aside) {
+        0 => return .None
+        1 => {
+            let t = drawn_text(aside) ?? return .None
+            let _ = try std.sys.Fs.remove(aside)
+            for l in t.lines() { if (try l.split_once("\t")).ok() is .Some(p) { o.insert(p.after.clone(), std.num.parse_u64(p.before) ?? 0) } }
+        }
+        _ => {
+            let top = if rel.is_empty() { folder.clone() } else { "$folder/$rel" }
+            if !there(top) { return .None }
+            back_walk(top, "", 0, mut o)
+        }
+    }
+    .Some(o)
+}
+fn back_walk(top: str, rel: str, deep: u64, mut o: std.Map<str, u64>) needs { std.sys.Fs } {
+    if deep > 4 { return }
+    for e in (try std.sys.Fs.list(if rel.is_empty() { top.clone() } else { "$top/$rel" })).ok() ?? [] {
+        let at = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind is .Dir { back_walk(top, at, deep + 1, mut o) } else { if e.kind is .File { if (try std.sys.Fs.stat("$top/$at")).ok() is .Some(s) { o.insert(at, s.len) } } }
+    }
+}
+/// Where the backups start: in the folder itself when that is called so.
+fn back_base(called: str) -> str { if called == BACKUP { "" } else { BACKUP.clone() } }
+fn in_there(base: str, rel: str) -> str { if base.is_empty() { rel.clone() } else { "$base/$rel" } }
+
+// ---- What there is to copy
+fn month_of(at: i64, zone: i64) -> str {
+    let d = std.time.at_offset(std.time.Timestamp { ns: at }, zone).date
+    let m = d.month.to_u64()
+    if m < 10 { "${d.year}-0$m" } else { "${d.year}-$m" }
+}
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+pub fn month_words(m: str) -> str {
+    let p = m.split_once("-") ?? return m.clone()
+    let k = std.num.parse_u64(p.after) ?? 0
+    if k < 1 || k > 12 { m.clone() } else { "${MONTHS[k - 1]} ${p.before}" }
+}
+fn is_month(m: str) -> bool { m.len() == 7 && m.byte(4) == 45 && month_words(m) != m }
+/// The name a device gets in a backup. Nothing about its owner.
+pub fn device_word(sys: u64) -> str {
+    match sys {
+        ON_WINDOWS => "Windows PC"
+        ON_ANDROID => "Android tablet"
+        ON_LINUX => "Linux computer"
+        ON_MAC => "Mac"
+        _ => "iPad"
+    }
+}
+fn back_note(mut v: Vec<BackDue>, data: str, src: str, kind: str) needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat("$data/$src")).ok() is .Some(s) { if s.kind is .File && s.len > 0 { v.push(BackDue { src: src.clone(), kind: kind.clone(), at: s.modified.ns, len: s.len }) } }
+}
+/// Everything that belongs in a backup, and nothing else: the small things first, then the drawings, the newest first.
+pub fn back_scan(data: str) -> Vec<BackDue> needs { std.sys.Fs } {
+    let v: Vec<BackDue> = []
+    for n in SETTINGS { back_note(mut v, data, n, "Settings") }
+    back_note(mut v, data, "library.json", "Folders")
+    back_note(mut v, data, "brushes.json", "Brushes")
+    for dir in ["Brushes", "Shapes", "Fonts", "Drawings"] {
+        let some: Vec<BackDue> = []
+        for e in (try std.sys.Fs.list("$data/$dir")).ok() ?? [] {
+            if e.name.starts_with(".") || !(e.kind is .File) { continue }
+            let ours = match dir {
+                "Brushes" => e.name.ends_with(".slopbrush")
+                "Shapes" => e.name.ends_with(".slopshape")
+                "Fonts" => is_font(e.name)
+                _ => e.name.ends_with(".slop")
+            }
+            if ours { back_note(mut some, data, "$dir/${e.name}", dir) }
+        }
+        some.sort_by { x, y => if x.at > y.at { Ordering.Less } else { if x.at < y.at { Ordering.Greater } else { if x.src < y.src { Ordering.Less } else { Ordering.Greater } } } }
+        for q in some { v.push(q.clone()) }
+    }
+    // Versions somebody gave a name. Those the app keeps by itself stay out: they would make a backup many times as large, and the months are there.
+    for d in (try std.sys.Fs.list("$data/Earlier")).ok() ?? [] {
+        if !(d.kind is .Dir) || d.name.starts_with(".") { continue }
+        for q in early_in("$data/Earlier/${d.name}") { if !q.name.is_empty() && q.len > 0 { v.push(BackDue { src: "Earlier/${d.name}/${q.file}", kind: "Versions", at: q.at, len: q.len, of: d.name.clone(), ver: q.name.clone() }) } }
+    }
+    v
+}
+fn has_bytes(b: [u8], what: str) -> bool { std.bytes.find(b, 0, b.len(), what) < b.len() }
+/// The text right after the first `what`, up to the next quote.
+fn said_after(b: [u8], what: str) -> bool {
+    let at = std.bytes.find(b, 0, b.len(), what) + what.len()
+    at < b.len() && b[at] != 34
+}
+/// Whether a drawing names pictures that lie elsewhere on this device. A copy of it on another one would miss them. Quotes inside names are written with a \, so this finds only what is meant.
+pub fn lacks_pictures(b: [u8]) -> bool {
+    has_bytes(b, "\"far\":true") || has_bytes(b, "],\"photo\":\"\"") && said_after(b, "\"photo\":{\"file\":\"") || has_bytes(b, "\"skin\":\"\",\"here\":") && said_after(b, "\"skin\":\"")
+}
+/// The same drawing with all its pictures inside. An earlier version that was opened as a copy only named them.
+pub fn completed(t: str, data: str) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks } {
+    let f = read_doc(t) ?? return .None
+    for i in 0..f.tips.len() { f.tips[i] = carried(f.tips[i], data) }
+    for i in 0..f.grains.len() { f.grains[i] = carried(f.grains[i], data) }
+    if f.photo.is_empty() && !f.doc.photo.file.is_empty() { f.photo = packed_photo(data, f.doc.photo.file) }
+    if f.skin.is_empty() && !f.doc.skin.is_empty() { f.skin = packed_photo(data, f.doc.skin) }
+    f.here = Here {}
+    .Some(std.json.encode(f))
+}
+fn pics_of(f: BrushFile) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for q in f.tips { if q.far && !o.contains(q.key) { o.push(q.key) } }
+    for q in f.grains { if q.far && !o.contains(q.key) { o.push(q.key) } }
+    o
+}
+
+// ---- Making one
+/// What the thread does that nothing else waits for: a part of a backup, or whatever else there is.
+pub fn long_job(move j: Job) -> Result_ needs { Depot, std.sys.Fs, std.tasks.Tasks } {
+    match move j {
+        .Backup { t } => .Backed { t: back_round(move t) }
+        other => do_job(move other)
+    }
+}
+/// One go of whatever the task is.
+pub fn back_round(move task: BackTask) -> BackTask needs { Depot, std.sys.Fs, std.tasks.Tasks } {
+    let t = move task
+    let from = std.perf.now_ns()
+    if !t.begun {
+        t.begun = true
+        match t.what {
+            0 => back_begin(mut t)
+            1 => back_look(mut t)
+            _ => back_ready(mut t)
+        }
+        if t.why.is_empty() && t.what != 1 { t.all = t.due.len() + (if t.what == 2 { t.found.len() } else { 0 }) }
+    }
+    while t.at < t.all && t.why.is_empty() {
+        let i = t.at
+        t.at += 1
+        if t.what == 0 { back_step(mut t, i) } else { bring_step(mut t, i) }
+        if (std.perf.now_ns() - from).to_i64() > BACK_NS { break }
+    }
+    t.done = t.at >= t.all || !t.why.is_empty()
+    if t.what == 0 { back_end(mut t) }
+    if t.what == 2 && t.done { bring_end(mut t) }
+    t
+}
+fn back_begin(mut t: BackTask) needs { Depot, std.sys.Fs } {
+    if !back_reach(t.folder) {
+        t.why = BACK_GONE.clone()
+        return
+    }
+    let base = back_base(t.called)
+    let all = back_files(t.folder, base, t.data) ?? std.Map.new<str, u64>()
+    let _ = try std.sys.Fs.make_dir_all("${t.data}/Previews")
+    if t.note.id.is_empty() { t.note.id = "${mark_of("${t.wall} ${std.perf.now_ns()} ${t.data}")}" }
+    // Our own folder there, when it still is ours.
+    let mine = t.note.mine.clone()
+    if !mine.is_empty() {
+        let some = false
+        for k in all.keys_view() { some = some || k.starts_with("$mine/") }
+        if !some { t.note.done.clear() } else { if all.contains("$mine/list.json") {
+            let aside = "${t.data}/Previews/backup.part"
+            if !back_get(t.folder, in_there(base, "$mine/list.json"), aside) {
+                t.why = BACK_GONE.clone()
+                return
+            }
+            // One that can not be read was ours and broke off; one with another number belongs to somebody else.
+            if (try std.json.decode<BackList>(drawn_text(aside) ?? "")).ok() is .Some(l) {
+                if l.id == t.note.id { t.list = l.clone() } else { mine = "" }
+            }
+            let _ = try std.sys.Fs.remove(aside)
+        } }
+    }
+    if mine.is_empty() {
+        t.note.done.clear()
+        let n: u64 = 1
+        let word = device_word(t.sys)
+        mine = word.clone()
+        let taken = true
+        while taken {
+            taken = false
+            for k in all.keys_view() { taken = taken || k.lower().starts_with("${mine.lower()}/") }
+            if taken {
+                n += 1
+                mine = "$word $n"
+            }
+        }
+        t.note.mine = mine.clone()
+    }
+    t.list.id = t.note.id.clone()
+    for k in all.keys_view() { if k.starts_with("$mine/") { t.have.insert(cut_text(k, mine.len() + 1, k.len()).lower(), all.lookup(k) ?? 0) } }
+    let now = back_scan(t.data)
+    let was: std.Map<str, u64> = std.Map.new()
+    for i in 0..t.note.done.len() { was.insert(t.note.done[i].name.clone(), i) }
+    let still: std.Set<str> = std.Set.new()
+    for q in now {
+        let _ = still.insert(q.key())
+        if was.lookup(q.key()) is .Some(i) {
+            let d = t.note.done[i].clone()
+            let good = d.at == q.at && d.len == q.len && t.have.contains(d.to.lower())
+            for k in d.pics { good = good && t.have.contains("brushes/pics/$k.px") }
+            if good { continue }
+        }
+        t.due.push(q.clone())
+    }
+    // What is no longer here is no longer followed: another drawing that gets its name later never takes the place of its copy.
+    t.note.done.retain { q => still.contains(q.name) }
+    if !all.contains("Read me.txt") {
+        let aside = "${t.data}/Previews/backup.part"
+        if (try std.sys.write_text(aside, BACK_README)).is_ok() { let _ = back_put(aside, t.folder, in_there(base, "Read me.txt")) }
+        let _ = try std.sys.Fs.remove(aside)
+    }
+}
+const BACK_README: str = "Copies that Drawslop made of your drawings, brushes and settings.\n\nEach device has a folder of its own. In it every month has one: what changed in that month is there as it was last.\nDrawslop never throws anything away here. You can: folders of old months are safe to delete.\n\nTo get something back: open Drawslop, tap the house, the dots, Backup, and then Bring back. A drawing (.slop) can also be opened by itself.\n"
+fn back_there(t: BackTask, rel: str) -> str { in_there(back_base(t.called), "${t.note.mine}/$rel") }
+/// Copies one file. What could not be read or written is noted, and the rest goes on.
+fn back_step(mut t: BackTask, i: u64) needs { Depot, std.sys.Fs, std.tasks.Tasks } {
+    let q = t.due[i].clone()
+    let stem = q.stem()
+    let aside = "${t.data}/Previews/backup.part"
+    let file = "${t.data}/${q.src}"
+    let pics: Vec<u64> = []
+    let good = true
+    if q.kind == "Drawings" || q.kind == "Versions" {
+        let b = (try std.sys.Fs.read(file)).ok() ?? []
+        // A damaged file never takes the place of a good copy.
+        good = b.len() > 2 && b[0] == 123
+        if good && lacks_pictures(b) { if completed(std.text.from_utf8_lossy(b), t.data) is .Some(s) {
+            good = (try std.sys.write_text(aside, s)).is_ok()
+            file = aside.clone()
+        } }
+    }
+    if q.kind == "Brushes" {
+        if (try std.json.decode<BrushFile>(drawn_text(file) ?? "")).ok() is .Some(f) { pics = pics_of(f) } else { good = false }
+    }
+    if !good {
+        let _ = try std.sys.Fs.remove(aside)
+        t.bad.push(stem)
+        return
+    }
+    // The pictures first: a set in the backup always has them.
+    for k in pics {
+        let rel = "Brushes/pics/$k.px"
+        let size = if (try std.sys.Fs.stat(pic_path(t.data, k))).ok() is .Some(s) { s.len } else { 0 }
+        if size == 0 || (t.have.lookup(rel.lower()) ?? 0) == size { continue }
+        if !back_put(pic_path(t.data, k), t.folder, back_there(t, rel)) { return back_failed(mut t, stem) }
+        t.have.insert(rel.lower(), size)
+    }
+    let size = if (try std.sys.Fs.stat(file)).ok() is .Some(s) { s.len } else { 0 }
+    let at = if q.at > 0 { q.at } else { t.wall }
+    let dir = "${q.kind}/${month_of(at, t.zone)}"
+    let to = ""
+    for d in t.note.done { if d.name == q.key() && d.to.starts_with("$dir/") { to = d.to.clone() } }
+    let copied = false
+    if to.is_empty() {
+        let v = q.src.split("/")
+        let name = v[v.len() - 1].clone()
+        let end = cut_text(name, name.rfind(".") ?? name.len(), name.len())
+        to = "$dir/$stem$end"
+        let n: u64 = 1
+        while t.have.lookup(to.lower()) is .Some(k) {
+            // The very same one: it was copied, and the note of that got lost.
+            if k == size && back_same(t, to, file) {
+                copied = true
+                break
+            }
+            n += 1
+            to = "$dir/$stem $n$end"
+        }
+    }
+    let ok = copied || back_put(file, t.folder, back_there(t, to))
+    let _ = try std.sys.Fs.remove(aside)
+    if !ok { return back_failed(mut t, stem) }
+    t.row = 0
+    t.made += 1
+    t.have.insert(to.lower(), size)
+    let key = q.key()
+    t.note.done.retain { d => d.name != key }
+    t.note.done.push(Copied { name: key, at: q.at, len: q.len, to: to.clone(), pics: move pics })
+    t.list.files.retain { d => d.to != to }
+    t.list.files.push(BackDate { to: to, at: at, of: q.of.clone(), ver: q.ver.clone() })
+}
+fn back_same(t: BackTask, rel: str, file: str) -> bool needs { Depot, std.sys.Fs } {
+    let other = "${t.data}/Previews/backup.same"
+    let same = false
+    if back_get(t.folder, back_there(t, rel), other) { same = ((try std.sys.Fs.read(other)).ok() ?? []) == ((try std.sys.Fs.read(file)).ok() ?? []) }
+    let _ = try std.sys.Fs.remove(other)
+    same
+}
+fn back_failed(mut t: BackTask, name: str) needs { Depot, std.sys.Fs } {
+    let _ = try std.sys.Fs.remove("${t.data}/Previews/backup.part")
+    t.bad.push(name.clone())
+    t.row += 1
+    if !back_reach(t.folder) { t.why = BACK_GONE.clone() } else { if t.row > 2 || t.at >= t.all && t.made == 0 { t.why = BACK_FULL.clone() } }
+}
+/// Notes what is there, after every go: whatever happens next, little is done twice.
+fn back_end(mut t: BackTask) needs { Depot, std.sys.Fs } {
+    if t.made > 0 {
+        let aside = "${t.data}/Previews/backup.part"
+        // A backup without its list can still be brought back, only the dates are less exact then.
+        if (try std.sys.write_text(aside, std.json.encode(t.list))).is_ok() { let _ = back_put(aside, t.folder, back_there(t, "list.json")) }
+        let _ = try std.sys.Fs.remove(aside)
+    }
+    if t.done && t.why.is_empty() {
+        t.note.last = t.wall
+        t.note.count = 0
+        for d in t.note.done { if d.name.starts_with("Drawings/") { t.note.count += 1 } }
+    }
+    if !t.note.mine.is_empty() { keep_note(t.data, t.note) }
+}
+fn keep_note(data: str, n: BackNote) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic("$data/backup.json", std.json.encode(n)) }
+/// The name of a file without its folder and its ending, whatever that is.
+fn back_stem(p: str) -> str {
+    let v = p.split("/")
+    let n = v[v.len() - 1].clone()
+    cut_text(n, 0, n.rfind(".") ?? n.len())
+}
+
+// ---- What is in one
+/// Every device that has a backup there, and everything in them.
+fn back_look(mut t: BackTask) needs { Depot, std.sys.Fs } {
+    if !back_reach(t.folder) {
+        t.why = BACK_GONE.clone()
+        return
+    }
+    let all = back_all(mut t) ?? std.Map.new<str, u64>()
+    let here: std.Map<str, u64> = std.Map.new()
+    for e in (try std.sys.Fs.list("${t.data}/Drawings")).ok() ?? [] { if (try std.sys.Fs.stat("${t.data}/Drawings/${e.name}")).ok() is .Some(s) { here.insert(e.name.lower(), s.len) } }
+    let dates: std.Map<str, u64> = std.Map.new()
+    let known: Vec<BackDate> = []
+    for k in all.keys_view() {
+        if !k.ends_with("list.json") || k.split("/").len() > 2 { continue }
+        let aside = "${t.data}/Previews/backup.part"
+        if back_get(t.folder, in_there(t.called, k), aside) { if (try std.json.decode<BackList>(drawn_text(aside) ?? "")).ok() is .Some(l) {
+            let dev = cut_text(k, 0, k.len() - "list.json".len())
+            for d in l.files {
+                dates.insert("$dev${d.to}", known.len())
+                known.push(d.clone())
+            }
+        } }
+        let _ = try std.sys.Fs.remove(aside)
+    }
+    for k in all.keys_view() {
+        let v = k.split("/")
+        // Right in the folder of a device, when that one was picked.
+        let p: u64 = if v.len() == 3 && is_month(v[1]) { 0 } else { if v.len() == 4 && is_month(v[2]) { 1 } else { 9 } }
+        if p == 9 { continue }
+        let kind = v[p].clone()
+        let file = v[p + 2].clone()
+        let good = match kind {
+            "Drawings" | "Versions" => file.ends_with(".slop")
+            "Brushes" => file.ends_with(".slopbrush") || file == "brushes.json"
+            "Shapes" => file.ends_with(".slopshape")
+            "Fonts" => is_font(file)
+            "Settings" => is_setting(file)
+            "Folders" => file == "library.json"
+            _ => false
+        }
+        if !good || file.starts_with(".") { continue }
+        let len = all.lookup(k) ?? 0
+        let same: u64 = if here.lookup(file.lower()) is .Some(n) { if n == len { 2 } else { 1 } } else { 0 }
+        let d = if dates.lookup(k) is .Some(i) { known[i].clone() } else { BackDate {} }
+        t.found.push(Found { of: d.of.clone(), ver: d.ver.clone(), dev: if p == 1 { v[0].clone() } else { "" }, kind: kind, rel: "${v[p]}/${v[p + 1]}/$file", name: back_stem(file), month: v[p + 1].clone(), at: d.at, len: len, here: if v[p] == "Drawings" { same } else { 0 } })
+    }
+    // The newest on top; within a month by their dates.
+    t.found.sort_by { x, y => if x.month != y.month { if x.month > y.month { Ordering.Less } else { Ordering.Greater } } else { if x.at != y.at { if x.at > y.at { Ordering.Less } else { Ordering.Greater } } else { if x.rel < y.rel { Ordering.Less } else { Ordering.Greater } } } }
+    let seen: std.Set<str> = std.Set.new()
+    for i in 0..t.found.len() { t.found[i].newest = seen.insert("${t.found[i].dev}/${t.found[i].kind}/${back_file(t.found[i].rel).lower()}") }
+    if t.found.len() == 0 { t.why = BACK_NONE.clone() }
+}
+fn back_file(rel: str) -> str {
+    let v = rel.split("/")
+    v[v.len() - 1].clone()
+}
+/// All files of the backups in the folder. From here on t.called is where they start, so that nobody has to find out again.
+fn back_all(mut t: BackTask) -> Option<std.Map<str, u64>> needs { Depot, std.sys.Fs } {
+    let base = back_base(t.called)
+    if back_files(t.folder, base, t.data) is .Some(m) {
+        t.called = base
+        return .Some(m)
+    }
+    // The folder of one device was picked. Any other folder is not searched: it can be somebody's whole disk.
+    let aside = "${t.data}/Previews/backup.part"
+    let one = back_get(t.folder, "list.json", aside)
+    let _ = try std.sys.Fs.remove(aside)
+    t.called = ""
+    if one { back_files(t.folder, "", t.data) } else { .None }
+}
+
+// ---- Bringing back
+/// `found` is what was chosen and `called` where the backups start, as back_look left it.
+fn back_ready(mut t: BackTask) needs { Depot, std.sys.Fs } {
+    if !back_reach(t.folder) {
+        t.why = BACK_GONE.clone()
+        return
+    }
+    let _ = try std.sys.Fs.remove_tree("${t.data}/Previews/back")
+    if !(try std.sys.Fs.make_dir_all("${t.data}/Previews/back/Settings")).is_ok() { t.why = "There is no room for it here" }
+}
+fn bring_step(mut t: BackTask, i: u64) needs { Depot, std.sys.Fs, std.tasks.Tasks } {
+    let q = t.found[i].clone()
+    let dev = in_there(t.called, if q.dev.is_empty() { "" } else { "${q.dev}/" })
+    if !dev.is_empty() && !dev.ends_with("/") { dev = "$dev/" }
+    let name = back_file(q.rel)
+    if q.kind == "Settings" {
+        let to = "${t.data}/Previews/back/Settings/$name"
+        if is_setting(name) && back_get(t.folder, "$dev${q.rel}", to) && ((try std.sys.Fs.read(to)).ok() ?? []).len() > 1 {
+            t.settings += 1
+            return
+        }
+        let _ = try std.sys.Fs.remove(to)
+        return bring_failed(mut t, q)
+    }
+    let file = "${t.data}/Previews/back/$i"
+    if !back_get(t.folder, "$dev${q.rel}", file) { return bring_failed(mut t, q) }
+    let keep = false
+    match q.kind {
+        "Drawings" => {
+            let b = (try std.sys.Fs.read(file)).ok() ?? []
+            if b.len() < 3 || b[0] != 123 { t.bad.push(q.name.clone()) } else { if on_shelf(b, t.data) { t.same += 1 } else {
+                keep = true
+                t.came.push(Returned { file: file.clone(), name: q.name.clone(), at: q.at, pile: t.piles.pile_of(q.name) })
+            } }
+        }
+        "Versions" => {
+            let b = (try std.sys.Fs.read(file)).ok() ?? []
+            keep = b.len() > 2 && b[0] == 123
+            if keep { t.vers.push(BackVersion { file: file.clone(), of: q.of.clone(), at: q.at, ver: q.ver.clone() }) }
+        }
+        "Brushes" => {
+            if (try std.json.decode<BrushFile>(drawn_text(file) ?? "")).ok() is .Some(f) {
+                let _ = try std.sys.Fs.make_dir_all("${t.data}/Brushes/pics")
+                for k in pics_of(f) {
+                    let had = if (try std.sys.Fs.stat(pic_path(t.data, k))).ok() is .Some(s) { s.len > 0 } else { false }
+                    let part = "$file.px"
+                    if !had && back_get(t.folder, "${dev}Brushes/pics/$k.px", part) { let _ = try std.sys.Fs.rename(part, pic_path(t.data, k)) }
+                }
+                let s = read_set(drawn_text(file) ?? "") ?? BrushFile {}
+                if name == "brushes.json" { t.own.push(move s) } else { t.crates.push(Crate { path: file.clone(), name: q.name.clone(), file: .Some(s) }) }
+            } else { t.bad.push(q.name.clone()) }
+        }
+        "Folders" => if (try std.json.decode<PileList>(drawn_text(file) ?? "")).ok() is .Some(p) { t.piles = p.clone() }
+        "Shapes" => if (try std.json.decode<Keepsake>(drawn_text(file) ?? "")).ok() is .Some(s) { t.shapes.push(s.clone()) } else { t.bad.push(q.name.clone()) }
+        "Fonts" => {
+            let to = "${t.data}/Fonts/$name"
+            let _ = try std.sys.Fs.create_dir("${t.data}/Fonts")
+            if !there(to) { if (try std.sys.Fs.rename(file, to)).is_ok() { t.fonts += 1 } else { t.bad.push(q.name.clone()) } }
+        }
+        _ => {}
+    }
+    if !keep { let _ = try std.sys.Fs.remove(file) }
+}
+fn bring_failed(mut t: BackTask, q: Found) needs { Depot, std.sys.Fs } {
+    t.bad.push(q.name.clone())
+    if !back_reach(t.folder) { t.why = BACK_GONE.clone() }
+}
+/// The name of the folder a drawing was in, empty for none.
+fn PileList.pile_of(l: PileList, name: str) -> str {
+    for p in l.places { if p.name == name { for q in l.piles { if q.id == p.pile && p.pile > 0 { return q.name.clone() } } } }
+    ""
+}
+/// Whether your drawings have this very one, whatever it is called.
+fn on_shelf(b: Vec<u8>, data: str) -> bool needs { std.sys.Fs } {
+    for e in (try std.sys.Fs.list("$data/Drawings")).ok() ?? [] {
+        if !e.name.ends_with(".slop") { continue }
+        let p = "$data/Drawings/${e.name}"
+        let n = if (try std.sys.Fs.stat(p)).ok() is .Some(s) { s.len } else { 0 }
+        if n == b.len() && ((try std.sys.Fs.read(p)).ok() ?? []) == b { return true }
+    }
+    false
+}
+fn bring_end(mut t: BackTask) needs { std.sys.Fs } {
+    if t.settings == 0 || !t.why.is_empty() { return }
+    // All of them or none: they belong together.
+    let _ = try std.sys.Fs.remove_tree("${t.data}/$WAITING")
+    if !(try std.sys.Fs.rename("${t.data}/Previews/back/Settings", "${t.data}/$WAITING")).is_ok() { t.settings = 0 }
+}
+/// At the start, before anything is read: settings that were brought back take their place, and the ones from before are kept beside them.
+pub fn settings_back(data: str) needs { std.sys.Fs } {
+    if data.is_empty() || !there("$data/$WAITING") { return }
+    let _ = try std.sys.Fs.make_dir_all("$data/$BEFORE")
+    for n in SETTINGS {
+        if !there("$data/$WAITING/$n") { continue }
+        if there("$data/$n") { let _ = try std.sys.Fs.rename("$data/$n", "$data/$BEFORE/$n") }
+        let _ = try std.sys.Fs.rename("$data/$WAITING/$n", "$data/$n")
+    }
+    let _ = try std.sys.Fs.remove_tree("$data/$WAITING")
+}

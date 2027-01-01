@@ -169,6 +169,7 @@ pub fn colour_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, a: Art)
     let force: f32 = 0.0
     for e in r { force += e.a / n.to_f32() }
     let natural = a.aspect * b.size
+    let cap = b.kept()
     let ps: Vec<Span> = if b.mode == MODE_PATTERN { spans(len, natural, b.ends, b.spacing) } else { [Span { len: len }] }
     let wide = 1.0 / (ART_Q * a.aspect * 2.0)
     let run = fmax(b.size * 0.10, 1.2 * b.unit())
@@ -189,17 +190,17 @@ pub fn colour_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, a: Art)
                 let put = b.mode == MODE_PATTERN
                 if show.len() > 0 {
                     let on: Vec<P> = []
-                    for z in v { on.push(pt(if put { s.at + (z.x - s.x0) / (s.x1 - s.x0) * s.len } else { reach(z.x, len, natural) }, z.y)) }
+                    for z in v { on.push(pt(if put { s.at + (z.x - s.x0) / (s.x1 - s.x0) * s.len } else { reach(z.x, len, natural, cap) }, z.y)) }
                     for w in show { lay_ring(mut m, g, between(on, w.0, w.1), run, id, mut lo, mut hi) }
                     continue
                 }
-                let first = pt(if put { s.at + (v[0].x - s.x0) / (s.x1 - s.x0) * s.len } else { reach(v[0].x, len, natural) }, v[0].y)
+                let first = pt(if put { s.at + (v[0].x - s.x0) / (s.x1 - s.x0) * s.len } else { reach(v[0].x, len, natural, cap) }, v[0].y)
                 let pivot = g.at(first.x, first.y)
                 m.v.push(Vtx { x: pivot.x, y: pivot.y, u: pivot.x, v: pivot.y, w: 1.0, s: id })
                 let p = first
                 for i in 1..=v.len() {
                     let z = v[i % v.len()]
-                    let e = pt(if put { s.at + (z.x - s.x0) / (s.x1 - s.x0) * s.len } else { reach(z.x, len, natural) }, z.y)
+                    let e = pt(if put { s.at + (z.x - s.x0) / (s.x1 - s.x0) * s.len } else { reach(z.x, len, natural, cap) }, z.y)
                     let cuts = clampf(std.f32.ceil(std.f32.abs(e.x - p.x) / run), 1.0, 400.0).to_u64()
                     for j in 1..=cuts {
                         let u = p.mix(e, j.to_f32() / cuts.to_f32())

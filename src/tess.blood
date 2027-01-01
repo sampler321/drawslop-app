@@ -30,8 +30,14 @@ pub struct Shape {
     burn: Vec<f32> = []
     // Its own place in the grain, see scale.blood; empty in older files
     lie: Vec<f32> = []
+    // How a fill mixes with what is under it, its outline along with it, see stroke_blend.blood
+    @std.Json(omit_empty) mix: Option<u64> = .None
+    // The number of the texts that stand on it, see way.blood
+    @std.Json(omit_empty) leads: Option<u64> = .None
     // Its strokes were flipped, see mirror.blood
     mir: u64 = 0
+    // Made by the recipe of its group, see live_make.blood
+    @std.Json(omit_empty) twin: Vec<Twin> = []
 }
 /// A run of vertices drawn one way. `sub` picks the fill (0) or stroke (1) look.
 @derive(Copy)
@@ -54,7 +60,7 @@ pub fn Mesh.close(mut m: Mesh, kind: u32, from: u64) {
 }
 /// A ribbon sample with its real half width.
 @derive(Copy)
-pub struct R { p: P = P {}, d: P = P {}, h: f32 = 0.0, s: f32 = 0.0, a: f32 = 1.0, f: f32 = 1.0, t: P = P {}, v: f32 = 0.0, big: f32 = 0.0, small: f32 = 0.0, way: P = P {}, pale: f32 = 0.0, g: f32 = 0.0 }
+pub struct R { p: P = P {}, d: P = P {}, h: f32 = 0.0, s: f32 = 0.0, a: f32 = 1.0, f: f32 = 1.0, t: P = P {}, v: f32 = 0.0, big: f32 = 0.0, small: f32 = 0.0, way: P = P {}, pale: f32 = 0.0, g: f32 = 0.0, k: P = P {} }
 
 pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
     let out: Vec<R> = Vec.with_capacity(q.len())
@@ -68,11 +74,11 @@ pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
             if e < 0.0005 { continue }
             len += e
         }
-        let f = if q[k].f < 0.0 { clampf(q[k].w, 0.0, 1.0) } else { if b.curve == 1.0 { clampf(q[k].f, 0.0, 1.0) } else { std.f32.pow(clampf(q[k].f, 0.0, 1.0), b.curve) } }
-        out.push(R { p: q[k].p, h: q[k].w, s: len, a: f, f: f, t: q[k].t, v: q[k].v, g: q[k].g })
+        let f = if q[k].f < 0.0 { clampf(q[k].w, 0.0, 1.0) } else { b.press(q[k].f) }
+        out.push(R { p: q[k].p, h: q[k].w, s: len, a: f, f: f, t: q[k].t, v: q[k].v, g: q[k].g, k: q[k].k })
     }
     len += cut.rest
-    if b.taper_in + b.taper_out > 0.0 && out.len() > 1 {
+    if (b.taper_in + b.taper_out > 0.0 || b.pales()) && out.len() > 1 {
         // A straight line may be just two points; give its tapers something to bend.
         let step = fmax(b.size * 0.2, len / 400.0)
         let more: Vec<R> = [out[0]]
@@ -82,24 +88,31 @@ pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
             let m = clampf(std.f32.ceil((z.s - a.s) / step), 1.0, 400.0).to_u64()
             for j in 1..m {
                 let t = j.to_f32() / m.to_f32()
-                more.push(R { p: a.p.mix(z.p, t), h: mixf(a.h, z.h, t), s: mixf(a.s, z.s, t), a: mixf(a.a, z.a, t), f: mixf(a.f, z.f, t), t: a.t.mix(z.t, t), v: mixf(a.v, z.v, t), g: mixf(a.g, z.g, t) })
+                more.push(R { p: a.p.mix(z.p, t), h: mixf(a.h, z.h, t), s: mixf(a.s, z.s, t), a: mixf(a.a, z.a, t), f: mixf(a.f, z.f, t), t: a.t.mix(z.t, t), v: mixf(a.v, z.v, t), g: mixf(a.g, z.g, t), k: a.k.mix(z.k, t) })
             }
             more.push(z)
         }
         out = move more
     }
-    if b.lead > 0.0 { out = eased_lean(out) }
+    let turns = b.nib_turns()
+    if b.lead > 0.0 || turns { out = eased_lean(out, b) }
     let n = out.len()
     let half = b.size * 0.5
     let ti = b.taper_in * b.size * 2.0
     let to = b.taper_out * b.size * 2.0
+    if b.lined() is .Some(l) {
+        // A line does not get thin towards an arrowhead.
+        if l.tail > 0 { ti = 0.0 }
+        if l.head > 0 { to = 0.0 }
+    }
     // A short flick should still reach full width somewhere.
     let squeeze = if ti + to > len * 0.9 && ti + to > 0.0 { len * 0.9 / (ti + to) } else { 1.0 }
     ti *= squeeze
     to *= squeeze
     // A tap is a dot, not a splinter: marks no longer than they are wide keep their ends round.
     let wide: f32 = 0.0
-    if ti + to > 0.0 { for q in out { wide = fmax(wide, q.h) } }
+    let pales = b.pales()
+    if ti + to > 0.0 || pales { for q in out { wide = fmax(wide, q.h) } }
     let point = clampf((len / fmax(wide * b.size, 0.01) - 0.4) / 1.6, 0.0, 1.0)
     point = point * point * (3.0 - 2.0 * point)
     if point <= 0.0 && ti + to > 0.0 && n > 1 && !closed && b.mode == MODE_RIBBON && !cut.win {
@@ -111,10 +124,11 @@ pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
         n = 1
         len = 0.0
     }
-    // Print ink answers to pressure with fewer specks, so it wants to know it whatever the opacity does.
-    let press = if b.mode != MODE_DAB && b.look.prints() { fmax(b.press_op, b.look.grit) } else { b.press_op }
+    let press = press_of(b)
     let cs = std.f32.cos(b.angle)
     let sn = std.f32.sin(b.angle)
+    // Heads of live water have their own shape, see water_head.blood.
+    let nib = b.round < 0.995 && !water_head(b)
     if b.mode == MODE_WATER && n > 1 {
         // The pen is still coming down on the first few points; a wet brush lands round and full.
         let k: u64 = 0
@@ -134,16 +148,17 @@ pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
         if d.len() < 0.5 { d = if k > 0 { out[k - 1].d } else { pt(1.0, 0.0) } }
         let w = out[k].h
         let h = half * w
-        if b.round < 0.995 {
+        if nib {
             // Half width of a tilted ellipse seen across the stroke direction.
-            let along = d.x * cs + d.y * sn
-            let across = d.y * cs - d.x * sn
+            let c = if turns { b.nib_lies(pt(cs, sn), out[k].t, out[k].k) } else { pt(cs, sn) }
+            let along = d.x * c.x + d.y * c.y
+            let across = d.y * c.x - d.x * c.y
             h *= std.f32.sqrt(across * across + along * along * b.round * b.round)
         }
         if !closed {
             let s = out[k].s
-            if ti > 0.0 && s < ti { h *= mixf(1.0, std.f32.sin(s / ti * 1.5708), point) }
-            if to > 0.0 && len - s < to { h *= mixf(1.0, std.f32.sin((len - s) / to * 1.5708), point) }
+            if ti > 0.0 && s < ti { h *= mixf(1.0, blunted(b, std.f32.sin(s / ti * 1.5708)), point) }
+            if to > 0.0 && len - s < to { h *= mixf(1.0, blunted(b, std.f32.sin((len - s) / to * 1.5708)), point) }
         }
         if b.wobble > 0.0 {
             let x = out[k].s / fmax(b.size, if b.at > 0.0 { 0.01 } else { 1.0 }) * 1.6
@@ -165,7 +180,10 @@ pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
             out[k].a = mixf(out[k + 1].a, out[k].a, 1.0 - std.f32.exp((out[k].s - out[k + 1].s) / run))
         }
     }
+    if pales { for k in 0..n { out[k].a = out[k].a * b.pale_at(out[k].s, len, out[k].v, point, closed) } }
     if b.mode == MODE_RIBBON { lead_over(mut out, b) }
+    trail_on(mut out, b, 0, closed)
+    head_ways(mut out, b, 0)
     out
 }
 /// In how many straight pieces a round end is drawn, so that none lies more than .06 from the true round, or a five thousandth of its size where that is more.
@@ -224,7 +242,22 @@ pub fn ribbon_ends(mut v: Vec<Vtx>, b: Brush, from: u64) {
         }
     }
 }
+/// Turns the order of the triangles from `from` on around: what is drawn first stays on top.
+pub fn newest_first(mut v: Vec<Vtx>, from: u64) {
+    let i = from
+    let j = v.len()
+    while i + 3 < j {
+        j -= 3
+        for k in 0..3u64 {
+            let x = v[i + k]
+            v[i + k] = v[j + k]
+            v[j + k] = x
+        }
+        i += 3
+    }
+}
 fn ribbon(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32) {
+    if b.lined() is .Some(l) { return lined_mesh(mut m, q, b, l, closed, id) }
     let all = spine(q, b, closed)
     let len = whole_len(b, all)
     let r = shown_run(all, b)
@@ -250,22 +283,10 @@ fn ribbon(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32) {
     }
     ribbon_ends(mut m.v, b, from)
     // Of a ribbon that crosses itself, what is drawn first stays: so the newest part goes first.
-    if !b.under {
-        let i = from
-        let j = m.v.len()
-        while i + 3 < j {
-            j -= 3
-            for k in 0..3u64 {
-                let x = m.v[i + k]
-                m.v[i + k] = m.v[j + k]
-                m.v[j + k] = x
-            }
-            i += 3
-        }
-    }
+    if !b.under { newest_first(mut m.v, from) }
     m.close(K_RIBBON, from)
 }
-fn stamp(mut m: Mesh, tris: [P], at: P, h: f32, ang: f32, b: Brush, a: f32, tint: f32, id: u32) {
+fn stamp(mut m: Mesh, tris: [P], at: P, h: f32, ang: f32, b: Brush, a: f32, tint: f32, id: u32, f: (bool, bool)) {
     let c = std.f32.cos(ang)
     let s = std.f32.sin(ang)
     if tris.len() == 0 {
@@ -280,8 +301,8 @@ fn stamp(mut m: Mesh, tris: [P], at: P, h: f32, ang: f32, b: Brush, a: f32, tint
         return
     }
     for p in tris {
-        let x = p.x * h
-        let y = p.y * h * b.round
+        let x = p.x * (if f.0 { 0.0 - h } else { h })
+        let y = p.y * h * (if f.1 { 0.0 - b.round } else { b.round })
         m.v.push(Vtx { x: at.x + x * c - y * s, y: at.y + x * s + y * c, a: a, w: -2.0, t: tint, s: id })
     }
 }
@@ -298,7 +319,7 @@ pub fn along(r: [R], s: f32, mut k: u64) -> R {
     let a = r[k]
     let b = r[k + 1]
     let t = if b.s > a.s { clampf((s - a.s) / (b.s - a.s), 0.0, 1.0) } else { 0.0 }
-    R { p: a.p.mix(b.p, t), d: a.d.mix(b.d, t), h: mixf(a.h, b.h, t), s: s, a: mixf(a.a, b.a, t), f: mixf(a.f, b.f, t), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), g: mixf(a.g, b.g, t) }
+    R { p: a.p.mix(b.p, t), d: a.d.mix(b.d, t), h: mixf(a.h, b.h, t), s: s, a: mixf(a.a, b.a, t), f: mixf(a.f, b.f, t), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), g: mixf(a.g, b.g, t), k: a.k.mix(b.k, t) }
 }
 /// The triangles of a stamp; none for the plain round one.
 pub fn stamp_art(b: Brush, art: Vec<Art>) -> Vec<P> { if b.tip == 0 { [] } else { if b.tip < 6 { tip_tris(b.tip) } else { if b.tip - 6 < art.len() { art[b.tip - 6].tris.clone() } else { [] } } } }
@@ -310,6 +331,8 @@ pub fn stamps_on(mut m: Mesh, r: [R], b: Brush, id: u32, seed: u64, tris: [P], m
     let i = w.i
     let per = clampf(b.count, 1.0, 12.0).to_u64()
     let step = fmax(fmax(b.size * b.spacing, 0.35 * b.unit()), if b.at > 0.0 { 0.05 } else { 0.0 })
+    let x = b.small ?? Quirks {}
+    let start = x.start_turn(seed)
     while s <= end && i < (if b.at > 0.0 { 60000 } else { 6000 }) {
         let at = along(r, s, mut k)
         for c in 0..(if shows(b, at.g) { per } else { 0 }) {
@@ -317,11 +340,12 @@ pub fn stamps_on(mut m: Mesh, r: [R], b: Brush, id: u32, seed: u64, tris: [P], m
             let h = at.h * (1.0 - b.size_jit * rand01(z))
             let off = b.scatter * b.size
             let p = at.p.add(at.d.perp().mul((rand01(z + 1) - 0.5) * 2.0 * off)).add(at.d.mul((rand01(z + 2) - 0.5) * off))
-            let base = if b.along > 0.5 { std.f32.atan2(at.d.y, at.d.x) } else { 0.0 }
-            let g = base + b.angle + (rand01(z + 3) - 0.5) * 6.2831853 * b.turn
-            stamp(mut m, tris, p, h, g, b, at.a * (1.0 - b.flow_jit * rand01(z + 4)), b.col_jit * rand01(z + 5), id)
+            let base = b.stamp_way(at.d, at.t, at.k, x.against)
+            let g = base + b.angle + start + (rand01(z + 3) - 0.5) * 6.2831853 * b.turn
+            let f = x.stamp_flips(z)
+            stamp(mut m, tris, p, h, g, b, at.a * (1.0 - b.flow_jit * rand01(z + 4)), b.col_jit * rand01(z + 5), id, f)
         }
-        s += step
+        s += step * x.step(seed * 7919 + i * 64)
         i += 1
     }
     w = Roll { s: s, k: k, i: i, ..w }
@@ -346,6 +370,8 @@ fn stamps(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, seed: u64, art: 
     let i: u64 = 0
     let per = clampf(b.count, 1.0, 12.0).to_u64()
     let step = fmax(fmax(b.size * b.spacing, 0.35 * b.unit()), if b.at > 0.0 { 0.05 } else { 0.0 })
+    let x = b.small ?? Quirks {}
+    let start = x.start_turn(seed)
     while s <= len && i < (if b.at > 0.0 { 60000 } else { 6000 }) {
         let at = along(r, s, mut k)
         for c in 0..(if shows(b, at.g) { per } else { 0 }) {
@@ -353,13 +379,14 @@ fn stamps(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, seed: u64, art: 
             let h = at.h * (1.0 - b.size_jit * rand01(z))
             let off = b.scatter * b.size
             let p = at.p.add(at.d.perp().mul((rand01(z + 1) - 0.5) * 2.0 * off)).add(at.d.mul((rand01(z + 2) - 0.5) * off))
-            let base = if b.along > 0.5 { std.f32.atan2(at.d.y, at.d.x) } else { 0.0 }
-            let g = base + b.angle + (rand01(z + 3) - 0.5) * 6.2831853 * b.turn
+            let base = b.stamp_way(at.d, at.t, at.k, x.against)
+            let g = base + b.angle + start + (rand01(z + 3) - 0.5) * 6.2831853 * b.turn
+            let f = x.stamp_flips(z)
             let was = m.v.len()
-            stamp(mut m, tris, p, h, g, b, at.a * (1.0 - b.flow_jit * rand01(z + 4)), b.col_jit * rand01(z + 5), id)
+            stamp(mut m, tris, p, h, g, b, at.a * (1.0 - b.flow_jit * rand01(z + 4)), b.col_jit * rand01(z + 5), id, f)
             if own && tris.len() > 0 { for j in was..m.v.len() { m.v[j] = own_ink(m.v[j], tint[(j - was) / 3]) } }
         }
-        s += step
+        s += step * x.step(seed * 7919 + i * 64)
         i += 1
     }
     m.close(K_STAMP, from)
@@ -445,7 +472,7 @@ pub fn seg_box(v: [Vtx], g: Seg) -> (P, P) {
 }
 pub fn stroke_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, seed: u64, art: Vec<Art>) {
     match b.mode {
-        5 => wet_mesh(mut m, q, b, closed, id)
+        5 => if water_head(b) { head_mesh(mut m, q, b, closed, id, seed) } else { wet_mesh(mut m, q, b, closed, id) }
         7 => oil_mesh(mut m, q, b, closed, id, 0.0)
         1 => stamps(mut m, q, b, closed, id, seed, art)
         4 => dab_stroke(mut m, q, b, closed, id, seed)
@@ -532,6 +559,7 @@ pub fn shape_mesh(s: Shape, id: u32, art: Vec<Art>) -> Mesh {
 }
 /// The outline of a stroke as one filled ring per path.
 pub fn outline(s: Shape) -> Vec<Vec<P>> {
+    if s.brush.lined().is_some() { return solid_stroke(s) }
     let out: Vec<Vec<P>> = []
     for q in s.paths {
         let r = drawn_run(q, s.brush, 0.05, 6)

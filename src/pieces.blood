@@ -15,6 +15,17 @@ pub struct Window { win: bool = false, round: bool = false, from: f32 = 0.0, to:
 pub fn Whole.path(w: Whole) -> Path { Path { a: w.a.clone(), closed: w.closed, ws: w.ws.clone(), fs: w.fs.clone() } }
 pub fn Whole.map(mut w: Whole, m: Mat) {
     for e in mut w.a { e = Anchor { p: m.apply(e.p), i: m.apply(e.i), o: m.apply(e.o), ..e } }
+    // How the pen was held turns along; a piece that only moves or grows keeps its numbers.
+    if m.b != 0.0 || m.c != 0.0 || m.a < 0.0 || m.d < 0.0 {
+        for e in mut w.a {
+            e.t = m.aim(e.t)
+            if e.k is .Some(k) { e.k = .Some(m.aim(k)) }
+        }
+        for e in mut w.fs {
+            e.t = m.aim(e.t)
+            if e.k is .Some(k) { e.k = .Some(m.aim(k)) }
+        }
+    }
     let k = std.f32.sqrt(std.f32.abs(m.a * m.d - m.b * m.c))
     w.lead = w.lead * k
     w.rest = w.rest * k
@@ -100,7 +111,7 @@ fn slim(mut q: Path, b: Brush) {
     let w: view Whole = q.whole[0]
     let n = w.a.len()
     // Artwork is stretched over the whole line; dabs and stamps are laid from its start.
-    if w.closed || n < 12 || b.mode == MODE_ART || b.mode == MODE_PATTERN { return }
+    if w.closed || n < 12 || b.mode == MODE_ART || b.mode == MODE_PATTERN || head_reach(b) > 1.0 { return }
     let runs = b.mode == MODE_DAB || b.mode == MODE_STAMP
     let room = b.size * 3.0
     let lo = std.f64.floor(w.from).to_u64()
@@ -179,7 +190,7 @@ priv fn r_at(r: [R], g: f32) -> (R, u64) {
     let u = (if a.d.dot(run) < 0.86 { run } else { a.d }).mul(a.h)
     let v = (if c.d.dot(run) < 0.86 { run } else { c.d }).mul(c.h)
     let o = u.mix(v, t)
-    (R { p: a.p.mix(c.p, t), d: o.unit(), h: o.len(), s: mixf(a.s, c.s, t), a: mixf(a.a, c.a, t), f: mixf(a.f, c.f, t), t: a.t.mix(c.t, t), v: mixf(a.v, c.v, t), g: g }, lo)
+    (R { p: a.p.mix(c.p, t), d: o.unit(), h: o.len(), s: mixf(a.s, c.s, t), a: mixf(a.a, c.a, t), f: mixf(a.f, c.f, t), t: a.t.mix(c.t, t), v: mixf(a.v, c.v, t), g: g, way: a.way.mix(c.way, t), k: a.k.mix(c.k, t) }, lo)
 }
 /// The part of a spine that shows. Everything between its two ends is untouched.
 pub fn shown_run(r: Vec<R>, b: Brush) -> Vec<R> {
@@ -247,10 +258,14 @@ pub fn tapers_in(q: Path, b: Brush) -> Path {
 pub fn taper_at(b: Brush, s: f32, len: f32) -> f32 {
     let ti = b.taper_in * b.size * 2.0
     let to = b.taper_out * b.size * 2.0
+    if b.lined() is .Some(l) {
+        if l.tail > 0 { ti = 0.0 }
+        if l.head > 0 { to = 0.0 }
+    }
     let z = if ti + to > len * 0.9 && ti + to > 0.0 { len * 0.9 / (ti + to) } else { 1.0 }
     let k: f32 = 1.0
-    if ti * z > 0.0 && s < ti * z { k *= std.f32.sin(fmax(s, 0.0) / (ti * z) * 1.5708) }
-    if to * z > 0.0 && len - s < to * z { k *= std.f32.sin(fmax(len - s, 0.0) / (to * z) * 1.5708) }
+    if ti * z > 0.0 && s < ti * z { k *= blunted(b, std.f32.sin(fmax(s, 0.0) / (ti * z) * 1.5708)) }
+    if to * z > 0.0 && len - s < to * z { k *= blunted(b, std.f32.sin(fmax(len - s, 0.0) / (to * z) * 1.5708)) }
     k
 }
 /// Colours of live oil for a piece: the same samples as before, so nothing shifts or blurs.
@@ -284,6 +299,8 @@ pub fn piece_of(s: Shape, q: Path, z: Path) -> Shape {
         // A closed line had no tapers, and its piece gets none.
         c.brush.taper_in = 0.0
         c.brush.taper_out = 0.0
+        if c.brush.small is .Some(x) { c.brush = c.brush.with_small(Quirks { fall: 0.0, fade_in: 0.0, fade_out: 0.0, ..x }) }
+        c.brush = headless(c.brush)
         if !s.oil.is_empty() {
             c.paths[0].whole.clear()
             c.oil = oil_cut(q, z, s.oil)

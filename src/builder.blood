@@ -1,0 +1,267 @@
+/// Build: shapes that overlap are areas under the pen. Drag across some and they are one shape, or, with Remove on, they go.
+///
+/// There is no map of all areas, which would grow with every shape. The area at a place is what all shapes that cover it have in common, without the
+/// others, and of that the part that lies there. Each is worked out the first time the pen gets there. A hole that shapes close off is an area too.
+namespace drawslop
+
+/// A selected shape: what it covers, also as points to feel with, and its box.
+pub struct Block { id: u64 = 0, ver: u32 = 0, v: Vec<Path> = [], rs: Vec<Vec<P>> = [], lo: P = P {}, hi: P = P {} }
+/// An area: the places in `all` of the shapes that cover it, back to front; open: what lies outside of everything.
+pub struct Plot { over: Vec<u64> = [], v: Vec<Path> = [], rs: Vec<Vec<P>> = [], open: bool = false }
+/// all: the selected shapes, back to front. known: which sets of shapes were worked out. hit: the areas this drag went across, at: where it is now.
+/// hover: the area under a pen or mouse that is not down. ways: what was selected after each step, so that undo and redo go on from there. tried: this many steps lie behind.
+pub struct Build { on: bool = false, remove: bool = false, all: Vec<Block> = [], cells: Vec<Plot> = [], known: Vec<Vec<u64>> = [], hit: Vec<u64> = [], at: P = P {}, hover: Option<u64> = .None, sel: Vec<u64> = [], ways: Vec<(u64, Vec<u64>)> = [], marks: u64 = 0 }
+
+const R_BUILD: u64 = 620003
+const R_JOIN: u64 = 620020
+const R_REMOVE: u64 = 620021
+const R_BUILT: u64 = 620022
+const MOST_BUILD: u64 = 200
+
+pub fn build_block(id: u64, ver: u32, s: Shape) -> Block {
+    let v = crumbless(cut_area(s))
+    let rs: Vec<Vec<P>> = []
+    for q in v { rs.push(cut_ring(q)) }
+    let b = bounds(rs)
+    Block { id: id, ver: ver, v: move v, rs: move rs, lo: b.0, hi: b.1 }
+}
+fn Block.has(b: Block, p: P) -> bool { p.x >= b.lo.x && p.y >= b.lo.y && p.x <= b.hi.x && p.y <= b.hi.y && inside_all(b.rs, p) }
+/// The area at a place. `.None` outside of everything, and on a sliver too thin to mean.
+pub fn Build.cell_at(mut b: Build, p: P) -> Option<u64> {
+    let over: Vec<u64> = []
+    for k in 0..b.all.len() { if b.all[k].has(p) { over.push(k) } }
+    if !b.known.contains(over) { b.find_cells(over) }
+    for k in 0..b.cells.len() { if b.cells[k].over == over && inside_all(b.cells[k].rs, p) { return if b.cells[k].open { .None } else { .Some(k) } } }
+    .None
+}
+/// Works out every part of what just these shapes cover.
+fn Build.find_cells(mut b: Build, over: Vec<u64>) {
+    b.known.push(over.clone())
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    for q in b.all {
+        lo = pt(fmin(lo.x, q.lo.x), fmin(lo.y, q.lo.y))
+        hi = pt(fmax(hi.x, q.hi.x), fmax(hi.y, q.hi.y))
+    }
+    if lo.x > hi.x { return }
+    let v: Vec<Path> = []
+    if over.len() > 0 {
+        v = b.all[over[0]].v.clone()
+        for k in 1..over.len() { v = combine_paths(v, b.all[over[k]].v, .Intersect, true) }
+    } else { v = [poly_path([lo.sub(pt(20.0, 20.0)), pt(hi.x + 20.0, lo.y - 20.0), hi.add(pt(20.0, 20.0)), pt(lo.x - 20.0, hi.y + 20.0)])] }
+    let box = paths_box(v)
+    let others: Vec<Vec<Path>> = []
+    for k in 0..b.all.len() { if !over.contains(k) && meets(box, (b.all[k].lo, b.all[k].hi)) { others.push(b.all[k].v.clone()) } }
+    if others.len() > 0 { v = combine_paths(v, unite_all(others), .Subtract, true) }
+    for w in loose_parts(crumbless(move v)) {
+        let c = Plot { over: over.clone(), v: w.clone() }
+        for q in w { c.rs.push(cut_ring(q)) }
+        if over.len() == 0 { c.open = bounds(c.rs).0.x < lo.x - 10.0 }
+        b.cells.push(move c)
+    }
+}
+/// What is left of each shape and what the areas are together. `remove`: nothing of them stays.
+pub fn Build.cut_out(b: Build) -> (Vec<Path>, Vec<(u64, Vec<Path>)>) {
+    let sets: Vec<Vec<Path>> = []
+    let from: Vec<bool> = Vec.filled(b.all.len(), false)
+    for k in b.hit {
+        sets.push(b.cells[k].v.clone())
+        for i in b.cells[k].over { from[i] = true }
+    }
+    let one = crumbless(unite_all(sets))
+    let left: Vec<(u64, Vec<Path>)> = []
+    for i in 0..b.all.len() { if from[i] { left.push((i, crumbless(combine_paths(b.all[i].v, one, .Subtract, true)))) } }
+    (one, left)
+}
+
+// ---- On the page
+pub fn App.build_open(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.sel.len() == 0 || a.cut_no() { return }
+    if a.sel.len() > MOST_BUILD { return a.say("That is too much at once: select $MOST_BUILD shapes or fewer") }
+    a.sel = a.in_order(a.sel)
+    if a.sel.len() == 1 && loose_parts(cut_area(a.pool[a.sel[0]].sh)).len() < 2 { return a.say("Select two or more shapes that overlap") }
+    a.build = Build { on: true }
+    a.bend = Bend {}
+    a.pop = .None
+    a.nodes.clear()
+    a.build_load()
+    a.build.ways = [(a.marks, a.sel.clone())]
+    a.say("Drag across areas to make them one shape")
+}
+/// Takes what is selected as it is now. What did not change keeps what was worked out for it.
+fn App.build_load(mut a: App) needs { Host, std.tasks.Tasks } {
+    let had = std.mem.replace(mut a.build.all, [])
+    let ids: Vec<u64> = []
+    for i in a.sel {
+        let known = false
+        for q in had { if q.id == i && q.ver == a.pool[i].ver { known = true } }
+        if !known { ids.push(i) }
+    }
+    let pool: view Vec<Ent> = a.pool
+    let fresh = std.tasks.par_map_dynamic(ids, 1, { i => build_block(i, pool[i].ver, pool[i].sh) })
+    let all: Vec<Block> = []
+    for i in a.sel {
+        for v in [0u64, 1] { for q in (if v == 0 { had } else { fresh }) { if q.id == i && q.ver == a.pool[i].ver && (all.len() == 0 || all[all.len() - 1].id != i) { all.push(q.clone()) } } }
+    }
+    a.build.all = move all
+    a.build.cells.clear()
+    a.build.known.clear()
+    a.build.hit.clear()
+    a.build.hover = .None
+    a.build.sel = a.sel.clone()
+    a.build.marks = a.marks
+}
+/// Before anything is done with it: still the same selection? After undo or redo it goes on with what was selected then.
+pub fn App.build_check(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.build.on { return }
+    if a.tool != .Select || a.grad.on || a.bend.on || a.placing.is_some() || a.lift.on { return a.build_close() }
+    if a.build.marks == a.marks && same_ids(a.sel, a.build.sel) { return }
+    if a.build.marks != a.marks {
+        for q in a.build.ways.clone() { if q.0 == a.marks {
+            let at = a.homes()
+            let here = q.1.len() > 0
+            for i in q.1 { if i >= at.len() || at[i] == 0 { here = false } }
+            if here { a.sel = q.1.clone() }
+        } }
+    }
+    if a.sel.len() == 0 || a.sel.len() > MOST_BUILD { return a.build_close() }
+    for i in a.sel { if !can_cut(a.pool[i].sh) { return a.build_close() } }
+    if a.drag == .Build { a.drag = .None }
+    a.sel = a.in_order(a.sel)
+    a.build_load()
+}
+pub fn App.build_close(mut a: App) {
+    if a.drag == .Build { a.drag = .None }
+    a.build = Build {}
+    a.frames = 3
+}
+pub fn App.build_press(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
+    a.build_check()
+    if !a.build.on { return }
+    a.build.hit.clear()
+    a.build.at = p
+    a.build.hover = .None
+    a.drag = .Build
+    if a.build.cell_at(p) is .Some(k) { a.build.hit.push(k) }
+}
+/// Every few dots along the way, so that a quick pen skips nothing.
+pub fn App.build_move(mut a: App, p: P) {
+    let n = clampf(std.f32.ceil(a.build.at.dist(p) / (4.0 * a.px() * a.dpi)), 1.0, 400.0).to_u64()
+    for i in 1..=n { if a.build.cell_at(a.build.at.mix(p, i.to_f32() / n.to_f32())) is .Some(k) { if !a.build.hit.contains(k) { a.build.hit.push(k) } } }
+    a.build.at = p
+}
+/// The pen lifts: one step, whatever it went across.
+pub fn App.build_up(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.build.on || a.build.hit.len() == 0 { return }
+    if a.cut_no() { return a.build.hit.clear() }
+    let b = std.mem.replace(mut a.build, Build {})
+    let r = b.cut_out()
+    let first: view Plot = b.cells[b.hit[0]]
+    // Just the whole of one shape: it is that already.
+    if r.0.len() == 0 || !b.remove && b.hit.len() == 1 && r.1.len() == 1 && r.1[0].1.len() == 0 {
+        a.build = move b
+        a.build.hit.clear()
+        return
+    }
+    a.mark()
+    // The look of the shape on top where the drag began; a hole gets the colour in hand.
+    let s = if first.over.len() > 0 { cut_like(a.pool[b.all[first.over[first.over.len() - 1]].id].sh, r.0.clone()) } else { Shape { paths: r.0.clone(), fill: true, stroke: false, fc: a.col, seed: a.pool[b.all[0].id].sh.seed } }
+    let top = b.all.len() - 1
+    let at: Option<u64> = .None
+    for q in r.1 {
+        let o: view Shape = a.pool[b.all[q.0].id].sh
+        for g in o.gives { if !s.gives.contains(g) { s.gives.push(g) } }
+        if !o.atop { s.atop = false }
+        at = .Some(q.0)
+    }
+    top = at ?? top
+    let new: Vec<u64> = if b.remove { [] } else { [a.alloc(move s)] }
+    let sel: Vec<u64> = []
+    for k in 0..b.all.len() {
+        let id = b.all[k].id
+        let by: Vec<u64> = [id]
+        for q in r.1 { if q.0 == k { by = if q.1.len() == 0 { [] } else { [a.alloc(cut_like(a.pool[id].sh, q.1.clone()))] } } }
+        if k == top { by.append_copy(new) }
+        if by.len() != 1 || by[0] != id { a.swap_in(id, by) }
+        sel.append_copy(by)
+    }
+    a.build = move b
+    a.sel = move sel
+    a.nav_new = true
+    a.frames = 3
+    if a.sel.len() == 0 {
+        a.build_close()
+        return a.say("Nothing is left. Undo brings it back")
+    }
+    // Steps that were undone and are gone now lead nowhere.
+    a.build.ways.retain { q => q.0 < a.marks }
+    a.build.ways.push((a.marks, a.sel.clone()))
+    a.build_load()
+}
+
+// ---- What is shown
+/// Slanting lines across an area, so that it shows on every colour. The rings are on the screen already.
+fn App.hatch(mut a: App, rs: Vec<Vec<P>>, c: Col) {
+    let step = 7.0 * a.dpi
+    let most = ((a.w + a.h) / step).to_u64() + 1
+    let on: Vec<Vec<f32>> = Vec.filled(most, [])
+    for r in rs { for i in 0..r.len() {
+        let p = r[i]
+        let q = r[(i + 1) % r.len()]
+        let u = p.x + p.y
+        let v = q.x + q.y
+        let lo = clampf(std.f32.ceil(fmin(u, v) / step), 0.0, most.to_f32()).to_u64()
+        let hi = clampf(std.f32.ceil(fmax(u, v) / step), 0.0, most.to_f32()).to_u64()
+        for k in lo..hi {
+            let t = (k.to_f32() * step - u) / (v - u)
+            on[k].push(mixf(p.x - p.y, q.x - q.y, t))
+        }
+    } }
+    for k in 0..most {
+        on[k].sort_by { p, q => if p < q { Ordering.Less } else { if p > q { Ordering.Greater } else { Ordering.Equal } } }
+        let s = k.to_f32() * step
+        for i in 0..on[k].len() / 2 {
+            // No longer than the window.
+            let x0 = clampf(on[k][i * 2], 0.0 - a.h, a.w)
+            let x1 = clampf(on[k][i * 2 + 1], 0.0 - a.h, a.w)
+            if x1 > x0 { a.line(pt((s + x0) * 0.5, (s - x0) * 0.5), pt((s + x1) * 0.5, (s - x1) * 0.5), 2.6 * a.dpi, c) }
+        }
+    }
+}
+pub fn App.build_overlay(mut a: App) {
+    let d = a.dpi
+    let c = if a.build.remove { rgb(0xe5484d) } else { a.theme().on }
+    a.trace_picked(1.4 * d, a.theme().on.fade(0.8))
+    let shown = a.build.hit.clone()
+    if a.drag != .Build {
+        shown.clear()
+        // A finger hides what it would point at.
+        if a.hover && a.drag == .None {
+            let ui = false
+            for z in a.zones { if a.mouse.x >= z.x && a.mouse.y >= z.y && a.mouse.x < z.x + z.w && a.mouse.y < z.y + z.h { ui = true } }
+            let p = a.world(a.mouse)
+            a.build.hover = if ui { .None } else { a.build.cell_at(p) }
+            if a.build.hover is .Some(k) { shown.push(k) }
+        }
+    }
+    let m = a.view()
+    for k in shown {
+        let rs = a.build.cells[k].rs.clone()
+        for r in mut rs { for p in mut r { p = m.apply(p) } }
+        for r in rs { for i in 0..r.len() { a.line(r[i], r[(i + 1) % r.len()], 2.4 * d, c) } }
+        a.hatch(rs, c.fade(if a.drag == .Build { 0.75 } else { 0.4 }))
+    }
+}
+/// Two ways to work and the way out, where the bars of the selection were.
+pub fn App.build_bar(mut a: App) {
+    let d = a.dpi
+    let w = 336.0 * d
+    let x = a.bar_x(w)
+    let y = a.h - 78.0 * d
+    a.panel(x, y, w, 60.0 * d)
+    a.bar_top(y)
+    let bw = 104.0 * d
+    if a.btn(R_JOIN, x + 8.0 * d, y + 8.0 * d, bw, 44.0 * d, "Join", !a.build.remove) { a.build.remove = false }
+    if a.btn(R_REMOVE, x + 16.0 * d + bw - 4.0 * d, y + 8.0 * d, bw, 44.0 * d, "Remove", a.build.remove) { a.build.remove = true }
+    if a.btn(R_BUILT, x + w - bw - 8.0 * d, y + 8.0 * d, bw, 44.0 * d, "Done", false) { a.build_close() }
+}

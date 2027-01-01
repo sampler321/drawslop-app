@@ -25,6 +25,7 @@ pub fn App.mishap_tell(mut a: App) {
 fn tool_word(t: Tool) -> str {
     match t {
         .Brush => "brush"
+        .Smudge => "smudge"
         .Eraser => "eraser"
         .Pen => "pen"
         .Select => "select"
@@ -42,6 +43,7 @@ fn drag_word(d: Drag) -> str {
         .Ink => ", drawing"
         .Erase => ", erasing"
         .Lasso => ", selecting"
+        .Loop => ", drawing a free shape"
         .Move => ", moving"
         .Scale => ", resizing"
         .Turn => ", turning"

@@ -32,10 +32,19 @@ pub fn App.crowded(a: App) -> bool {
     side > 0.0 && a.w - 60.0 * a.dpi - side - 74.0 * a.dpi < 456.0 * a.dpi
 }
 /// The right end of the bars at the bottom.
-pub fn App.bar_end(a: App) -> f32 { a.w - 52.0 * a.dpi - (if a.crowded() { 0.0 } else { a.studio_w() + (if a.nav { 312.0 * a.dpi } else { 0.0 }) }) }
+pub fn App.bar_end(a: App) -> f32 { a.bar_edge() - (if a.gst.right { 68.0 * a.dpi } else { 0.0 }) }
+/// Where the round button is: at the left, or at the right of the bars, clear of the studio and the navigator.
+pub fn App.circle_x(a: App) -> f32 {
+    if !a.gst.right { return 40.0 * a.dpi }
+    let side = a.studio_w() + (if a.nav { 312.0 * a.dpi } else { 0.0 })
+    fmax((if a.crowded() && a.bar_tall == 0.0 { a.w - 52.0 * a.dpi - side } else { a.bar_edge() }) - 40.0 * a.dpi, 40.0 * a.dpi)
+}
+/// Where the bars begin: clear of the round button when that is at the left.
+pub fn App.bar_from(a: App) -> f32 { (if a.gst.right { 6.0 } else { 74.0 }) * a.dpi }
+fn App.bar_edge(a: App) -> f32 { a.w - 52.0 * a.dpi - (if a.crowded() { 0.0 } else { a.studio_w() + (if a.nav { 312.0 * a.dpi } else { 0.0 }) }) }
 /// The widest a bar at the bottom can be, clear of the corner circle.
-pub fn App.bar_most(a: App) -> f32 { a.bar_end() - 82.0 * a.dpi }
-pub fn App.bar_x(a: App, w: f32) -> f32 { clampf((a.bar_end() - w) * 0.5, 74.0 * a.dpi, fmax(a.bar_end() - w - 6.0 * a.dpi, 74.0 * a.dpi)) }
+pub fn App.bar_most(a: App) -> f32 { a.bar_end() - a.bar_from() - 8.0 * a.dpi }
+pub fn App.bar_x(a: App, w: f32) -> f32 { clampf((a.bar_end() - w) * 0.5, a.bar_from(), fmax(a.bar_end() - w - 6.0 * a.dpi, a.bar_from())) }
 /// What the studio and the navigator leave free at the bottom for the bars.
 pub fn App.bar_room(a: App) -> f32 { if a.bar_tall > 0.0 && a.crowded() { a.bar_tall + 8.0 * a.dpi } else { 0.0 } }
 /// Notes that a bar reaches up to y.

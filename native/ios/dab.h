@@ -92,9 +92,12 @@ fragment DO ffour(QP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape*
   float t=ftone(b,F,sh,z,tip,gr,v1,v2,v3,v4),on=step(.002,t),r=saturate(t*k[j].x)*on;left*=1-r;hi=max(hi,k[j].y*on);top=max(top,r);far=max(far,t*on);}
  float r=1-left;return DO{float4(i.c*r,r),float4(hi,top,far,far>0)};}
 struct MF{float4 c[[color(0),index(0)]];float4 k[[color(0),index(1)]];};
+// thinly() of native/shaders.hlsl.h.
+static float thinner(float q,float a,constant Shape&X){float n=lerp(1.f,max(X.c0.w,1.f),saturate(max(X.follow,X.seed)*5));return 1-pow(max(1-a+a*pow(max(1-q,1e-30f),n),1e-30f),1/n);}
 fragment MF fmixf(FP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape*sh[[buffer(2)]],constant float4&k2[[buffer(3)]],constant float2&z[[buffer(4)]],texture2d<float> tip[[texture(5)]],texture2d<float> gr[[texture(6),function_constant(fLIVE)]],texture2d<float> held[[texture(7)]]){
  float t=ftone(i,F,sh,z,tip,gr,0,0,0,0)*i.k.x;if(t<.002)return MF{0,0};constant Shape&X=sh[4];float N=X.c1.z*k2.w;float2 n=float2(held.get_width(),held.get_height()),l=clamp((i.cw-i.at.xy)*X.c1.w*k2.w+N*.5,.5,N-.5);float st=min(i.at.z,k2.z),s0=floor(st),s1=min(s0+1,k2.z),per=floor(n.x/N+.01);
- float4 a=held.sample(clampS,(float2(fmod(s0,per),floor(s0/per))*N+l)/n,level(0)),b=held.sample(clampS,(float2(fmod(s1,per),floor(s1/per))*N+l)/n,level(0));a=lerp(a,b,st-s0);return MF{a*t,X.c1.y<1.5?float4(t):float4(t*a.a)};}
+ float4 a=held.sample(clampS,(float2(fmod(s0,per),floor(s0/per))*N+l)/n,level(0)),b=held.sample(clampS,(float2(fmod(s1,per),floor(s1/per))*N+l)/n,level(0));a=lerp(a,b,st-s0);
+ if(X.follow+X.seed>0){t=thinner(t,a.a,X);return MF{float4(a.rgb/max(a.a,1e-4f),1)*t,float4(t)};}return MF{a*t,X.c1.y<1.5?float4(t):float4(t*a.a)};}
 // The app's own brushes: tone(), cut down to what one kind of grain asks for, in the same steps. fPAP: 0 no grain, 1 and 2 a grain as it is, 3 and 4
 // one that is mixed with itself; 2 and 4 seen from nearer than its own dots.
 constant bool fGR=fPAP>0,fNEAR=fPAP==2||fPAP==4,fWARP=fPAP>2;
@@ -118,9 +121,9 @@ fragment F4 flaid4(CP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape
 /// The app's own brushes in the tables below.
 static const int OWN=10;
 static uint32_t textHash(const std::string&s,const char*from,const char*to){size_t a=s.find(from),b=s.find(to);uint32_t h=2166136261u;if(a==std::string::npos||b==std::string::npos)return 0;for(;a<b;a++)h=(h^(uint8_t)s[a])*16777619u;return h;}
-static const uint32_t FAST_OF=1905466900u; // native/ios/fast_check.py says when it does not fit any more
+static const uint32_t FAST_OF=3643419047u; // native/ios/fast_check.py says when it does not fit any more
 static bool fastTrue(){static const bool ok=[]{uint32_t h=textHash(HLSL_DAB,"DP vsdab(","struct CP{");if(h!=FAST_OF)fprintf(stderr,"dab.h: the shared dab shader changed (%uu), dabs take the long way\n",h);return h==FAST_OF;}();return ok;}
-static const uint32_t MIX_OF=1277262827u; // the same for vsmix() and psmix()
+static const uint32_t MIX_OF=2869054454u; // the same for vsmix() and psmix()
 static bool mixTrue(){static const bool ok=[]{uint32_t h=textHash(std::string(HLSL_DAB)+"$","DP vsmix(","$");if(h!=MIX_OF)fprintf(stderr,"dab.h: psmix() changed (%uu), mixing brushes take the long way\n",h);return h==MIX_OF;}();return ok;}
 /// The pipeline for one kind of brush. Made in the background when it is first asked for; nil until then, and the long way does.
 static id<MTLLibrary>dabLib;static id<MTLRenderPipelineState>fastP[12][5][4];static bool fastAsked[12][5][4];static std::mutex fastM;static const bool noFast=getenv("DS_NOFAST"),fastEver=getenv("DS_FASTNOW")

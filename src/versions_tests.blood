@@ -1,0 +1,279 @@
+namespace drawslop
+
+const VMIN: i64 = 60000000000
+fn of_name(a: App, name: str) -> Vec<Early> needs { std.sys.Fs } { early_in(a.early_dir(name, false)) }
+/// How many strokes there are in a file.
+fn drawn_in(file: str) -> u64 needs { std.sys.Fs, std.tasks.Tasks } {
+    let .Some(f) = read_doc(drawn_text(file) ?? "") else { return 99 }
+    f.shapes.len()
+}
+/// The one with this name, 0 when there is none.
+fn version_called(a: App, of: str, name: str) -> i64 needs { std.sys.Fs } {
+    let at: i64 = 0
+    for q in of_name(a, of) { if q.name == name { at = q.at } }
+    at
+}
+/// Works off what the other thread has to do, until nothing is left.
+fn all_by_hand(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for _ in 0..20u64 {
+        by_hand(mut a)
+        a.arrive_step(1.0e9)
+        if a.arrive.jobs.len() == 0 && !a.arrive.on { break }
+    }
+}
+
+test "a version with a name outlives the days and the room others have, and does not count for them" {
+    let now = 1000 * DAY_NS
+    let v: Vec<Early> = []
+    for i in 0..6i64 { v.push(Early { at: now - (6 - i) * DAY_NS, put: now - (if i < 2 { 60 * DAY_NS } else { 0 }), len: 90000000, name: if i == 0 || i == 3 { "Mine" } else { "" } }) }
+    // The second is too old. Of the others without a name three stay, whatever they weigh.
+    assert early_out(v, now) == [false, true, false, false, false, false]
+    // Close to one with a name is not too close.
+    let w: Vec<Early> = [Early { at: now - 3 * VMIN, put: now, name: "Mine" }, Early { at: now - 2 * VMIN, put: now }, Early { at: now - VMIN, put: now, name: "Yours" }]
+    assert early_out(w, now) == [false, false, false]
+}
+test "a kept version has a number, can be called otherwise, and goes along with the drawing, to the bin and back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("versions-keep")
+        a.keep_version("")
+        assert a.toast == "There is nothing on the canvas yet" && a.names_in(false).len() == 0
+        daub(mut a, 20.0)
+        a.keep_version("")
+        // It got a place on the shelf as well.
+        assert a.kept_as == "Drawing 1" && of_name(a, "Drawing 1").len() == 1 && of_name(a, "Drawing 1")[0].name == "Version 1"
+        daub(mut a, 40.0)
+        a.keep_version("")
+        let v = of_name(a, "Drawing 1")
+        assert v.len() == 2 && v[1].name == "Version 2" && v[1].at > v[0].at
+        a.name_version("Drawing 1", v[1].at, "Łąka: \"blue\" / 2")
+        assert a.rename_past("Drawing 1", "Meadow") == "Meadow"
+        assert a.bin_past("Meadow") && of_name(a, "Meadow").len() == 0
+        assert a.unbin_past("Meadow") == "Meadow"
+        assert version_called(a, "Meadow", "Łąka: \"blue\" / 2") == v[1].at && version_called(a, "Meadow", "Version 1") == v[0].at
+        // After 31 days both are still there; the one that lost its name is not.
+        a.name_version("Meadow", v[0].at, "")
+        early_thin(a.early_dir("Meadow", false), written("${a.early_dir("Meadow", false)}/${v[1].at}.slop") + 31 * DAY_NS)
+        assert of_name(a, "Meadow").len() == 1 && of_name(a, "Meadow")[0].name.starts_with("Łąka")
+        // A name that can't be read is a name.
+        let _ = try std.sys.Fs.write_atomic("${a.early_dir("Meadow", false)}/${v[1].at}.name", [])
+        assert of_name(a, "Meadow")[0].name == "Kept"
+        // One that is not there gets none.
+        a.name_version("Meadow", 5, "Ghost")
+        assert !there("${a.early_dir("Meadow", false)}/5.name")
+    }
+}
+test "going back keeps what there was, also within ten minutes, and going back again returns it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("versions-back")
+        daub(mut a, 20.0)
+        a.keep_version("One line")
+        daub(mut a, 40.0)
+        daub(mut a, 60.0)
+        let one = version_called(a, "Drawing 1", "One line")
+        a.wall += VMIN
+        assert a.back_to("Drawing 1", one)
+        assert a.kept_as == "Drawing 1" && strokes(a) == 1 && drawn_in(a.file_of("Drawing 1", false)) == 1
+        let before = version_called(a, "Drawing 1", BEFORE_BACK)
+        assert before > 0 && drawn_in("${a.early_dir("Drawing 1", false)}/$before.slop") == 3
+        a.wall += VMIN
+        assert a.back_to("Drawing 1", before) && strokes(a) == 3
+        // To and fro many times: one of each stays, not one more every time.
+        let n = of_name(a, "Drawing 1").len()
+        for _ in 0..3u64 {
+            a.wall += VMIN
+            assert a.back_to("Drawing 1", one) && strokes(a) == 1
+            a.wall += VMIN
+            assert a.back_to("Drawing 1", before) && strokes(a) == 3
+        }
+        assert of_name(a, "Drawing 1").len() <= n + 1
+        // Of a drawing that is not open.
+        a.start_new()
+        daub(mut a, 90.0)
+        daub(mut a, 95.0)
+        assert a.back_to("Drawing 1", one) && a.kept_as == "Drawing 1" && strokes(a) == 1
+        assert drawn_in(a.file_of("Drawing 2", false)) == 2 && version_called(a, "Drawing 1", BEFORE_BACK) > 0
+    }
+}
+test "when what there is can not be kept, going back changes nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("versions-full")
+        daub(mut a, 20.0)
+        a.keep_version("One line")
+        let one = version_called(a, "Drawing 1", "One line")
+        daub(mut a, 40.0)
+        assert a.set_aside()
+        let was = (try std.sys.Fs.read(a.file_of("Drawing 1", false))).ok() ?? []
+        // No name can be written at this moment, nor at the ones after it.
+        let dir = a.early_dir("Drawing 1", false)
+        let _ = try std.sys.Fs.make_dir_all("$dir/${a.wall + 1}.name/x")
+        a.wall += 1
+        assert !a.back_to("Drawing 1", one)
+        assert strokes(a) == 2 && a.kept_as == "Drawing 1" && ((try std.sys.Fs.read(a.file_of("Drawing 1", false))).ok() ?? []) == was
+        a.keep_version("Two")
+        assert !a.hist.keeping && version_called(a, "Drawing 1", "Two") == 0 && a.toast.starts_with("Could not keep this version")
+        // A version that is gone, and one that is no drawing.
+        a.wall += 5
+        assert !a.back_to("Drawing 1", 77) && strokes(a) == 2
+        assert put_version(dir, 78, "Broken", "{\"v\":1,\"doc\":{\"lay")
+        assert !a.back_to("Drawing 1", 78) && strokes(a) == 2 && a.hist.land.is_empty()
+    }
+}
+test "the same with the other thread: kept while drawing goes on, back in steps, and a broken one brings the drawing back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("versions-thread")
+        a.sync_dirty()
+        a.scribe.there = true
+        daub(mut a, 20.0)
+        a.keep_version("One line")
+        assert a.hist.keeping
+        // Drawn while it was being written: that is not in it.
+        daub(mut a, 40.0)
+        all_by_hand(mut a)
+        let dir = a.early_dir("Drawing 1", false)
+        let one = version_called(a, "Drawing 1", "One line")
+        assert !a.hist.keeping && one > 0 && drawn_in("$dir/$one.slop") == 1
+        a.wall += VMIN
+        assert a.back_to("Drawing 1", one) && a.arrive.on
+        all_by_hand(mut a)
+        assert strokes(a) == 1 && a.kept_as == "Drawing 1" && !a.arrive.keeping && !a.stale() && drawn_in(a.file_of("Drawing 1", false)) == 1
+        let before = version_called(a, "Drawing 1", BEFORE_BACK)
+        assert drawn_in("$dir/$before.slop") == 2
+        // Its file could not be written: it stays open, and counts as changed.
+        a.wall += VMIN
+        assert a.back_to("Drawing 1", before)
+        by_hand(mut a)
+        a.arrive_step(1.0e9)
+        assert a.arrive.keeping && strokes(a) == 2
+        a.arrive.jobs.clear()
+        a.took(.Kept { ok: false })
+        assert a.stale() && a.kept_as == "Drawing 1" && drawn_in(a.file_of("Drawing 1", false)) == 1
+        assert a.set_aside() && drawn_in(a.file_of("Drawing 1", false)) == 2
+        assert put_version(dir, 78, "Broken", "{\"v\":1,\"doc\":{\"lay")
+        a.wall += VMIN
+        assert a.back_to("Drawing 1", 78)
+        all_by_hand(mut a)
+        assert strokes(a) == 2 && a.kept_as == "Drawing 1" && !a.home.on && a.toast.contains("as it was")
+    }
+}
+test "a version of every ten minutes becomes a whole file when it is opened, and nothing of a wiped drawing is lost" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("versions-whole")
+        daub(mut a, 20.0)
+        // As the autosave leaves them: where it belongs is written in it.
+        a.changed = true
+        let _ = put_version(a.early_dir("", false), 500, "", a.encode(false))
+        let _ = try std.sys.Fs.remove("${a.early_dir("", false)}/500.name")
+        daub(mut a, 40.0)
+        let _ = put_version(a.early_dir("", false), 900, "Two", a.encode(false))
+        a.doc.layers[0].items.clear()
+        assert a.back_to("", 500) && a.kept_as == "Drawing 1" && strokes(a) == 1
+        assert of_name(a, "Drawing 1").len() >= 2 && version_called(a, "Drawing 1", "Two") == 900
+        a.open_copy("Drawing 1", 900)
+        assert a.kept_as == "Drawing 1 earlier" && strokes(a) == 2 && !a.stale()
+        // Word for word what this drawing is as a whole, and no version of a copy that was only just made.
+        assert ((try std.sys.Fs.read_text(a.file_of("Drawing 1 earlier", false))).ok() ?? "") == a.encode(true)
+        assert of_name(a, "Drawing 1 earlier").len() == 0
+    }
+}
+/// A tap of the pen on the middle of what is at this place in the panel.
+fn prod(mut a: App, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for k in [1u32, 3u32] {
+        let _ = a.event(Ev { kind: k, dev: 1, id: 7, x: x, y: y, p: 0.5 })
+        a.build_ui()
+        if a.rel { a.hot = 0 }
+        a.press = false
+        a.rel = false
+        a.now += 60.0
+    }
+    a.build_ui()
+}
+test "the panel and the large picture fit in every window, and nothing under that picture can be tapped" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [pt(1280.0, 900.0), pt(600.0, 561.0), pt(834.0, 1112.0), pt(960.0, 461.0), pt(340.0, 600.0)] { for tab in 0..2u64 {
+            let a = touch_desk()
+            a.data = desk_of("versions-panel").data
+            let _ = a.add(flat_box(200.0, 200.0, 300.0, 300.0))
+            a.wall = 1000 * DAY_NS
+            a.keep_version("")
+            a.keep_version("A name that is far too long for any of the places it has to be shown in")
+            a.w = s.x
+            a.h = s.y
+            a.show_history()
+            a.hist.tab = tab
+            for _ in 0..3u64 { a.build_ui() }
+            assert a.hist.list.len() == 2 || tab == 1
+            for q in a.lids_new { assert q.z.x >= 1.9 && q.z.y >= a.top() && q.z.x + q.z.w <= s.x - 51.9 && q.z.y + q.z.h <= s.y }
+            if tab == 1 { continue }
+            // The newest row, then the picture, then its cross.
+            let z = a.lids_new[a.lids_new.len() - 1].z
+            prod(mut a, z.x + 60.0, z.y + 230.0)
+            assert a.hist.look == a.hist.list[1].at
+            let n = a.hist.list.len()
+            prod(mut a, 3.0, 3.0)
+            assert a.hist.look == 0 && a.pop == .History && a.hist.list.len() == n
+            // Escape closes the picture, then the panel.
+            prod(mut a, z.x + 60.0, z.y + 230.0)
+            assert a.hist.look != 0
+            let _ = a.event(Ev { kind: 5, key: 27 })
+            a.build_ui()
+            assert a.hist.look == 0 && a.pop == .History
+            let _ = a.event(Ev { kind: 5, key: 72 })
+            assert a.pop == .None
+        } }
+    }
+}
+test "on the home page a name can be typed for a version, and the back button closes one thing at a time" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.data = desk_of("versions-home").data
+        a.wall = 1000 * DAY_NS
+        let _ = a.add(flat_box(200.0, 200.0, 300.0, 300.0))
+        a.keep_version("")
+        a.go_home()
+        a.show_early("Drawing 1")
+        let at = a.home.cards[0].at
+        assert a.home.cards[0].label == "Version 1"
+        a.show_version("Drawing 1", at)
+        a.build_ui()
+        a.name_it(VERSION_NAME, at.to_u64())
+        for c in letters("Blue") { let _ = a.event(Ev { kind: 13, key: c }) }
+        let _ = a.event(Ev { kind: 13, key: 13 })
+        assert a.home.cards[0].label == "Blue" && a.home.on && a.hist.look == at
+        let _ = a.event(Ev { kind: 5, key: K_BACK })
+        assert a.hist.look == 0 && a.home.on && a.home.old == "Drawing 1"
+        a.show_version("Drawing 1", at)
+        assert a.back_to("Drawing 1", at) && !a.home.on
+    }
+}
+test "every button of the history says what it does" {
+    for id in [601001u64, 601002, 601003, 601010, 601011, 601021, 601022, 601023, 601024, 601025, 601040, 601100] {
+        let s = explain(id, "", .Brush)
+        assert !s.0.is_empty() && s.1.len() > 10
+    }
+}
+test "a picture of a version that came by itself waits for its file, and is not taken of a drawing that went on" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("versions-shot")
+        daub(mut a, 20.0)
+        a.drawn = true
+        a.frames = 0
+        a.look.mark = a.look_mark()
+        let to = "${a.data}/700"
+        a.shot_due("")
+        assert a.hist.shot.is_empty()
+        a.shot_due("$to.slop")
+        assert a.hist.shot == to
+        // Not under the pen, and not before the file is there.
+        a.early_shot(true)
+        a.early_shot(false)
+        assert a.hist.shot == to
+        let _ = try std.sys.write_text("$to.slop", "x")
+        a.early_shot(false)
+        assert a.hist.shot.is_empty()
+        let _ = try std.sys.Fs.remove("$to.slop")
+        a.shot_due("$to.slop")
+        a.mark()
+        a.early_shot(false)
+        assert a.hist.shot.is_empty()
+    }
+}

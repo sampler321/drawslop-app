@@ -1,0 +1,123 @@
+/// Giving brushes to somebody else: one, or a whole set in one file, with everything that belongs to them: the colour a brush brings along,
+/// its kind, the name you gave it, where it came from, and all its pictures. A large set is written on another thread.
+namespace drawslop
+
+/// Where a brush was made: the program, and the maker when the file said who.
+@derive(std.Json)
+pub struct Origin { app: str = "", by: str = ""
+    // What of it looks different here, in words. Nothing when it is the same, or when nobody knows.
+    @std.Json(omit_empty) less: str = ""
+}
+
+/// A set to write. f: its pictures are only named, data: the folder they are in, hand: a tablet hands the file on, maker: some are another maker's.
+pub struct Packing { f: BrushFile = BrushFile {}, data: str = "", to: str = "", hand: bool = false, maker: bool = false }
+/// What came of it. why: it could not be done, lost: pictures whose file is missing here.
+pub struct SetPacked { to: str = "", why: str = "", lost: u64 = 0, hand: bool = false, maker: bool = false }
+/// As much as one file may hold of pictures; more would not fit in the memory of a tablet.
+const SHARE_MOST: u64 = 200000000
+const NOT_YOURS: str = "Some of these came from another maker. Share them only if that is allowed."
+
+/// Whether somebody else may have made it: it came from a file of another program.
+pub fn from_others(p: Preset) -> bool { p.from.is_some() || p.b.dab.ps.is_some() }
+
+/// Writes the file, with every picture in it. For the other thread.
+pub fn packed_up(move q: Packing) -> SetPacked needs { std.sys.Fs } {
+    let r = SetPacked { to: q.to.clone(), hand: q.hand, maker: q.maker }
+    let size: u64 = 0
+    for v in [q.f.tips.clone(), q.f.grains.clone()] { for p in v {
+        if p.far {
+            if (try std.sys.Fs.stat(pic_path(q.data, p.key))).ok() is .Some(s) { size += s.len }
+        } else { size += p.data.len() + p.ink.len() }
+    } }
+    if size > SHARE_MOST {
+        r.why = "Too large to share in one file"
+        return r
+    }
+    for i in 0..q.f.tips.len() {
+        q.f.tips[i] = carried(q.f.tips[i], q.data)
+        if q.f.tips[i].far { r.lost += 1 }
+    }
+    for i in 0..q.f.grains.len() {
+        q.f.grains[i] = carried(q.f.grains[i], q.data)
+        if q.f.grains[i].far { r.lost += 1 }
+    }
+    if !keep_file(q.to, std.json.encode(q.f)) { r.why = "Export failed" }
+    r
+}
+/// The brush in hand, as it is now, for somebody else.
+pub fn App.for_others(a: App) -> Preset {
+    if a.preset >= a.presets.len() { return Preset { name: "Brush", group: 5, b: a.for_list(a.brush) } }
+    let p = a.presets[a.preset].clone()
+    // There it is one of their own brushes: what it is called here, and the place it has here, go along.
+    if p.group < 5 { p.name = first_name(p) }
+    if p.med == 0 && p.group != 5 {
+        let m = medium_of(a.presets[a.preset], a.group_name(p.group))
+        if m <= 18 { p.med = m }
+    }
+    p.group = 5
+    p.b = a.for_list(a.brush)
+    p
+}
+pub fn App.share_brush(mut a: App) needs { Host, std.sys.Fs } {
+    let p = a.for_others()
+    a.pack_off(safe_name(shown_name(p)), BrushFile {}, [p.clone()])
+}
+/// A whole set, or all of your own brushes, as one file.
+pub fn App.share_set(mut a: App, g: u64) needs { Host, std.sys.Fs } {
+    let v: Vec<Preset> = []
+    for p in a.presets { if p.group == g { v.push(p.clone()) } }
+    a.share_these(if g == 5 { "My brushes" } else { a.group_name(g) }, v)
+}
+/// These brushes as a set with this name.
+pub fn App.share_these(mut a: App, name: str, v: Vec<Preset>) needs { Host, std.sys.Fs } {
+    if v.len() == 0 || name.is_empty() { return }
+    a.pack_off(safe_name(name), BrushFile { set: .Some(name.clone()) }, v)
+}
+/// Asks where the file goes, gathers what is in it, and has it written.
+fn App.pack_off(mut a: App, file: str, head: BrushFile, v: Vec<Preset>) needs { Host, std.sys.Fs } {
+    // A tablet hands it on to another app; a computer asks where it goes.
+    let hand = share_here()
+    let to = if hand { a.share_as(file, "slopbrush") } else { a.ask_as(6, file) ?? "" }
+    if to.is_empty() { return }
+    let maker = false
+    for p in v { maker = maker || from_others(p) }
+    let q = Packing { f: a.brush_pack(head, v), data: a.data.clone(), to: move to, hand: hand, maker: maker }
+    a.arrive.packs += 1
+    if a.scribe.there {
+        a.arrive.long.push(.Pack { q: move q })
+        return a.say("Getting the brushes ready")
+    }
+    a.arrive.packs -= 1
+    a.arrive.packed.push(packed_up(move q))
+    a.hand_on()
+}
+/// The brushes with what they use. Pictures in files of their own are only named.
+fn App.brush_pack(a: App, head: BrushFile, v: Vec<Preset>) -> BrushFile {
+    let g = a.bag(false)
+    let f = head.clone()
+    for p in v { f.presets.push(Preset { group: 5, b: a.stow(mut g, p.b), ..p.clone() }) }
+    f.art = g.art.clone()
+    f.tips = g.tips.clone()
+    f.grains = g.grains.clone()
+    f
+}
+/// Hands on what was written, never under the pen.
+pub fn App.hand_on(mut a: App) needs { Host } {
+    if a.arrive.packed.len() == 0 || a.drag != .None || a.down { return }
+    let r = a.arrive.packed.pop() ?? return
+    a.frames = 3
+    if !r.why.is_empty() { return a.say(r.why) }
+    let out = if r.hand { "" } else { "Brushes exported." }
+    if r.lost > 0 { out = "$out ${if r.lost == 1 { "A picture" } else { "${r.lost} pictures" }} they need could not be found." }
+    // Said once, not every time.
+    if r.maker && !a.told_maker {
+        out = "$out $NOT_YOURS"
+        a.told_maker = true
+    }
+    out = out.trim().clone()
+    if !out.is_empty() {
+        a.say(out)
+        if out.len() > 20 { a.toast_t += 4000.0 }
+    }
+    if r.hand { let _ = Host.share(r.to) }
+}

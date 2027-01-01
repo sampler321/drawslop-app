@@ -4,7 +4,7 @@ namespace drawslop
 
 /// Everything about a brush that shapes how it looks. What may differ from stroke to stroke is left out: size, strength, and how the pen steers those.
 fn look_key(b: Brush) -> str {
-    std.json.encode(Brush { size: 1.0, opacity: 1.0, smooth: 0.0, stab: 0.0, min_size: 0.0, curve: 1.0, press_op: 0.0, speed: 0.0, taper_in: 0.0, taper_out: 0.0, at: 0.0, cut: .None, ..b })
+    std.json.encode(Brush { size: 1.0, opacity: 1.0, smooth: 0.0, stab: 0.0, min_size: 0.0, curve: 1.0, bend: .None, press_op: 0.0, speed: 0.0, taper_in: 0.0, taper_out: 0.0, at: 0.0, cut: .None, small: b.small_print().small, ..b })
 }
 /// Whether a stroke is nothing but taps: the pen went less far than it is wide.
 fn only_taps(s: Shape) -> bool {
@@ -21,7 +21,7 @@ fn only_taps(s: Shape) -> bool {
 fn one_tap(e: R, h: f32) -> (Path, Vec<R>) {
     let to = pt(e.p.x + 0.05, e.p.y)
     let d = pt(1.0, 0.0)
-    (Path { a: [corner_at(e.p), corner_at(to)] }, [R { p: e.p, d: d, h: h, f: e.f }, R { p: to, d: d, h: h, f: e.f, s: 0.05 }])
+    (Path { a: [corner_at(e.p), corner_at(to)] }, [R { p: e.p, d: d, h: h, f: e.f, way: e.way }, R { p: to, d: d, h: h, f: e.f, s: 0.05, way: e.way }])
 }
 /// How wide the paint of a straight stroke is, from left to right, as a share of what its brush says, by how far
 /// the paint is spread to both sides. Told at places from 0 to 1 along the line.

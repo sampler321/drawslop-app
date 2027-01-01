@@ -297,3 +297,18 @@ test "a very grainy picture keeps to its number of points, however fine the grai
         assert n > most / 3 && n <= most
     }
 }
+test "a wide line keeps its width in a sharp corner, on the page for other apps and in a mask" {
+    let q = Path { a: [corner_at(pt(295.0, 1186.0)), corner_at(pt(395.0, 964.0)), corner_at(pt(802.0, 546.0)), corner_at(pt(1102.0, 646.0))] }
+    let b = Brush { size: 50.0, min_size: 1.0 }
+    let want = ring_area(solid_paths(Shape { paths: [q.clone()], brush: b }))
+    for v in [band_of(paint_run(q, b), false), page_band(paint_run(q, b), false)] { assert std.f32.abs(ring_area(v) - want) < want * 0.002 }
+}
+priv fn ring_area(v: Vec<Path>) -> f32 {
+    let o: f32 = 0.0
+    for q in v {
+        let r: Vec<P> = []
+        for p in flatten(q, 0.05, 8) { r.push(p.p) }
+        o += area(r)
+    }
+    std.f32.abs(o)
+}

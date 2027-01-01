@@ -1,0 +1,22 @@
+/// The keys other programs have, to start from: only what differs from the keys the app came with.
+namespace drawslop
+
+pub const KEY_SETS: [str; 4] = ["Drawslop", "Photoshop", "Illustrator", "Clip Studio"]
+/// For each: "line of KEY_LIST|key|c, s and a", with a space between two.
+const SET_KEYS: [str; 4] = [
+    ""
+    "17|70| 20|90|cs 24|74|c 70|118| 84|74| 73|221|a 74|219|a 75|188|c 76|191|c 81|68|c"
+    "7|77| 6|75| 13|88|s 17|70| 20|90|cs 66|49|cs 70|118| 84|74| 47|76|c"
+    "3|79| 4|89| 24|74|c 53|219|c 54|221|c 68|189| 69|187| 73|221|a 74|219|a 81|68|c"
+]
+/// The keys of a set, as if somebody had chosen them.
+pub fn keys_in(set: u64) -> Vec<OwnKeys> {
+    let v: Vec<OwnKeys> = []
+    if set >= SET_KEYS.len() { return v }
+    for q in SET_KEYS[set].split(" ") {
+        let p = q.split("|")
+        if p.len() < 3 { continue }
+        v.push(OwnKeys { act: (std.num.parse_f64(p[0]) ?? 0.0).to_u64(), a: Chord { key: (std.num.parse_f64(p[1]) ?? 0.0).to_u32(), ctrl: p[2].contains("c"), shift: p[2].contains("s"), alt: p[2].contains("a") } })
+    }
+    v
+}

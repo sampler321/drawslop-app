@@ -1,0 +1,210 @@
+/// The drawing seen in a mirror, see mirror_view.blood.
+namespace drawslop
+
+fn glass(data: str) -> App needs { Host, std.sys.Fs } {
+    let a = App { w: 1280.0, h: 800.0, dpi: 1.0 }
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.doc.w = 1000.0
+    a.doc.h = 600.0
+    a.fit_view()
+    if !data.is_empty() {
+        a.data = ".blood/room/glass-$data"
+        let _ = try std.sys.Fs.make_dir_all(a.data)
+    }
+    a
+}
+fn stroke_by(mut a: App, v: [P]) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let t: u32 = 0
+    for k in 0..v.len() {
+        a.now += 10.0
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { 2 }, dev: 1, id: 7, x: v[k].x, y: v[k].y, p: 0.5, t: t })
+        t += 10
+    }
+    let e = v[v.len() - 1]
+    let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: e.x, y: e.y, t: t })
+}
+fn slanted() -> Vec<P> {
+    let v: Vec<P> = []
+    for k in 0..30u64 { v.push(pt(500.0 + k.to_f32() * 6.0, 300.0 + k.to_f32() * 3.0)) }
+    v
+}
+test "a place on the screen is the same place again, mirrored, turned, moved and zoomed" {
+    let a = App { w: 1280.0, h: 800.0, dpi: 1.0 }
+    a.fit_view()
+    assert !a.flipped
+    for _ in 0..2u64 {
+        a.mirror_view()
+        for p in [pt(0.0, 0.0), pt(700.0, 20.0), pt(1280.0, 800.0)] {
+            assert a.screen(a.world(p)).dist(p) < 0.01
+            // The matrix and its way back are one and the same, and the place under the fingers stays there.
+            let w = a.world(p)
+            a.zoom_at(p, 1.3)
+            assert a.world(p).dist(w) < 0.05
+            a.turn_view(p, 0.4)
+            assert a.world(p).dist(w) < 0.05 && a.screen(w).dist(p) < 0.05
+            a.pan = a.pan.add(pt(13.0, -7.0))
+        }
+    }
+}
+test "turning it over keeps the middle and mirrors the rest, and twice is as before" {
+    let a = App { w: 1280.0, h: 800.0, dpi: 1.0 }
+    a.fit_view()
+    a.zoom_at(pt(300.0, 300.0), 1.7)
+    a.turn_view(pt(300.0, 300.0), 0.5)
+    let (pan, rot) = (a.pan, a.rot)
+    let c = a.middle()
+    let w = a.world(c.add(pt(200.0, 90.0)))
+    a.mirror_view()
+    assert a.flipped && a.screen(w).dist(c.add(pt(-200.0, 90.0))) < 0.05
+    a.mirror_view()
+    assert !a.flipped && a.pan.dist(pan) < 0.01 && near(a.rot, rot, 0.0001)
+    // A page that fits lies where it lay, and fitting it in the mirror gives the same.
+    a.fit_view()
+    let p = a.screen(a.doc.corner())
+    a.mirror_view()
+    assert a.screen(pt(a.doc.far().x, a.doc.y)).dist(p) < 0.01
+    let was = a.pan
+    a.fit_view()
+    assert a.flipped && a.pan.dist(was) < 0.01
+}
+test "a stroke lands where the pen is, which is mirrored in the drawing, and its lean too" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for turned in [0.0f32, 0.6f32] {
+        let a = glass("")
+        let b = glass("")
+        b.mirror_view()
+        a.turn_view(a.middle(), turned)
+        b.turn_view(b.middle(), turned)
+        // The same line on the glass.
+        stroke_by(mut a, slanted())
+        stroke_by(mut b, slanted())
+        assert a.doc.layers[0].items.len() == 1 && b.doc.layers[0].items.len() == 1
+        let q = b.pool[b.doc.layers[0].items[0]].sh.paths[0].a.clone()
+        assert b.screen(q[0].p).dist(pt(500.0, 300.0)) < 1.0 && b.screen(q[q.len() - 1].p).dist(pt(674.0, 387.0)) < 1.5
+        if turned == 0.0 {
+            let o = a.pool[a.doc.layers[0].items[0]].sh.paths[0].a.clone()
+            assert near(o[0].p.x + q[0].p.x, 1000.0, 0.5) && near(o[0].p.y, q[0].p.y, 0.5)
+        }
+        // A pen that leans to the right of the screen.
+        let t = b.on_page(pt(1.0, 0.0))
+        assert b.screen(t).sub(b.screen(P {})).unit().dist(pt(1.0, 0.0)) < 0.001
+    } }
+}
+test "selecting, dragging, erasing and the arrows go by what is seen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for mirrored in [false, true] {
+        let a = glass("")
+        let _ = a.add(Shape { paths: [poly_path([pt(100.0, 100.0), pt(300.0, 100.0), pt(300.0, 200.0), pt(100.0, 200.0)])], fill: true, stroke: false })
+        if mirrored { a.mirror_view() }
+        a.turn_view(a.middle(), 0.3)
+        a.tool = .Select
+        let at = a.screen(pt(200.0, 150.0))
+        stroke_by(mut a, [at, at.add(pt(30.0, 0.0)), at.add(pt(80.0, 10.0))])
+        assert a.sel.len() == 1
+        let b = a.sel_box()
+        assert a.screen(b.0.mix(b.1, 0.5)).dist(at.add(pt(80.0, 10.0))) < 1.5
+        for q in [(37u32, pt(-1.0, 0.0)), (38u32, pt(0.0, -1.0)), (39u32, pt(1.0, 0.0)), (40u32, pt(0.0, 1.0))] {
+            let from = a.screen(a.pool[a.sel[0]].sh.paths[0].a[0].p)
+            let _ = a.event(Ev { kind: 5, key: q.0 })
+            assert a.screen(a.pool[a.sel[0]].sh.paths[0].a[0].p).sub(from).mul(a.px()).dist(q.1) < 0.01
+        }
+        // The dot above it: taken straight up it turns nothing, a quarter round the middle is a quarter.
+        let e = a.sel_box()
+        let c = a.screen(e.0.mix(e.1, 0.5))
+        let top = a.screen(pt((e.0.x + e.1.x) * 0.5, e.0.y))
+        let up = top.sub(c).unit()
+        let long = top.dist(c) + 34.0
+        let was = a.pool[a.sel[0]].sh.paths[0].a[0].p
+        let dot = c.add(up.mul(long))
+        stroke_by(mut a, [dot, dot.add(up.mul(20.0)), dot.add(up.mul(40.0))])
+        assert a.pool[a.sel[0]].sh.paths[0].a[0].p.dist(was) < 0.5
+        let p0 = a.screen(was).sub(c)
+        let side = pt(0.0 - up.y, up.x)
+        stroke_by(mut a, [dot, c.add(up.add(side).mul(long)), c.add(side.mul(long))])
+        assert a.screen(a.pool[a.sel[0]].sh.paths[0].a[0].p).sub(c).dist(pt(0.0 - p0.y, p0.x)) < 1.0
+        // The eraser takes the line away where it is seen.
+        a.sel.clear()
+        a.tool = .Eraser
+        a.eraser = 30.0
+        a.erase_op = 1.0
+        let line = a.add(Shape { paths: [poly_path([pt(700.0, 400.0), pt(800.0, 450.0)])], brush: Brush { size: 4.0 } })
+        let before = a.doc.layers[0].items.clone()
+        let (u, v) = (a.screen(pt(690.0, 395.0)), a.screen(pt(810.0, 455.0)))
+        stroke_by(mut a, [u, u.mix(v, 0.3), u.mix(v, 0.6), v])
+        assert a.doc.layers[0].items != before
+        let _ = line
+    } }
+}
+test "the outline of a slanted tip is seen in the mirror too" {
+    let a = App { w: 1280.0, h: 800.0, dpi: 1.0 }
+    a.fit_view()
+    a.turn_view(a.middle(), 0.35)
+    let b = Brush { angle: 0.7, round: 0.3 }
+    a.mirror_view()
+    let m = a.tip_seen(b, 10.0, Hold {})
+    // As the tip lies on the page, and then through the view.
+    let v = Mat { e: 0.0, f: 0.0, ..a.view() }.then(Mat.scale_at(P {}, a.px(), a.px()))
+    let w = tip_shape(b, 10.0, 0.0, Hold {}).then(v)
+    for p in [pt(1.0, 0.0), pt(0.0, 1.0)] { assert m.apply(p).dist(w.apply(p)) < 0.01 }
+}
+test "the file is the same, there is nothing to undo, and another drawing is not mirrored" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = glass("file")
+        stroke_by(mut a, slanted())
+        let file = a.encode(true)
+        let svg = a.svg_flat(ExportSet {})
+        let mark = a.doc_mark()
+        let n = a.undo.len()
+        let _ = a.event(Ev { kind: 5, key: 77 })
+        assert a.flipped && a.encode(true) == file && a.svg_flat(ExportSet {}) == svg && a.doc_mark() == mark && a.undo.len() == n
+        // Undo takes back the stroke, not the mirror.
+        a.do_undo()
+        assert a.flipped && a.doc.layers[0].items.len() == 0
+        a.do_redo()
+        let q = read_doc(file) ?? FileDoc {}
+        a.put_doc(q)
+        assert !a.flipped
+        a.mirror_view()
+        a.start_new()
+        assert !a.flipped
+    }
+}
+test "the key does nothing under a line that is being drawn, and the sign turns it off" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for s in [pt(1280.0, 800.0), pt(1024.0, 768.0)] { for zen in [false, true] {
+        let a = glass("")
+        a.w = s.x
+        a.h = s.y
+        a.fit_view()
+        let _ = a.event(Ev { kind: 1, dev: 1, id: 7, x: 500.0, y: 300.0, p: 0.5 })
+        let _ = a.event(Ev { kind: 5, key: 77 })
+        assert !a.flipped
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 500.0, y: 300.0 })
+        let _ = a.event(Ev { kind: 5, key: 77 })
+        assert a.flipped
+        a.zen = zen
+        a.build_ui()
+        a.build_ui()
+        let p = pt(100.0, a.top() + 70.0)
+        let n = a.doc.layers[0].items.len()
+        for kind in [1u32, 3u32] {
+            let _ = a.event(Ev { kind: kind, x: p.x, y: p.y, p: 0.5, id: 1 })
+            a.build_ui()
+            a.press = false
+            a.rel = false
+        }
+        assert !a.flipped && a.doc.layers[0].items.len() == n
+    } } }
+}
+test "a window of another size keeps the mirrored page in view" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = glass("")
+        a.mirror_view()
+        let _ = a.event(Ev { kind: 8, x: 900.0, y: 700.0 })
+        assert a.flipped && a.screen(a.doc.middle()).dist(a.middle()) < 1.5 && !a.page_gone()
+        a.zoom_at(a.middle(), 4.0)
+        let w = a.world(a.middle())
+        let _ = a.event(Ev { kind: 8, x: 1280.0, y: 800.0 })
+        assert a.world(a.middle()).dist(w) < 0.5
+    }
+}

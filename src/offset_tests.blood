@@ -1,0 +1,155 @@
+/// The outline further out or in, see offset.blood.
+namespace drawslop
+
+/// What the other thread does, done at once.
+fn offset_rounds(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for _ in 0..8u64 {
+        a.build_ui()
+        while a.arrive.long.len() > 0 { if (try a.arrive.long.remove(0)).ok() is .Some(j) { a.took(do_job(move j)) } }
+    }
+}
+/// Furthest and nearest any place of a border lies from a middle.
+fn near_far(v: Vec<Path>, c: P) -> (f32, f32) {
+    let lo: f32 = 1.0e9
+    let hi: f32 = 0.0
+    for q in v { for p in cut_ring(q) {
+        lo = fmin(lo, p.dist(c))
+        hi = fmax(hi, p.dist(c))
+    } }
+    (lo, hi)
+}
+test "a circle further out or in is a circle" {
+    let c = pt(300.0, 200.0)
+    for by in [0.5f32, 7.0, 40.0, -3.0, -60.0] {
+        let v = offset_paths(disc_at(c.x, c.y, 100.0).paths, by, true)
+        let r = near_far(v, c)
+        assert v.len() == 1 && within_by(r.0, 100.0 + by, 0.15) && within_by(r.1, 100.0 + by, 0.15)
+        // Curves, not hundreds of corners.
+        assert v[0].a.len() < 40
+        let rough = near_far(offset_paths(disc_at(c.x, c.y, 100.0).paths, by, false), c)
+        assert within_by(rough.0, 100.0 + by, 2.5) && within_by(rough.1, 100.0 + by, 2.5)
+    }
+}
+test "further out holes get smaller, further in they grow, and nothing is left when there is no room" {
+    let v: Vec<Path> = [flat_box(0.0, 0.0, 100.0, 100.0).paths[0].clone(), flat_box(30.0, 30.0, 40.0, 40.0).paths[0].clone()]
+    let out = offset_paths(v, 10.0, true)
+    // Round corners outside, square ones in the hole.
+    assert out.len() == 2 && within_by(cover_sum(out), 120.0 * 120.0 - 400.0 + 314.16 - 400.0, 6.0)
+    let gone = offset_paths(v, 21.0, true)
+    assert gone.len() == 1
+    let in_ = offset_paths(v, -10.0, true)
+    assert in_.len() == 2 && within_by(cover_sum(in_), 6400.0 - 3600.0 + 400.0 - 314.16, 6.0)
+    // In the corners of the frame it is further to both sides than anywhere else: there something is left the longest.
+    assert offset_paths(v, -16.0, true).len() == 4 && offset_paths(v, -19.0, true).len() == 0 && offset_paths([], 5.0, true).len() == 0
+    assert offset_paths([flat_box(0.0, 0.0, 10.0, 10.0).paths[0].clone()], -5.1, true).len() == 0
+}
+test "the width a pen gave the nodes does not change how far the offset lies" {
+    let q = disc_at(0.0, 0.0, 50.0).paths[0].clone()
+    for k in 0..q.a.len() { q.a[k].w = 0.2 + 0.3 * k.to_f32() }
+    let r = near_far(offset_paths([q], 12.0, true), P {})
+    assert within_by(r.0, 62.0, 0.1) && within_by(r.1, 62.0, 0.1)
+}
+test "Offset puts one new shape under what is selected, in one step, whatever the slider did, and Done selects it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = a.add(tinted_box(100.0, 100.0, 100.0, 100.0, rgb(0xff0000)))
+        let was = step_told(a)
+        let n = a.undo.len()
+        a.sel = [p]
+        a.offset_open()
+        offset_rounds(mut a)
+        assert a.pop == .Offset && a.offs.on && a.undo.len() == n
+        a.down = true
+        for v in [0.2f32, 0.5, -0.4, 0.6] {
+            a.offs.v = v
+            offset_rounds(mut a)
+            assert a.undo.len() == n + 1 && a.doc.layers[0].items.len() == 2 && !a.offs.exact && a.sel == [p]
+        }
+        a.down = false
+        offset_rounds(mut a)
+        assert a.offs.exact && a.doc.layers[0].items[1] == p
+        let far = a.offs.by()
+        a.offs.ending = true
+        offset_rounds(mut a)
+        assert a.pop == .None && !a.offs.on && a.sel.len() == 1 && a.sel[0] == a.doc.layers[0].items[0]
+        let s = a.pool[a.sel[0]].sh.clone()
+        assert s.fill && !s.stroke && !alike(s.fc, rgb(0xff0000)) && within_by(bounds([cut_ring(s.paths[0])]).0.x, 100.0 - far, 0.1)
+        a.do_undo()
+        assert step_told(a) == was && a.undo.len() == n
+        a.do_redo()
+        assert a.doc.layers[0].items.len() == 2
+    }
+}
+test "Offset further in lies right on top, and Cancel or the middle leave no trace and give back what was undone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for how in 0..3u64 {
+        let a = lined_up_room()
+        let p = a.add(flat_box(100.0, 100.0, 100.0, 100.0))
+        let q = a.add(flat_box(500.0, 100.0, 100.0, 100.0))
+        a.mark()
+        let _ = a.add(flat_box(300.0, 300.0, 10.0, 10.0))
+        a.do_undo()
+        let was = step_told(a)
+        let n = a.undo.len()
+        a.sel = [p]
+        a.offset_open()
+        offset_rounds(mut a)
+        a.offs.v = -0.5
+        offset_rounds(mut a)
+        assert a.doc.layers[0].items.len() == 3 && a.doc.layers[0].items[0] == p && a.doc.layers[0].items[2] == q
+        if how == 0 { a.end_offset(false) } else {
+            a.offs.v = if how == 1 { 0.0 } else { -1.0 }
+            offset_rounds(mut a)
+            assert a.doc.layers[0].items.len() == 2 && a.offs.none == (how == 2)
+            a.pop = .None
+            a.build_ui()
+        }
+        assert step_told(a) == was && a.undo.len() == n && a.redo.len() == 1 && a.sel == [p]
+    } }
+}
+test "closed in the middle of a drag, Offset still leaves the exact outline; undo while it is open ends it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = a.add(disc_at(300.0, 300.0, 100.0))
+        a.sel = [p]
+        a.offset_open()
+        offset_rounds(mut a)
+        a.down = true
+        a.offs.v = 0.7
+        offset_rounds(mut a)
+        a.offs.v = 0.8
+        let by = a.offs.by()
+        a.pop = .None
+        a.build_ui()
+        assert a.sel.len() == 1 && a.sel[0] != p
+        let r = near_far(a.pool[a.sel[0]].sh.paths, pt(300.0, 300.0))
+        assert within_by(r.0, 100.0 + by, 0.15) && within_by(r.1, 100.0 + by, 0.15)
+        a.down = false
+        a.sel = [p]
+        a.offset_open()
+        offset_rounds(mut a)
+        a.offs.v = 0.5
+        offset_rounds(mut a)
+        let items = a.doc.layers[0].items.len()
+        a.do_undo()
+        offset_rounds(mut a)
+        assert a.doc.layers[0].items.len() == items - 1 && a.offs.made.len() == 0
+    }
+}
+test "Offset of a line goes around what it covers, and stamps and erasers have none" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let l = Shape { paths: [Path { a: [corner_at(pt(100.0, 150.0)), corner_at(pt(300.0, 150.0))] }], brush: Brush { size: 20.0, min_size: 1.0 } }
+        let b = bounds([cut_ring(offset_paths(offset_base(l), 5.0, true)[0])])
+        assert within_by(b.0.x, 85.0, 0.2) && within_by(b.0.y, 135.0, 0.2) && within_by(b.1.x, 315.0, 0.2)
+        // A fill with a line round it: from the outside of the line.
+        let both = offset_base(Shape { stroke: true, brush: Brush { size: 20.0, min_size: 1.0 }, ..flat_box(0.0, 0.0, 100.0, 100.0) })
+        assert both.len() == 1 && within_by(bounds([cut_ring(both[0])]).0.x, -10.0, 0.1)
+        let e = a.add(Shape { wipe: true, ..flat_box(0.0, 0.0, 10.0, 10.0) })
+        a.sel = [e]
+        a.offset_open()
+        assert a.pop == .None
+        a.sel = []
+        a.offset_open()
+        assert a.pop == .None
+    }
+}

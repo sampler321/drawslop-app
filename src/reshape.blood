@@ -1,0 +1,392 @@
+/// The button Shape above the selection, with its short list, and Divide: where shapes overlap, every part becomes a piece of its own.
+///
+/// A new row in the list is a line in `shape_rows`, one in `shape_row_do` and one in `reshape_words`.
+namespace drawslop
+
+/// ask: the list is open, above this place. wait: what is being divided on the other thread, and after which step that began.
+pub struct Reshape { ask: bool = false, mid: f32 = 0.0, wait: Vec<u64> = [], marks: u64 = 0 }
+
+pub const R_SHAPE: u64 = 620000
+const R_DIVIDE: u64 = 620001
+
+// ---- The list
+pub fn App.shape_rows(a: App) -> Vec<(u64, str)> {
+    let v = a.way_words()
+    for q in [(R_OFFSET, "Offset"), (R_DIVIDE, "Divide"), (R_BUILD, "Build"), (623050, "Repeat"), (623051, "Extra outline"), (623052, "Blend")] { v.push((q.0, q.1.clone())) }
+    v
+}
+fn App.shape_row_do(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    // These work on what there is, not on what a live group makes of it: that is plain shapes afterwards.
+    if id == R_OFFSET || id == R_DIVIDE || id == R_BUILD { a.lives.bulk = a.live_group().is_some() }
+    match id {
+        623050 => a.live_repeat()
+        623051 => a.live_edge()
+        623052 => a.live_blend()
+        R_OFFSET => a.offset_open()
+        R_DIVIDE => a.divide_sel()
+        R_BUILD => a.build_open()
+        624000 | 624001 | 624002 => a.way_do(id)
+        _ => {}
+    }
+}
+pub fn reshape_words(id: u64) -> (str, str) {
+    match id {
+        R_SHAPE => said("Shape", "Opens a short list of things to do with the shapes you selected.")
+        R_DIVIDE => said("Divide", "Where your shapes overlap, every part becomes a piece of its own. Each piece has the colour you see there now.")
+        R_OFFSET => said("Offset", "Makes a new shape with the same outline, a little further out or in. The first one stays as it is.")
+        R_OFF_BY => said("How far", "To the right the new outline lies further out, to the left further in. In the middle there is none.")
+        R_OFF_NO => said("Cancel", "Closes this. There is no new shape.")
+        R_OFF_OK => said("Done", "Keeps the new shape and selects it, so you can give it a colour.")
+        R_BUILD => said("Build", "Turns your shapes into areas. Drag across some of them and they become one shape, or take them away.")
+        R_JOIN => said("Join", "Drag across areas and they become one shape, in the colour of the first one.")
+        R_REMOVE => said("Remove", "Tap an area, or drag across some, and they go.")
+        R_BUILT => said("Done", "Puts the areas away. Your shapes stay as you made them.")
+        _ => said("", "")
+    }
+}
+/// Opens or closes the list; the other lists above the bar make room for it.
+pub fn App.shape_list(mut a: App) {
+    a.reshape.ask = !a.reshape.ask
+    a.way.ask = false
+    if !a.reshape.ask { return }
+    a.same.ask = false
+    a.lined.ask = false
+    a.to_layer = false
+}
+/// The list itself, right above its button. Where the window is too low for one row under the other it gets more columns.
+pub fn App.shape_list_show(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.reshape.ask { return }
+    if a.sel.len() == 0 || a.tool != .Select || a.to_layer || a.same.ask || a.lined.ask || a.placing.is_some() || a.grad.on || a.lives.on {
+        a.reshape.ask = false
+        return
+    }
+    if a.drag != .None && a.drag != .Ui { return }
+    let d = a.dpi
+    let rows = a.shape_rows()
+    let n = rows.len()
+    let bw = 120.0 * d
+    for q in rows { bw = fmax(bw, a.text_w(1, q.1) + 36.0 * d) }
+    let rh = 42.0 * d
+    let most = clampf((a.h - a.bar_new - a.top() - 28.0 * d) / rh, 1.0, 99.0).to_u64()
+    let cols = (n + most - 1) / most
+    let high = (n + cols - 1) / cols
+    let w = bw * cols.to_f32() + 12.0 * d
+    let h = rh * high.to_f32() + 8.0 * d
+    let x = clampf(a.reshape.mid - w * 0.5, 74.0 * d, fmax(a.bar_end() - w - 6.0 * d, 74.0 * d))
+    let y = fmax(a.h - a.bar_new - h - 8.0 * d, a.top() + 8.0 * d)
+    a.panel(x, y, w, h)
+    for i in 0..n {
+        if !a.btn(rows[i].0, x + 6.0 * d + bw * (i / high).to_f32() + 2.0 * d, y + 6.0 * d + rh * (i % high).to_f32(), bw - 4.0 * d, 38.0 * d, rows[i].1, false) { continue }
+        a.reshape.ask = false
+        return a.shape_row_do(rows[i].0)
+    }
+}
+
+// ---- Shapes as areas
+/// Whether a shape has an area that can be cut: a fill, or a plain line, which then becomes its own outline.
+pub fn can_cut(s: Shape) -> bool { s.tex.is_empty() && !s.wipe && s.burn.len() == 0 && !erases(s) && !smears(s) && !is_gap(s) && (s.fill || s.brush.mode == MODE_RIBBON) }
+/// Says what is in the way, if anything is.
+pub fn App.cut_no(mut a: App) -> bool {
+    if a.sel_shut() || a.sel_locked() { return true }
+    for i in a.sel {
+        let s = a.pool[i].sh.clone()
+        if can_cut(s) { continue }
+        a.say(if !s.tex.is_empty() || s.burn.len() > 0 { "Stamps stay whole: leave them out" } else { if erases(s) || smears(s) { "Erased and smudged strokes can't be cut: leave them out" } else { "Painted lines first have to be shapes: tap Outline stroke below" } })
+        return true
+    }
+    false
+}
+/// What a shape covers, as clean paths with holes, within the space it is kept in.
+pub fn cut_area(s: Shape) -> Vec<Path> {
+    let v: Vec<Path> = []
+    if s.fill {
+        // A fill is closed whatever its path says.
+        for q in s.paths { v.push(Path { a: q.a.clone(), closed: true }) }
+        v = combine_paths(v, [], .Unite, true)
+    } else { v = solid_paths(s) }
+    if s.area.len() == 0 { return v }
+    within_area(Shape { area: if s.grow > 0.0 { wider(s.area, s.grow) } else { s.area.clone() } }, move v)
+}
+/// A shape of the same look for another area: no mask holds it any more, as it is cut to that already.
+pub fn cut_like(s: Shape, move v: Vec<Path>) -> Shape {
+    let o = if s.fill { Shape { paths: move v, ..s.clone() } } else { s.as_fill(move v) }
+    o.tied = 0
+    // Words stay on the shape they were put on.
+    o.leads = .None
+    o.area = []
+    o.grow = 0.0
+    o.bit = false
+    o.own = []
+    o.own_bit = false
+    o
+}
+/// A ring as points close enough to its curves to measure by.
+fn cut_ring(q: Path) -> Vec<P> {
+    let r: Vec<P> = []
+    for e in flatten(q, 0.05, 1) { r.push(e.p) }
+    r
+}
+/// How far apart two borders may lie and still be one.
+const HAIR: f32 = 0.06
+/// The place on a curve nearest to a point, as its share of the curve, and how far that is.
+fn on_bow(a: Anchor, b: Anchor, p: P) -> (f32, f32) {
+    let best = (0.0f32, a.p.dist(p))
+    for k in 1..=32u64 {
+        let t = k.to_f32() / 32.0
+        let e = cubic(a.p, a.o, b.i, b.p, t).dist(p)
+        if e < best.1 { best = (t, e) }
+    }
+    let step: f32 = 1.0 / 64.0
+    for _ in 0..14u64 {
+        for t in [best.0 - step, best.0 + step] { if t >= 0.0 && t <= 1.0 {
+            let e = cubic(a.p, a.o, b.i, b.p, t).dist(p)
+            if e < best.1 { best = (t, e) }
+        } }
+        step *= 0.5
+    }
+    best
+}
+/// Without hairs: places where the border runs out and straight back along itself, with no room in between. A cut along a border that is there already can leave one.
+pub fn hairless_path(q: Path) -> Path {
+    let v = q.a.clone()
+    let k: u64 = 0
+    // So many nodes were looked at without finding one.
+    let calm: u64 = 0
+    while v.len() > 2 && calm < v.len() {
+        let n = v.len()
+        k = k % n
+        let z = (k + n - 1) % n
+        let x = (k + 1) % n
+        let (a, t, b) = (v[z], v[k], v[x])
+        // Two nodes on one spot are one.
+        if t.p.dist(b.p) < 0.02 && t.o.dist(t.p) < 0.05 && b.i.dist(b.p) < 0.05 {
+            v[k] = Anchor { o: b.o, smooth: false, ..t }
+            let _ = v.remove(x) ?? t
+            k = if k > 1 { k - 2 } else { 0 }
+            calm = 0
+            continue
+        }
+        let back = cubic(a.p, a.o, t.i, t.p, 0.97).sub(t.p).unit()
+        let on = cubic(t.p, t.o, b.i, b.p, 0.03).sub(t.p).unit()
+        if back.dot(on) > 0.95 {
+            // The shorter of the two goes, and the other as far as they ran together.
+            let u = on_bow(a, t, b.p)
+            let w = on_bow(t, b, a.p)
+            let here = if u.1 < HAIR { on_bow(a, t, cubic(t.p, t.o, b.i, b.p, 0.5)).1 < HAIR } else { false }
+            let there = if w.1 < HAIR { on_bow(t, b, cubic(a.p, a.o, t.i, t.p, 0.5)).1 < HAIR } else { false }
+            if here {
+                let c = piece(a.p, a.o, t.i, t.p, 0.0, u.0)
+                v[z] = Anchor { o: c.1, ..a }
+                v[x] = Anchor { i: b.p.add(c.2.sub(c.3)), smooth: false, ..b }
+            }
+            if !here && there {
+                let c = piece(t.p, t.o, b.i, b.p, w.0, 1.0)
+                v[z] = Anchor { o: a.p.add(c.1.sub(c.0)), smooth: false, ..a }
+                v[x] = Anchor { i: c.2, ..b }
+            }
+            if here || there {
+                let _ = v.remove(k) ?? t
+                k = if k > 1 { k - 2 } else { 0 }
+                calm = 0
+                continue
+            }
+        }
+        k += 1
+        calm += 1
+    }
+    Path { a: move v, closed: q.closed }
+}
+/// Without the slivers and hairs that are left where two borders run along each other.
+pub fn crumbless(move v: Vec<Path>) -> Vec<Path> {
+    for q in mut v { q = hairless_path(q) }
+    v.retain { q => {
+        let r = cut_ring(q)
+        let way: f32 = 0.0
+        for k in 0..r.len() { way += r[k].dist(r[(k + 1) % r.len()]) }
+        r.len() > 2 && std.f32.abs(area(r)) * 2.0 > way * 0.01 && std.f32.abs(area(r)) > 0.01
+    } }
+    v
+}
+/// A place that is surely within a ring: the middle of the widest stretch of it on a level between its corners.
+pub fn heart_of(r: [P]) -> P {
+    if r.len() == 0 { return P {} }
+    let lo = r[0].y
+    let hi = r[0].y
+    for p in r {
+        lo = fmin(lo, p.y)
+        hi = fmax(hi, p.y)
+    }
+    let best: f32 = -1.0
+    let at = r[0]
+    for k in [0.4871f32, 0.2713, 0.7391] {
+        let y = mixf(lo, hi, k)
+        let xs: Vec<f32> = []
+        for i in 0..r.len() {
+            let a = r[i]
+            let b = r[(i + 1) % r.len()]
+            if (a.y > y) != (b.y > y) { xs.push(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) }
+        }
+        xs.sort_by { a, b => if a < b { Ordering.Less } else { if a > b { Ordering.Greater } else { Ordering.Equal } } }
+        for i in 0..xs.len() / 2 { if xs[i * 2 + 1] - xs[i * 2] > best {
+            best = xs[i * 2 + 1] - xs[i * 2]
+            at = pt((xs[i * 2] + xs[i * 2 + 1]) * 0.5, y)
+        } }
+    }
+    at
+}
+/// Parts that lie apart, each with its own holes. What lies in a hole is a part again.
+pub fn loose_parts(v: Vec<Path>) -> Vec<Vec<Path>> {
+    let n = v.len()
+    if n < 2 { return if n == 0 { [] } else { [v.clone()] } }
+    let rs: Vec<Vec<P>> = []
+    let big: Vec<f32> = []
+    let box: Vec<(P, P)> = []
+    for q in v {
+        let r = cut_ring(q)
+        big.push(std.f32.abs(area(r)))
+        box.push(bounds([r.clone()]))
+        rs.push(move r)
+    }
+    let deep: Vec<u64> = Vec.filled(n, 0)
+    let home: Vec<u64> = Vec.filled(n, n)
+    for i in 0..n {
+        let p = heart_of(rs[i])
+        for j in 0..n {
+            if j == i || big[j] <= big[i] || p.x < box[j].0.x || p.y < box[j].0.y || p.x > box[j].1.x || p.y > box[j].1.y || !inside(rs[j], p) { continue }
+            deep[i] += 1
+            if home[i] == n || big[j] < big[home[i]] { home[i] = j }
+        }
+    }
+    let out: Vec<Vec<Path>> = []
+    for i in 0..n {
+        if deep[i] % 2 == 1 { continue }
+        let one: Vec<Path> = [v[i].clone()]
+        for j in 0..n { if home[j] == i && deep[j] % 2 == 1 { one.push(v[j].clone()) } }
+        out.push(move one)
+    }
+    out
+}
+fn meets(a: (P, P), b: (P, P)) -> bool { a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y }
+/// The box of paths, handles and all.
+pub fn paths_box(v: Vec<Path>) -> (P, P) {
+    let r: Vec<P> = []
+    for q in v { for e in q.a {
+        r.push(e.p)
+        r.push(e.i)
+        r.push(e.o)
+    } }
+    bounds([move r])
+}
+
+// ---- Divide
+/// More at once would take too long to wait for, and nobody could find the pieces back.
+const MOST_DIVIDE: u64 = 60
+/// A piece while it is made: which shape it looks like, what it covers, the masks it is a part of.
+struct Scrap { like: u64 = 0, v: Vec<Path> = [], box: (P, P), gives: Vec<u64> = [], atop: bool = false, c: Option<Col> = .None }
+/// One plain colour and nothing else.
+fn flat_look(s: Shape) -> bool { s.grad.kind == 0 && s.flook.mat == 0 }
+/// What one colour over another looks like.
+pub fn col_over(f: Col, b: Col) -> Col {
+    let a = f.a + b.a * (1.0 - f.a)
+    if a < 0.001 { return f }
+    let k = f.a / a
+    Col { r: mixf(b.r, f.r, k), g: mixf(b.g, f.g, k), b: mixf(b.b, f.b, k), a: a }
+}
+/// Every part of shapes that overlap as a shape of its own, for each of them those that take its place. They come back to front. Empty when none of them overlap or lie in parts.
+pub fn divided(v: Vec<Shape>) -> Vec<Vec<Shape>> needs { std.tasks.Tasks } {
+    let all = std.tasks.par_map_dynamic(v, 1, { s => crumbless(cut_area(s)) })
+    let looks: Vec<Shape> = []
+    for s in v { looks.push(cut_like(s, [])) }
+    let done: Vec<Scrap> = []
+    // All that the shapes before this one cover.
+    let under: Vec<Path> = []
+    let met = false
+    for k in 0..v.len() {
+        let me = all[k].clone()
+        if me.len() == 0 { continue }
+        let box = paths_box(me)
+        let next: Vec<Scrap> = []
+        let hit = false
+        for q in done {
+            let both = if meets(q.box, box) { crumbless(combine_paths(q.v, me, .Intersect, true)) } else { [] }
+            if both.len() == 0 {
+                next.push(Scrap { v: q.v.clone(), gives: q.gives.clone(), like: q.like, box: q.box, atop: q.atop, c: q.c })
+                continue
+            }
+            hit = true
+            let rest = crumbless(combine_paths(q.v, me, .Subtract, true))
+            if rest.len() > 0 { next.push(Scrap { box: paths_box(rest), v: move rest, gives: q.gives.clone(), like: q.like, atop: q.atop, c: q.c }) }
+            let gives = q.gives.clone()
+            for g in looks[k].gives { if !gives.contains(g) { gives.push(g) } }
+            // Where the front one lets colour through, the piece has what shows there.
+            let c: Option<Col> = if flat_look(looks[k]) && flat_look(looks[q.like]) { .Some(col_over(looks[k].fc, q.c ?? looks[q.like].fc)) } else { .None }
+            next.push(Scrap { box: paths_box(both), v: move both, gives: move gives, like: k, atop: looks[k].atop && q.atop, c: c })
+        }
+        done = move next
+        let rest = if hit { crumbless(combine_paths(me, under, .Subtract, true)) } else { me.clone() }
+        if rest.len() > 0 { done.push(Scrap { box: paths_box(rest), v: move rest, gives: looks[k].gives.clone(), like: k, atop: looks[k].atop }) }
+        under = if under.len() == 0 { me } else { combine_paths(under, me, .Unite, true) }
+        if hit { met = true }
+    }
+    let out: Vec<Vec<Shape>> = []
+    for _ in v { out.push([]) }
+    for q in done { for w in loose_parts(q.v) {
+        let s = looks[q.like].clone()
+        s.paths = w.clone()
+        s.gives = q.gives.clone()
+        s.atop = q.atop
+        if q.c is .Some(c) { s.fc = c }
+        out[q.like].push(move s)
+    } }
+    for o in out { if o.len() > 1 { met = true } }
+    if met { out } else { [] }
+}
+pub fn App.divide_sel(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.sel.len() == 0 || a.cut_no() { return }
+    if a.sel.len() > MOST_DIVIDE { return a.say("That is too much at once: select $MOST_DIVIDE shapes or fewer") }
+    let ids = a.in_order(a.sel)
+    let v: Vec<Shape> = []
+    let n: u64 = 0
+    for i in ids {
+        let s = a.pool[i].sh.clone()
+        for q in s.paths { n += if s.fill { q.a.len() } else { q.a.len() * 10 } }
+        v.push(move s)
+    }
+    if n < 400 {
+        let by = divided(v)
+        return a.divide_done(ids, by)
+    }
+    a.reshape.wait = move ids
+    a.reshape.marks = a.marks
+    a.arrive.long.push(.Divide { v: move v })
+    a.say("Dividing...")
+}
+/// The pieces are there. Whatever was done meanwhile has the last word.
+pub fn App.divide_back(mut a: App, by: Vec<Vec<Shape>>) needs { Host, std.tasks.Tasks } {
+    let ids = std.mem.replace(mut a.reshape.wait, [])
+    if ids.len() == 0 || ids.len() != by.len() && by.len() > 0 { return }
+    if a.marks != a.reshape.marks || a.drag != .None && a.drag != .Ui && a.drag != .Pan || a.lift.on { return a.say("Not divided: the drawing changed meanwhile") }
+    a.divide_done(ids, by)
+}
+fn App.divide_done(mut a: App, ids: Vec<u64>, by: Vec<Vec<Shape>>) needs { Host, std.tasks.Tasks } {
+    if by.len() == 0 { return a.say(if ids.len() > 1 { "These don't overlap, so there is nothing to divide" } else { "Select two or more shapes that overlap" }) }
+    a.mark()
+    let all: Vec<Shape> = []
+    for v in by { for s in v { all.push(s.clone()) } }
+    let made = a.alloc_all(move all)
+    let to: Vec<Vec<u64>> = []
+    let at: u64 = 0
+    for v in by {
+        let one: Vec<u64> = []
+        for _ in v {
+            one.push(made[at])
+            at += 1
+        }
+        to.push(move one)
+    }
+    a.swap_all(ids, to)
+    a.nodes.clear()
+    a.nav_new = true
+    a.say("${made.len()} pieces")
+    a.sel = move made
+}

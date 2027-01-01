@@ -1,0 +1,87 @@
+namespace drawslop
+
+fn guide_desk(kind: u64, follow: bool) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.now += 5000.0
+    a.guide_kind(kind)
+    a.doc.guide.follow = follow
+    a
+}
+/// A shaky line of the pen over the page, from here to there.
+fn shaky(mut a: App, from: P, to: P) -> Vec<P> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for k in 0..=30u64 {
+        let p = a.screen(from.mix(to, k.to_f32() / 30.0)).add(pt(3.0 * std.f32.sin(k.to_f32() * 2.0), 3.0 * std.f32.cos(k.to_f32() * 3.0)).mul(if k == 0 { 0.0 } else { 1.0 }))
+        a.now += 8.0
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { if k == 30 { 3 } else { 2 } }, dev: 1, id: 7, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+    }
+    a.late_step(-1.0)
+    let o: Vec<P> = []
+    let n = a.doc.layers[a.cur].items.len()
+    if n > 0 { for q in a.pool[a.doc.layers[a.cur].items[n - 1]].sh.paths { for e in q.a { o.push(e.p) } } }
+    o
+}
+/// How far these lie off the line through the first of them along `u`.
+fn off_line(v: Vec<P>, u: P) -> f32 {
+    let far: f32 = 0.0
+    for p in v { far = fmax(far, std.f32.abs(p.sub(v[0]).cross(u))) }
+    far
+}
+test "a stroke runs along the guide it starts towards, and freely without" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for q in [(G_SQUARE, pt(500.0, 40.0), pt(1.0, 0.0)), (G_SQUARE, pt(30.0, -400.0), pt(0.0, 1.0)), (G_ISO, pt(500.0, 230.0), pt(0.8660254, 0.5)), (G_ISO, pt(-500.0, 330.0), pt(0.8660254, -0.5)), (G_ISO, pt(20.0, 400.0), pt(0.0, 1.0))] {
+            let a = guide_desk(q.0, true)
+            let v = shaky(mut a, pt(1000.0, 800.0), pt(1000.0, 800.0).add(q.1))
+            assert v.len() >= 2 && off_line(v, q.2) < 0.3 && v[v.len() - 1].dist(v[0]) > 350.0
+            let b = guide_desk(q.0, false)
+            assert off_line(shaky(mut b, pt(1000.0, 800.0), pt(1000.0, 800.0).add(q.1)), q.2) > 2.0
+        }
+        // Towards a vanishing point, and through it when the line is long enough.
+        for kind in [G_ONE, G_TWO] {
+            let a = guide_desk(kind, true)
+            let g = a.doc.guide
+            let to = pt(1000.0, 1200.0).mix(g.a, 0.5).add(pt(10.0, 20.0))
+            let v = shaky(mut a, pt(1000.0, 1200.0), to)
+            assert v.len() >= 2 && off_line(v, g.a.sub(v[0]).unit()) < 0.3
+        }
+    }
+}
+test "what snaps goes to a crossing of the lines, and those are where they are drawn" {
+    let g = Guide { kind: G_ISO, step: 80.0 }
+    let lo = pt(0.0, 0.0)
+    let hi = pt(1000.0, 700.0)
+    let v = g.lines(lo, hi)
+    assert v.len() > 30
+    for k in 0..40u64 {
+        let p = g.near(pt(rand01(k) * 900.0 + 50.0, rand01(k + 99) * 600.0 + 50.0))
+        let n: u64 = 0
+        for l in v { if std.f32.abs(p.sub(l.0).cross(l.1.sub(l.0).unit())) < 0.05 { n += 1 } }
+        // Three lines meet there.
+        assert n == 3
+    }
+    for l in v { assert l.0.x > -0.01 && l.1.x < 1000.01 && l.0.y > -0.01 && l.0.y < 700.01 && l.1.y > -0.01 && l.1.y < 700.01 }
+    assert Guide { kind: G_SQUARE, step: 30.0 }.near(pt(44.0, 46.0)).dist(pt(30.0, 60.0)) < 0.01
+    for kind in [G_ONE, G_TWO] { assert Guide { kind: kind, a: pt(-300.0, 300.0), b: pt(1400.0, 320.0), many: 180.0 }.lines(lo, hi).len() > 60 }
+}
+test "a vanishing point is dragged while the panel is open, stays through undo, and is in the file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = guide_desk(G_TWO, false)
+        a.pop = .Guide
+        a.build_ui()
+        // It lies past the page: it waits at the edge of the window.
+        let p = a.vanish_at(0)
+        let was = a.doc.guide
+        for q in [(1u32, p), (2, pt(300.0, 300.0)), (3, pt(300.0, 300.0))] { let _ = a.event(Ev { kind: q.0, dev: 1, id: 7, x: q.1.x, y: q.1.y, p: 0.5, t: a.now.to_u32() }) }
+        assert a.pop == .Guide && a.drag == .None && a.doc.guide.a.dist(a.world(pt(300.0, 300.0))) < 0.5 && a.doc.guide.b.dist(was.b) < 0.01
+        a.mark()
+        let _ = a.add(flat_box(10.0, 10.0, 50.0, 50.0))
+        a.do_undo()
+        assert a.doc.guide.a.dist(a.world(pt(300.0, 300.0))) < 0.5
+        let _ = a.add(flat_box(10.0, 10.0, 50.0, 50.0))
+        let b = App {}
+        b.sync_dirty()
+        assert b.load_text(a.encode(true)) && b.doc.guide.kind == G_TWO && b.doc.guide.a.dist(a.doc.guide.a) < 0.1
+        // A tap on the page closes the panel, as with every other.
+        for k in [1u32, 3] { let _ = a.event(Ev { kind: k, dev: 1, id: 7, x: 600.0, y: 600.0, p: 0.5, t: a.now.to_u32() }) }
+        assert a.pop == .None
+    }
+}

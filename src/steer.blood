@@ -1,0 +1,169 @@
+/// A curve of its own for a setting of a textured brush: how large, how strong or how far apart its marks are can follow the press, the lean, the turn
+/// or the speed of the pen. What comes of it, 0 .. 1, multiplies what the brush does anyway, so a brush without any is laid exactly as ever.
+namespace drawslop
+
+/// by: what steers, one of the four below. flip: the more the less.
+@derive(Copy, std.Json)
+pub struct Steer { by: u64 = 0, bend: Curve = Curve {}, flip: bool = false }
+pub const BY_PRESS: u64 = 0
+pub const BY_LEAN: u64 = 1
+pub const BY_TURN: u64 = 2
+pub const BY_SPEED: u64 = 3
+@derive(Copy, std.Json)
+pub struct Feel {
+    @std.Json(omit_empty) size: Option<Steer> = .None
+    @std.Json(omit_empty) flow: Option<Steer> = .None
+    @std.Json(omit_empty) round: Option<Steer> = .None
+    @std.Json(omit_empty) scatter: Option<Steer> = .None
+    @std.Json(omit_empty) space: Option<Steer> = .None
+    @std.Json(omit_empty) grain: Option<Steer> = .None
+}
+pub const FEEL_SIZE: u64 = 0
+pub const FEEL_FLOW: u64 = 1
+pub const FEEL_ROUND: u64 = 2
+pub const FEEL_SCATTER: u64 = 3
+pub const FEEL_SPACE: u64 = 4
+pub const FEEL_GRAIN: u64 = 5
+const FEEL_NAMES: [str; 6] = ["Size", "Flow", "Roundness", "Scatter", "Spacing", "Grain"]
+pub fn Feel.of(q: Feel, k: u64) -> Option<Steer> { match k {
+    0 => q.size
+    1 => q.flow
+    2 => q.round
+    3 => q.scatter
+    4 => q.space
+    _ => q.grain
+} }
+pub fn Feel.with(q: Feel, k: u64, v: Option<Steer>) -> Feel { match k {
+    0 => Feel { size: v, ..q }
+    1 => Feel { flow: v, ..q }
+    2 => Feel { round: v, ..q }
+    3 => Feel { scatter: v, ..q }
+    4 => Feel { space: v, ..q }
+    _ => Feel { grain: v, ..q }
+} }
+pub fn Dab.steered(d: Dab, k: u64) -> Option<Steer> { if d.feel is .Some(q) { q.of(k) } else { .None } }
+/// With nothing steered any more the brush is as if there never had been anything.
+pub fn Dab.steer(d: Dab, k: u64, v: Option<Steer>) -> Dab {
+    let q = (d.feel ?? Feel {}).with(k, v)
+    for i in 0..6u64 { if q.of(i).is_some() { return Dab { feel: .Some(q), ..d } } }
+    Dab { feel: .None, ..d }
+}
+/// What is left of a setting here, 0 .. 1. A pen that can't tell how it leans or is turned changes nothing.
+pub fn Steer.at(q: Steer, b: Brush, e: R) -> f32 {
+    let x = match q.by {
+        1 => if e.t.len() < 0.001 { return 1.0 } else { b.flat(e.t) }
+        // Along the stroke nothing, across it all: no jump after a whole turn, and the same when the drawing is turned.
+        2 => if e.k.len() < 0.01 { return 1.0 } else { across_by(e.d, e.k) }
+        3 => clampf(e.v, 0.0, 1.0)
+        _ => e.f
+    }
+    let y = clampf(q.bend.at(x), 0.0, 1.0)
+    if q.flip { 1.0 - y } else { y }
+}
+@inline pub fn steered_by(q: Option<Steer>, b: Brush, e: R) -> f32 { if q is .Some(v) { v.at(b, e) } else { 1.0 } }
+/// How much narrower or wider the marks are for it. Nothing at all would leave no mark to go on from.
+pub fn Brush.size_steered(b: Brush, e: R) -> f32 { if b.dab.feel is .Some(q) { fmax(steered_by(q.size, b, e), 0.02) } else { 1.0 } }
+/// Whether how the pen leans changes anything here.
+pub fn Dab.feels(d: Dab, by: u64) -> bool {
+    if d.tinged() { if d.tinge is .Some(q) { if q.by.by == by { return true } } }
+    let .Some(q) = d.feel else { return false }
+    for i in 0..6u64 { if q.of(i) is .Some(v) { if v.by == by { return true } } }
+    false
+}
+
+// ---- In the Brush Studio
+/// What one can choose from: its number, one more than in `by`, and its name.
+const STEERS: [(u64, str); 5] = [(0, "Off"), (1, "Press"), (2, "Lean"), (3, "Turn"), (4, "Speed")]
+const T_MARK: u64 = 611110
+const T_BY: u64 = 611120
+const T_FEED: u64 = 611002
+pub fn feed_words(id: u64, label: str) -> (str, str) {
+    if id >= T_MARK && id < T_MARK + 6 { return said("${FEEL_NAMES[id - T_MARK]} follows the pen", "Lets this setting change while you draw: with how hard you press, how far the pen leans or how fast it goes. The mark is filled while it is in use.") }
+    match id {
+        T_FEED => said("Curve", "Left is the least the pen does, right the most. The higher the line, the more is left of the setting.")
+        611120 => said("", "The setting stays the same all along the stroke.")
+        611121 => said("", "Follows how hard you press.")
+        611122 => said("", "Follows how far the pen leans.")
+        611123 => said("", "Follows how the pen is turned: along the stroke or across it.")
+        611124 => said("", "Follows how fast you draw.")
+        611130 => said("", "Goes back to the other settings.")
+        611131 => said("", "Turns it round: the more the pen does, the less is left.")
+        611003 => said("Curve", "Left is the least the pen does, right the most. The higher the line, the further the colour goes.")
+        611140 => said("", "The colour does not change with the pen.")
+        611141 => said("", "The colour changes with how hard you press.")
+        611142 => said("", "The colour changes with how far the pen leans.")
+        611143 => said("", "The colour changes with how the pen is turned.")
+        611144 => said("", "The colour changes with how fast you draw.")
+        611150 => said("", "How far the hue turns. To the left it turns the one way, to the right the other.")
+        611151 => said("", "Left makes the colour greyer, right makes it stronger.")
+        611152 => said("", "Left makes the colour darker, right makes it lighter.")
+        611153 => said("", "How much of the second colour comes in.")
+        611154 => said("", "Turns it round: the more the pen does, the less the colour changes.")
+        _ => said("", label)
+    }
+}
+/// A slider with a small pen behind it, which opens its curve.
+pub fn App.fed_slider(mut a: App, k: u64, b: Brush, id: u64, x: f32, y: f32, w: f32, s: str, v: f32, lo: f32, hi: f32, bend: f32, kind: u64) -> f32 {
+    if b.dab.ps is .Some(_) { return a.slider(id, x, y, w, s, v, lo, hi, bend, kind) }
+    let d = a.dpi
+    let r = a.slider(id, x, y, w - 46.0 * d, s, v, lo, hi, bend, kind)
+    if a.icon_btn(T_MARK + k, I_PEN, x + w - 17.0 * d, y + 21.0 * d, 34.0 * d, b.dab.steered(k).is_some(), true) {
+        a.steering = k + 1
+        a.steer_page_of = a.page
+        a.scroll[2] = 0.0
+    }
+    r
+}
+/// The curve of one setting in place of the page it is on, while that is open. .None when none is.
+pub fn App.steer_page(mut a: App, page: u64, b: Brush, x: f32, q: f32, w: f32) -> Option<(Brush, f32)> {
+    if a.steering > 0 && (a.steer_page_of != page || b.dab.ps.is_some() || b.mode != MODE_DAB) { a.steering = 0 }
+    if a.steering == 0 { return .None }
+    let d = a.dpi
+    let t = a.theme()
+    let k = a.steering - 1
+    let out = b
+    if a.btn(611130, x, q, 84.0 * d, 34.0 * d, "Back", false) { a.steering = 0 }
+    a.text(1, x + 98.0 * d, q + 17.0 * d, "${FEEL_NAMES[k]} follows the pen", t.ink)
+    let now = b.dab.steered(k)
+    let at: u64 = if now is .Some(v) { v.by + 1 } else { 0 }
+    let to = a.steer_chips(T_BY, at, x, q + 46.0 * d, w)
+    if to != at { out.dab = b.dab.steer(k, if to == 0 { .None } else { .Some(Steer { by: to - 1, ..(now ?? Steer {}) }) }) }
+    let z = q + 92.0 * d
+    let .Some(v) = out.dab.steered(k) else {
+        a.text(3, x, z + 10.0 * d, "Choose what steers it.", t.dim)
+        return .Some((out, 120.0 * d))
+    }
+    let c = a.steer_curve(T_FEED, v, b, x, z, w)
+    if !nearly_same(c, v.bend) { out.dab = out.dab.steer(k, .Some(Steer { bend: c, ..v })) }
+    if a.switch(611131, x, z + 184.0 * d, w, "The other way round", v.flip) { out.dab = out.dab.steer(k, .Some(Steer { bend: c, flip: !v.flip, ..v })) }
+    .Some((out, 322.0 * d))
+}
+/// The row to choose what steers something. Returns what is chosen then: 0 nothing, else one more than in `by`.
+fn App.steer_chips(mut a: App, id: u64, at: u64, x: f32, y: f32, w: f32) -> u64 {
+    let d = a.dpi
+    let cw = w / STEERS.len().to_f32()
+    let to = at
+    for j in 0..STEERS.len() {
+        let i = STEERS[j].0
+        if a.btn(id + i, x + j.to_f32() * cw, y, cw - 5.0 * d, 34.0 * d, STEERS[j].1, at == i) { to = i }
+    }
+    to
+}
+/// The curve with what its two ends stand for under it, 180 high.
+fn App.steer_curve(mut a: App, id: u64, v: Steer, b: Brush, x: f32, z: f32, w: f32) -> Curve {
+    let d = a.dpi
+    let t = a.theme()
+    let p = a.pad_press()
+    let l = a.pad_lean()
+    let live: f32 = match v.by {
+        0 => if p < 0.0 { p } else { b.press(p) }
+        1 => if l < 0.0 { l } else { b.flat(pt(l / 75.0, 0.0)) }
+        _ => -1.0
+    }
+    let c = a.curve_box(id, x, z, w, 156.0 * d, "Curve", v.bend, live)
+    let ends: [(str, str); 4] = [("Light", "Firm"), ("Upright", "Flat"), ("Along the stroke", "Across it"), ("Slow", "Fast")]
+    let e = ends[if v.by < 4 { v.by } else { 0 }]
+    a.text(3, x + 4.0 * d, z + 168.0 * d, e.0, t.dim)
+    a.text(3, x + w - 4.0 * d - a.text_w(3, e.1), z + 168.0 * d, e.1, t.dim)
+    c
+}

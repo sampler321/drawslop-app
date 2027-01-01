@@ -1,0 +1,113 @@
+namespace drawslop
+
+test "every job has a name and its number stays, and the list has none twice" {
+    for i in 0..JOBS.len() {
+        assert !job_name(JOBS[i]).is_empty() && !key_of(JOBS[i] - 1).1.fixed
+        for j in 0..i { assert JOBS[i] != JOBS[j] }
+    }
+    assert job_name(JOB_PICK) == "Take a colour" && job_name(JOB_ERASER) == "Eraser" && job_name(JOB_UNDO) == "Undo" && job_name(JOB_REDO) == "Redo" && job_name(JOB_MIRROR) == "Mirror the view"
+    assert job_name(JOB_ERASE_BACK) == "Eraser, and back" && job_name(JOB_LAST) == "Last tool" && job_name(JOB_COLOURS) == "Colours" && job_name(JOB_NEW_LAYER) == "New layer" && job_name(JOB_MERGE) == "Merge down" && job_name(JOB_CLEAR) == "Clear layer" && job_name(JOB_QUICK) == "Quick menu" && job_name(JOB_SMUDGE) == "Smudge"
+    assert job_name(JOB_NONE) == "Nothing" && job_name(0) == "" && job_name(777) == ""
+}
+test "what was chosen for the hands is kept, and an old, strange or broken file gives what comes by itself" {
+    let g = (try std.json.decode<Gest>("{}")).ok() ?? Gest { taps: false }
+    assert g.taps && g.again && g.pick && g.fit && !g.right && g.finger == 0 && g.side == JOB_PICK && g.side2 == JOB_PICK && g.twice == 0 && g.squeeze == 0 && g.quick.len() == 0
+    g.put_job(1, JOB_LAST)
+    g.put_job(3, JOB_NONE)
+    g.again = false
+    let h = (try std.json.decode<Gest>(std.json.encode(g))).ok() ?? Gest {}
+    assert h.job(1) == JOB_LAST && h.job(3) == JOB_NONE && h.job(0) == JOB_PICK && !h.again && h.taps
+    provide { Host, std.sys.Host } {
+        let a = App { data: "${test_room()}/hands" }
+        let _ = try std.sys.Fs.remove_tree(a.data)
+        let _ = try std.sys.Fs.create_dir(a.data)
+        a.gest_read()
+        assert a.finger && a.gst.finger == 0
+        a.set_finger(false)
+        let b = App { data: a.data.clone() }
+        b.gest_read()
+        assert !b.finger && b.gst.finger == 2
+        for bad in ["", "{", "[1]", "{\"taps\":7}", "{\"finger\":9,\"side\":4711,\"twice\":700,\"squeeze\":19}"] {
+            let _ = try std.sys.Fs.write_atomic("${a.data}/gestures.json", bad)
+            let c = App { data: a.data.clone() }
+            c.gest_read()
+            assert c.finger && c.gst.taps && c.gst.side == JOB_PICK && c.gst.twice == 0 && c.gst.squeeze == 0 && c.gst.finger == 0
+        }
+    }
+}
+test "Draw with finger stays as it was chosen when a pen comes near" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for chosen in [true, false] {
+            let a = touch_desk()
+            if chosen { a.set_finger(true) }
+            let _ = a.event(Ev { kind: 10, dev: 1, id: 7, x: 500.0, y: 400.0 })
+            assert a.pen_seen && a.finger == chosen
+        }
+    }
+}
+test "each job does its work in one step, in every tool, and leaves nothing in the hand" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let tools: [Tool; 11] = [.Brush, .Eraser, .Pen, .Select, .Node, .Width, .Fill, .Shape, .Cut, .Pick, .Smudge]
+        for t in tools { for n in JOBS {
+            let a = touch_desk()
+            a.new_layer("Second")
+            for i in 0..3u64 { let _ = a.add(flat_box(200.0 + 90.0 * i.to_f32(), 200.0, 260.0 + 90.0 * i.to_f32(), 300.0)) }
+            a.tool = t
+            a.sync_circle()
+            if t == .Select || t == .Node { a.sel = [a.doc.layers[1].items[0]] }
+            let was = step_told(a)
+            let steps = a.undo.len()
+            a.do_job(n)
+            a.build_ui()
+            assert a.drag == .None && !a.down && a.hot == 0 && !a.ctrl && !a.shift && !a.alt && !a.pen_live && !a.space
+            assert a.undo.len() <= steps + 1
+            if a.undo.len() > steps {
+                a.do_undo()
+                assert step_told(a) == was
+            } else { assert step_told(a) == was }
+        } }
+    }
+}
+test "eraser and back, the last tool, and a layer that is cleared" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.tool = .Shape
+        a.sync_circle()
+        a.do_job(JOB_ERASE_BACK)
+        assert a.tool == .Eraser
+        a.do_job(JOB_ERASE_BACK)
+        assert a.tool == .Shape
+        a.do_job(JOB_LAST)
+        assert a.tool == .Eraser
+        // Taking a colour in between is not the last tool.
+        a.do_job(JOB_PICK)
+        a.tool = .Brush
+        a.sync_circle()
+        a.do_job(JOB_LAST)
+        assert a.tool == .Eraser
+        // A copy shares its shapes: only the layer itself is cleared, and what is locked in it stays.
+        for i in 0..5u64 { let _ = a.add(flat_box(200.0, 200.0 + i.to_f32() * 20.0, 300.0, 210.0 + i.to_f32() * 20.0)) }
+        a.sel = [a.doc.layers[0].items[0], a.doc.layers[0].items[1]]
+        a.group_sel()
+        a.doc.layers[0].groups[0].lock = true
+        a.copy_layer(0)
+        let n = a.undo.len()
+        a.do_job(JOB_CLEAR)
+        assert a.undo.len() == n + 1 && a.doc.layers[1].items.len() == 2 && a.doc.layers[0].items.len() == 5
+        a.do_job(JOB_CLEAR)
+        assert a.undo.len() == n + 1
+        a.do_undo()
+        a.doc.layers[1].locked = true
+        a.do_job(JOB_CLEAR)
+        assert a.doc.layers[1].items.len() == 5
+        // Nothing while a line is drawn or a name is typed, and no number that is not in the list.
+        a.drag = .Ink
+        a.do_job(JOB_NEW_LAYER)
+        a.drag = .None
+        a.typing = true
+        a.do_job(JOB_NEW_LAYER)
+        a.typing = false
+        for z in [0u64, 19, 39, 500, JOB_NONE] { a.do_job(z) }
+        assert a.doc.layers.len() == 2
+    }
+}

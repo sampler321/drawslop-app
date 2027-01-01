@@ -3,9 +3,12 @@
 namespace drawslop
 
 @derive(std.Json)
-pub struct Hand { key: str = "", size: f32 = 0.0, op: f32 = 1.0 }
+pub struct Hand { key: str = "", size: f32 = 0.0, op: f32 = 1.0, tool: u64 = 0, @std.Json(omit_empty) mix: Option<u64> = .None }
 @derive(std.Json)
-pub struct Shelf { v: u64 = 1, fav: Vec<str> = [], recent: Vec<str> = [], hands: Vec<Hand> = [], seeds: Vec<u64> = [], names: Vec<Called> = [] }
+pub struct Shelf { v: u64 = 1, fav: Vec<str> = [], recent: Vec<str> = [], hands: Vec<Hand> = [], seeds: Vec<u64> = [], names: Vec<Called> = [], @std.Json(omit_empty) mixes: Vec<u64> = [], @std.Json(omit_empty) bends: Vec<Bent> = []
+    // The sets in the order you gave them, by name; empty for by name
+    @std.Json(omit_empty) order: Vec<str> = []
+}
 /// One line of the list on the left. kind: 0 a group of brushes, 1 a library, 2 a part of one, 3 a small heading.
 pub struct Twig { kind: u64 = 0, g: u64 = 0, label: str = "", n: u64 = 0, deep: u64 = 0, open: bool = false }
 
@@ -13,6 +16,8 @@ pub struct Twig { kind: u64 = 0, g: u64 = 0, label: str = "", n: u64 = 0, deep: 
 pub const G_FAV: u64 = 90001
 pub const G_RECENT: u64 = 90002
 pub const G_LIVE: u64 = 90003
+/// All brushes that came with the app, in the window where brushes are managed.
+pub const G_APP: u64 = 90005
 const RECENTS: u64 = 24
 const NUMB: str = "\t"
 
@@ -124,35 +129,42 @@ pub fn App.brush_at(a: App, key: str) -> Option<u64> {
 }
 /// Notes the size and opacity of the brush in hand, unless they are its own.
 pub fn App.remember(mut a: App) {
-    if a.held.is_empty() { return }
+    // While the pen rubs out or smudges, the brush in hand is not the one that was chosen.
+    if a.held.is_empty() || a.lent || a.trio.smears { return }
+    let by = a.trio.now
     let size = a.brush.size
     let op = a.brush.opacity
     let key = a.held.clone()
     let own = false
-    if a.brush_at(key) is .Some(i) { own = std.f32.abs(a.presets[i].b.size - size) < 0.01 && std.f32.abs(a.presets[i].b.opacity - op) < 0.001 }
+    if a.brush_at(key) is .Some(i) { own = std.f32.abs(a.presets[i].b.size - size) < 0.01 && std.f32.abs((if by == 1 { smudge_start(a.presets[i].b) } else { a.presets[i].b.opacity }) - op) < 0.001 && a.presets[i].b.mode_now() == a.brush.mode_now() }
+    let mix: Option<u64> = .Some(a.brush.mode_now())
+    if a.brush_at(key) is .Some(i) { if a.presets[i].b.mode_now() == a.brush.mode_now() { mix = .None } }
     let at: u64 = 99999
-    for i in 0..a.shelf.hands.len() { if a.shelf.hands[i].key == key { at = i } }
+    for i in 0..a.shelf.hands.len() { if a.shelf.hands[i].key == key && a.shelf.hands[i].tool == by { at = i } }
     if at < 99999 {
         if own { let _ = a.shelf.hands.remove(at) ?? Hand {} } else {
-            if a.shelf.hands[at].size == size && a.shelf.hands[at].op == op { return }
+            if a.shelf.hands[at].size == size && a.shelf.hands[at].op == op && a.shelf.hands[at].mix == mix { return }
             a.shelf.hands[at].size = size
             a.shelf.hands[at].op = op
+            a.shelf.hands[at].mix = mix
         }
         a.shelf_new = true
     } else { if !own {
-        a.shelf.hands.push(Hand { key: key, size: size, op: op })
+        a.shelf.hands.push(Hand { key: key, size: size, op: op, tool: by, mix: mix })
         a.shelf_new = true
     } }
 }
-/// A brush as it was last used.
-fn App.as_left(a: App, i: u64) -> Brush {
+/// A brush as it was last used with the tool in hand.
+pub fn App.as_left(a: App, i: u64) -> Brush {
     let b = a.presets[i].b
+    if a.trio.now == 1 { b.opacity = smudge_start(b) }
     let key = a.key_of(i)
-    for h in a.shelf.hands { if h.key == key {
+    for h in a.shelf.hands { if h.key == key && h.tool == a.trio.now {
         b.size = clampf(h.size, 0.5, SIZE_MAX)
         b.opacity = clampf(h.op, 0.02, 1.0)
+        if h.mix is .Some(m) { b.set_mode(m) }
     } }
-    b
+    a.with_bend(b, key)
 }
 pub fn App.pick_brush(mut a: App, i: u64) {
     if i >= a.presets.len() { return }
@@ -161,6 +173,7 @@ pub fn App.pick_brush(mut a: App, i: u64) {
         a.swap_to = .Some(i)
         return
     }
+    a.sync_trio()
     a.remember()
     a.preset = i
     a.brush = a.as_left(i)
@@ -171,7 +184,7 @@ pub fn App.pick_brush(mut a: App, i: u64) {
     a.shelf.recent.truncate(RECENTS)
     a.shelf_rev += 1
     a.shelf_new = true
-    a.tool = .Brush
+    a.tool = a.brush_tool()
     a.pop = .None
     a.typing = false
 }
@@ -208,25 +221,27 @@ pub fn App.load_shelf(mut a: App) needs { std.sys.Fs } {
 
 // ---- Search
 pub fn App.find_brush(mut a: App) {
-    a.tool = .Brush
-    a.pop = .Brushes
+    a.tool = a.brush_tool()
+    if a.pop == .Manage { a.man.inside = true } else { a.pop = .Brushes }
     a.typing = true
 }
 /// A character for the search field. Returns true: the interface has something new to show.
-pub fn App.type_in(mut a: App, c: u32) -> bool {
+pub fn App.type_in(mut a: App, c: u32) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.type_form(c) { return true }
     if !a.typing { return false }
+    if a.text_type(c) { return true }
     if a.naming.what > 0 { return a.name_type(c) }
     if a.pal.naming { return a.type_name(c) }
+    if a.pop == .Keys { return a.keys_type(c) }
     match c {
         8 | 127 => {
             let n = a.query.len()
             if n > 0 { a.query = less_one(a.query) }
         }
         13 | 10 => {
-            // Return takes the first brush found.
+            // Return takes the first brush found. Where brushes are managed it only ends the typing.
             a.typing = false
-            if !a.query.trim().is_empty() {
+            if a.pop != .Manage && !a.query.trim().is_empty() {
                 a.list_brushes()
                 if a.rows.len() > 0 {
                     let i = a.rows[0]
@@ -256,7 +271,14 @@ pub fn fits(look: str, words: Vec<str>) -> u64 {
     if best == 9 { 0 } else { best }
 }
 /// The program a brush was made in, to look for: its set only says what its file was called.
-fn from_app(b: Brush) -> str { if b.dab.ps.is_some() { " photoshop abr" } else { if b.mode == MODE_ART || b.mode == MODE_PATTERN { " illustrator ai" } else { "" } } }
+fn from_app(p: Preset) -> str {
+    let b = p.b
+    if p.from is .Some(f) { if !f.app.is_empty() {
+        let s = std.text.ascii_lower_str(plain("${f.app} ${f.by}")).trim().clone()
+        return if s.starts_with("photoshop") { " $s abr" } else { if s.starts_with("illustrator") { " $s ai" } else { " $s" } }
+    } }
+    if b.dab.ps.is_some() { " photoshop abr" } else { if b.mode == MODE_ART || b.mode == MODE_PATTERN { " illustrator ai" } else { "" } }
+}
 fn words_of(s: str) -> Vec<str> {
     let v: Vec<str> = []
     for w in std.text.ascii_lower_str(s).split(" ") { if !w.trim().is_empty() { v.push(w.clone()) } }
@@ -278,7 +300,7 @@ pub fn App.list_brushes(mut a: App) {
             let sets: Vec<str> = []
             for g in 0..6 + a.sets.len() { sets.push(std.text.ascii_lower_str(plain(a.group_name(g)))) }
             // A renamed brush is still found by the name it had.
-            for p in a.presets { a.looks.push("${std.text.ascii_lower_str(plain(shown_name(p)))}$NUMB${if p.group < sets.len() { sets[p.group].clone() } else { "" }}${if is_live(p) { " live" } else { "" }}${if p.group >= 5 { from_app(p.b) } else { "" }}${if p.label.is_empty() { "" } else { " ${std.text.ascii_lower_str(short_name(p.name))}" }}") }
+            for p in a.presets { a.looks.push("${std.text.ascii_lower_str(plain(shown_name(p)))}$NUMB${if p.group < sets.len() { sets[p.group].clone() } else { "" }}${if is_live(p) { " live" } else { "" }}${if p.group >= 5 { from_app(p) } else { "" }}${if p.label.is_empty() { "" } else { " ${std.text.ascii_lower_str(short_name(p.name))}" }}") }
             a.looks.push(sum)
         }
         let words = words_of(q)
@@ -303,7 +325,7 @@ pub fn App.list_brushes(mut a: App) {
         return
     }
     for i in 0..a.presets.len() {
-        if if live { is_live(a.presets[i]) } else { if med > 0 { a.placed[i] == med } else { a.presets[i].group == a.group } } { a.rows.push(i) }
+        if if live { is_live(a.presets[i]) } else { if a.group == G_APP { a.presets[i].group < 5 } else { if med > 0 { a.placed[i] == med } else { a.presets[i].group == a.group } } } { a.rows.push(i) }
     }
 }
 /// The list on the left: gathered groups, the app's own, then libraries that open and close.
@@ -333,36 +355,40 @@ pub fn App.grow_tree(mut a: App) {
     if few && own.len() > 0 { v.push(Twig { kind: 3, label: "All brushes, by kind" }) }
     for m in MEDIA_ORDER { if n[m] > 0 { v.push(Twig { g: G_MED + m, label: MEDIA[m - 1].clone(), n: n[m] }) } }
     if !few { for q in own { v.push(q.clone()) } }
+    if a.tidy.bin.len() > 0 { v.push(Twig { g: G_BIN, label: "Deleted", n: a.tidy.bin.len() }) }
     a.tree = move v
 }
 /// The sets that were brought in, by name. Those that came out of one file open and close together: "Megapack - Inks" and "Megapack - Pencils".
 fn App.set_twigs(a: App) -> Vec<Twig> {
     let n: Vec<u64> = Vec.filled(a.sets.len(), 0)
     for p in a.presets { if p.group >= 6 && p.group - 6 < n.len() { n[p.group - 6] += 1 } }
-    let order: Vec<(str, u64)> = []
-    for i in 0..n.len() { if n[i] > 0 { order.push((std.text.ascii_lower_str(plain(a.sets[i])), i)) } }
-    order.sort_by_key { q => q.0.clone() }
+    let order: Vec<u64> = []
+    let libs: Vec<str> = []
+    for g in a.sets_in_order() { if n[g - 6] > 0 {
+        order.push(g - 6)
+        libs.push(parts_of(plain(a.sets[g - 6])).0.clone())
+    } }
     let v: Vec<Twig> = []
     if order.len() == 0 { return v }
     v.push(Twig { kind: 3, label: "Brush sets" })
-    let at: u64 = 0
-    while at < order.len() {
-        let i = order[at].1
-        let lib = parts_of(plain(a.sets[i])).0
-        let to = at + 1
-        while !lib.is_empty() && to < order.len() && parts_of(plain(a.sets[order[to].1])).0 == lib { to += 1 }
-        if to - at < 2 {
+    let done: std.Set<str> = std.Set.new()
+    for at in 0..order.len() {
+        let i = order[at]
+        let lib = libs[at].clone()
+        if !lib.is_empty() && !done.insert(lib.clone()) { continue }
+        // Also when you put them apart they open in one place: where the first of them is.
+        let all: Vec<u64> = []
+        if !lib.is_empty() { for k in at..order.len() { if libs[k] == lib { all.push(order[k]) } } }
+        if all.len() < 2 {
             v.push(Twig { g: 6 + i, label: a.sets[i].clone(), n: n[i] })
         } else {
             let open = a.lib_open == lib
             v.push(Twig { kind: 1, g: 6 + i, label: lib.clone(), open: open })
-            if open { for k in at..to {
-                let j = order[k].1
+            if open { for j in all {
                 let q = parts_of(plain(a.sets[j]))
                 v.push(Twig { g: 6 + j, label: if q.1.is_empty() { q.2.clone() } else { "${q.1}, ${q.2}" }, n: n[j], deep: 1 })
             } }
         }
-        at = to
     }
     v
 }
@@ -381,7 +407,7 @@ priv fn star_mark(mut a: App, cx: f32, cy: f32, size: f32, on: bool, c: Col) {
     }
     a.icon(I_STAR, cx, cy, size, c)
 }
-priv fn field_of(mut a: App, x: f32, y: f32, w: f32, h: f32) {
+fn field_of(mut a: App, x: f32, y: f32, w: f32, h: f32) {
     let d = a.dpi
     let t = a.theme()
     a.box(x, y, w, h, 11.0 * d, t.field)
@@ -444,7 +470,7 @@ priv fn branches(mut a: App, x: f32, y: f32, w: f32, h: f32) {
         let my = ry + rh * 0.5
         let tx = x + (12.0 + a.tree[i].deep.to_f32() * 14.0) * d
         if g >= G_FAV && g < G_MED && kind == 0 {
-            a.icon(if g == G_FAV { I_STAR } else { if g == G_RECENT { I_CLOCK } else { I_DROP } }, x + 21.0 * d, my, 18.0 * d, if on { t.on } else { t.dim })
+            a.icon(if g == G_FAV { I_STAR } else { if g == G_RECENT { I_CLOCK } else { if g == G_BIN { I_TRASH } else { I_DROP } } }, x + 21.0 * d, my, 18.0 * d, if on { t.on } else { t.dim })
             tx = x + 38.0 * d
         }
         let right = x + tw - 10.0 * d
@@ -489,6 +515,7 @@ priv fn branches(mut a: App, x: f32, y: f32, w: f32, h: f32) {
 pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi
     let t = a.theme()
+    if a.group == G_APP { a.group = if a.preset < a.presets.len() { a.lives_in(a.preset) } else { G_RECENT } }
     let w = fmin(580.0 * d, a.w - 122.0 * d)
     let h = fmin(720.0 * d, a.h - a.top() - 20.0 * d)
     let x = std.f32.round(clampf(a.w * 0.5 - 230.0 * d - w * 0.5, 62.0 * d, a.w))
@@ -509,16 +536,20 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let side = fmin(208.0 * d, w * 0.36)
     let ly = y + 66.0 * d
     let lh = h - 74.0 * d
-    branches(mut a, x + 10.0 * d, ly, side, lh)
+    // The way to everything one can do with sets is always in sight, also when the list above it is long.
+    branches(mut a, x + 10.0 * d, ly, side, lh - 50.0 * d)
+    if a.btn(T_MANAGE, x + 10.0 * d, y + h - 50.0 * d, side - 8.0 * d, 40.0 * d, a.fitted(1, "Manage brushes", side - 20.0 * d), false) { return a.open_manager() }
     a.list_brushes()
     let lx = std.f32.round(x + side + 18.0 * d)
     let lw = w - side - 28.0 * d
     let rh = std.f32.round(78.0 * d)
+    // Arrange, and what was deleted, see tidy.blood.
+    if a.set_page(lx, ly, lw, lh, Zone { x: lx - 4.0 * d, y: y, w: x + w - lx + 4.0 * d, h: h }) { return }
     let finding = !a.query.trim().is_empty()
     let mixed = finding || a.group == G_FAV || a.group == G_RECENT
     // A set from a library says its whole name; the list on the left may have had to shorten it.
-    let head = if finding { if a.rows.len() == 0 { "" } else { "${a.rows.len()} found" } } else { if a.group >= 6 && a.group < G_FAV { a.group_name(a.group) } else { "" } }
-    let hh = if head.is_empty() { 0.0 } else { 26.0 * d }
+    let head = if finding { if a.rows.len() == 0 { "" } else { "${a.rows.len()} found" } } else { if a.group >= 6 && a.group < G_FAV { a.group_name(a.group) } else { if a.group == 5 && a.rows.len() > 0 { "Made by me" } else { "" } } }
+    let hh = if head.is_empty() { 0.0 } else { 30.0 * d }
     let extra = if a.group == 5 && !finding { 190.0 * d } else { 0.0 }
     let all = hh + a.rows.len().to_f32() * rh + extra
     a.clip_to(lx, ly, lw, lh)
@@ -526,14 +557,15 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let off = std.f32.round(a.scroller(0, all))
     if !head.is_empty() { a.text(3, lx + 12.0 * d, ly + 12.0 * d - off, a.fitted(3, head, lw - 64.0 * d), t.dim) }
     if !head.is_empty() && !finding {
-        a.icon(I_NAME, lx + lw - 28.0 * d, ly + 12.0 * d - off, 15.0 * d, t.dim)
-        if a.tap(108, lx + lw - 50.0 * d, ly - 6.0 * d - off, 44.0 * d, 32.0 * d) { a.name_it(3, a.group) }
-        a.bare(108)
+        a.icon(I_MORE, lx + lw - 28.0 * d, ly + 12.0 * d - off, 18.0 * d, t.ink)
+        if a.tap(605001, lx + lw - 50.0 * d, ly - 6.0 * d - off, 44.0 * d, 36.0 * d) { a.tidy.menu = !a.tidy.menu }
+        a.bare(605001)
     }
     let from = clampf(std.f32.floor((off - hh) / rh), 0.0, a.rows.len().to_f32()).to_u64()
     let picked: Option<u64> = .None
     let gone: Option<u64> = .None
     let twin: Option<u64> = .None
+    let give = false
     a.little = true
     for r in from..a.rows.len() {
         let ry = std.f32.round(ly + hh) + r.to_f32() * rh - off
@@ -546,7 +578,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let ink = if on { rgb(0xffffff) } else { t.ink }
         // The trash can was tapped: the right side of the row asks.
         let asks = on && a.sure == 900000 + i && a.presets[i].group >= 5
-        let marks: f32 = if asks { 220.0 } else { if !on { 66.0 } else { if a.presets[i].group >= 5 { 190.0 } else { 150.0 } } }
+        let marks: f32 = if asks { 220.0 } else { if !on { 66.0 } else { if a.presets[i].group >= 5 { 230.0 } else { 190.0 } } }
         let name = a.fitted(1, shown_name(a.presets[i]), lw - marks * d)
         let nw = a.text_w(1, name)
         a.text(1, lx + 12.0 * d, ry + 16.0 * d, name, ink)
@@ -589,6 +621,9 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.icon(I_COPY, px, ry + 17.0 * d, 17.0 * d, ink)
             if a.tap(960000 + i, px - 22.0 * d, ry, 42.0 * d, b) { twin = .Some(i) }
             a.bare(960000 + i)
+            a.icon(I_SHARE, px - 40.0 * d, ry + 16.0 * d, 17.0 * d, ink)
+            if a.tap(970000 + i, px - 62.0 * d, ry, 40.0 * d, b) { give = true }
+            a.bare(970000 + i)
             // Of the brushes that come with the app none goes: there would be no way back.
             if a.presets[i].group >= 5 {
                 a.icon(I_TRASH, sx - 80.0 * d, ry + 17.0 * d, 17.0 * d, ink)
@@ -599,18 +634,21 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     a.little = false
     if a.rows.len() == 0 && extra == 0.0 {
-        let say = if finding { "No brush with that name" } else { if a.group == G_FAV { "Tap the star next to a brush" } else { "Brushes you pick" } }
-        let more = if finding { "Try fewer letters, or the name of a set" } else { if a.group == G_FAV { "to keep it here." } else { "show up here." } }
+        let bare = a.group >= 6 && a.group < G_FAV
+        let say = if finding { "No brush with that name" } else { if bare { "This set has no brushes yet" } else { if a.group == G_FAV { "Tap the star next to a brush" } else { "Brushes you pick" } } }
+        let more = if finding { "Try fewer letters, or the name of a set" } else { if bare { "Fill it under Manage brushes." } else { if a.group == G_FAV { "to keep it here." } else { "show up here." } } }
         a.text_mid(0, lx + lw * 0.5, ly + 70.0 * d, say, t.dim)
         a.text_mid(0, lx + lw * 0.5, ly + 92.0 * d, more, t.dim)
     }
-    if extra > 0.0 { own_brushes(mut a, lx, ly + a.rows.len().to_f32() * rh - off + 6.0 * d, lw - 6.0 * d) }
+    if extra > 0.0 { own_brushes(mut a, lx, ly + hh + a.rows.len().to_f32() * rh - off + 6.0 * d, lw - 6.0 * d) }
     a.clip_off()
+    a.set_more(lx, ly + 32.0 * d, lw, Zone { x: x, y: y, w: w, h: h })
     if gone is .Some(i) {
         a.sure = 0
         a.drop_brush(i)
         return
     }
+    if give { a.share_brush() }
     if twin is .Some(i) {
         a.twin_brush(i)
         return
@@ -634,40 +672,13 @@ pub fn App.twin_brush(mut a: App, i: u64) needs { std.sys.Fs } {
     a.query = ""
     a.typing = false
     a.new_preset(name, b)
-    a.keep_brushes()
+    let ok = a.keep_brushes()
     a.keep_shelf()
-    a.say("Copied to Made by me")
+    if ok { a.say("Copied to Made by me") }
 }
 fn App.has_own(a: App, name: str) -> bool {
     for p in a.presets { if p.group == 5 && p.name == name { return true } }
     false
-}
-/// The brush that was deleted last, as long as undo can bring it back.
-pub struct GoneBrush { on: bool = false, p: Preset = Preset {}, at: u64 = 0, held: bool = false, steps: u64 = 0, back: bool = false }
-/// Takes a brush of your own, or one that was brought in, off the list. The brush in hand stays what it is.
-pub fn App.drop_brush(mut a: App, i: u64) needs { std.sys.Fs } {
-    if i >= a.presets.len() || a.presets[i].group < 5 { return }
-    let g = a.presets[i].group
-    let it = a.preset
-    let p = a.presets.remove(i) ?? return
-    a.gone = GoneBrush { on: true, p: move p, at: i, held: it == i, steps: a.undo.len() + a.marks }
-    if it == i { a.preset = 0 } else { if it > i && it <= a.presets.len() { a.preset = it - 1 } }
-    a.keep_group(g)
-    a.say("Brush deleted. Undo brings it back.")
-}
-/// Whether undo is about the brush that just went, and not about the drawing: nothing was done to that since.
-pub fn App.gone_first(a: App) -> bool { a.gone.on && a.gone.steps == a.undo.len() + a.marks }
-/// Puts it back where it was.
-fn App.brush_back(mut a: App) needs { std.sys.Fs } {
-    if !a.gone.back { return }
-    let q = std.mem.replace(mut a.gone, GoneBrush {})
-    let at = if q.at < a.presets.len() { q.at } else { a.presets.len() }
-    let g = q.p.group
-    let _ = try a.presets.insert(at, q.p)
-    if q.held { a.preset = at } else { if a.preset >= at { a.preset += 1 } }
-    a.keep_group(g)
-    a.say("Brush is back")
-    a.frames = 3
 }
 priv fn own_brushes(mut a: App, x: f32, y: f32, w: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi
@@ -681,7 +692,7 @@ priv fn own_brushes(mut a: App, x: f32, y: f32, w: f32) needs { Host, std.sys.Fs
         a.page = 0
         a.pop = .None
     }
-    a.text(3, x + 4.0 * d, y + 62.0 * d, "Photoshop .abr, Illustrator .ai or brush files", t.dim)
+    a.text(3, x + 4.0 * d, y + 62.0 * d, "Procreate, Photoshop .abr, Illustrator .ai or brush files", t.dim)
     let bw = (w - 16.0 * d) / 3.0
     if a.btn(101, x, y + 76.0 * d, bw, 44.0 * d, "Import", false) { a.load_brush(MODE_ART) }
     if a.btn(102, x + bw + 8.0 * d, y + 76.0 * d, bw, 44.0 * d, "SVG tip", false) { a.load_brush(MODE_STAMP) }

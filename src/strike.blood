@@ -38,6 +38,9 @@ pub fn on_line_any(a: App, id: u64, ps: [P], slack: f32) -> bool {
     let s: view Shape = a.pool[id].sh
     let bb = box_around(ps)
     let one: Vec<S> = []
+    // An arrowhead is wider than its line.
+    let ends = if s.stroke && head_reach(s.brush) > 1.0 { head_rings(s) } else { [] }
+    for p in ps { for r in ends { if inside(r, p) || slack > 0.0 && rim_near(r, p, slack) { return true } } }
     for q in s.paths {
         let half = if s.stroke { s.brush.size * 0.5 * widest_of(q) } else { 0.0 }
         let far = half * (1.0 + (if s.brush.lead > 0.0 { 20.0 * s.brush.lead } else { 0.0 })) + slack + 0.01

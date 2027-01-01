@@ -1,0 +1,49 @@
+/// Keys that are held: one that borrows a tool, and those with which a drag sets the size, zooms or turns the page.
+namespace drawslop
+
+/// A key went up. 0: all of them, for the window lost the keyboard.
+pub fn App.key_up(mut a: App, k: u32) {
+    if k == 32 || k == 0 { a.space = false }
+    // What is being dragged goes on until the pen lifts.
+    if k == a.keys.pull_key || k == 0 { a.keys.pull = 0 }
+    if a.keys.lent is .Some(q) { if q.key == k || k == 0 { if q.used { a.keys.lent = .Some(Borrow { off: true, ..q }) } else { a.keys.lent = .None } } }
+}
+/// The canvas was touched: letting go of the key brings back the tool before.
+pub fn App.lent_used(mut a: App) { if a.keys.lent is .Some(q) { a.keys.lent = .Some(Borrow { used: true, ..q }) } }
+/// Brings back the tool before, once its key is up and nothing is being drawn.
+pub fn App.give_back(mut a: App) {
+    let q = a.keys.lent ?? return
+    // Another tool was chosen meanwhile: that one stays.
+    if a.tool != q.now {
+        a.keys.lent = .None
+        return
+    }
+    if !q.off || a.drag != .None && a.drag != .Ui { return }
+    a.keys.lent = .None
+    a.tool = q.was
+    a.circ_tool = q.was
+    a.circ_lock = q.lock
+    a.circ_trim = q.trim
+    a.frames = 3
+}
+
+// ---- Dragging with a key held
+pub fn App.pull_begin(mut a: App, sp: P) {
+    if a.still && a.keys.pull != K_PULL_SIZE { return a.say("The canvas is locked. Tap the lock on the right to move it") }
+    a.drag = .Pull
+    a.keys.pulls = a.keys.pull
+    a.keys.pull_at = sp
+    a.keys.pull_from = if a.sizes_eraser() { a.eraser } else { a.brush.size }
+    a.rot_free = a.rot
+    a.last = sp
+}
+/// To the right is larger, or round with the clock. What was under the pen at the start stays there.
+pub fn App.pull_to(mut a: App, sp: P) {
+    let by = (sp.x - a.last.x) / a.dpi
+    a.last = sp
+    match a.keys.pulls {
+        K_PULL_SIZE => a.size_to(a.keys.pull_from * std.f32.pow(2.0, (sp.x - a.keys.pull_at.x) / (110.0 * a.dpi)))
+        K_PULL_ZOOM => a.zoom_at(a.keys.pull_at, std.f32.pow(2.0, by / 130.0))
+        _ => a.turn_by(a.keys.pull_at, by * 0.0075)
+    }
+}

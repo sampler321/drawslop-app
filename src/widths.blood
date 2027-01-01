@@ -7,7 +7,7 @@ namespace drawslop
 pub struct Wp { at: f32 = 0.0, w: f32 = 1.0 }
 /// Pen force, tilt and speed at a place, kept when the node that carried them is gone.
 @derive(Copy, std.Json)
-pub struct Fp { at: f32 = 0.0, f: f32 = -1.0, t: P = P {}, v: f32 = 0.0 }
+pub struct Fp { at: f32 = 0.0, f: f32 = -1.0, t: P = P {}, v: f32 = 0.0, @std.Json(omit_empty) k: Option<P> = .None }
 
 /// How far along the path everything lies, measured in small steps.
 pub struct Ruler { s: Vec<f32> = [], len: f32 = 0.0 }
@@ -166,7 +166,7 @@ pub fn force_in(v: [Fp], u: f32) -> Fp {
     let a = v[lo]
     let b = v[hi]
     let t = clampf((u - a.at) / fmax(b.at - a.at, 0.0000001), 0.0, 1.0)
-    Fp { at: u, f: mix_force(a.f, b.f, t), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t) }
+    Fp { at: u, f: mix_force(a.f, b.f, t), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), k: turn_mix(a.k, b.k, t) }
 }
 /// Puts a path's own width and force points on a sample at share `u`.
 pub fn dress(q: Path, u: f32, s: S) -> S { dressed(q.ws, q.fs, q.closed, u, s) }
@@ -179,6 +179,7 @@ pub fn dressed(ws: [Wp], fs: [Fp], closed: bool, u: f32, s: S) -> S {
         out.f = e.f
         out.t = e.t
         out.v = e.v
+        out.k = kept_turn(e.k)
     }
     out
 }
@@ -189,11 +190,12 @@ pub fn bake(mut q: Path) {
     let n = q.a.len()
     for k in 0..n {
         let u = if k + 1 == n && !q.closed { 1.0 } else { r.at(k, 0.0) }
-        let s = dress(q, u, S { w: q.a[k].w, f: q.a[k].f, t: q.a[k].t, v: q.a[k].v })
+        let s = dress(q, u, S { w: q.a[k].w, f: q.a[k].f, t: q.a[k].t, v: q.a[k].v, k: kept_turn(q.a[k].k) })
         q.a[k].w = s.w
         q.a[k].f = s.f
         q.a[k].t = s.t
         q.a[k].v = s.v
+        q.a[k].k = turn_kept(s.k)
     }
 }
 /// The points of the stretch u0 .. u1 (which may pass the seam of a closed path), as shares of that stretch.
@@ -238,7 +240,7 @@ pub fn own_marks(mut q: Path) {
     for k in 0..n {
         let u = if k + 1 == n && !q.closed { 1.0 } else { r.at(k, 0.0) }
         ws.push(Wp { at: u, w: q.a[k].w })
-        fs.push(Fp { at: u, f: q.a[k].f, t: q.a[k].t, v: q.a[k].v })
+        fs.push(Fp { at: u, f: q.a[k].f, t: q.a[k].t, v: q.a[k].v, k: q.a[k].k })
     }
     if q.ws.len() == 0 { q.ws = move ws }
     if q.fs.len() == 0 { q.fs = move fs }
@@ -250,7 +252,7 @@ pub fn drawn_w(b: Brush, w: f32, f: f32) -> f32 {
     if b.mode != MODE_DAB { return w }
     if b.dab.ps is .Some(p) {
         if p.size.c != 2 && p.size.c != 3 { return w }
-        let e = if f < 0.0 { clampf(w, 0.0, 1.0) } else { std.f32.pow(clampf(f, 0.0, 1.0), b.curve) }
+        let e = if f < 0.0 { clampf(w, 0.0, 1.0) } else { b.press(f) }
         return w * mixf(p.size.min, 1.0, e)
     }
     mixf(1.0, w, b.dab.p_size)
@@ -676,16 +678,16 @@ priv fn fewer_nodes(mut out: Path, o: Peeled, tol: f32) {
 /// The force, tilt and speed of the nodes as few points, for a path that is about to lose nodes. Empty when nothing was recorded.
 priv fn force_points(q: Path) -> Vec<Fp> {
     let some = false
-    for e in q.a { if e.f >= 0.0 || e.t.len() > 0.0 || e.v > 0.0 { some = true } }
+    for e in q.a { if e.f >= 0.0 || e.t.len() > 0.0 || e.v > 0.0 || e.k.is_some() { some = true } }
     if !some { return [] }
     let r = ruler(q)
     let v: Vec<Fp> = []
     for k in 0..q.segs() { for j in 0..4u64 {
         let s = path_in(q, Ruler {}, k, j.to_f32() / 4.0)
-        v.push(Fp { at: r.at(k, j.to_f32() / 4.0), f: s.f, t: s.t, v: s.v })
+        v.push(Fp { at: r.at(k, j.to_f32() / 4.0), f: s.f, t: s.t, v: s.v, k: turn_kept(s.k) })
     } }
     let z = q.a[if q.closed { 0 } else { q.a.len() - 1 }]
-    v.push(Fp { at: 1.0, f: z.f, t: z.t, v: z.v })
+    v.push(Fp { at: 1.0, f: z.f, t: z.t, v: z.v, k: z.k })
     let n = v.len()
     let keep: Vec<bool> = Vec.filled(n, false)
     keep[0] = true
@@ -697,6 +699,8 @@ priv fn force_points(q: Path) -> Vec<Fp> {
         for k in g.0 + 1..g.1 {
             let e = force_in([v[g.0], v[g.1]], v[k].at)
             let d = fmax(fmax(std.f32.abs(e.f - v[k].f), e.t.dist(v[k].t)), std.f32.abs(e.v - v[k].v) * 0.5)
+            // A turn of three degrees counts as much as a hundredth and a half of the force.
+            if v[k].k.is_some() { d = fmax(d, turned_apart(kept_turn(e.k), kept_turn(v[k].k)) * 0.12) }
             if d > far {
                 far = d
                 at = k
