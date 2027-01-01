@@ -18,7 +18,7 @@ fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut 
         if a.is_lifted(id) { continue }
         if own.len() > 0 { if own[id] != open {
             if wet.len() > 0 {
-                wet_draws(a, wet, false, false, mut ds)
+                a.pool_draws(wet, false, false, mut ds)
                 wet.clear()
             }
             if open > 0 { a.ground_ends(mut ds, begun) }
@@ -28,29 +28,45 @@ fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut 
             if open > 0 { ds.push(GDraw { kind: K_GROUND }) }
         } }
         if is_wet(a.pool[id].sh) {
+            // Another way to mix is another pool.
+            if wet.len() > 0 && !a.one_pool(wet[0], id) {
+                a.pool_draws(wet, false, false, mut ds)
+                wet.clear()
+            }
             wet.push(id)
             held = .None
             continue
         }
         if wet.len() > 0 {
-            wet_draws(a, wet, false, false, mut ds)
+            a.pool_draws(wet, false, false, mut ds)
             wet.clear()
         }
         let lo = a.pool[id].lo
         let hi = a.pool[id].hi
         // Everything one mask holds, one after the other, is painted first and cut once.
-        let tie: Option<u64> = if a.pool[id].sh.tied > 0 { a.pool[id].mask } else { .None }
+        let src: u32 = if top == .Some(id) { 2 } else { 0 }
+        let mix = a.pool[id].sh.sheet_mode()
+        let sheet = ds.len()
+        if mix > 0 {
+            let _ = sheet_opens(mut ds, mix, a.pool[id].sh.atop, src)
+            held = .None
+        }
+        let tie: Option<u64> = if a.pool[id].sh.tied > 0 && mix == 0 { a.pool[id].mask } else { .None }
         if tie.is_none() || tie != held { a.mask_draw(a.pool[id].mask, 0, lo, hi, mut ds) }
         held = tie
-        let src: u32 = if top == .Some(id) { 2 } else { 0 }
         for g in a.pool[id].segs { ds.push(GDraw { kind: g.kind, start: (a.pool[id].start + g.start).to_u32(), count: g.count.to_u32(), src: src, row: g.row, cost: g.cost, ver: a.pool[id].ver, more: a.pool[id].sh.inside_code(), x0: lo.x, y0: lo.y, x1: hi.x, y1: hi.y }) }
+        if mix > 0 { a.sheet_ends(mut ds, sheet) }
     }
     if open > 0 {
-        if wet.len() > 0 { wet_draws(a, wet, false, false, mut ds) }
+        if wet.len() > 0 { a.pool_draws(wet, false, false, mut ds) }
         wet.clear()
         a.ground_ends(mut ds, begun)
     }
-    if wet.len() > 0 || pour { wet_draws(a, wet, pour, pour || a.wet_top == k, mut ds) }
+    if pour && wet.len() > 0 && a.pool[wet[0]].sh.mode() != a.brush.mode_now() {
+        a.pool_draws(wet, false, false, mut ds)
+        wet.clear()
+    }
+    if wet.len() > 0 || pour { a.pool_draws(wet, pour, pour || a.wet_top == k, mut ds) }
 }
 /// Rough work to paint a stroke on the screen, in dots, as the host counts it.
 fn App.weight(a: App, id: u64) -> f32 {
@@ -58,7 +74,8 @@ fn App.weight(a: App, id: u64) -> f32 {
     let box = (a.pool[id].hi.x - a.pool[id].lo.x) * (a.pool[id].hi.y - a.pool[id].lo.y) * z
     let w: f32 = 0.0
     for g in a.pool[id].segs { w += if g.kind == K_DAB || g.kind == K_DUAL || g.kind == K_MIX { g.cost.to_f32() * 256.0 * z + 20000.0 } else { g.count.to_f32() * 30.0 + box * 0.3 } }
-    w
+    // By itself on a sheet as large as the screen, and laid down from there.
+    if a.pool[id].sh.sheet_mode() > 0 { w + a.w * a.h * 3.0 } else { w }
 }
 /// Looks at a new selection: which layers it is on, and whether what is picked can be shown by itself.
 fn App.look_at_hand(mut a: App) needs { Host } {
@@ -89,8 +106,11 @@ fn App.look_at_hand(mut a: App) needs { Host } {
         let rub: u64 = 0
         let rubbed: u64 = 0
         let odd = false
+        let sheets = false
         for i in a.doc.layers[l].items { if has[i] {
             n += 1
+            // In the hand it would look as if it covered: then the strokes themselves are moved.
+            if a.pool[i].sh.sheet_mode() > 0 { sheets = true }
             if own.len() > 0 && own[i] > 0 { continue }
             if a.pool[i].sh.wipe { wipe += 1 } else { if a.pool[i].sh.atop { atop += 1 } }
             if smears(a.pool[i].sh) || (erases(a.pool[i].sh) && !a.pool[i].sh.wipe) { bare += 1 }
@@ -100,6 +120,7 @@ fn App.look_at_hand(mut a: App) needs { Host } {
         } }
         if n == 0 { continue }
         let whole = n == a.doc.layers[l].items.len()
+        if sheets && !whole { return }
         // Smudges by themselves have no paint of their own: what follows the hand is the paint as they left it. Along with paint they do to that what they did.
         let rubs = rub == n && wipe < n
         let smudge = rubbed == n && !whole
@@ -166,7 +187,7 @@ fn moves_along(s: Shape) -> bool {
     if b.mode != MODE_DAB { return b.look.mat == 0 || (b.look.mat <= 8 && own) }
     // In older strokes colours that differ from dab to dab go by where on the canvas each one lies, but for the Photoshop kind.
     if b.dab.ps.is_none() { if b.dab.dapples() && !b.dab.by_dab { return false } } else { if !own { return false } }
-    b.dab.tool != 2 && (!b.grainy() || own)
+    b.dab.tool != 2 && !b.minds_under() && (!b.grainy() || own)
 }
 /// What is in the hand is squeezed or stretched one way: lines keep their thickness then, which a stretched picture does not show. From here on the strokes themselves
 /// are worked out for every step, and only they are painted again. False: it stays a picture.
@@ -282,7 +303,7 @@ fn App.one_ink(a: App, i: u64) -> bool {
     let s: view Shape = a.pool[i].sh
     if s.fill { return s.flook.mat == 0 && !s.stroke }
     let b = s.brush
-    if b.mode == MODE_DAB { return b.dab.hue == 0.0 && b.dab.sat == 0.0 && b.dab.light == 0.0 && b.dab.mix == 0.0 && b.dab.s_hue == 0.0 && b.dab.s_light == 0.0 && b.dab.relief == 0.0 && b.dab.burnt == 0.0 && b.dab.tool != 2 }
+    if b.mode == MODE_DAB { return !b.dab.tinged() && b.dab.hue == 0.0 && b.dab.sat == 0.0 && b.dab.light == 0.0 && b.dab.mix == 0.0 && b.dab.s_hue == 0.0 && b.dab.s_light == 0.0 && b.small_print().small.is_none() && b.dab.relief == 0.0 && b.dab.burnt == 0.0 && b.dab.tool != 2 }
     b.mode == MODE_RIBBON && b.look.mat == 0
 }
 /// The two parts of every layer the selection is on, after the layers themselves.

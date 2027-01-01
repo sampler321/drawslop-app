@@ -73,12 +73,19 @@ pub extern service Host {
     fn cursor(kind: u32) = "ds_cursor"
     fn fullscreen() -> i32 = "ds_fullscreen"
     fn typing(on: u32) = "ds_typing"
+    fn menu(row: u32, key: u32, flags: u32) = "ds_menu"
+    fn key_name(key: u32, mut out: [u8]) -> i64 = "ds_key_name"
     fn title(t: [u8]) = "ds_title"
     fn left() -> u32 = "ds_left"
     fn leave() = "ds_leave"
     fn exporting(on: u32) = "ds_exporting"
     fn export_log(what: [u8], path: [u8]) = "ds_export_log"
+    fn note(what: [u8]) = "ds_note"
     fn doing(what: [u8]) = "ds_doing"
     fn painted() -> f32 = "ds_painted"
     fn update(what: u32, mut out: [u8]) -> i64 = "ds_update"
+}
+/// The folder for backups. Apart from the rest because another thread calls it: every host does this without touching anything of the app.
+pub shareable extern service Depot {
+    fn backup(what: u32, from: [u8], to: [u8]) -> i32 = "ds_backup"
 }

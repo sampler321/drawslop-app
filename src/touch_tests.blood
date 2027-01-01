@@ -14,13 +14,17 @@ test "after any mixture of fingers, pen and mouse nothing is held, and a tap is 
             let a = touch_desk()
             let n: u64 = seed * 1000
             let hands: Vec<Hand_> = [Hand_ { dev: 0, id: 1 }, Hand_ { dev: 1, id: 7 }, Hand_ { dev: 2, id: 1 }, Hand_ { dev: 2, id: 2 }, Hand_ { dev: 2, id: 3 }]
-            let keys: Vec<(u32, u32)> = [(27, 0), (90, 8), (90, 24), (66, 0), (69, 0), (86, 0), (80, 0), (85, 0), (71, 0), (65, 8), (46, 0), (9, 0), (32, 0), (13, 0), (77, 0), (48, 8), (75, 8), (68, 8), (71, 8), (37, 0), (88, 8), (86, 8), (112, 0)]
+            let keys: Vec<(u32, u32)> = [(1049, 0), (1050, 0), (1044, 0), (1045, 0), (1046, 0), (1047, 0), (1048, 0), (27, 0), (90, 8), (90, 24), (66, 0), (69, 0), (86, 0), (80, 0), (85, 0), (71, 0), (65, 8), (46, 0), (9, 0), (32, 0), (13, 0), (77, 0), (48, 8), (75, 8), (68, 8), (71, 8), (37, 0), (88, 8), (86, 8), (112, 0)]
             let tools: [Tool; 10] = [.Brush, .Eraser, .Pen, .Select, .Node, .Width, .Fill, .Shape, .Cut, .Pick]
             let pops: [Pop; 20] = [.None, .Brushes, .Color, .Layers, .File, .Canvas, .Shapes, .Erase, .Blend, .Grain, .Photo, .Simplify, .Fill, .Scan, .Size, .Export, .Keys, .Words, .Tint, .Measure]
             a.tool = tools[seed % 10]
             a.pop = pops[seed / 10 % 20]
             a.studio = seed % 4 == 3
             a.finger = seed % 3 == 1
+            if seed % 5 < 2 { a.shape_kind = FREE_SHAPE }
+            a.gst.side = JOBS[seed % JOBS.len()]
+            a.gst.side2 = JOBS[seed / 3 % JOBS.len()]
+            a.gst.right = seed % 2 == 0
             if more { for i in 0..6u64 {
                 let x = 150.0 + 140.0 * i.to_f32()
                 if i % 2 == 0 { let _ = a.add(Shape { paths: [poly_path([pt(x, 200.0), pt(x + 200.0, 220.0), pt(x + 150.0, 500.0), pt(x, 480.0)])], fill: true, stroke: false }) } else { let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(x, 300.0)), corner_at(pt(x + 90.0, 700.0)), corner_at(pt(x + 190.0, 400.0))] }], brush: Brush { size: 30.0 } }) }
@@ -51,6 +55,12 @@ test "after any mixture of fingers, pen and mouse nothing is held, and a tap is 
             for step in 0..70u64 {
                 n += 1
                 a.now += 4.0 + rand01(n * 31) * 60.0
+                // Now and then all of them lie still for a while: fingers that are held mean something, see hold_fingers.blood.
+                if rand01(n * 59 + 7) < 0.12 { for _ in 0..(rand01(n * 61) * 40.0).to_u64() {
+                    a.now += 30.0
+                    a.fingers_held()
+                    a.build_ui()
+                } }
                 // A key in the middle of it.
                 if step < 60 && rand01(n * 41 + 9) < 0.15 {
                     let k = keys[(rand01(n * 43) * (keys.len().to_f32() - 0.01)).to_u64()]
@@ -79,7 +89,7 @@ test "after any mixture of fingers, pen and mouse nothing is held, and a tap is 
                 if kind != 3 && kind != 11 { hands[z].p = p }
                 hands[z].down = kind != 3 && kind != 11
                 story = "$story $kind:${h.dev}.${h.id}@${hands[z].p.x.to_i64()},${hands[z].p.y.to_i64()}"
-                let _ = a.event(Ev { kind: kind, dev: h.dev, id: h.id, x: hands[z].p.x, y: hands[z].p.y, p: 0.5, t: a.now.to_u32() })
+                let _ = a.event(Ev { kind: kind, dev: h.dev, id: h.id, x: hands[z].p.x, y: hands[z].p.y, p: 0.5, flags: if h.dev == 1 { [0u32, 0, 2, 514][step % 4] } else { 0 }, t: a.now.to_u32() })
                 a.late_step(-1.0)
                 a.build_ui()
                 if a.rel { a.hot = 0 }
@@ -88,16 +98,73 @@ test "after any mixture of fingers, pen and mouse nothing is held, and a tap is 
             }
             a.now += 3000.0
             a.build_ui()
-            if a.drag != .None || a.down || a.hot != 0 || a.touches.len() > 0 || a.pad_on || a.gest > 0 || a.ink.on {
+            if a.drag != .None || a.down || a.hot != 0 || a.touches.len() > 0 || a.pad_on || a.gest > 0 || a.ink.on || a.hold_on.done > 0 || a.quick.hand.is_some() {
                 bad = "$bad\nseed $seed: drag ${a.drag == .Ui} ${a.drag == .Ink} ${a.drag == .Pan} none ${a.drag == .None} down ${a.down} hot ${a.hot} touches ${a.touches.len()} pad ${a.pad_on} gest ${a.gest} ink ${a.ink.on} after$story"
             }
             // And the next tap on the interface is taken.
+            a.quick_shut()
+            a.build_ui()
             if a.zones.len() > 0 && !a.merge.on {
                 let z = a.zones[0].clone()
                 let _ = a.event(Ev { kind: 1, dev: 0, id: 1, x: z.x + z.w * 0.5, y: z.y + z.h * 0.5, p: 0.5, t: a.now.to_u32() })
                 if a.drag != .Ui || a.own_dev != 0 { bad = "$bad\nseed $seed: a tap does nothing after$story" }
                 let _ = a.event(Ev { kind: 3, dev: 0, id: 1, x: z.x + z.w * 0.5, y: z.y + z.h * 0.5, t: a.now.to_u32() })
             }
+        }
+        assert bad == ""
+    }
+}
+/// What is drawn, which layer is in use and the colours: what a resting hand may never change.
+fn desk_told(a: App) -> str { "${step_told(a)} ${a.cur} ${a.col.pack()} ${a.col2.pack()} ${a.sel.len()}" }
+test "a hand that rests in any way before the pen lands leaves the drawing, the layer and the colour as they were" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for turn in 0..60u64 {
+            let n = 7000 + turn * 97
+            let a = touch_desk()
+            a.pen_seen = true
+            a.finger = turn % 3 == 0
+            for i in 0..6u64 {
+                a.mark()
+                if i == 3 { a.new_layer("Second") } else { let _ = a.add(flat_box(200.0 + 80.0 * i.to_f32(), 200.0, 260.0 + 80.0 * i.to_f32(), 300.0)) }
+            }
+            if turn % 4 == 1 {
+                a.do_undo()
+                a.do_undo()
+            }
+            let was = desk_told(a)
+            let (steps, redos, pan, zoom) = (a.undo.len(), a.redo.len(), a.pan, a.zoom)
+            // One to four spots of a hand, together or one after the other, that roll a little.
+            let spots = 1 + turn % 4
+            let at: Vec<P> = []
+            for k in 0..spots { at.push(pt(500.0 + rand01(n + k * 3) * 200.0, 400.0 + rand01(n + k * 5) * 200.0)) }
+            for k in 0..spots {
+                a.now += rand01(n * 3 + k) * (if turn % 2 == 0 { 40.0 } else { 300.0 })
+                let _ = a.event(Ev { kind: 1, dev: 2, id: (k + 1).to_u32(), x: at[k].x, y: at[k].y, p: 0.5, t: a.now.to_u32() })
+            }
+            for s in 0..(rand01(n * 7) * 90.0).to_u64() {
+                a.now += 30.0
+                let k = (rand01(n * 11 + s) * (spots.to_f32() - 0.01)).to_u64()
+                let _ = a.event(Ev { kind: 2, dev: 2, id: (k + 1).to_u32(), x: at[k].x + rand01(n + s * 13) * 6.0, y: at[k].y + rand01(n + s * 17) * 6.0, p: 0.5, t: a.now.to_u32() })
+                a.fingers_held()
+                a.build_ui()
+            }
+            // Some systems take the hand back just before the pen is there.
+            if turn % 5 == 2 { for k in 0..spots { let _ = a.event(Ev { kind: 11, dev: 2, id: (k + 1).to_u32(), flags: 128, x: at[k].x, y: at[k].y, t: a.now.to_u32() }) } }
+            let _ = a.event(Ev { kind: 1, dev: 1, id: 9, x: 700.0, y: 600.0, p: 0.5, t: a.now.to_u32() })
+            let now = desk_told(a)
+            // A tool that is waiting for the pen may have begun its line, no more.
+            if now != was || a.undo.len() != steps || a.redo.len() != redos || a.drag != .Ink || a.pan.dist(pan) > 0.01 || a.zoom != zoom { bad = "$bad\n$turn: ${a.undo.len()} of $steps steps, ${a.drag == .Ink} ${a.pan.dist(pan)}\n$was\n$now" }
+            for s in 1..=8u64 {
+                a.now += 12.0
+                let _ = a.event(Ev { kind: 2, dev: 1, id: 9, x: 700.0 + 20.0 * s.to_f32(), y: 600.0, p: 0.5, t: a.now.to_u32() })
+                a.fingers_held()
+            }
+            let _ = a.event(Ev { kind: 3, dev: 1, id: 9, x: 860.0, y: 600.0, t: a.now.to_u32() })
+            a.late_step(-1.0)
+            for k in 0..spots { let _ = a.event(Ev { kind: 3, dev: 2, id: (k + 1).to_u32(), x: at[k].x, y: at[k].y, t: a.now.to_u32() }) }
+            a.build_ui()
+            if a.undo.len() != steps + 1 || a.touches.len() > 0 || a.gest > 0 || a.drag != .None { bad = "$bad\n$turn: afterwards ${a.undo.len()} of $steps, ${a.touches.len()} ${a.gest}" }
         }
         assert bad == ""
     }

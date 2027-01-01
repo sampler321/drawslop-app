@@ -24,7 +24,8 @@ fn colour_jumps(b: Brush, c: Col, two: Col) -> f32 {
         return if p.ceach || mix > 0.0 { mix * far + fmin(p.hue * 6.0, 1.0) * full + p.sat * q.2 + p.bri } else { 0.0 }
     }
     let d = b.dab
-    d.mix * far + fmin(d.hue * 3.0, 1.0) * full + d.sat * full + d.light * 0.7
+    let own = d.mix * far + fmin(d.hue * 3.0, 1.0) * full + d.sat * full + d.light * 0.7
+    if d.tinge is .Some(q) { own + q.mix * far + fmin(std.f32.abs(q.hue) * 3.0, 1.0) * full + std.f32.abs(q.sat) * full + std.f32.abs(q.light) * 0.7 } else { own }
 }
 /// How many prints lie over one another at every place, on the whole. gap: from one to the next, side: how far they are thrown, in widths of a print.
 fn lies_thick(gap: f32, count: f32, side: f32) -> f32 { fmax(count, 1.0) / fmax(gap * (1.0 + side * 2.0), 0.005) }
@@ -61,7 +62,7 @@ fn shows_marks_of(b: Brush, jumps: f32, full: f32) -> bool {
     t.spacing > 0.55 || t.spacing >= 0.14 && wild && t.side + t.size_jit > 0.3
 }
 /// All that tells how a brush lays its marks: not its size, which every stroke has for itself, nor how strong it is or how the line was smoothed.
-fn mark_settings(b: Brush) -> str { bare_brush(Brush { at: if b.at > 0.0 { 1.0 } else { 0.0 }, taper_in: 0.0, taper_out: 0.0, ..b }) }
+fn mark_settings(b: Brush) -> str { bare_brush(Brush { at: if b.at > 0.0 { 1.0 } else { 0.0 }, taper_in: 0.0, taper_out: 0.0, small: b.small_print().small, ..b }) }
 /// The part of a brush's key that tells its colours apart: they are in its artwork.
 fn colour_key(b: Brush, c: Col, two: Col) -> str {
     let a = c.pack()
@@ -70,7 +71,8 @@ fn colour_key(b: Brush, c: Col, two: Col) -> str {
 }
 /// Whether its marks turn along with the line.
 fn marks_follow(b: Brush) -> bool {
-    if b.mode == MODE_STAMP { return b.along > 0.5 }
+    if b.small is .Some(x) { if x.against { return false } }
+    if b.mode == MODE_STAMP { return b.along > 0.5 && !b.held_turns() }
     if b.dab.ps is .Some(p) { return p.ang.c == 6 || p.ang.c == 7 }
     b.dab.main.follow > 0.5 && b.dab.aim <= 0.5
 }
@@ -93,7 +95,13 @@ fn chip_hue(c: Col, a: f32) -> Col {
     Col { r: c.r * q + u * (c.b - c.g) * s + m, g: c.g * q + u * (c.r - c.b) * s + m, b: c.b * q + u * (c.g - c.r) * s + m, a: c.a }
 }
 /// The colour of one print of a brush of ours: vsdab() there.
-fn chip_colour(base: Col, two: Col, d: Dab, at: P, t: f32, seed: f32, nr: u32) -> Col {
+fn chip_colour(base: Col, two: Col, d: Dab, at: P, t: f32, seed: f32, tag: u32, shade: f32) -> Col {
+    let nr = tag
+    let far: f32 = 0.0
+    if d.tinged() && nr > 0 {
+        far = (nr / 64).to_f32() / 63.0
+        nr = nr % 64
+    }
     let x = if nr > 0 { (nr % 64).to_f32() * 0.137 + seed } else { frac1(at.x * 0.37) + t * 0.013 + seed }
     let y = if nr > 0 { (nr / 64).to_f32() * 0.137 + seed } else { frac1(at.y * 0.37) + t * 0.013 + seed }
     let c = base.mix(two, d.mix * chip_hash(x * 71.3, y * 71.3))
@@ -103,9 +111,10 @@ fn chip_colour(base: Col, two: Col, d: Dab, at: P, t: f32, seed: f32, nr: u32) -
         c = (Col { r: g, g: g, b: g }).mix(c, 1.0 + (chip_hash(x * 37.7 + 7.0, y * 37.7 + 7.0) - 0.5) * 2.0 * d.sat)
     }
     if d.light > 0.0 {
-        let g = (chip_hash(x * 91.9 + 11.0, y * 91.9 + 11.0) - 0.5) * 2.0 * d.light
+        let g = ((chip_hash(x * 91.9 + 11.0, y * 91.9 + 11.0) - 0.5) * 2.0 + shade) * d.light
         c = if g < 0.0 { Col { r: c.r * (1.0 + g), g: c.g * (1.0 + g), b: c.b * (1.0 + g) } } else { c.mix(Col { r: 1.0, g: 1.0, b: 1.0 }, g * 0.75) }
     }
+    if d.tinge is .Some(q) { c = q.on(c, two, far) }
     Col { r: clampf(c.r, 0.0, 1.0), g: clampf(c.g, 0.0, 1.0), b: clampf(c.b, 0.0, 1.0) }
 }
 /// How many prints a bunch has that is laid along a line, when each takes so many points: two widths of the brush long at most, for its middle comes on
@@ -134,23 +143,27 @@ pub fn marks_of(s: Shape, art: Vec<Art>) -> Vec<Mark> {
             let i: u64 = 0
             let per = clampf(b.count, 1.0, 12.0).to_u64()
             let step = fmax(fmax(b.size * b.spacing, 0.35 * b.unit()), 0.05)
+            let x = b.small ?? Quirks {}
+            let start = x.start_turn(seed)
             while at <= r[n - 1].s && i < 6000 {
                 let e = along(r, at, mut k)
                 for c in 0..per {
                     let z = seed * 7919 + i * 64 + c * 8
                     let off = b.scatter * b.size
                     let p = e.p.add(e.d.perp().mul((rand01(z + 1) - 0.5) * 2.0 * off)).add(e.d.mul((rand01(z + 2) - 0.5) * off))
-                    let g = (if b.along > 0.5 { std.f32.atan2(e.d.y, e.d.x) } else { 0.0 }) + b.angle + (rand01(z + 3) - 0.5) * 6.2831853 * b.turn
-                    out.push(Mark { p: p, g: g, w: e.h * (1.0 - b.size_jit * rand01(z)), round: b.round, op: e.a * (1.0 - b.flow_jit * rand01(z + 4)), c: s.sc.mix(s.sc2, b.col_jit * rand01(z + 5)) })
+                    let way = b.stamp_way(e.d, e.t, e.k, x.against)
+                    let f = x.stamp_flips(z)
+                    let g = way + b.angle + start + (rand01(z + 3) - 0.5) * 6.2831853 * b.turn
+                    out.push(Mark { p: p, g: g, w: e.h * (1.0 - b.size_jit * rand01(z)), round: b.round, fx: f.0, fy: f.1, op: e.a * (1.0 - b.flow_jit * rand01(z + 4)), c: s.sc.mix(s.sc2, b.col_jit * rand01(z + 5)) })
                 }
-                at += step
+                at += step * x.step(seed * 7919 + i * 64)
                 i += 1
             }
         }
         return out
     }
     let m = shape_mesh(Shape { fill: false, atop: false, ..s.clone() }, 0, art)
-    let base = stroke_tint(pure_tint(s.sc, b.dab), b.dab, s.seed)
+    let base = stroke_ink(pure_tint(s.sc, b.dab), s.sc2, b, s.seed)
     for g in m.segs {
         if g.kind != K_DAB { continue }
         for i in g.start..g.start + g.count {
@@ -167,7 +180,7 @@ pub fn marks_of(s: Shape, art: Vec<Art>) -> Vec<Mark> {
                 let h = q.0 + 1.0 + (chip_hash(n, 1.7) - 0.5) * 2.0 * p.hue
                 e.c = if p.hue + p.sat + p.bri > 0.0 { hsv(h - std.f32.floor(h), clampf(q.1 + (chip_hash(n, 5.3) - 0.5) * 2.0 * p.sat, 0.0, 1.0), clampf(q.2 + (chip_hash(n, 9.1) - 0.5) * 2.0 * p.bri, 0.0, 1.0)) } else { base.mix(s.sc2, v.t - tag) }
             } else {
-                e.c = chip_colour(base, s.sc2, b.dab, pt(v.x, v.y), v.t, s.seed, v.s >> 20)
+                e.c = chip_colour(base, s.sc2, b.dab, pt(v.x, v.y), v.t, s.seed, v.s >> 20, if b.small is .Some(e) { clampf(e.shade, -1.0, 1.0) } else { 0.0 })
             }
             e.c.a = 1.0
             out.push(e)
@@ -180,6 +193,7 @@ fn bare_tip(b: Brush) -> Brush {
     let q = still(b)
     q.angle = 0.0
     q.along = 0.0
+    q.pen_turn = 0.0
     q.round = 1.0
     q.col_jit = 0.0
     q.opacity = 1.0
@@ -189,6 +203,7 @@ fn bare_tip(b: Brush) -> Brush {
     q.dab.aim = 0.0
     q.dab.p_flow = 0.0
     q.dab.t_flow = 0.0
+    q.dab.feel = .None
     q.dab.t_size = 0.0
     if q.dab.ps is .Some(p) { q.dab.ps = .Some(Ps { size: Ctl {}, ang: Ctl {}, rnd: Ctl {}, op: Ctl {}, fl: Ctl {}, fgbg: Ctl {}, hue: 0.0, sat: 0.0, bri: 0.0, thin: 1.0, press: 1.0, a: PsTip { fx: false, fy: false, ..p.a }, ..p }) }
     q
@@ -538,7 +553,7 @@ fn App.bunch(mut a: App, mut k: AiKind) -> bool needs { Host } {
     k.force = 1.0
     let b = sample_brush(k.b)
     let art_own = has_own(b, a.art)
-    let try_it = mark_run(Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, ..corner_at(pt(b.size, 0.0)) }] }, b)
+    let try_it = mark_run(Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(b.size, 0.0)) }] }, b)
     if try_it.len() == 0 { return false }
     let half = fmax(try_it[try_it.len() / 2].h, 0.001)
     let wide = half * 2.0
@@ -547,7 +562,7 @@ fn App.bunch(mut a: App, mut k: AiKind) -> bool needs { Host } {
     let g = if k.follow || k.axis.len() < 0.001 { 0.0 } else { std.f32.atan2(k.axis.y, k.axis.x) * 0.5 }
     let d = pt(std.f32.cos(g), std.f32.sin(g))
     let long = wide * 40.0
-    let line = Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, ..corner_at(d.mul(long)) }] }
+    let line = Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(d.mul(long)) }] }
     let s = Shape { paths: [line.clone()], brush: b, sc: k.key_colour, sc2: k.two, seed: 0.37 }
     let all = marks_of(s, a.art)
     if all.len() < 2 { return false }
@@ -565,6 +580,7 @@ fn App.bunch(mut a: App, mut k: AiKind) -> bool needs { Host } {
     let apart = print_step(b, all, d, long) * few.to_f32()
     let t = b.dab.main
     let simple = !k.many
+    if b.small is .Some(x) { if x.slim > 0.15 || x.flips > 0 { simple = false } }
     if b.dab.ps is .Some(p) { if p.rnd.jit > 0.15 || (p.fx || p.fy) && !same_mirrored(b) { simple = false } } else { if b.mode == MODE_DAB { if t.flip > 0.0 || t.round_jit > 0.15 { simple = false } } }
     let tiny = big
     for e in v { tiny = fmin(tiny, e.w) }
@@ -673,7 +689,7 @@ fn App.bunch(mut a: App, mut k: AiKind) -> bool needs { Host } {
     k.own = art_own && !b.mine
     k.shades = art_own && b.mine
     // As strong as strokes of this brush usually are; lighter ones are made see-through, as far as their prints are lighter than these.
-    let soft = Path { a: [Anchor { f: usual, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: usual, t: k.lean, ..corner_at(d.mul(long)) }] }
+    let soft = Path { a: [Anchor { f: usual, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: usual, t: k.lean, k: turn_kept(k.held), ..corner_at(d.mul(long)) }] }
     let low = mark_run(soft, b)
     let part = clampf(pen_part(b, low[low.len() / 2].h / half), 0.02, 1.0)
     // Stamps stay as far apart when they are smaller, prints of a brush come closer.
@@ -983,16 +999,17 @@ fn put_press(mut o: std.bytes.Bytes, v: Vec<(f32, f32)>) {
 fn AiKind.fits(k: AiKind, s: Shape, art: Vec<Art>, most: u64) -> bool { !k.marks || k.dots.len() > 0 || marks_of(s, art).len().to_f32() * fmin(k.each, 90.0) * 0.6 <= most.to_f32() }
 /// Whether what a stroke is drawn with are separate marks.
 fn marks_at(j: StrokeJob, at: Option<u64>) -> bool { if at is .Some(i) { j.kinds[i].marks } else { false } }
-/// Whether its marks lie the way the pen leans.
+/// Whether its marks lie the way the pen leans or is turned.
 fn by_lean(b: Brush) -> bool {
-    if b.mode != MODE_DAB { return false }
-    if b.dab.ps is .Some(p) { return p.ang.c == 3 }
+    if b.mode != MODE_DAB { return b.mode == MODE_STAMP && b.held_turns() }
+    if b.dab.ps is .Some(p) { return p.ang.c == 3 || p.ang.c == 5 }
     b.dab.aim > 0.5
 }
-/// How many degrees further round, the way Illustrator counts, the pen leaned in this stroke than in the one the artwork was made of.
-fn lean_apart(r: Vec<R>, was: P) -> f32 {
+/// How many degrees further round, the way Illustrator counts, the pen leaned or was turned in this stroke than in the one the artwork was made of.
+fn lean_apart(b: Brush, r: Vec<R>, lean: P, held: P) -> f32 {
+    let was = marks_way(b, lean, held)
     let sum = P {}
-    for e in r { sum = sum.add(e.t) }
+    for e in r { sum = sum.add(marks_way(b, e.t, e.k)) }
     if sum.len() < 0.001 || was.len() < 0.001 { return 0.0 }
     0.0 - std.f32.atan2(was.cross(sum), was.dot(sum)) * 57.29578
 }

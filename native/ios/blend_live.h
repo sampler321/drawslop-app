@@ -4,7 +4,7 @@
 // it is only worked out from the paint when that is done in no time and no smudge in it has to be worked out first: each of those stands on a picture of its own,
 // and in a drawing of 250 strokes that kept the app still for more than a minute (27 Dec).
 #pragma once
-static id<MTLRenderCommandEncoder>onto(id<MTLTexture>t,bool keep,Box b={0,0,0,0});static void warp(const float*was,const float*now,float*o);
+static void warp(const float*was,const float*now,float*o);
 /// Is there a picture of the first `n` draws of the layer at this scale that holds the box, or all but what paints in no time?
 static bool baseNear(const DsDraw*d,size_t q,float sg,const int*o){float least=1e30f;Set z;z.w=z.h=8192;float m[6]={sg,0,(float)-o[0],0,sg,(float)-o[1]};size_t have=0;
  for(auto&x:bases){if(x->sg!=sg||o[0]<x->x||o[1]<x->y||o[2]>x->x+x->w||o[3]>x->y+x->h||x->ids.size()>q-layerAt||x->ids.size()<have)continue;bool ok=true;for(size_t i=0;i<x->ids.size()&&ok;i++)ok=x->ids[i]==idAt(d,layerAt+i);if(ok)have=x->ids.size();}

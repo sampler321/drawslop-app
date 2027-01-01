@@ -778,7 +778,7 @@ test "a bit of line laid in a pool and put back leaves it as it was" {
     let c = rgb(0x2040c0)
     let o: Vec<Wash> = [Wash {}, Wash {}]
     let line: Vec<R> = [R { p: pt(0.0, 0.0), h: 20.0 }, R { p: pt(150.0, 40.0), h: 24.0, s: 155.0 }, R { p: pt(260.0, 10.0), h: 12.0, s: 270.0 }]
-    p.take(mut o, Drip { lines: [line.clone()], start: true, lo: pt(-30.0, -30.0), hi: pt(300.0, 80.0), due: 5 }, c, 1.0, 0.8, 40.0)
+    p.take(mut o, Drip { lines: [line.clone()], start: true, lo: pt(-30.0, -30.0), hi: pt(300.0, 80.0), due: 5 }, c, 1.0, 0.8, 40.0, WetHead {})
     let was = p.clone()
     // Two images that lie over each other and over the wet paint.
     let up: Vec<R> = [R { p: pt(100.0, -20.0), h: 15.0 }, R { p: pt(140.0, 70.0), h: 15.0, s: 98.0 }]
@@ -787,7 +787,7 @@ test "a bit of line laid in a pool and put back leaves it as it was" {
     let v = p.spots(d)
     assert v.len() == 2
     let n: Vec<Wash> = [Wash {}, Wash {}]
-    p.take(mut n, d, rgb(0xc02020), 1.0, 0.8, 30.0)
+    p.take(mut n, d, rgb(0xc02020), 1.0, 0.8, 30.0, WetHead {})
     assert other_cells(p, was) > 200
     p.put_back(v)
     assert other_cells(p, was) == 0 && p.left == was.left
@@ -944,3 +944,40 @@ fn fn_pool(a: App, id: u64) -> u64 {
     for i in 0..a.wets.len() { if a.wets[i].used == a.stamp && a.wets[i].ids.contains(id) { return i } }
     99
 }
+test "water worked out again a bit in every picture comes out as in one go" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = dripping()
+    a.pond_on = false
+    for z in 0..4u64 {
+        drip(mut a, 0, 90, 900.0 + 60.0 * z.to_f32())
+        let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 1100.0, y: 700.0, p: 0.0, t: a.now.to_u32() })
+        for _ in 0..70u64 {
+            a.now += 16.0
+            a.stamp += 1
+            a.sync_water()
+        }
+    }
+    let ids = a.doc.layers[a.cur].items.clone()
+    // From nothing: once until it says that it is done, and once without looking at the clock.
+    let got: Vec<Pool> = []
+    for whole in [false, true] {
+        a.wets.clear()
+        a.snaps.clear()
+        let n: u64 = 0
+        a.wet_clock = std.f32.floor(a.now * 0.06)
+        a.opening = whole
+        while n < 4000 {
+            a.stamp += 1
+            n += 1
+            a.sync_water()
+            if !a.wet_busy || (whole && a.wets.len() > 0 && a.wets[0].ids.len() == ids.len()) { break }
+        }
+        a.opening = false
+        assert a.wets[0].ids.len() == ids.len()
+        got.push(a.wets[0].pool.clone())
+        // No more than there are strokes, and none twice.
+        for i in 1..a.snaps.len() { assert !same_ids(a.snaps[i].ids, a.snaps[i - 1].ids) }
+    }
+    while got[0].left > 0 { got[0].tick() }
+    while got[1].left > 0 { got[1].tick() }
+    assert got[0].w == got[1].w && got[0].c == got[1].c
+} }

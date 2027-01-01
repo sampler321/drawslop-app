@@ -47,7 +47,7 @@ pub fn Save.text(mut q: Save) -> std.bytes.Bytes needs { std.sys.Fs } {
     let o = std.bytes.Bytes.new()
     let areas: Vec<Vec<Vec<P>>> = []
     let keys: Vec<u64> = []
-    o.push_str("{\"v\":1,\"doc\":")
+    o.push_str("{\"v\":${file_needs(q.doc, q.shapes, q.bag.tips, q.bag.grains)},\"doc\":")
     o.push_str(std.json.encode(q.doc))
     o.push_str(",\"shapes\":[")
     for i in 0..q.shapes.len() {

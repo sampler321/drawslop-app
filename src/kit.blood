@@ -5,17 +5,23 @@ namespace drawslop
 pub struct Kit {
     v: u64 = 1, held: str = "", brush: BrushFile = BrushFile {}, col: Col = Col {}, col2: Col = Col {}
     eraser: f32 = 30.0, erase_how: u64 = 1, two_ways: bool = false, erase_op: f32 = 1.0, light: bool = false, form: Form = Form {}, turn_snap: u64 = 0, still: bool = false, pen_feel: f32 = 0.0
+    // The brushes of Smudge and Erase
+    others: TrioFile = TrioFile {}
+    // Lining up while something is dragged
+    line_up: bool = true
 }
 pub fn App.kit(a: App) -> Kit needs { std.sys.Fs } {
     let g = a.bag(false)
-    // While the pen rubs out, the brush in hand is the eraser's.
-    let b = a.stow(mut g, if a.lent { a.own_brush } else { a.brush })
-    Kit { held: a.held.clone(), brush: BrushFile { presets: [Preset { name: "In hand", group: 5, b: b }], art: g.art.clone(), tips: g.tips.clone(), grains: g.grains.clone() }, col: a.col, col2: a.col2, eraser: a.eraser, erase_how: a.erase_how, two_ways: true, erase_op: a.erase_op, light: a.light, form: a.home.size.clone(), turn_snap: a.turn_snap, still: a.still, pen_feel: a.pen_feel }
+    // Another tool may be out, with a brush of its own.
+    let h = a.paint_hand()
+    let b = a.stow(mut g, h.0)
+    Kit { line_up: a.near_.on, others: a.trio_file(), held: h.1.clone(), brush: BrushFile { presets: [Preset { name: "In hand", group: 5, b: b }], art: g.art.clone(), tips: g.tips.clone(), grains: g.grains.clone() }, col: a.col, col2: a.col2, eraser: a.eraser, erase_how: a.erase_how, two_ways: true, erase_op: a.erase_op, light: a.light, form: a.home.size.clone(), turn_snap: a.turn_snap, still: a.still, pen_feel: a.pen_feel }
 }
 /// Writes it when anything is different from last time.
 pub fn App.keep_kit(mut a: App) needs { std.sys.Fs } {
     if a.data.is_empty() || a.drag != .None { return }
     a.kit_at = a.now
+    a.keep_pens()
     let t = std.json.encode(a.kit())
     if t == a.kit_was { return }
     if (try std.sys.Fs.write_atomic("${a.data}/hand.json", t)).is_ok() { a.kit_was = move t }
@@ -32,6 +38,7 @@ pub fn App.load_kit(mut a: App) needs { std.sys.Fs } {
         a.held = k.held.clone()
         if a.brush_at(k.held) is .Some(i) { a.preset = i }
     }
+    a.load_trio(k.others)
     a.col2 = k.col2
     let c = k.col
     a.col = c
@@ -42,6 +49,7 @@ pub fn App.load_kit(mut a: App) needs { std.sys.Fs } {
     a.light = k.light
     a.home.size = k.form.clone()
     a.still = k.still
+    a.near_.on = k.line_up
     a.pen_feel = clampf(k.pen_feel, -1.0, 1.0)
     a.turn_snap = if k.turn_snap == 45 || k.turn_snap == 90 { k.turn_snap } else { 0 }
 }

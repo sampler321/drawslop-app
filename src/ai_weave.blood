@@ -606,7 +606,7 @@ fn App.firm_kinds(mut a: App, mut j: StrokeJob) needs { Host, std.tasks.Tasks } 
         if !k.paper.weaves() || k.marks || k.how != LIVE_ART || k.b.mode != MODE_DAB || k.b.dab.tool != 0 { continue }
         let b = sample_brush(k.b)
         b.dab.main.grain = 0
-        let line = Path { a: [Anchor { f: 1.0, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: 1.0, t: k.lean, ..corner_at(pt(b.size * 3.0, 0.0)) }] }
+        let line = Path { a: [Anchor { f: 1.0, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: 1.0, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(b.size * 3.0, 0.0)) }] }
         let r = paint_run(line, b)
         if r.len() < 2 { continue }
         let far = b.size * 1.5 + 2.0
@@ -614,7 +614,7 @@ fn App.firm_kinds(mut a: App, mut j: StrokeJob) needs { Host, std.tasks.Tasks } 
         // On its paper as it is mostly pressed, slanting, so that no thread of the paper goes along with it.
         let on = sample_brush(k.b)
         let slant = pt(0.891, 0.454)
-        let q = Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, ..corner_at(slant.mul(b.size * 4.0)) }] }
+        let q = Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(slant.mul(b.size * 4.0)) }] }
         let w = paint_run(q, on)
         asks.push(Asked { s: Shape { paths: [q], brush: on, seed: 0.37 }, lo: pt(0.0 - far, 0.0 - far), hi: slant.mul(b.size * 4.0).add(pt(far, far)), k: clampf(60.0 / fmax(b.size, 0.01), 0.05, 20.0) })
         of.push((i, move r, move w))

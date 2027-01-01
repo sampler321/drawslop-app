@@ -96,6 +96,7 @@ pub fn App.type_form(mut a: App, c: u32) -> bool {
     let k = a.form.field
     if k == 0 { return false }
     if k == F_HEX { return a.type_hex(c) }
+    if k == F_FIND { return a.type_find(c) }
     if k >= F_MEAS { return a.type_meas(c) }
     if c == 27 {
         a.form.field = 0

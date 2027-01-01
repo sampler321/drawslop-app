@@ -84,11 +84,12 @@ fn look_two(k: Look) -> u64 {
         _ => 0
     }
 }
-/// How a brush uses the second colour: 0 not, 1 as the end of a gradient, 2 mixed into its material, 3 from mark to mark.
+/// How a brush uses the second colour: 0 not, 1 as the end of a gradient, 2 mixed into its material, 3 from mark to mark, 4 as the pen goes.
 pub fn brush_two(b: Brush, art: Vec<Art>) -> u64 {
     if b.mode == MODE_DAB {
         if b.dab.tool == 3 || !takes_colour(b, art) { return 0 }
         if b.dab.ps is .Some(p) { return if p.fgbg.c > 0 || p.fgbg.jit > 0.0 { 3 } else { 0 } }
+        if b.dab.tinge is .Some(q) { if q.mix > 0.0 && b.dab.tinged() { return if b.dab.mix > 0.0 { 3 } else { 4 } } }
         return if b.dab.mix > 0.0 { 3 } else { 0 }
     }
     if b.mode >= MODE_WATER { return 0 }
@@ -116,6 +117,7 @@ pub fn App.second_use(a: App) -> (str, str) {
     match k {
         1 => ("End colour", "The gradient goes from Colour to End colour")
         2 => ("Second", "This look mixes a little of Second into Colour")
+        4 => ("Second", "The pen brings in some of Second as you draw")
         3 => ("Second", "Some marks shift from Colour towards Second")
         _ => ("", "")
     }
@@ -128,7 +130,7 @@ pub fn App.settle_colour(mut a: App) needs { Host, std.sys.Fs } {
         a.pal.ink_new = false
         if a.preset < a.presets.len() && a.presets[a.preset].group >= 5 {
             let g = a.presets[a.preset].group
-            a.keep_group(g)
+            let _ = a.keep_group(g)
         }
     }
     if !open {
@@ -166,7 +168,7 @@ pub fn App.swap_colours(mut a: App) {
 }
 /// With something selected the panel opens on the colours that has.
 fn App.take_shown(mut a: App) {
-    if a.sel.len() == 0 || a.pop == .Color || a.grad.on { return }
+    if a.sel.len() == 0 || a.pop == .Color || a.grad.on || a.lives.tinting { return }
     let s: view Shape = a.pool[a.sel[0]].sh
     if erases(s) || smears(s) || s.burn.len() > 0 || s.fill && s.grad.kind > 0 { return }
     a.col = if s.fill || !s.tex.is_empty() { s.fc } else { s.sc }
@@ -372,7 +374,7 @@ pub fn App.brush_colours_kept(mut a: App) needs { std.sys.Fs } {
     a.presets[a.preset].b.own = a.brush.own
     a.presets[a.preset].b.mine = a.brush.mine
     let g = a.presets[a.preset].group
-    a.keep_group(g)
+    let _ = a.keep_group(g)
 }
 /// How much room the colours of a brush take in Brush Studio.
 pub fn App.own_strip_h(mut a: App, b: Brush, w: f32) -> f32 {
@@ -383,7 +385,7 @@ pub fn App.own_strip_h(mut a: App, b: Brush, w: f32) -> f32 {
     }
     if a.saved_ink_now().is_some() || brush_two(b, a.art) > 0 { 50.0 * d } else { 0.0 }
 }
-priv fn App.big_swatch(mut a: App, id: u64, x: f32, y: f32, s: f32, c: Col, on: bool) -> bool {
+fn App.big_swatch(mut a: App, id: u64, x: f32, y: f32, s: f32, c: Col, on: bool) -> bool {
     let d = a.dpi
     let t = a.theme()
     if on { a.box(x, y, s, s, 11.0 * d, t.on) }
@@ -580,6 +582,8 @@ pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if (!first && was2.pack() == a.col2.pack()) || a.sel.len() == 0 { return }
     // With its handles out, the colour goes to one place of the gradient, see grad_step.
     if a.grad.on { return }
+    // So does it with an outline that is made, see live_bar.blood.
+    if a.lives.tinting { return }
     if first && front && a.same_holds() {
         a.pal.due = true
         let c = a.col
@@ -602,6 +606,7 @@ pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let id = a.sel[k]
         let f = a.pool[id].sh.fill
         if a.shaped_by_ink(id) { form.push(id) } else { ink.push(id) }
+        if !f { a.dye_oil(id, if first { c } else { a.pool[id].sh.sc }, if was2.pack() != c2.pack() { c2 } else { a.pool[id].sh.sc2 }) }
         if first {
             if f {
                 a.pool[id].sh.fc = c
@@ -692,8 +697,9 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
         a.dot(pt(fx + 19.0 * d, hy + 18.0 * d), 16.0 * d, opaque(a.col))
         // What it changes: people could not tell.
         let n = a.sel.len()
-        a.text(2, fx + 46.0 * d, hy + 18.0 * d, if n == 0 { "Colour" } else { if n == 1 { "Selected colour" } else { "Colour of $n" } }, t.ink)
-        a.text(3, fx + 2.0 * d, hy + 48.0 * d, if n == 0 { "For what you draw next. To recolour, drag the circle onto it" } else { "Changes what you selected" }, t.dim)
+        a.text(2, fx + 46.0 * d, hy + 18.0 * d, if a.lives.tinting { "Outline" } else { if n == 0 { "Colour" } else { if n == 1 { "Selected colour" } else { "Colour of $n" } } }, t.ink)
+        if n == 0 && !a.lives.tinting { if a.btn(622001, x + w - p - 180.0 * d, hy, 132.0 * d, 36.0 * d, "In the drawing", false) { a.all_colours() } }
+        a.text(3, fx + 2.0 * d, hy + 48.0 * d, if a.lives.tinting { "Changes the outline around it" } else { if n == 0 { "For what you draw next. To recolour, drag the circle onto it" } else { "Changes what you selected" } }, t.dim)
     } else {
         let cw = (fw - 88.0 * d) * 0.5
         if a.chip(300, fx, hy, cw, "Colour", a.col, !a.second) { a.aim_main() }
@@ -820,7 +826,7 @@ fn tri_shade(p: P, r: f32, was: f32) -> (f32, f32) {
     let v = clampf((c + w) / (c + w + k), 0.0, 1.0)
     (if c + w > 0.0001 { clampf(c / (c + w), 0.0, 1.0) } else { was }, v)
 }
-priv fn App.knob_dot(mut a: App, p: P, r: f32, c: Col) {
+fn App.knob_dot(mut a: App, p: P, r: f32, c: Col) {
     a.dot(p, r + 1.0 * a.dpi, Col { a: 0.35 })
     a.dot(p, r, rgb(0xffffff))
     a.dot(p, r - 2.0 * a.dpi, c)

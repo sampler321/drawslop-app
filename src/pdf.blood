@@ -163,7 +163,6 @@ fn put_way_at(mut o: std.bytes.Bytes, b: Vec<u8>, q: (u64, u64), dx: f64, dy: f6
         } else { o.push_str("l\n") } }
     }
 }
-const PDF_BLENDS: [str; 13] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "SoftLight", "Difference", "Color", "Luminosity", "HardLight"]
 /// The number of a strength and a way of blending among those in use.
 fn state_of(mut v: Vec<(u64, u64)>, op: f64, blend: u64) -> u64 {
     let k = std.f64.round(op * 1000.0).to_u64()
@@ -176,7 +175,7 @@ fn blend_in(b: Vec<u8>, from: u64, to: u64) -> u64 {
     let e = s + 15
     let z = e
     while z < to && b[z] != '"' && b[z] != ';' { z += 1 }
-    for k in 1..13u64 { if CSS_BLENDS[k].len() == z - e && finds(b, e, z, CSS_BLENDS[k]) is .Some(_) { return k } }
+    for k in 1..CSS_BLENDS.len() { if CSS_BLENDS[k].len() == z - e && z > e && finds(b, e, z, CSS_BLENDS[k]) is .Some(_) { return k } }
     0
 }
 /// Things in the file for each layer.
@@ -220,7 +219,8 @@ pub fn pdf_on(svg: Vec<u8>, ts: Vec<PdfTile>, names: Vec<str>, page_of: Doc) -> 
 /// Points on the page for one of the canvas.
 pub fn page_scale(d: Doc) -> f32 { if d.dpi > 0.0 { 72.0 / d.dpi } else { 1.0 } }
 /// Which part of the canvas is on the page, how large the page is, which layers are switched off, the paper on top, and Illustrator's own data (packed, see ai_file.blood).
-pub struct PdfHow { names: Vec<str> = [], off: Vec<bool> = [], x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, pw: f32 = 0.0, ph: f32 = 0.0, pap: PaperTrace = PaperTrace {}, ai: Vec<Vec<u8>> = [] }
+/// folders: for each layer the number and the name of the folder it is in, 0 for none.
+pub struct PdfHow { folders: Vec<(u64, str)> = [], names: Vec<str> = [], off: Vec<bool> = [], x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, pw: f32 = 0.0, ph: f32 = 0.0, pap: PaperTrace = PaperTrace {}, ai: Vec<Vec<u8>> = [] }
 /// Turned over, and so much larger and further.
 fn cm_of(k: f64, x: f64, y: f64) -> str {
     let o = std.bytes.Bytes.new()
@@ -356,6 +356,11 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
         if t == 'p' && in_clip {
             // Only where it covers counts, not its colour.
             let k = ls.len() - 1
+            if pdf_attr(b, i, e, "stroke").is_some() {
+                put_line_pdf(mut ls[k].clip, b, i, e, true, "")
+                i = e + 1
+                continue
+            }
             ls[k].clip.push_str("1 g\n")
             if pdf_attr(b, i, e, "d") is .Some(q) { put_way(mut ls[k].clip, b, q) }
             ls[k].clip.push_str("f*\n")
@@ -364,6 +369,11 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
         }
         if t == 'p' && in_base {
             let k = ls.len() - 1
+            if pdf_attr(b, i, e, "stroke").is_some() {
+                put_line_pdf(mut ls[k].base, b, i, e, false, "")
+                i = e + 1
+                continue
+            }
             if pdf_attr(b, i, e, "fill") is .Some(q) { put_fill(mut ls[k].base, b, q) }
             if pdf_attr(b, i, e, "d") is .Some(q) { put_way(mut ls[k].base, b, q) }
             ls[k].base.push_str("f*\n")
@@ -372,6 +382,12 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
         }
         if t == 'p' && ls.len() > 0 {
             let k = ls.len() - 1
+            if pdf_attr(b, i, e, "stroke").is_some() {
+                let op = pdf_num(b, i, e, "stroke-opacity", 1.0)
+                put_line_pdf(mut ls[k].body, b, i, e, false, if op < 0.9985 { "/G${state_of(mut st, op, 0)} gs " } else { "" })
+                i = e + 1
+                continue
+            }
             let op = pdf_num(b, i, e, "fill-opacity", 1.0)
             let own = pdf_attr(b, i, e, "fill") ?? ink[ink.len() - 1]
             let even = finds(b, i, if i + 40 < e { i + 40 } else { e }, "evenodd") is .Some(_)
@@ -409,11 +425,21 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
     let ocs = "6 0 R"
     let up = "6 0 R"
     let off = ""
+    let was: u64 = 0
+    let title = ""
+    let part = ""
     for k in 0..ls.len() {
         ocs = "$ocs ${first + k * EACH} 0 R"
-        up = "${first + k * EACH} 0 R $up"
+        // A folder is a list in the list, that begins with its name.
+        let (id, called) = if ls[k].n > 0 && ls[k].n <= how.folders.len() { how.folders[ls[k].n - 1].clone() } else { (0u64, "") }
+        if id != was && was > 0 { up = "[$title $part] $up" }
+        if id != was { part = "" }
+        was = id
+        title = pdf_name(called, id)
+        if id > 0 { part = "${first + k * EACH} 0 R $part" } else { up = "${first + k * EACH} 0 R $up" }
         if ls[k].n > 0 && ls[k].n <= how.off.len() && how.off[ls[k].n - 1] { off = "$off ${first + k * EACH} 0 R" }
     }
+    if was > 0 { up = "[$title $part] $up" }
     if sheets {
         ocs = "$ocs $pap 0 R"
         up = "$pap 0 R $up"
@@ -450,6 +476,8 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
     if sheets { need.push_str(" /GP << /BM /Multiply >>") }
     for k in 0..st.len() {
         need.push_str(" /G$k << /ca ")
+        put_n(mut need, st[k].0.to_f64() / 1000.0)
+        need.push_str("/CA ")
         put_n(mut need, st[k].0.to_f64() / 1000.0)
         need.push_str("/BM /${PDF_BLENDS[st[k].1]} >>")
     }

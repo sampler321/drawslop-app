@@ -1,0 +1,169 @@
+/// The list of brushes with hundreds of them: every sample is worked out once, whatever moves after that.
+namespace drawslop
+
+/// Four sets of 150 brushes from Photoshop, all with long names and large tips.
+fn big_sets() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    for g in 0..4u64 {
+        let at = a.set_group("Big Set ${g + 1}")
+        for k in 0..20u64 { a.tips.push(Pic { name: "t", key: 7000 + g * 100 + k, w: 900, h: 760, nw: 900, nh: 760 }) }
+        for i in 0..150u64 { a.presets.push(Preset { name: "Mega Painter's Collection ${g + 1} - Textured Bristle $i for Landscapes", group: at, b: Brush { size: 40.0 + (i % 60).to_f32(), mode: MODE_DAB, dab: Dab { main: Tip { tip: USER_TIP + g * 20 + i % 20, spacing: 0.05 }, ps: .Some(Ps {}) } } }) }
+    }
+    a.pop = .Brushes
+    a.group = a.presets[a.presets.len() - 1].group
+    a.build_ui()
+    a
+}
+/// As if the graphics card had painted all that the list asked for.
+fn samples_there(mut a: App) needs { Host } {
+    for q in std.mem.replace(mut a.samples.asks, []) { a.sample_lands(q.key, 8, 8, Vec.filled<u8>(256, 9)) }
+}
+fn dabs_shown(a: App) -> u64 {
+    let n: u64 = 0
+    for c in a.cmds { if c.kind == 6 || c.kind == 7 { n += 1 } }
+    n
+}
+fn pics_shown(a: App) -> u64 {
+    let n: u64 = 0
+    for c in a.cmds { if c.kind == 20 { n += 1 } }
+    n
+}
+test "a sample is painted once, and a list that moves only lays its picture elsewhere" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = big_sets()
+        // Nothing is there yet: a faint line in every row, and no stroke worked out.
+        let asked = a.samples.asks.len()
+        assert asked > 6 && dabs_shown(a) == 0 && pics_shown(a) == 0
+        samples_there(mut a)
+        a.stamp += 1
+        a.build_ui()
+        let rows = pics_shown(a)
+        assert rows == asked && dabs_shown(a) == 0
+        // See-through: what is under it shows, and no squares in its place.
+        for c in a.cmds { if c.kind == 20 { assert a.ui[c.start.to_u64()].t == 1.0 && a.ui[c.start.to_u64()].a == 1.0 } }
+        // While it stands still those around come too; then half a screen on all of them are there.
+        assert a.samples.asks.len() > 6
+        samples_there(mut a)
+        a.scroll[0] = 300.0
+        a.stamp += 1
+        a.build_ui()
+        assert pics_shown(a) + 1 >= rows && dabs_shown(a) == 0
+        for q in a.samples.asks { assert q.key > 0 }
+        assert a.samples.told.blank == asked
+        // Far more than fit: the places are used again, and none is used twice.
+        for s in 0..30u64 {
+            a.scroll[0] = s.to_f32() * 300.0
+            a.stamp += 1
+            a.build_ui()
+            samples_there(mut a)
+        }
+        assert a.samples.all.len() == SAMPLE_MOST
+        for i in 0..a.samples.all.len() { for k in 0..i { assert a.samples.all[i].key != a.samples.all[k].key } }
+    }
+}
+test "another brush, size or colour is another sample, and the second colour only where it shows" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = big_sets()
+        let i = a.presets.len() - 1
+        let white = rgb(0xffffff)
+        let k = a.sample_key(i, 300.0, 40.0, white)
+        assert k == a.sample_key(i, 300.0, 40.0, white) && k != a.sample_key(i, 301.0, 40.0, white) && k != a.sample_key(i, 300.0, 40.0, rgb(0x202020)) && k != a.sample_key(i - 1, 300.0, 40.0, white)
+        a.col2 = rgb(0x00ff00)
+        assert k == a.sample_key(i, 300.0, 40.0, white)
+        a.presets[i].b.dab.mix = 0.5
+        let m = a.sample_key(i, 300.0, 40.0, white)
+        a.col2 = rgb(0xff0000)
+        assert m != k && m != a.sample_key(i, 300.0, 40.0, white)
+        // The same tip at another place in the list, as after the next start, is the same sample.
+        a.presets[i].b.dab.mix = 0.0
+        assert k == a.sample_key(i, 300.0, 40.0, white)
+        a.tips.push(a.tips[a.presets[i].b.dab.main.tip - USER_TIP].clone())
+        a.presets[i].b.dab.main.tip = USER_TIP + a.tips.len() - 1
+        assert k == a.sample_key(i, 300.0, 40.0, white)
+        a.tips[a.tips.len() - 1].key = 5
+        a.samples.known.clear()
+        assert k != a.sample_key(i, 300.0, 40.0, white)
+    }
+}
+test "no row stays empty when a sample can not be painted by itself" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // The host of the tests paints nothing and says so.
+        let a = big_sets()
+        for _ in 0..90u64 {
+            a.stamp += 1
+            a.now += 11.0
+            a.want.clear()
+            a.sample_step()
+            a.build_ui()
+        }
+        assert pics_shown(a) == 0 && dabs_shown(a) > 6
+    }
+}
+test "the row that was just tapped shows its stroke at once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = big_sets()
+        a.preset = a.rows[1]
+        a.build_ui()
+        // Its tip has come.
+        a.want.clear()
+        a.samples.asks.clear()
+        a.build_ui()
+        assert dabs_shown(a) == 1
+        let own: u64 = 0
+        for q in a.samples.asks { if !q.kept { own += 1 } }
+        assert own == 1
+    }
+}
+test "a sample comes back from its file as it was, and a broken file is none" {
+    let one = SampleFile { key: 1, w: 20, h: 9 }
+    let more = SampleFile { key: 2, w: 20, h: 9 }
+    for i in 0..180u64 {
+        let s = (i * 7) % 256
+        for c in [236u64, 236, 238] { one.px.push(((c * s + 127) / 255).to_u8()) }
+        one.px.push(s.to_u8())
+        for k in 0..4u64 { more.px.push((if k == 3 { 255 } else { (i * (k + 3)) % 256 }).to_u8()) }
+    }
+    for f in [one.clone(), more.clone()] {
+        let b = sample_packed(f)
+        assert sample_opened(b, 20, 9).len() == 720
+        let px = sample_opened(b, 20, 9)
+        for i in 0..720u64 { assert px[i].to_i64() - f.px[i].to_i64() < 2 && f.px[i].to_i64() - px[i].to_i64() < 2 }
+        assert sample_opened(b, 9, 20).len() == 0 && sample_opened(b.slice(0, b.len() / 2), 20, 9).len() == 0 && sample_opened([], 20, 9).len() == 0
+        b[0] = 7
+        assert sample_opened(b, 20, 9).len() == 0
+    }
+    assert sample_packed(one)[0] == 1 && sample_packed(more)[0] == 0
+    // Nothing on it at all.
+    assert sample_opened(sample_packed(SampleFile { w: 4, h: 4, px: Vec.filled(64, 0) }), 4, 4) == Vec.filled<u8>(64, 0)
+}
+test "samples are written and read by the other thread" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = "${test_room()}/samples-${std.time.wall_ns()}"
+        let px: Vec<u8> = Vec.filled(64, 100)
+        let none = samples_worked(SampleJob { dir: dir.clone(), read: [SampleFile { key: 5, w: 4, h: 4 }], first: true })
+        assert none.read.len() == 1 && none.read[0].px.len() == 0
+        let _ = samples_worked(SampleJob { dir: dir.clone(), write: [SampleFile { key: 5, w: 4, h: 4, px: px.clone() }] })
+        let back = samples_worked(SampleJob { dir: dir.clone(), read: [SampleFile { key: 5, w: 4, h: 4 }, SampleFile { key: 6, w: 4, h: 4 }] })
+        assert back.read[0].px == px && back.read[1].px.len() == 0
+        for k in [5u64] { let _ = try std.sys.Fs.remove("$dir/$k.smp") }
+    }
+}
+test "stars are right after one is given, taken and the brushes move" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = big_sets()
+        let i = a.presets.len() - 3
+        assert !a.is_fav(i)
+        a.star(i)
+        assert a.is_fav(i) && !a.is_fav(i - 1)
+        let _ = a.presets.remove(i - 1) ?? Preset {}
+        assert a.is_fav(i - 1) && !a.is_fav(i)
+        a.star(i - 1)
+        assert !a.is_fav(i - 1)
+    }
+}
+test "a name cut for a list is the same as one cut anew" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = big_sets()
+        for w in [60.0f32, 120.0, 200.0, 2000.0] { for _ in 0..2u64 { assert a.fitted_row(1, a.presets[100].name.clone(), w) == a.fitted(1, a.presets[100].name, w) } }
+    }
+}

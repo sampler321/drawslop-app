@@ -34,6 +34,8 @@ struct pen_tool {
     struct zwp_tablet_tool_v2 *tool;
     int32_t is_eraser;
     int32_t has_pressure;
+    int32_t has_turn;
+    uint32_t key; /* which pen this is, 0 when nobody tells */
 };
 
 struct touch_pt {
@@ -115,6 +117,7 @@ static struct {
     int32_t pen_in_prox;
     int32_t pen_down;
     uint32_t pen_barrel;
+    uint32_t (*sign_of)(uint32_t); /* X11 asks in its own way */
     uint32_t pen_pending_kind;
     float pen_x, pen_y, pen_p, pen_tx, pen_ty, pen_tw;
     int32_t pen_dirty;
@@ -195,6 +198,7 @@ static uint32_t xkb_keysym_to_vk(xkb_keysym_t sym) {
     if (sym >= XKB_KEY_a && sym <= XKB_KEY_z) return (uint32_t)(sym - 32);
     if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) return (uint32_t)sym;
     if (sym >= XKB_KEY_0 && sym <= XKB_KEY_9) return (uint32_t)sym;
+    if (sym >= XKB_KEY_KP_0 && sym <= XKB_KEY_KP_9) return (uint32_t)(sym - XKB_KEY_KP_0 + '0');
     switch (sym) {
         case XKB_KEY_space:        return 32;
         case XKB_KEY_bracketleft:
@@ -221,6 +225,23 @@ static uint32_t xkb_keysym_to_vk(xkb_keysym_t sym) {
         case XKB_KEY_KP_Home:      return 36;
         case XKB_KEY_End:
         case XKB_KEY_KP_End:       return 35;
+        case XKB_KEY_Page_Up:
+        case XKB_KEY_KP_Page_Up:   return 33;
+        case XKB_KEY_Page_Down:
+        case XKB_KEY_KP_Page_Down: return 34;
+        case XKB_KEY_semicolon:    return 186;
+        case XKB_KEY_equal:
+        case XKB_KEY_plus:
+        case XKB_KEY_KP_Equal:
+        case XKB_KEY_KP_Add:       return 187;
+        case XKB_KEY_comma:        return 188;
+        case XKB_KEY_minus:
+        case XKB_KEY_KP_Subtract:  return 189;
+        case XKB_KEY_period:       return 190;
+        case XKB_KEY_slash:        return 191;
+        case XKB_KEY_grave:        return 192;
+        case XKB_KEY_backslash:    return 220;
+        case XKB_KEY_apostrophe:   return 222;
         case XKB_KEY_F1:           return 112;
         case XKB_KEY_F2:           return 113;
         case XKB_KEY_F3:           return 114;
@@ -431,13 +452,19 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed
     ev.p = 0.5f;
     q_push(ev);
 }
+static void key_say(uint32_t kind, uint32_t key, uint32_t flags, uint32_t time);
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
     (void)data; (void)p; g_wl.serial = serial;
     uint32_t bit = 0, flag = 0;
     if (button == BTN_LEFT) { bit = 1; flag = 0; }
     else if (button == BTN_RIGHT) { bit = 2; flag = 2; }
     else if (button == BTN_MIDDLE) { bit = 4; flag = 4; }
-    else return;
+    else {
+        /* The two at the thumb are keys, with the numbers Windows has for them. Some mice call them back and forward. */
+        const uint32_t k = button == BTN_SIDE || button == BTN_BACK ? 5 : button == BTN_EXTRA || button == BTN_FORWARD ? 6 : 0;
+        if (k) key_say(state ? 5 : 6, k, g_wl.mods, time);
+        return;
+    }
 
     int was_any = g_wl.ptr_buttons != 0;
     if (state) g_wl.ptr_buttons |= bit;
@@ -575,12 +602,26 @@ static uint32_t key_place(uint32_t key) {
     if (key == KEY_RIGHTBRACE) return 221;
     return key >= KEY_Q && key <= KEY_M ? (uint32_t)(unsigned char)rows[key - KEY_Q] : 0;
 }
+/* The keys that go by their place whatever is printed on them, as on Windows: the row of numbers, which types & and e with an accent in France, and the two right of P,
+   unless those are letters or the keyboard has [ and ] of its own there. 0: it goes by what it types. */
+static uint32_t key_fixed(uint32_t key, uint32_t vk) {
+    if (key >= KEY_1 && key <= KEY_0) return key == KEY_0 ? '0' : '1' + key - KEY_1;
+    if ((key == KEY_LEFTBRACE || key == KEY_RIGHTBRACE) && !(vk >= 'A' && vk <= 'Z')) return vk == 219 || vk == 221 ? vk : key_place(key);
+    return 0;
+}
 /* The key as a shortcut. On a keyboard without Latin letters Ctrl+Z is still the key that has Z in one of its other layouts, or where Z is on an American one. */
 static uint32_t key_vk(uint32_t key) {
     const xkb_keycode_t code = (xkb_keycode_t)(key + 8);
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(g_wl.xkb_state, code);
     uint32_t vk = xkb_keysym_to_vk(sym);
-    if (vk || xkb_keysym_to_utf32(sym) < 128) return vk;
+    if (key_fixed(key, vk)) return key_fixed(key, vk);
+    if (!vk && xkb_keysym_to_utf32(sym) < 128) {
+        /* A sign that Shift turned into another one is still that key. */
+        const xkb_keysym_t *v;
+        const xkb_layout_index_t at = xkb_state_key_get_layout(g_wl.xkb_state, code);
+        return at != XKB_LAYOUT_INVALID && xkb_keymap_key_get_syms_by_level(g_wl.xkb_keymap, code, at, 0, &v) == 1 ? xkb_keysym_to_vk(v[0]) : 0;
+    }
+    if (vk) return vk;
     const xkb_layout_index_t n = xkb_keymap_num_layouts_for_key(g_wl.xkb_keymap, code);
     for (xkb_layout_index_t i = 0; i < n; i++) {
         const xkb_keysym_t *v;
@@ -601,9 +642,8 @@ static void key_again(void) {
     if (!g_wl.rep_at) return;
     const uint64_t n = mono_ns();
     if (n < g_wl.rep_at) return;
-    /* Held a little long it is still one step back, one copy, one group; undo and redo do go on. As on Windows. */
-    const int once = g_wl.rep_vk == 27 || (g_wl.rep_vk >= 'A' && g_wl.rep_vk < 'Y' && (g_wl.mods & 8));
-    if (g_wl.rep_vk && !once) key_say(5, g_wl.rep_vk, g_wl.mods | 64, (uint32_t)(n / 1000000ull));
+    /* What goes on while a key is held, and what happens once, the app knows. */
+    if (g_wl.rep_vk && g_wl.rep_vk != 27) key_say(5, g_wl.rep_vk, g_wl.mods | 64, (uint32_t)(n / 1000000ull));
     if (g_wl.rep_ch && !(g_wl.mods & 8)) key_say(13, g_wl.rep_ch, g_wl.mods, (uint32_t)(n / 1000000ull));
     g_wl.rep_at = n + 1000000000ull / (uint64_t)g_wl.rep_rate; /* counted from now: after a pause they do not all come at once */
 }
@@ -871,12 +911,23 @@ static void tool_type(void *data, struct zwp_tablet_tool_v2 *tool, uint32_t type
     struct pen_tool *pt = (struct pen_tool *)data;
     if (pt) pt->is_eraser = (type == ZWP_TABLET_TOOL_V2_TYPE_ERASER) ? 1 : 0;
 }
-static void tool_hw_serial(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
-static void tool_hw_id(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+/* The number of this one pen; its two ends have the same. */
+static void tool_hw_serial(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) {
+    (void)t;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && (hi | lo)) pt->key = (lo ^ hi * 16777619u) ? (lo ^ hi * 16777619u) : 1;
+}
+/* A pen without a number of its own at least says which kind it is. */
+static void tool_hw_id(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) {
+    (void)t;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && !pt->key) pt->key = lo ^ hi * 16777619u;
+}
 static void tool_cap(void *d, struct zwp_tablet_tool_v2 *t, uint32_t c) {
     (void)t;
     struct pen_tool *pt = (struct pen_tool *)d;
     if (pt && c == ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE) pt->has_pressure = 1;
+    if (pt && c == ZWP_TABLET_TOOL_V2_CAPABILITY_ROTATION) pt->has_turn = 1;
 }
 static void tool_done(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; }
 static void tool_removed(void *d, struct zwp_tablet_tool_v2 *t) {
@@ -941,7 +992,8 @@ static void tool_wheel(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t deg, in
 static void tool_button(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, uint32_t button, uint32_t state) {
     (void)d; (void)t; (void)serial;
     if (button == BTN_STYLUS || button == BTN_STYLUS2) {
-        g_wl.pen_barrel = state ? 2u : 0u;
+        /* 512 with it: it is the second of two. */
+        g_wl.pen_barrel = state ? button == BTN_STYLUS2 ? 2u | 512u : 2u : 0u;
     }
 }
 static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
@@ -961,7 +1013,9 @@ static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
     ev.p = g_wl.pen_down ? (pt && pt->has_pressure ? g_wl.pen_p : 0.5f) : 0.0f;
     ev.tx = g_wl.pen_tx;
     ev.ty = g_wl.pen_ty;
-    ev.tw = g_wl.pen_tw;
+    /* Not what another pen said last. */
+    ev.tw = pt && pt->has_turn ? g_wl.pen_tw : 0.0f;
+    ev.key = pt ? pt->key : 0;
     g_wl.pen_pending_kind = 0;
     g_wl.pen_dirty = 0;
     q_push(ev);
@@ -1001,6 +1055,8 @@ static void tseat_tool_added(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_t
             g_wl.tools[i].tool = tool;
             g_wl.tools[i].is_eraser = 0;
             g_wl.tools[i].has_pressure = 0;
+            g_wl.tools[i].has_turn = 0;
+            g_wl.tools[i].key = 0;
             zwp_tablet_tool_v2_add_listener(tool, &tool_l, &g_wl.tools[i]);
             return;
         }
@@ -1304,6 +1360,17 @@ int32_t dslx_wl_take_resized(uint32_t *out_phys_w, uint32_t *out_phys_h, float *
 int32_t dslx_wl_is_open(void) { return g_wl.open; }
 int32_t dslx_wl_is_closing(void) { return g_wl.closing; }
 
+/* What is printed on the two keys right of P; the other signs are told apart by what they type. */
+uint32_t dslx_wl_key_sign(uint32_t k) {
+    const uint32_t key = k == 219 ? KEY_LEFTBRACE : k == 221 ? KEY_RIGHTBRACE : 0;
+    if (!key) return 0;
+    if (g_wl.sign_of) return g_wl.sign_of(key);
+    if (!g_wl.xkb_keymap || !g_wl.xkb_state) return 0;
+    const xkb_keysym_t *v;
+    const xkb_layout_index_t at = xkb_state_key_get_layout(g_wl.xkb_state, key + 8);
+    if (at == XKB_LAYOUT_INVALID || xkb_keymap_key_get_syms_by_level(g_wl.xkb_keymap, key + 8, at, 0, &v) != 1) return 0;
+    return xkb_keysym_to_utf32(xkb_keysym_to_upper(v[0]));
+}
 void dslx_wl_set_title(const uint8_t *title, size_t len) {
     if (!g_wl.xdg_toplevel && !g_x.on) return;
     char buf[512];

@@ -1,0 +1,78 @@
+/// The order your drawings stand in on the home page, and which folder each is in: one small file, library.json, beside them. The drawings themselves never move for it.
+/// Without that file, or with a damaged one, every drawing is still there: only its place is forgotten.
+namespace drawslop
+
+/// A folder on the home page.
+@derive(std.Json)
+pub struct Drawer { id: u64 = 0, name: str = "" }
+/// Where a drawing is. pile: the folder, 0 for none. at: its place when they are ordered by hand, from 1; 0 when nobody put it anywhere.
+@derive(std.Json)
+pub struct Place { name: str = "", pile: u64 = 0, at: u64 = 0 }
+/// sort: see BY_DATE. Drawings that are not in `places` are in no folder.
+@derive(std.Json)
+pub struct Gallery { v: u64 = 1, sort: u64 = 0, piles: Vec<Drawer> = [], places: Vec<Place> = [] }
+pub const BY_DATE: u64 = 0
+pub const BY_NAME: u64 = 1
+pub const BY_HAND: u64 = 2
+
+fn index_path(data: str) -> str { "$data/library.json" }
+/// The last one that was right.
+fn index_old(data: str) -> str { "$data/library.old.json" }
+fn gallery_in(path: str) -> Option<Gallery> needs { std.sys.Fs } {
+    let .Some(t) = (try std.sys.Fs.read_text(path)).ok() else { return .None }
+    (try std.json.decode<Gallery>(t)).ok()
+}
+/// What is known, and whether it may be written over. A damaged file may: it is put by. One that is there and can not be read at all may be right again later.
+fn App.gallery_read(a: App) -> (Gallery, bool) needs { std.sys.Fs } {
+    if a.data.is_empty() { return (Gallery {}, false) }
+    for p in [index_path(a.data), index_old(a.data)] { if gallery_in(p) is .Some(g) { return (g, true) } }
+    for p in [index_path(a.data), index_old(a.data)] { if there(p) && (try std.sys.Fs.read(p)).is_err() { return (Gallery {}, false) } }
+    (Gallery {}, true)
+}
+pub fn App.gallery(a: App) -> Gallery needs { std.sys.Fs } { a.gallery_read().0 }
+/// Writes it: whole, or the old one stays. False when that failed.
+pub fn App.keep_gallery(mut a: App, g: Gallery) -> bool needs { std.sys.Fs } {
+    if !a.gallery_read().1 { return false }
+    let to = index_path(a.data)
+    if (try std.sys.Fs.read(to)).ok() is .Some(b) {
+        if gallery_in(to).is_some() { let _ = try std.sys.Fs.write_atomic(index_old(a.data), b) } else { if b.len() > 0 { let _ = try std.sys.Fs.rename(to, "${a.data}/damaged library.json") } }
+    }
+    if !keep_file(to, std.json.encode(g)) { return false }
+    a.home.index = g.clone()
+    true
+}
+/// Sorts by name as a person does: capitals make no difference, and "Drawing 9" comes before "Drawing 10".
+pub fn name_first(x: str, y: str) -> bool {
+    let p = x.lower()
+    let q = y.lower()
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < p.len() && k < q.len() {
+        let c = p.byte(i)
+        let e = q.byte(k)
+        if c >= 48 && c <= 57 && e >= 48 && e <= 57 {
+            while i < p.len() && p.byte(i) == 48 { i += 1 }
+            while k < q.len() && q.byte(k) == 48 { k += 1 }
+            let i0 = i
+            let k0 = k
+            while i < p.len() && p.byte(i) >= 48 && p.byte(i) <= 57 { i += 1 }
+            while k < q.len() && q.byte(k) >= 48 && q.byte(k) <= 57 { k += 1 }
+            // More figures is a larger number.
+            if i - i0 != k - k0 { return i - i0 < k - k0 }
+            for n in 0..i - i0 { if p.byte(i0 + n) != q.byte(k0 + n) { return p.byte(i0 + n) < q.byte(k0 + n) } }
+            continue
+        }
+        if c != e { return c < e }
+        i += 1
+        k += 1
+    }
+    if p.len() - i != q.len() - k { return p.len() - i < q.len() - k }
+    x < y
+}
+/// Whether a name has what was typed in it: capitals and accents make no difference.
+pub fn name_has(name: str, q: str) -> bool {
+    let w = q.trim().lower()
+    if w.is_empty() || name.lower().contains(w) { return true }
+    let p = plain(w).trim().lower()
+    !p.is_empty() && plain(name).lower().contains(p)
+}

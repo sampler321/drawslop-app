@@ -1,0 +1,649 @@
+/// The brush library in a window of its own, opened with Manage brushes in the list: all sets on the left with what is in them, the brushes of one set on the right with a
+/// sample of each. Sets are made, named, put in order, shared, brought in, backed up and deleted here, and brushes are picked and dragged to another set. In a narrow window
+/// the sets come first and a tap goes on to the brushes. What is done to them is in arrange.blood, where to move them to and what was deleted in tidy.blood.
+namespace drawslop
+
+/// The button in the list of brushes. All numbers of this window follow it.
+pub const T_MANAGE: u64 = 632000
+/// For the window for a name: a set that is made without brushes.
+pub const BARE_SET: u64 = 632
+/// One line on the left. n: how many brushes, from: the programs they came from, less: how many look different from there.
+pub struct SetLine { g: u64 = 0, name: str = "", n: u64 = 0, from: str = "", less: u64 = 0 }
+/// sets: the lines on the left, as worked out for `sets_for`. list: the brushes on the right, as worked out for `list_for`. inside: in a narrow window, the brushes are
+/// shown and not the sets. only: just those that look different. set: the set in the hand, moving: it left its place. at: when the list last went on by itself.
+/// told: what was written down at earlier imports was read.
+pub struct Manage { sets: Vec<SetLine> = [], sets_for: str = "", list: Vec<u64> = [], list_for: str = "", inside: bool = false, only: bool = false, set: Option<u64> = .None, moving: bool = false, at: f32 = 0.0, told: bool = false }
+const MAN_SET: f32 = 50.0
+const MAN_CARD: f32 = 74.0
+/// From here on there is room for two sides.
+const MAN_WIDE: f32 = 620.0
+
+pub fn manage_words(id: u64) -> (str, str) {
+    match id {
+        632000 => said("", "All your brush sets in one large window. Make, rename, share, back up or delete sets, put them in order, and move brushes from one to another.")
+        632001 => said("", "Goes back to the list of brushes.")
+        632002 => said("Back to the sets", "Shows all sets again.")
+        632003 => said("", "Makes a set without brushes. Drag brushes to it, or pick some and tap Move to.")
+        632004 => said("", "Brings in brushes of Procreate, Photoshop, Illustrator or Drawslop from a file.")
+        632005 => said("", "Keeps a copy of your brushes, drawings and settings in a folder you choose, and brings them back from there.")
+        632010 => said("", "Gives this set another name.")
+        632011 => said("", "Gives these brushes to somebody else, as one file.")
+        632012 => said("", "Takes the whole set off the list. Undo brings it back, and so does Deleted, at the bottom of the sets.")
+        632013 => said("", "Picks every brush you see here, or none.")
+        632014 => said("", "Shows only the brushes that look different from the app they came from, and what is different. Tap it again to see all.")
+        632020 => said("", "Moves the brushes you picked to another set, or to a new one.")
+        632021 => said("", "Puts a copy of the brushes you picked in another set. These stay here.")
+        632022 => said("", "Gives the brushes you picked to somebody else, as one file.")
+        632023 => said("", "Takes the brushes you picked off the list. Undo brings them back, and so does Deleted.")
+        632040 => said("", "Deletes for good what is listed here. It asks first.")
+        632041 => said("", "Deletes all of it for good. This can't be undone.")
+        632042 => said("", "Leaves everything here.")
+        _ => if id >= 632100 && id < 632150 { said("", "Tap it to see its brushes.") } else {
+            if id >= 632150 && id < 632200 { said("Move the set", "Drag it up or down to put the set somewhere else in the list. The list of brushes follows.") } else {
+                if id >= 632200 && id < 632400 { said("", "Tap a brush to pick it, and tap again to let go. Then choose what to do with it above.") } else {
+                    if id >= 632400 && id < 632600 { said("Move the brush", "Drag it to another place, or onto a set on the left. Brushes you picked come along.") } else {
+                        if id >= 632600 && id < 632800 { said("Rename", "Gives the brush another name, or another kind.") } else { said("", "") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- What there is
+/// What is different, in one text.
+pub fn in_one(v: Vec<str>) -> str {
+    let s = ""
+    for q in v { s = if s.is_empty() { q.clone() } else { "$s; $q" } }
+    s
+}
+/// The sets in the order you gave them: their numbers as groups. Without one they go by name. Sets that came later stand first, where one sees them.
+pub fn App.sets_in_order(a: App) -> Vec<u64> {
+    let place: Map<str, u64> = Map.new()
+    for i in 0..a.shelf.order.len() { place.insert(a.shelf.order[i].clone(), i + 1) }
+    let v: Vec<(u64, str, u64)> = []
+    for i in 0..a.sets.len() {
+        let at = place.lookup(a.sets[i]) ?? 0
+        v.push((at, if at == 0 { std.text.ascii_lower_str(plain(a.sets[i])) } else { "" }, 6 + i))
+    }
+    v.sort_by_key { q => (q.0, q.1.clone()) }
+    let out: Vec<u64> = []
+    for q in v { out.push(q.2) }
+    out
+}
+/// Puts set g in front of what is line `gap` of the sets now, or at the end. One step to undo.
+pub fn App.place_set(mut a: App, g: u64, gap: u64) -> bool needs { std.sys.Fs } {
+    let now = a.sets_in_order()
+    if !now.contains(g) { return false }
+    let v: Vec<u64> = []
+    for k in 0..now.len() {
+        if k == gap { v.push(g) }
+        if now[k] != g { v.push(now[k]) }
+    }
+    if gap >= now.len() { v.push(g) }
+    if v == now { return false }
+    let names: Vec<str> = []
+    for q in v { names.push(a.group_name(q)) }
+    let was = std.mem.replace(mut a.shelf.order, move names)
+    a.gone = GoneBrush { on: true, steps: a.undo.len() + a.marks, way: WayBack { order: .Some(move was) } }
+    a.shelf_rev += 1
+    a.shelf_new = true
+    a.keep_shelf()
+    a.frames = 3
+    true
+}
+/// A set without brushes, to fill.
+pub fn App.make_set(mut a: App, s: str) needs { std.sys.Fs } {
+    let name = a.free_set(if set_name(s).is_empty() { "New set" } else { safe_name(s) })
+    let g = a.set_group(name)
+    a.tidy.empties.push(name.clone())
+    if !a.keep_group(g) {
+        a.sets.truncate(a.sets.len() - 1)
+        a.tidy.empties.retain { q => q != name }
+        a.shelf_rev += 1
+        return
+    }
+    a.to_set(g)
+}
+/// The program a brush was made in, empty when it was made here.
+fn made_in(p: Preset) -> str {
+    if p.from is .Some(f) { if !f.app.is_empty() { return f.app.clone() } }
+    if p.group < 6 { return "" }
+    if p.b.dab.ps.is_some() { "Photoshop" } else { if p.b.mode == MODE_ART || p.b.mode == MODE_PATTERN { "Illustrator" } else { "" } }
+}
+/// What looks different, for sets that came in before the brushes themselves said so: it is in the notes that were written beside them.
+fn App.read_notes(mut a: App) needs { std.sys.Fs } {
+    if a.man.told { return }
+    a.man.told = true
+    if a.data.is_empty() { return }
+    let end = " - import notes.txt"
+    let told: Map<str, str> = Map.new()
+    for e in (try std.sys.Fs.list("${a.data}/Brushes")).ok() ?? [] {
+        if !e.name.ends_with(end) { continue }
+        let file = cut_text(e.name, 0, e.name.len() - end.len())
+        let .Some(t) = (try std.sys.Fs.read_text("${a.data}/Brushes/${e.name}")).ok() else { continue }
+        // A reason with how many there are, then their names, each four spaces in.
+        let why = ""
+        for l in t.split("\n") {
+            if !l.starts_with("    ") {
+                let s = l.trim().clone()
+                why = if s.ends_with(")") && s.contains(" (") { cut_text(s, 0, s.len() - s.split(" (")[s.split(" (").len() - 1].len() - 2) } else { "" }
+                continue
+            }
+            if why.is_empty() { continue }
+            let key = "$file$NUMB${l.trim()}"
+            let was = told.lookup(key) ?? ""
+            told.insert(key, if was.is_empty() { why.clone() } else { "$was; $why" })
+        }
+    }
+    if told.len() == 0 { return }
+    for i in 0..a.presets.len() {
+        let p = a.presets[i].clone()
+        if p.group < 6 { continue }
+        let from = p.from ?? Origin { app: made_in(p) }
+        if !from.less.is_empty() { continue }
+        // The notes have the name of the file; a file with several sets gave each "file - set".
+        let set = a.group_name(p.group)
+        let less = told.lookup("$set$NUMB${p.name.trim()}") ?? ""
+        let head = ""
+        for s in set.split(" - ") {
+            head = if head.is_empty() { s.clone() } else { "$head - $s" }
+            if less.is_empty() { less = told.lookup("$head$NUMB${p.name.trim()}") ?? "" }
+        }
+        if !less.is_empty() { a.presets[i].from = .Some(Origin { less: move less, ..from }) }
+    }
+}
+fn less_of(p: Preset) -> str { if p.from is .Some(f) { f.less.clone() } else { "" } }
+/// The lines on the left. Only when something changed.
+fn App.list_sets(mut a: App) {
+    let now = "${a.presets.len()}|${a.shelf_rev}|${a.sets.len()}|${a.tidy.bin.len()}"
+    if now == a.man.sets_for { return }
+    a.man.sets_for = now
+    let n: Vec<u64> = Vec.filled(6 + a.sets.len(), 0)
+    let less = n.clone()
+    let from: Vec<Vec<str>> = Vec.filled(n.len(), [])
+    let kit: u64 = 0
+    for p in a.presets {
+        if p.group < 5 { kit += 1 }
+        if p.group < 5 || p.group >= n.len() { continue }
+        n[p.group] += 1
+        if p.from is .Some(f) { if !f.less.is_empty() { less[p.group] += 1 } }
+        let s = made_in(p)
+        if !s.is_empty() && !from[p.group].contains(s) { from[p.group].push(move s) }
+    }
+    let v: Vec<SetLine> = []
+    let order = a.sets_in_order()
+    order.insert(0, 5) ?? ()
+    for g in order {
+        let s = ""
+        for k in 0..from[g].len() { s = if k == 0 { from[g][k].clone() } else { "$s${if k + 1 == from[g].len() { " and " } else { ", " }}${from[g][k]}" } }
+        v.push(SetLine { g: g, name: if g == 5 { "Made by me" } else { a.group_name(g) }, n: n[g], from: move s, less: less[g] })
+    }
+    v.push(SetLine { g: G_APP, name: "Came with the app", n: kit })
+    if a.tidy.bin.len() > 0 { v.push(SetLine { g: G_BIN, name: "Deleted", n: a.tidy.bin.len() }) }
+    a.man.sets = move v
+}
+/// The brushes on the right. What is picked is always among them, so nothing happens to a brush one doesn't see.
+fn App.list_managed(mut a: App) {
+    a.list_brushes()
+    let now = "${a.rows_for}|${a.man.only}"
+    if now == a.man.list_for { return }
+    a.man.list_for = now
+    let v: Vec<u64> = []
+    for i in a.rows { if i < a.presets.len() && (!a.man.only || !less_of(a.presets[i]).is_empty()) { v.push(i) } }
+    let seen: Vec<bool> = Vec.filled(a.presets.len(), false)
+    for i in v { seen[i] = true }
+    a.tidy.picks.retain { i => i < seen.len() && seen[i] }
+    a.man.list = move v
+}
+
+// ---- The window
+/// Opens it at the set that was open in the list, or else where the brush in hand lives.
+pub fn App.open_manager(mut a: App) needs { std.sys.Fs } {
+    a.read_notes()
+    let g = a.group
+    a.man = Manage { told: true }
+    a.tidy.on = false
+    a.tidy.menu = false
+    a.tidy.sure = false
+    a.tidy.ask = 0
+    a.tidy.picks.clear()
+    a.query = ""
+    a.typing = false
+    a.pop = .Manage
+    a.shelf_rev += 1
+    if !a.can_manage(g) && a.preset < a.presets.len() && a.presets[a.preset].group >= 5 { g = a.presets[a.preset].group }
+    a.group = g
+    a.scroll[0] = 0.0
+    a.scroll[3] = 0.0
+    a.frames = 3
+}
+fn App.can_manage(a: App, g: u64) -> bool { g == 5 || g == G_APP || g == G_BIN && a.tidy.bin.len() > 0 || g >= 6 && g < 6 + a.sets.len() }
+/// Shows another set.
+fn App.to_set(mut a: App, g: u64) {
+    a.group = g
+    a.query = ""
+    a.typing = false
+    a.man.only = false
+    a.man.inside = true
+    a.tidy.picks.clear()
+    a.tidy.ask = 0
+    a.tidy.sure = false
+    a.scroll[0] = 0.0
+    a.frames = 3
+}
+/// Escape and the back button: one step back in this window. False when there is none.
+pub fn App.manage_back(mut a: App) -> bool {
+    if a.pop != .Manage { return false }
+    a.frames = 3
+    if a.shut_backup() { return true }
+    if a.tidy.ask > 0 {
+        a.tidy.ask = 0
+        a.scroll[0] = a.tidy.from
+        return true
+    }
+    if a.tidy.picks.len() > 0 {
+        a.tidy.picks.clear()
+        return true
+    }
+    if a.man.inside && a.w < (MAN_WIDE + 124.0) * a.dpi {
+        a.man.inside = false
+        a.query = ""
+        return true
+    }
+    a.pop = .Brushes
+    true
+}
+pub fn App.manage_page(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    if !a.can_manage(a.group) { a.group = if a.sets.len() > 0 { a.sets_in_order()[0] } else { 5 } }
+    a.list_sets()
+    let w = fmin(1060.0 * d, a.w - 124.0 * d)
+    let h = fmin(900.0 * d, a.h - a.top() - 18.0 * d)
+    let x = std.f32.round(fmax((a.w - w) * 0.5, 62.0 * d))
+    let y = a.top() + 8.0 * d
+    a.panel(x, y, w, h)
+    let wide = w >= MAN_WIDE * d
+    let finding = !a.query.trim().is_empty()
+    let inside = a.man.inside || finding
+    // The top: what this is, or the way back, then the search and the way out.
+    let b = 44.0 * d
+    let top = y + 12.0 * d
+    let fx = x + 14.0 * d
+    if wide {
+        a.text(2, x + 22.0 * d, top + b * 0.5, "Brush library", t.ink)
+        fx = x + 300.0 * d
+    } else { if inside {
+        if a.icon_btn(632002, I_PREV, x + 30.0 * d, top + b * 0.5, b, false, true) {
+            a.man.inside = false
+            a.query = ""
+            a.typing = false
+            a.tidy.ask = 0
+            a.tidy.picks.clear()
+        }
+        fx = x + 58.0 * d
+    } }
+    let dw = 76.0 * d
+    field_of(mut a, fx, top, x + w - dw - 22.0 * d - fx, b)
+    if a.btn(632001, x + w - dw - 12.0 * d, top, dw, b, "Done", true) {
+        a.pop = .Brushes
+        a.query = ""
+        a.tidy.picks.clear()
+        a.tidy.ask = 0
+        return
+    }
+    let ly = y + 72.0 * d
+    let lh = h - 80.0 * d
+    let sw = if wide { 276.0 * d } else { w - 20.0 * d }
+    let onto: Option<u64> = .None
+    if wide || !inside { onto = a.sets_side(x + 10.0 * d, ly, sw, lh, finding) }
+    if wide { a.box(x + 292.0 * d, ly, 1.0, lh, 0.0, t.line) }
+    if wide || inside {
+        let rx = if wide { x + 302.0 * d } else { x + 12.0 * d }
+        a.brushes_side(rx, ly, x + w - 10.0 * d - rx, lh, finding, onto)
+    }
+    // The backup is a window of its own, over all of this.
+    if a.pop == .Manage && a.backup.sheet > 0 {
+        a.level = 6
+        a.zone(0.0, 0.0, a.w, a.h)
+        a.lids_new.push(Lid { z: Zone { x: 0.0, y: 0.0, w: a.w, h: a.h }, level: 6 })
+        a.backup_sheet()
+        a.level = 5
+    }
+}
+/// Near an end of a list that something is dragged over, the list goes on by itself.
+fn App.list_goes(mut a: App, k: u64, y: f32, h: f32, tall: f32) {
+    let edge = 40.0 * a.dpi
+    let v = if a.mouse.y < y + edge { a.mouse.y - y - edge } else { if a.mouse.y > y + h - edge { a.mouse.y - y - h + edge } else { 0.0 } }
+    if v != 0.0 && tall > h {
+        a.scroll[k] = clampf(a.scroll[k] + clampf(v / edge, -1.0, 1.0) * 0.45 * a.dpi * clampf(a.now - a.man.at, 0.0, 40.0), 0.0, tall - h)
+        a.frames = 3
+    }
+    a.man.at = a.now
+}
+/// What is in the hand, beside the pointer.
+fn App.in_the_hand(mut a: App, s: str) {
+    let d = a.dpi
+    let q = a.fitted(1, s, 180.0 * d)
+    let w = a.text_w(1, q) + 28.0 * d
+    // At the left below the pointer, so that one can read the set it is over.
+    let left = a.mouse.x < a.w * 0.4
+    let x = if left { a.mouse.x + 12.0 * d } else { fmax(a.mouse.x - w - 14.0 * d, 2.0 * d) }
+    let y = if left { a.mouse.y + 14.0 * d } else { a.mouse.y - 17.0 * d }
+    a.shadow(x, y, w, 34.0 * d, 9.0 * d)
+    a.box(x, y, w, 34.0 * d, 9.0 * d, a.theme().on)
+    a.text(1, x + 14.0 * d, y + 17.0 * d, q, rgb(0xffffff))
+}
+/// The sets. Returns the one that brushes in the hand are over.
+fn App.sets_side(mut a: App, x: f32, y: f32, w: f32, h: f32, finding: bool) -> Option<u64> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let onto: Option<u64> = .None
+    let rh = MAN_SET * d
+    let lh = h - 50.0 * d
+    let n = a.man.sets.len()
+    let tall = n.to_f32() * rh
+    // The sets stand behind your own brushes.
+    let sets = a.sets.len()
+    let gx = x + w - 46.0 * d
+    a.clip_to(x, y, w, lh)
+    if a.press && !a.help && !a.busy && a.over(gx, y, 38.0 * d, lh) {
+        let r = std.f32.floor((a.mouse.y - y + a.scroll[3]) / rh)
+        if r >= 1.0 && r <= sets.to_f32() && r < n.to_f32() {
+            a.man.set = .Some(a.man.sets[r.to_u64()].g)
+            a.man.moving = false
+        }
+    }
+    if a.man.set.is_some() { a.busy = true }
+    if a.man.moving && a.down { a.list_goes(3, y, lh, tall) }
+    let off = std.f32.round(a.scroller(3, tall))
+    let hand = a.tidy.moving && a.tidy.drag.is_some()
+    let pick: Option<u64> = .None
+    for r in clampf(std.f32.floor(off / rh), 0.0, n.to_f32()).to_u64()..n {
+        let ry = y + r.to_f32() * rh - off
+        if ry > y + lh { break }
+        let q = a.man.sets[r].clone()
+        let over = a.over(x, ry, w - 8.0 * d, rh)
+        let on = a.group == q.g && !finding
+        let takes = hand && over && (q.g == 5 || q.g >= 6 && q.g < G_FAV)
+        if takes { onto = .Some(q.g) }
+        let held = a.man.moving && a.man.set == .Some(q.g)
+        if takes { a.box(x, ry + 1.0 * d, w - 8.0 * d, rh - 2.0 * d, 9.0 * d, t.on) } else { if on || over && !a.scrolling && !hand && a.man.set.is_none() { a.box(x, ry + 1.0 * d, w - 8.0 * d, rh - 2.0 * d, 9.0 * d, t.field.fade(if on { 1.0 } else { 0.5 })) } }
+        let ink = if takes { rgb(0xffffff) } else { t.ink.fade(if held { 0.35 } else { 1.0 }) }
+        let dim = if takes { ink } else { t.dim }
+        let right = x + w - 48.0 * d
+        if r >= 1 && r <= sets { a.icon(I_GRIP, x + w - 26.0 * d, ry + rh * 0.5, 18.0 * d, dim) } else { right = x + w - 18.0 * d }
+        let s = "${q.n}"
+        let nw = a.text_w(3, s)
+        a.text(3, right - nw, ry + rh * 0.5, s, dim)
+        let tx = x + 12.0 * d
+        if q.g == G_BIN {
+            a.icon(I_TRASH, x + 21.0 * d, ry + rh * 0.5, 18.0 * d, dim)
+            tx = x + 38.0 * d
+        }
+        let room = right - nw - 8.0 * d - tx
+        let more = if q.less > 0 { "${if q.from.is_empty() { "" } else { "${q.from}, " }}${q.less} look${if q.less == 1 { "s" } else { "" }} different" } else { q.from.clone() }
+        a.text(if on { 1 } else { 0 }, tx, ry + (if more.is_empty() { 25.0 } else { 17.0 }) * d, a.fitted(if on { 1 } else { 0 }, q.name, room), ink)
+        if !more.is_empty() { a.text(3, tx, ry + 35.0 * d, a.fitted(3, more, room), dim) }
+        let id = 632100 + r % 50
+        let hit = a.tap(id, x, ry, (if r >= 1 && r <= sets { gx } else { x + w - 8.0 * d }) - x, rh)
+        a.reads(id, q.name)
+        if r >= 1 && r <= sets {
+            a.mean(632150 + r % 50, gx, ry, 38.0 * d, rh, "")
+            a.bare(632150 + r % 50)
+        }
+        if hit { pick = .Some(q.g) }
+    }
+    a.clip_off()
+    a.drag_set(x, y, w, lh, off, sets)
+    if pick is .Some(g) { a.to_set(g) }
+    // What makes sets, always in sight.
+    let by = y + h - 42.0 * d
+    let bw = (w - 20.0 * d) / 3.0
+    let names: [str; 3] = ["New set", "Import", "Back up"]
+    for k in 0..3u64 {
+        if !a.btn(632003 + k, x + k.to_f32() * (bw + 6.0 * d), by, bw, 40.0 * d, names[k], false) { continue }
+        match k {
+            0 => a.name_it(BARE_SET, 0)
+            1 => a.load_brush(MODE_ART)
+            _ => a.open_backup()
+        }
+    }
+    onto
+}
+/// The set in the hand, while it is dragged and when it lands.
+fn App.drag_set(mut a: App, x: f32, y: f32, w: f32, h: f32, off: f32, sets: u64) needs { std.sys.Fs } {
+    let .Some(g) = a.man.set else { return }
+    let d = a.dpi
+    if !a.down && !a.rel {
+        a.man.set = .None
+        a.man.moving = false
+        return
+    }
+    if !a.man.moving && std.f32.abs(a.mouse.y - a.press_at.y) >= 5.0 * d {
+        a.man.moving = true
+        a.man.at = a.now
+        // Letting go is no tap any more.
+        a.scrolling = true
+    }
+    let rh = MAN_SET * d
+    let gap = clampf(std.f32.round((clampf(a.mouse.y, y, y + h) - y + off) / rh) - 1.0, 0.0, sets.to_f32()).to_u64()
+    if a.man.moving && a.down {
+        let ly = clampf(y + (gap + 1).to_f32() * rh - off, y + 2.0 * d, y + h - 2.0 * d)
+        a.box(x + 6.0 * d, ly - 1.25 * d, w - 20.0 * d, 2.5 * d, 1.2 * d, a.theme().on)
+        a.in_the_hand(a.group_name(g))
+    }
+    if !a.rel { return }
+    let go = a.man.moving
+    a.man.set = .None
+    a.man.moving = false
+    if go { let _ = a.place_set(g, gap) }
+}
+/// The brushes of one set, or those that were found.
+fn App.brushes_side(mut a: App, x: f32, y: f32, w: f32, h: f32, finding: bool, onto: Option<u64>) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let all = Zone { x: x, y: y, w: w, h: h }
+    if a.group == G_BIN && !finding { return a.bin_page(x, y, w, h, all) }
+    a.list_managed()
+    let n = a.tidy.picks.len()
+    if a.tidy.ask > 0 && n > 0 { return a.where_page(x, y, w, h, all) }
+    a.tidy.ask = 0
+    let g = a.group
+    let line = SetLine {}
+    for q in a.man.sets { if q.g == g { line = q.clone() } }
+    // What it is, and what is in it.
+    let rows = a.man.list.len()
+    let title = if finding { if rows == 1 { "1 brush found" } else { "$rows brushes found" } } else { line.name.clone() }
+    a.text(2, x + 8.0 * d, y + 12.0 * d, a.fitted(2, title, w - 16.0 * d), t.ink)
+    let say = if finding { "In all sets" } else { some_brushes(line.n) }
+    if !finding && !line.from.is_empty() { say = "$say from ${line.from}" }
+    if !finding && line.less > 0 { say = "$say. ${line.less} look${if line.less == 1 { "s" } else { "" }} different here" }
+    if !finding && g == G_APP { say = "$say. They stay as they are; copy one to change it" }
+    if n > 0 { say = "$n picked" }
+    a.text(3, x + 8.0 * d, y + 33.0 * d, a.fitted(3, say, w - 16.0 * d), if n > 0 { t.on } else { t.dim })
+    // One row of buttons: for the set, or for what is picked.
+    let v: Vec<(u64, str)> = []
+    let set = !finding && g >= 6 && g < G_FAV
+    if n > 0 {
+        // Those that came with the app stay, so there is nothing else to choose.
+        let kit = !finding && g == G_APP
+        if !kit { v.push((632020, "Move to")) }
+        v.push((632021, "Copy to"))
+        v.push((632022, "Share"))
+        if !kit { v.push((632023, "Delete")) }
+    } else {
+        if set { v.push((632010, "Rename")) }
+        if !finding && g < G_FAV && line.n > 0 { v.push((632011, "Share")) }
+        if set { v.push((632012, "Delete set")) }
+        if !finding && line.less > 0 { v.push((632014, if a.man.only { "Show all" } else { "Different" })) }
+    }
+    let every = n == rows && n > 0
+    if rows > 0 { v.push((632013, if every { "None" } else { "All" })) }
+    let gap = 6.0 * d
+    let bw = fmin((w - 6.0 * d - gap * 4.0) / 5.0, 112.0 * d)
+    let act: u64 = 0
+    for k in 0..v.len() { if a.btn(v[k].0, x + 4.0 * d + k.to_f32() * (bw + gap), y + 50.0 * d, bw, 36.0 * d, a.fitted(1, v[k].1, bw - 6.0 * d), v[k].0 == 632014 && a.man.only) { act = v[k].0 } }
+    let ly = y + 94.0 * d
+    let lh = h - 94.0 * d
+    a.cards(x, ly, w, lh, all, finding, onto)
+    if rows == 0 {
+        let none = if finding { ("No brush with that name", "Try fewer letters, or the name of a set.") } else { if g == 5 { ("Nothing here yet", "Brushes you make or copy come here.") } else { ("This set has no brushes yet", "Pick brushes in another set, then tap Move to or Copy to.") } }
+        a.text_mid(0, x + w * 0.5, ly + 60.0 * d, none.0, t.dim)
+        let ls = a.lines_of(0, none.1, w - 30.0 * d)
+        for k in 0..ls.len() { a.text_mid(0, x + w * 0.5, ly + (82.0 + k.to_f32() * 20.0) * d, ls[k], t.dim) }
+    }
+    let ids = a.tidy.picks.clone()
+    match act {
+        632010 => a.name_it(3, g)
+        632011 => a.share_set(g)
+        632012 => a.drop_set(g)
+        632013 => if every { a.tidy.picks.clear() } else { a.tidy.picks = a.man.list.clone() }
+        632014 => {
+            a.man.only = !a.man.only
+            a.scroll[0] = 0.0
+        }
+        632020 | 632021 => {
+            a.tidy.ask = act - 632019
+            a.tidy.from = a.scroll[0]
+            a.scroll[0] = 0.0
+        }
+        632022 => a.share_picked(ids, finding)
+        632023 => if a.own_ones(ids).len() == 0 { a.say("Brushes that came with the app can't be deleted") } else { a.drop_brushes(ids) }
+        _ => {}
+    }
+}
+/// Gives the brushes that are picked to somebody else, as a set.
+fn App.share_picked(mut a: App, ids: Vec<u64>, finding: bool) needs { Host, std.sys.Fs } {
+    if !finding && a.group >= 6 && a.group < G_FAV && ids.len() == a.man.list.len() && !a.man.only { return a.share_set(a.group) }
+    let v: Vec<Preset> = []
+    for i in a.man.list { if ids.contains(i) { v.push(a.as_own(i)) } }
+    a.share_these(if finding || a.group == G_APP { "Brushes" } else { if a.group == 5 { "My brushes" } else { a.group_name(a.group) } }, v)
+}
+/// The brushes themselves, each with its name and a sample. In a wide window two beside each other.
+fn App.cards(mut a: App, x: f32, y: f32, w: f32, h: f32, all: Zone, finding: bool, onto: Option<u64>) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let cols: u64 = if w >= 560.0 * d { 2 } else { 1 }
+    let cw = std.f32.floor((w - 8.0 * d) / cols.to_f32())
+    let rh = MAN_CARD * d
+    let n = a.man.list.len()
+    let tall = ((n + cols - 1) / cols).to_f32() * rh
+    a.clip_to(x, y, w, h)
+    if a.tidy.drag.is_some() { a.busy = true }
+    if a.tidy.moving && a.down && onto.is_none() && a.mouse.x >= x { a.list_goes(0, y, h, tall) }
+    a.from_all_of(all.x, all.y, all.w, all.h)
+    let off = std.f32.round(a.scroller(0, tall))
+    let picked: Vec<bool> = Vec.filled(a.presets.len(), false)
+    for i in a.tidy.picks { picked[i] = true }
+    let from = clampf(std.f32.floor(off / rh), 0.0, n.to_f32()).to_u64() * cols
+    a.little = true
+    for k in from..n {
+        let ry = y + (k / cols).to_f32() * rh - off
+        if ry > y + h { break }
+        let i = a.man.list[k]
+        if i >= a.presets.len() { break }
+        let cx = x + (k % cols).to_f32() * cw
+        let iw = cw - 6.0 * d
+        let ih = rh - 6.0 * d
+        let own = a.presets[i].group >= 5
+        let on = picked[i]
+        let held = a.tidy.moving && (on && a.tidy.drag.is_some() || a.tidy.drag == .Some(i))
+        a.box(cx, ry, iw, ih, 10.0 * d, t.field.fade(if on { 1.0 } else { if a.over(cx, ry, iw, ih) && !a.scrolling && !a.tidy.moving { 0.75 } else { 0.4 } }))
+        if on { a.ring(cx, ry, iw, ih, 10.0 * d, t.on) }
+        a.tick_mark(cx + 20.0 * d, ry + ih * 0.5, on)
+        let ink = t.ink.fade(if held { 0.35 } else { 1.0 })
+        let name = a.fitted(1, shown_name(a.presets[i]), iw - 132.0 * d)
+        a.text(1, cx + 40.0 * d, ry + 15.0 * d, name, ink)
+        // What is different, or for what was found the set it lives in.
+        let less = less_of(a.presets[i])
+        let more = if !less.is_empty() { move less } else { if finding { if own { if a.presets[i].group == 5 { "Made by me" } else { a.group_name(a.presets[i].group) } } else { "Came with the app" } } else { "" } }
+        let room = if more.is_empty() { 0.0 } else { 15.0 * d }
+        if room > 0.0 { a.text(3, cx + 40.0 * d, ry + ih - 10.0 * d, a.fitted(3, more, iw - 96.0 * d), t.dim) }
+        let b = a.presets[i].b
+        a.preview(b, cx + 40.0 * d, ry + 25.0 * d, iw - 132.0 * d, ih - 29.0 * d - room, ink, true)
+        let px = cx + iw - (if own { 66.0 } else { 24.0 }) * d
+        let hw = iw - (if own { 88.0 } else { 46.0 }) * d
+        let gx = cx + iw - 44.0 * d
+        a.icon(I_NAME, px - 2.0 * d, ry + ih * 0.5, 17.0 * d, t.dim)
+        if own { a.icon(I_GRIP, gx + 20.0 * d, ry + ih * 0.5, 19.0 * d, t.dim) }
+        let id = 632200 + k % 200
+        let hit = a.tap(id, cx, ry, hw, ih)
+        a.reads(id, name)
+        if a.tap(id + 400, px - 22.0 * d, ry, 42.0 * d, ih) { a.name_it(2, i) }
+        a.bare(id + 400)
+        if own {
+            a.mean(id + 200, gx, ry, 44.0 * d, ih, "")
+            a.bare(id + 200)
+            // The two lines take it at once. So does a mouse anywhere; a pen or a finger holds it for a moment, or else the list scrolls.
+            let grip = a.press && !a.help && a.over(gx, ry, 44.0 * d, ih)
+            let mouse = a.press && !a.help && a.own_dev == 0 && a.over(cx, ry, hw, ih)
+            let loose = !a.scrolling && a.held(id, cx, ry, hw, ih, 420.0, 0.0) && a.own_dev != 0
+            if grip || mouse || loose {
+                a.tidy.drag = .Some(i)
+                a.tidy.moving = loose
+                if loose {
+                    a.man.at = a.now
+                    a.scrolling = true
+                    hit = false
+                }
+            }
+        }
+        if hit { if on { a.tidy.picks.retain { q => q != i } } else { a.tidy.picks.push(i) } }
+    }
+    a.little = false
+    a.clip_off()
+    a.drag_cards(x, y, w, h, off, cols, cw, finding, onto)
+}
+/// The brushes in the hand, while they are dragged and when they land: between two others, or in the set they are over.
+fn App.drag_cards(mut a: App, x: f32, y: f32, w: f32, h: f32, off: f32, cols: u64, cw: f32, finding: bool, onto: Option<u64>) needs { Host, std.sys.Fs } {
+    let .Some(i) = a.tidy.drag else { return }
+    let d = a.dpi
+    if !a.down && !a.rel || i >= a.presets.len() {
+        a.tidy.drag = .None
+        a.tidy.moving = false
+        return
+    }
+    if !a.tidy.moving && a.mouse.dist(a.press_at) >= 6.0 * d {
+        a.tidy.moving = true
+        a.man.at = a.now
+        // Letting go is no tap any more.
+        a.scrolling = true
+    }
+    let hand = a.tidy.picks.clone()
+    if !hand.contains(i) { hand = [i] }
+    let rh = MAN_CARD * d
+    let n = a.man.list.len()
+    // Another order only makes sense where the whole set is seen.
+    let here = onto.is_none() && !finding && !a.man.only && a.mouse.x >= x && a.mouse.x < x + w && a.mouse.y > y - 30.0 * d
+    let my = clampf(a.mouse.y, y, y + h) - y + off
+    let gap: u64 = 0
+    let lx = x
+    let ly = y
+    if cols == 1 {
+        gap = clampf(std.f32.round(my / rh), 0.0, n.to_f32()).to_u64()
+        ly = y + gap.to_f32() * rh - off - 3.0 * d
+    } else {
+        let r = std.f32.floor(my / rh).to_u64()
+        let c = clampf(std.f32.round((a.mouse.x - x) / cw), 0.0, cols.to_f32()).to_u64()
+        gap = if r * cols + c < n { r * cols + c } else { n }
+        // The last one of a row and the first of the next are the same place: the line stands where the hand is.
+        if c == cols && gap == r * cols + c { lx = x + c.to_f32() * cw - 3.0 * d } else { lx = x + (gap % cols).to_f32() * cw - 3.0 * d }
+        ly = y + (if c == cols && gap == r * cols + c { r } else { gap / cols }).to_f32() * rh - off
+    }
+    if a.tidy.moving && a.down {
+        if here {
+            a.clip_to(x - 6.0 * d, y - 4.0 * d, w + 6.0 * d, h + 4.0 * d)
+            if cols == 1 { a.box(x, ly - 1.25 * d, cw - 6.0 * d, 2.5 * d, 1.2 * d, a.theme().on) } else { a.box(lx - 1.25 * d, ly, 2.5 * d, rh - 6.0 * d, 1.2 * d, a.theme().on) }
+            a.clip_off()
+        }
+        a.in_the_hand(if hand.len() > 1 { some_brushes(hand.len()) } else { shown_name(a.presets[i]) })
+    }
+    if !a.rel { return }
+    let go = a.tidy.moving
+    a.tidy.drag = .None
+    a.tidy.moving = false
+    if !go { return }
+    if onto is .Some(g) { let _ = a.bring_to(hand, g, "", false) } else { if here { let _ = a.reorder(a.group, hand, gap) } }
+}

@@ -1,0 +1,275 @@
+/// The small settings: nothing at all while they are off, the same under the pen as afterwards, and true in what is exported.
+namespace drawslop
+
+/// A line of `n` points that bends, `step` apart.
+priv fn stretch(n: u64, step: f32) -> Vec<S> {
+    let q: Vec<S> = []
+    for k in 0..n {
+        let u = k.to_f32() * step
+        q.push(S { p: pt(100.0 + u, 300.0 + 40.0 * std.f32.sin(u * 0.02)), w: 1.0, f: 0.8, v: 0.5 })
+    }
+    q
+}
+priv fn dabs_of(b: Brush, seed: u64) -> Vec<Vtx> {
+    let m = Mesh {}
+    dab_stroke(mut m, stretch(400, 3.0), b, false, 2, seed)
+    m.v
+}
+priv fn live_of(b: Brush, q: Vec<S>, art: Vec<Art>) -> Vec<Vtx> {
+    let k = LiveRun {}
+    let out: Vec<Vtx> = []
+    let at: u64 = 0
+    while at < q.len() {
+        let to = if at + 9 > q.len() { q.len() } else { at + 9 }
+        let sure: Vec<S> = []
+        for i in at..to { sure.push(q[i]) }
+        let v = k.go(sure, [], b, 2, 77, art)
+        out.truncate(k.sure[0])
+        for e in v[0].v { out.push(e) }
+        if v[0].segs.len() > 0 { k.sure[0] += v[0].segs[0].count }
+        at = to
+    }
+    out
+}
+priv fn textured_with(x: Quirks) -> Brush { (Brush { mode: MODE_DAB, size: 20.0, dab: Dab { main: Tip { spacing: 0.3, flow: 1.0 } } }).with_small(x) }
+/// The opacity packed in a dab.
+priv fn op_in(v: Vtx) -> f32 { ((v.a.to_u64() / 256) % 256).to_f32() / 255.0 }
+priv fn about_same(a: f32, b: f32, e: f32) -> bool { std.f32.abs(a - b) <= e }
+
+test "a brush without small settings is written as it always was, and one with them comes back whole" {
+    let b = Brush { mode: MODE_DAB, size: 20.0 }
+    assert !std.json.encode(b).contains("small") && !std.json.encode(b).contains("quick")
+    assert b.with_small(Quirks {}).small.is_none()
+    assert std.json.encode(b.with_small(Quirks { gap: 0.4 }).with_small(Quirks {})) == std.json.encode(b)
+    let x = Quirks { gap: 0.4, fall: 0.2, quick: -0.5, against: true, flips: 2, shade: -1.0 }
+    let s = std.json.encode(b.with_small(x))
+    let c = (try std.json.decode<Brush>(s)).ok() ?? Brush {}
+    assert std.json.encode(c) == s
+    // Only some of it there, as from an app of another age.
+    let d = (try std.json.decode<Brush>("{\"small\":{\"gap\":0.5}}")).ok() ?? Brush {}
+    assert d.small is .Some(y) && y.gap == 0.5 && y.fall == 0.0
+}
+test "small settings that only colour the stroke leave every dab where it was" {
+    let plain = dabs_of(textured_with(Quirks {}), 5)
+    let other = dabs_of(textured_with(Quirks { s_mix: 0.7, calm: 1.0 }), 5)
+    assert plain.len() == other.len() && plain.len() > 100
+    for i in 0..plain.len() { assert plain[i].x == other[i].x && plain[i].y == other[i].y && plain[i].a == other[i].a && plain[i].w == other[i].w && plain[i].u == other[i].u && plain[i].v == other[i].v }
+}
+test "gaps at random are uneven, but as many marks as before, more or less" {
+    let even = dabs_of(textured_with(Quirks {}), 5)
+    let v = dabs_of(textured_with(Quirks { gap: 1.0 }), 5)
+    let lo: f32 = 1000.0
+    let hi: f32 = 0.0
+    for i in 1..v.len() {
+        let e = v[i].x - v[i - 1].x
+        lo = fmin(lo, e)
+        hi = fmax(hi, e)
+    }
+    assert lo < 2.0 && hi > 9.0 && lo > 0.0
+    assert about_same(v.len().to_f32(), even.len().to_f32(), even.len().to_f32() * 0.15)
+}
+test "the line under the pen has the same small settings as the finished one" {
+    let q = stretch(400, 3.0)
+    for x in [Quirks { gap: 0.8, spin: 1.0, slim: 0.5, flips: 1 }, Quirks { fall: 0.15, quick: 0.5 }, Quirks { quick: -0.6, against: true }] {
+        for ps in [false, true] {
+            let b = Brush { ..textured_with(x) }
+            if ps { b.dab.ps = .Some(Ps { ang: Ctl { c: 7 }, a: PsTip { scat: 0.2 } }) }
+            let m = Mesh {}
+            dab_stroke(mut m, q, b, false, 2, 77)
+            let v = live_of(b, q, [])
+            assert v.len() == m.v.len() && v.len() > 20
+            for i in 0..v.len() {
+                assert about_same(v[i].x, m.v[i].x, 0.02) && about_same(v[i].y, m.v[i].y, 0.02) && about_same(v[i].w, m.v[i].w, 0.001) && about_same(v[i].v, m.v[i].v, 0.001)
+                assert about_same(op_in(v[i]), op_in(m.v[i]), 0.01)
+            }
+        }
+    }
+}
+test "ends that fade are the same under the pen once it is there, and a tap stays a tap" {
+    let b = textured_with(Quirks { fade_in: 2.0, fade_out: 3.0 })
+    let m = Mesh {}
+    let q = stretch(400, 3.0)
+    dab_stroke(mut m, q, b, false, 2, 77)
+    let v = live_of(b, q, [])
+    assert v.len() == m.v.len()
+    for i in 0..v.len() { assert about_same(op_in(v[i]), op_in(m.v[i]), 0.02) }
+    assert op_in(v[1]) < 0.1 && op_in(v[v.len() / 2]) > 0.99 && op_in(v[v.len() - 1]) < 0.1
+    let one = Mesh {}
+    dab_stroke(mut one, [S { p: pt(50.0, 50.0), w: 1.0, f: 1.0 }], b, false, 2, 77)
+    assert one.v.len() == 1 && op_in(one.v[0]) > 0.99
+}
+test "a stroke that runs pale is gone where it says, never gets stronger, and a ring does not run pale" {
+    let b = textured_with(Quirks { fall: 0.5 })
+    let far = fall_far(b, 0.5)
+    let v = dabs_of(b, 5)
+    assert far > 100.0 && far < 400.0
+    let was: f32 = 2.0
+    for e in v {
+        assert op_in(e) <= was + 0.005
+        was = op_in(e)
+        assert e.x < 100.0 + far + 20.0
+    }
+    assert op_in(v[0]) > 0.99 && was < 0.1
+    assert b.pale_at(5000.0, 6000.0, 0.0, 1.0, true) == 1.0
+}
+test "lines and stamps fade as well, water and oil never do" {
+    let x = Quirks { fall: 0.4 }
+    let q = stretch(400, 3.0)
+    for mode in [MODE_RIBBON, MODE_STAMP] {
+        let m = Mesh {}
+        stroke_mesh(mut m, q, (Brush { mode: mode, size: 20.0, under: true }).with_small(x), false, 2, 77, [])
+        let first: f32 = 0.0
+        let last: f32 = 1.0
+        for e in m.v {
+            if e.x < 130.0 { first = fmax(first, e.a) }
+            if e.x > 900.0 { last = e.a }
+        }
+        assert first > 0.95
+        assert last < 0.01
+    }
+    assert !(Brush { mode: MODE_WATER }).with_small(x).pales() && !(Brush { mode: MODE_OIL }).with_small(x).pales()
+}
+test "a straight line of two points fades evenly too" {
+    let m = Mesh {}
+    stroke_mesh(mut m, [S { p: pt(0.0, 0.0) }, S { p: pt(600.0, 0.0) }], (Brush { size: 10.0 }).with_small(Quirks { fade_in: 8.0 }), false, 2, 7, [])
+    let mid: f32 = 0.0
+    for e in m.v { if e.x > 70.0 && e.x < 90.0 { mid = fmax(mid, e.a) } }
+    assert mid > 0.35 && mid < 0.7
+}
+test "thickness left at the ends, also when a taper is turned into points" {
+    let b = Brush { size: 20.0, taper_in: 3.0, taper_out: 3.0 }
+    let c = b.with_small(Quirks { blunt: 0.5 })
+    let r = spine(stretch(400, 3.0), c, false)
+    let s = spine(stretch(400, 3.0), b, false)
+    assert s[0].h < 0.5 && about_same(r[0].h, 5.0, 0.05) && about_same(r[r.len() / 2].h, 10.0, 0.01)
+    assert about_same(taper_at(c, 0.0, 1000.0), 0.5, 0.001) && taper_at(b, 0.0, 1000.0) == 0.0
+}
+test "the start turn is one for the whole stroke, and differs from stroke to stroke" {
+    let b = textured_with(Quirks { spin: 1.0 })
+    b.dab.main.follow = 0.0
+    let v = dabs_of(b, 5)
+    let w = dabs_of(b, 6)
+    for e in v { assert e.u == v[0].u }
+    assert std.f32.abs(v[0].u - w[0].u) > 0.01
+}
+test "mirrored one way only, and against the line" {
+    let b = textured_with(Quirks { flips: 1 })
+    b.dab.main.flip = 1.0
+    let side: u64 = 0
+    for e in dabs_of(b, 5) {
+        assert e.v > 0.0
+        if e.w < 0.0 { side += 1 }
+    }
+    assert side > 30
+    b = b.with_small(Quirks { flips: 2 })
+    let over: u64 = 0
+    for e in dabs_of(b, 5) {
+        assert e.w > 0.0
+        if e.v < 0.0 { over += 1 }
+    }
+    assert over > 30
+    let on = dabs_of(textured_with(Quirks {}), 5)
+    let back = dabs_of(textured_with(Quirks { against: true }), 5)
+    for i in 0..on.len() { assert about_same(on[i].u, 0.0 - back[i].u, 0.0001) }
+}
+test "stamps in an export lie, turn and fade as on the canvas" {
+    let b = (Brush { mode: MODE_STAMP, tip: 2, size: 20.0, spacing: 0.6 }).with_small(Quirks { gap: 0.7, spin: 1.0, flips: 3, fall: 0.2 })
+    let q = Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(500.0, 0.0))] }
+    let s = Shape { paths: [q.clone()], brush: b, seed: 0.25 }
+    let m = shape_mesh(s, 0, [])
+    let marks = marks_of(s, [])
+    let each = stamp_art(b, []).len()
+    assert marks.len() > 20 && m.v.len() == marks.len() * each
+    let tris = stamp_art(b, [])
+    for i in 0..marks.len() {
+        let e = marks[i]
+        let p = tris[0]
+        let x = p.x * (if e.fx { 0.0 - e.w } else { e.w })
+        let y = p.y * e.round * (if e.fy { 0.0 - e.w } else { e.w })
+        let c = std.f32.cos(e.g)
+        let n = std.f32.sin(e.g)
+        let v = m.v[i * each]
+        assert about_same(v.x, e.p.x + x * c - y * n, 0.05) && about_same(v.y, e.p.y + x * n + y * c, 0.05) && about_same(v.a, e.op, 0.01)
+    }
+}
+test "what fades is never taken for plain paint" {
+    let s = Shape { paths: [Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(500.0, 0.0))] }], brush: Brush { size: 20.0 } }
+    assert is_solid(s) && way_of(s) == .Plain
+    let t = Shape { brush: s.brush.with_small(Quirks { fall: 0.3 }), ..s.clone() }
+    assert !is_solid(t) && way_of(t) == .Alone
+    // What only counts while drawing changes nothing of that.
+    assert is_solid(Shape { brush: s.brush.with_small(Quirks { calm: 1.0 }), ..s.clone() })
+}
+test "a stroke's own colour: always the same for one stroke, and marks that only get darker" {
+    let red = Col { r: 0.8, g: 0.3, b: 0.3 }
+    let blue = Col { b: 1.0 }
+    let b = textured_with(Quirks { s_mix: 1.0, s_sat: 1.0 })
+    assert stroke_ink(red, blue, b, 0.123).pack() == stroke_ink(red, blue, b, 0.123).pack()
+    assert stroke_ink(red, blue, b, 0.123).pack() != stroke_ink(red, blue, b, 0.456).pack()
+    assert stroke_ink(red, blue, textured_with(Quirks {}), 0.123).pack() == red.pack()
+    let c = textured_with(Quirks { shade: -1.0 })
+    c.dab.light = 0.5
+    assert dab_rows(c, Tiles {}, 0.3)[3].a0 == -1.0
+    let deep = false
+    for i in 0..200u64 {
+        let n = (i * 17 + 1).to_u32()
+        let e = chip_colour(red, blue, c.dab, pt(0.0, 0.0), 0.0, 0.3, n, -1.0)
+        assert e.r <= 0.8001 && e.g <= 0.3001 && about_same(e.r * 3.0, e.g * 8.0, 0.01)
+        if e.r < 0.3 { deep = true }
+        let f = chip_colour(red, blue, c.dab, pt(0.0, 0.0), 0.0, 0.3, n, 1.0)
+        assert f.r >= 0.7999 && f.g >= 0.2999
+    }
+    assert deep
+}
+test "a calm brush lets the width jump less" {
+    let jump = most_jump(Brush { size: 20.0, min_size: 0.0 })
+    let calm = most_jump((Brush { size: 20.0, min_size: 0.0 }).with_small(Quirks { calm: 0.8 }))
+    assert jump > 0.05 && calm < jump * 0.4
+}
+priv fn most_jump(b: Brush) -> f32 {
+    let k = Ink {}
+    k.begin(Raw { p: pt(0.0, 0.0), w: 0.5 }, b, true)
+    for i in 1..120u64 { k.add(Raw { p: pt(i.to_f32() * 4.0, 0.0), w: if (i / 4) % 2 == 0 { 0.7 } else { 0.3 }, t: i.to_f32() * 8.0 }, b, true, 0.0, 1.0) }
+    k.finish(b)
+    let most: f32 = 0.0
+    // Away from the ends, where there is less to go by.
+    for i in k.pts.len() / 4..k.pts.len() * 3 / 4 { most = fmax(most, std.f32.abs(k.pts[i].w - k.pts[i - 1].w)) }
+    most
+}
+test "the graphics card is told of fading and of darker marks only when those are used" {
+    for ps in [false, true] {
+        let b = textured_with(Quirks {})
+        if ps { b.dab.ps = .Some(Ps {}) }
+        let was = std.json.encode(b)
+        let plain = dab_rows(b, Tiles {}, 0.3)[3]
+        if !ps { assert plain.g0 == 0.0 && plain.a0 == 0.0 }
+        let other = dab_rows(b.with_small(Quirks { fall: 0.5, shade: 0.4 }), Tiles {}, 0.3)[3]
+        // Brushes that follow Photoshop keep their own numbers there.
+        if ps { assert other.g0 == plain.g0 && other.a0 == plain.a0 } else { assert other.g0 == 1.0 && about_same(other.a0, 0.4, 0.001) }
+        assert std.json.encode(b) == was
+    }
+}
+test "the second tip does not fade once more" {
+    let b = textured_with(Quirks { fall: 0.5 })
+    b.dab.dual = 1
+    let m = Mesh {}
+    dab_stroke(mut m, stretch(400, 3.0), b, false, 2, 5)
+    let some = false
+    for g in m.segs { if g.kind == K_DUAL { for i in g.start..g.start + g.count {
+        assert op_in(m.v[i]) > 0.99
+        some = true
+    } } }
+    assert some
+}
+test "the sliders go as far as the brush says, and all the way when it says nothing" {
+    let b = Brush { size: 20.0 }
+    assert b.size_span() == (0.5, SIZE_MAX) && b.op_span() == (0.02, 1.0)
+    for v in [0.0f32, 0.3, 0.77, 1.0] { assert b.op_from_slider(v) == fmax(v, 0.02) }
+    let c = b.with_small(Quirks { least: 10.0, most: 40.0, op_least: 0.5 })
+    assert about_same(from_span(0.0, c.size_span(), SIZE_CURVE), 10.0, 0.001) && about_same(from_span(1.0, c.size_span(), SIZE_CURVE), 40.0, 0.001)
+    assert about_same(from_span(in_span(17.0, c.size_span(), SIZE_CURVE), c.size_span(), SIZE_CURVE), 17.0, 0.01)
+    assert about_same(c.op_from_slider(0.0), 0.5, 0.001) && about_same(c.op_on_slider(), 1.0, 0.001)
+    // The wrong way round, or nonsense from a file.
+    let d = b.with_small(Quirks { least: 50.0, most: 10.0, op_least: 7.0 })
+    assert d.size_span() == (50.0, 50.0) && d.op_span() == (1.0, 1.0) && in_span(50.0, d.size_span(), SIZE_CURVE) == 1.0
+}

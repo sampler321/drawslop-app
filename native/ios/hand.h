@@ -105,7 +105,7 @@ static float hand(const DsFrame&f,const std::vector<DsLayer>&l,const DsDraw*d,si
    if(!w&&(q.due||q.run)&&!q.held()&&q.state!=2){follow(q,f,x,t,d,nd,a,k,left);continue;}
    if(!w&&(q.state==5||q.state==3)&&q.coarse&&!q.fined&&(q.state==3||nowms()-liveAt>120)){q.fined=true;float u=1,most=pace()>0?pace()*30:1e12f;while(u>.05f&&estAt(f,d,a,k,u)>most)u*=.8f;if(u>zoom(z.m)/zoom(f.m)*1.4f)coarse(q,f,t,d,a,k,u,left);}
    if(!w&&q.state==5){handBusy=true;continue;}
-   if(!w&&q.state!=2&&x.dirty&&z.ok){bool same=z.it.size()==k-a;for(size_t i=a;i<k&&same;i++)same=item(d,i).id==z.it[i-a].id;if(!same){z.ok=false;z.it.clear();z.over=z.over2={0,0,0,0};z.bare=false;H.dirt[t]=0;if(H.job==t)H.job=-1;}}
+   if(!w&&q.state!=2&&x.dirty&&z.ok){bool same=z.it.size()==k-a,ran=false;/* only its water moved: the picture stays, a coarse one until the sharp one is there, which has the water as it is then */for(size_t i=a;i<k&&same;i++){const Item n=item(d,i);const Item&o=z.it[i-a];if(n.id==o.id)continue;same=n.pool>=0&&o.pool>=0&&n.dry==o.dry;ran=true;}if(same&&ran&&z.soft)x.dirty=0;if(!same){z.ok=false;z.it.clear();z.over=z.over2={0,0,0,0};z.bare=false;H.dirt[t]=0;if(H.job==t)H.job=-1;}}
    if(!w&&q.again&&q.state!=1){q.again=false;if(z.soft==2)z.soft=0;if(H.job==t)H.job=-1;}
    if(!w&&q.state==2&&z.ok){ // put down: the same picture, seen as the strokes lie now
     float det=q.mv[0]*q.mv[4]-q.mv[1]*q.mv[3],v[6]={q.mv[4]/det,-q.mv[1]/det,0,-q.mv[3]/det,q.mv[0]/det,0};bool sure=(q.how>>8&1)&&(q.how&255)!=3&&shifts(q.mv)&&!z.soft&&!H.dirt[t]&&z.over.empty()&&!z.bare&&z.n==k-a;

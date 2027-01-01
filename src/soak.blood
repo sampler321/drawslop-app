@@ -5,6 +5,7 @@ namespace drawslop
 /// Points and widths in 16ths of a unit, a fortieth of a cell of the water at most, and pressure in 64ths: all of them exact in a float.
 const SOAK_FINE: f32 = 16.0
 const FORCE: f32 = 64.0
+const HEAD_WAY: f32 = 128.0
 fn in_steps(v: f32, k: f32) -> i64 { std.f32.floor(v * k + 0.5).to_i64() }
 fn Drip.rounded(mut d: Drip) {
     for r in mut d.lines { for q in mut r {
@@ -12,6 +13,9 @@ fn Drip.rounded(mut d: Drip) {
         q.h = in_steps(q.h, SOAK_FINE).to_f32() / SOAK_FINE
         q.s = in_steps(q.s, SOAK_FINE).to_f32() / SOAK_FINE
         q.f = in_steps(clampf(q.f, 0.0, 1.0), FORCE).to_f32() / FORCE
+        // The way a head lies, as two whole numbers. Only where it is used it is made one long again, by a root and a division, which every chip does alike: done here,
+        // rounding it once more would not always give the same numbers.
+        q.way = pt(in_steps(q.way.x, HEAD_WAY).to_f32() / HEAD_WAY, in_steps(q.way.y, HEAD_WAY).to_f32() / HEAD_WAY)
     } }
 }
 /// The record of one stroke. `group`: mirror images made together carry the same number, `at`: which of them it is. `of`: of the path and the brush they
@@ -47,33 +51,37 @@ fn Bites.i(mut q: Bites) -> i64 {
     if v % 2 == 1 { 0 - (v / 2).to_i64() - 1 } else { (v / 2).to_i64() }
 }
 /// The last point and the way to it: the next one most likely goes on like that, and as much further along the stroke as it lies away.
-struct Went { at: [i64; 5] = [0, 0, 0, 0, 0], by: [i64; 2] = [0, 0] }
-fn Went.guess(w: Went) -> [i64; 5] { [w.at[0] + w.by[0], w.at[1] + w.by[1], w.at[2], w.at[3], w.at[4]] }
-fn Went.step(w: Went, to: [i64; 5]) -> i64 {
+struct Went { at: [i64; 7] = [0, 0, 0, 0, 0, 0, 0], by: [i64; 2] = [0, 0] }
+fn Went.guess(w: Went) -> [i64; 7] { [w.at[0] + w.by[0], w.at[1] + w.by[1], w.at[2], w.at[3], w.at[4], w.at[5], w.at[6]] }
+fn Went.step(w: Went, to: [i64; 7]) -> i64 {
     let x = (to[0] - w.at[0]).to_f32()
     let y = (to[1] - w.at[1]).to_f32()
     std.f32.floor(std.f32.sqrt(x * x + y * y) + 0.5).to_i64()
 }
-fn Went.go(mut w: Went, to: [i64; 5], known: bool) {
+fn Went.go(mut w: Went, to: [i64; 7], known: bool) {
     w.by = if known { [to[0] - w.at[0], to[1] - w.at[1]] } else { [0, 0] }
     w.at = to
 }
 /// Mirror image `at` of what was laid, as text.
 pub fn soak_text(log: Vec<Drip>, at: u64, group: u64, of: u64) -> str {
-    let o: Vec<u8> = [1]
+    // 1 for a brush without a head, which is always as it was; 2 also tells which way the head lay.
+    let headed = false
+    for d in log { if at < d.lines.len() { for q in d.lines[at] { if q.way.x != 0.0 || q.way.y != 0.0 { headed = true } } } }
+    let wide: u64 = if headed { 7 } else { 5 }
+    let o: Vec<u8> = [if headed { 2 } else { 1 }]
     soak_n(mut o, group)
     soak_n(mut o, at)
     soak_n(mut o, of % 4294967296)
     soak_n(mut o, of / 4294967296)
     soak_n(mut o, log.len())
     // Each bit begins at a point of the one before: it is told which. Of the others only how the way there differs from the way before.
-    let had: Vec<[i64; 5]> = []
+    let had: Vec<[i64; 7]> = []
     for d in log {
         let n = if at < d.lines.len() { d.lines[at].len() } else { 0u64 }
         soak_n(mut o, n * 2 + (if d.start { 1u64 } else { 0u64 }))
         soak_n(mut o, d.due)
-        let v: Vec<[i64; 5]> = []
-        for q in (if n > 0 { d.lines[at].clone() } else { [] }) { v.push([in_steps(q.p.x, SOAK_FINE), in_steps(q.p.y, SOAK_FINE), in_steps(q.h, SOAK_FINE), in_steps(q.s, SOAK_FINE), in_steps(q.f, FORCE)]) }
+        let v: Vec<[i64; 7]> = []
+        for q in (if n > 0 { d.lines[at].clone() } else { [] }) { v.push([in_steps(q.p.x, SOAK_FINE), in_steps(q.p.y, SOAK_FINE), in_steps(q.h, SOAK_FINE), in_steps(q.s, SOAK_FINE), in_steps(q.f, FORCE), in_steps(q.way.x, HEAD_WAY), in_steps(q.way.y, HEAD_WAY)]) }
         let way = Went {}
         for k in 0..n {
             if k == 0 {
@@ -86,7 +94,7 @@ pub fn soak_text(log: Vec<Drip>, at: u64, group: u64, of: u64) -> str {
                 }
             }
             let g = way.guess()
-            for m in 0..5u64 { soak_i(mut o, v[k][m] - g[m] - (if m == 3 { way.step(v[k]) } else { 0i64 })) }
+            for m in 0..wide { soak_i(mut o, v[k][m] - g[m] - (if m == 3 { way.step(v[k]) } else { 0i64 })) }
             way.go(v[k], k > 0)
         }
         if n > 0 { had = move v }
@@ -96,18 +104,19 @@ pub fn soak_text(log: Vec<Drip>, at: u64, group: u64, of: u64) -> str {
 pub fn soak_of(t: str) -> Option<Soak> {
     if t.is_empty() { return .None }
     let q = Bites { b: unpack_px(t, 1 << 24) }
-    if q.b.len() == 0 || q.b[0] != 1 { return .None }
+    if q.b.len() == 0 || q.b[0] != 1 && q.b[0] != 2 { return .None }
+    let wide: u64 = if q.b[0] == 2 { 7 } else { 5 }
     q.at = 1
     let s = Soak { group: q.n(), at: q.n() }
     s.of = q.n()
     s.of += q.n() * 4294967296
     let count = q.n()
-    let had: Vec<[i64; 5]> = []
+    let had: Vec<[i64; 7]> = []
     for _ in 0..count {
         if q.bad { return .None }
         let n = q.n()
         let d = Drip { start: n % 2 == 1, due: q.n(), lines: [[]] }
-        let v: Vec<[i64; 5]> = []
+        let v: Vec<[i64; 7]> = []
         let way = Went {}
         for k in 0..n / 2 {
             if k == 0 {
@@ -120,14 +129,14 @@ pub fn soak_of(t: str) -> Option<Soak> {
                 }
             }
             let g = way.guess()
-            let now: [i64; 5] = [0, 0, 0, 0, 0]
-            for m in 0..5u64 { now[m] = g[m] + q.i() }
+            let now: [i64; 7] = [0, 0, 0, 0, 0, 0, 0]
+            for m in 0..wide { now[m] = g[m] + q.i() }
             now[3] += way.step(now)
             if q.bad { return .None }
             v.push(now)
             way.go(now, k > 0)
         }
-        for e in v { d.lines[0].push(R { p: pt(e[0].to_f32() / SOAK_FINE, e[1].to_f32() / SOAK_FINE), h: e[2].to_f32() / SOAK_FINE, s: e[3].to_f32() / SOAK_FINE, f: e[4].to_f32() / FORCE }) }
+        for e in v { d.lines[0].push(R { p: pt(e[0].to_f32() / SOAK_FINE, e[1].to_f32() / SOAK_FINE), h: e[2].to_f32() / SOAK_FINE, s: e[3].to_f32() / SOAK_FINE, f: e[4].to_f32() / FORCE, way: pt(e[5].to_f32() / HEAD_WAY, e[6].to_f32() / HEAD_WAY) }) }
         if n >= 2 { had = move v }
         s.drips.push(move d)
     }
@@ -140,7 +149,12 @@ pub fn soaked(s: Shape) -> u64 {
         h = (h * 31 + q.a.len() + (if q.closed { 7u64 } else { 3u64 })) % 1000000007
         for a in q.a { for v in [a.p.x, a.p.y, a.i.x, a.i.y, a.o.x, a.o.y, a.w] { h = (h * 1000003 + (in_steps(v, 256.0) + 100000000).to_u64()) % 999999999989 } }
     }
+    // Only there where the pen turned the nib, so older records still fit.
+    if s.brush.nib_turns() { h = (h * 1000003 + (in_steps(s.brush.pen_turn, 4096.0) + 7).to_u64()) % 999999999989 }
     for v in [s.brush.size, s.brush.min_size, s.brush.curve, s.brush.taper_in, s.brush.taper_out] { h = (h * 1000003 + (in_steps(v, 4096.0) + 100000000).to_u64()) % 999999999989 }
+    if s.brush.bend is .Some(q) { for p in [q.lo, q.a, q.b, q.hi] { for v in [p.x, p.y] { h = (h * 1000003 + (in_steps(v, 4096.0) + 100000000).to_u64()) % 999999999989 } } }
+    // How its head is held is in the record; the rest of a head may change, and the same line is laid with the new one.
+    if water_head(s.brush) { if s.brush.head is .Some(e) { for v in [s.brush.angle, e.hold.to_f32() + 1.0, e.trail] { h = (h * 1000003 + (in_steps(v, 4096.0) + 100000000).to_u64()) % 999999999989 } } }
     h
 }
 /// Lays strokes that were painted together, as they were: all of them a bit, then the water, then the next bit.
@@ -152,7 +166,7 @@ fn Pool.again(mut q: Pool, v: Vec<Soak>, like: Vec<Shape>) {
             let d: view Drip = v[i].drips[k]
             let one = Drip { lines: d.lines.clone(), start: d.start }
             let w: Vec<Wash> = [std.mem.replace(mut o[i], Wash {})]
-            q.take(mut w, one, like[i].sc, like[i].brush.wet, like[i].brush.opacity, like[i].brush.size)
+            q.take(mut w, one, like[i].sc, like[i].brush.wet, like[i].brush.opacity, like[i].brush.size, nib_of(like[i].brush, (like[i].seed * 1000.0).to_u64()))
             o[i] = w.remove(0) ?? Wash {}
         }
         for _ in 0..v[0].drips[k].due { q.tick() }

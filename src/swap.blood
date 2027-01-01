@@ -7,8 +7,12 @@ pub fn App.swap_open(mut a: App) {
     a.swap = on
     a.pop = if on { .Brushes } else { .None }
 }
-/// What a line gets from another brush: everything but how thick and strong it is, and which part of a longer line it shows.
-pub fn swapped_brush(old: Brush, new: Brush) -> Brush { homed(Brush { size: old.size, opacity: old.opacity, cut: old.cut, ..new }) }
+/// What a line gets from another brush: everything but how thick and strong it is, how it mixes with what is under it, and which part of a longer line it shows.
+pub fn swapped_brush(old: Brush, new: Brush) -> Brush {
+    let b = homed(Brush { size: old.size, opacity: old.opacity, cut: old.cut, ..new })
+    b.set_mode(old.mode_now())
+    b
+}
 /// Does what was tapped in the library, once the interface is drawn.
 pub fn App.swap_do(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.pop != .Brushes || a.sel.len() == 0 { a.swap = false }
@@ -26,7 +30,7 @@ pub fn App.swap_do(mut a: App) needs { Host, std.tasks.Tasks } {
         if !a.pool[id].sh.stroke { continue }
         let old = a.pool[id].sh.brush
         let b = swapped_brush(old, new)
-        if old.min_size != b.min_size || old.curve != b.curve { for q in mut a.pool[id].sh.paths { press_anew(mut q, old, b) } }
+        if presses_apart(old, b) { for q in mut a.pool[id].sh.paths { press_anew(mut q, old, b) } }
         a.pool[id].sh.new_brush(b)
         n += 1
     }

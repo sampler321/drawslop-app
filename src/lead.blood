@@ -14,8 +14,9 @@ const ONSET: f32 = 30.0 / 75.0
 const LAID: f32 = 66.0 / 75.0
 pub fn Brush.side(b: Brush, t: P) -> Laid {
     let l = t.len()
-    if b.lead <= 0.0 || l <= ONSET { return Laid {} }
-    let x = clampf((l - ONSET) / (LAID - ONSET), 0.0, 1.0)
+    if b.lead <= 0.0 || l <= (if b.reach is .Some(_) { 0.001 } else { ONSET }) { return Laid {} }
+    let x = if b.reach is .Some(r) { r.in_reach(l) } else { clampf((l - ONSET) / (LAID - ONSET), 0.0, 1.0) }
+    if x <= 0.0 { return Laid {} }
     let k = std.f32.pow(x * x * (3.0 - 2.0 * x), 1.25)
     let long = 1.0 + b.lead * (LONGEST - 1.0) * k
     Laid { long: long, way: t.mul(1.0 / l), tone: 1.0 / (1.0 + (long - 1.0) * 0.13), push: 1.0 - 0.55 * k }
@@ -127,22 +128,24 @@ pub fn leaning(name: str, b: Brush) -> Brush {
 /// Does the look of this brush depend on how the pen leans?
 pub fn Brush.leans(b: Brush) -> bool {
     if b.lead > 0.0 { return true }
-    if b.mode != MODE_DAB { return false }
-    let .Some(p) = b.dab.ps else { return b.dab.t_size > 0.0 || b.dab.t_flow > 0.0 || b.dab.aim > 0.5 }
+    // A pen that does not say how it is turned turns its tip by how it leans.
+    if b.mode != MODE_DAB { return b.nib_turns() || b.held_head() >= HOLD_PEN || b.mode == MODE_STAMP && b.held_turns() }
+    let .Some(p) = b.dab.ps else { return b.dab.t_size > 0.0 || b.dab.t_flow > 0.0 || b.dab.aim > 0.5 || b.dab.feels(BY_LEAN) }
     for c in [p.size, p.ang, p.rnd, p.op, p.fl, p.dep, p.fgbg, p.a.sc, p.a.cnt] { if c.c == 3 { return true } }
     false
 }
 /// The width does not follow the lean in even steps, so where the lean changes there have to be more samples than a straight line needs.
-pub fn eased_lean(r: [R]) -> Vec<R> {
+pub fn eased_lean(r: [R], b: Brush) -> Vec<R> {
+    let turns = b.nib_turns()
     let out: Vec<R> = []
     for k in 0..r.len() {
         if k > 0 {
             let a = r[k - 1]
             let z = r[k]
-            let m = clampf(std.f32.ceil(a.t.dist(z.t) / 0.02), 1.0, 100.0).to_u64()
+            let m = hold_steps(a, z, b)
             for j in 1..m {
                 let t = j.to_f32() / m.to_f32()
-                out.push(R { p: a.p.mix(z.p, t), h: mixf(a.h, z.h, t), s: mixf(a.s, z.s, t), a: mixf(a.a, z.a, t), f: mixf(a.f, z.f, t), t: a.t.mix(z.t, t), v: mixf(a.v, z.v, t) })
+                out.push(R { p: a.p.mix(z.p, t), h: mixf(a.h, z.h, t), s: mixf(a.s, z.s, t), a: mixf(a.a, z.a, t), f: mixf(a.f, z.f, t), t: a.t.mix(z.t, t), v: mixf(a.v, z.v, t), g: if turns { mixf(a.g, z.g, t) } else { 0.0 }, k: a.k.mix(z.k, t) })
             }
         }
         out.push(r[k])

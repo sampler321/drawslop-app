@@ -1,0 +1,29 @@
+/// Which version of the app a drawing needs. A file says 1 as long as every version knows all that is in it, and more only when something newer is really used;
+/// a version that reads a higher number than its own says so, because what it does not know is gone when it saves.
+namespace drawslop
+
+/// The highest number this version knows all about.
+pub const FILE_KNOWN: u64 = 2
+pub const NEWER_FILE: str = "Made with a newer Drawslop. Saving here may drop some settings"
+
+/// What a drawing needs to be read whole. Every new field that an older version would lose when it saves has to be asked for here, in the function of what it is in.
+/// A new number in a field that was there, such as a blend mode, does not count: an older version may not show it, but it keeps it.
+pub fn file_needs(d: Doc, shapes: [Shape], tips: [Pic], grains: [Pic]) -> u64 {
+    for s in shapes { if shape_is_new(s) { return 2 } }
+    for l in d.layers { for g in l.groups { if group_is_new(g) { return 2 } } }
+    for v in [tips, grains] { for p in v { if p.tiled.is_some() { return 2 } } }
+    1
+}
+fn shape_is_new(s: Shape) -> bool { brush_is_new(s.brush) || s.twin.len() > 0 || s.leads.is_some() || tells_turn(s) }
+/// How the pen was turned is in the points of a line, see roll.blood.
+fn tells_turn(s: Shape) -> bool {
+    for q in s.paths {
+        for e in q.a { if e.k.is_some() { return true } }
+        for e in q.fs { if e.k.is_some() { return true } }
+    }
+    false
+}
+pub fn brush_is_new(b: Brush) -> bool { b.line.is_some() || b.head.is_some() || b.keep.is_some() || b.small.is_some() || b.dab.gap.is_some() || b.dab.damp.is_some() || b.bend.is_some() || b.reach.is_some() || b.dab.feel.is_some() || b.dab.tinge.is_some() }
+fn group_is_new(g: Group) -> bool { g.live.len() > 0 || g.said.any { t => t.way.len() > 0 } }
+/// What is said when a file was opened, unless there is something more important to know about it.
+fn App.say_opened(mut a: App, s: str) { if a.toast != NEWER_FILE || a.toast_t != a.now { a.say(s) } }

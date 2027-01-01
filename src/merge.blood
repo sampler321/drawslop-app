@@ -156,7 +156,7 @@ pub fn App.merge_bit(mut a: App) needs { Host } {
     let was = a.pool[ids[k]].sh.clone()
     let c = if was.fill { was.fc } else { was.sc }
     a.mark()
-    let n = a.alloc(Shape { paths: move paths, fill: true, fc: c, fc2: was.sc2, stroke: false, seed: was.seed })
+    let n = a.alloc(Shape { paths: move paths, fill: true, fc: c, fc2: was.sc2, stroke: false, seed: was.seed, mix: if was.mode() > 0 { Option.Some(was.mode()) } else { .None } })
     let by: Vec<Vec<u64>> = Vec.filled(ids.len(), [])
     by[k] = [n]
     a.swap_all(ids, by)

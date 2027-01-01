@@ -1,0 +1,75 @@
+/// Room for the colours of oil strokes. They all lie in one picture on the graphics card (OilSheet in oil.blood), which is handed out from top to bottom.
+/// When it is full, strokes that are gone give their places back; when that isn't enough, all keep their colours a little further apart along the line.
+namespace drawslop
+
+/// The colours of a stroke as they lie in that picture: every one of them, or so many fewer when there is little room.
+fn fewer_colours(move px: Vec<u8>, thin: u64) -> Vec<u8> {
+    let n = px.len() / (TRACKS * 4)
+    if thin < 2 || n < 3 { return px }
+    let m = (n + thin - 1) / thin
+    oil_part(px, 0.0, (n - 1).to_f32(), if m < 2 { 2 } else { m })
+}
+/// Hands out all places anew.
+pub fn App.oil_sweep(mut a: App) {
+    let thin = a.oils.thin
+    let need: u64 = 0
+    let ids: Vec<u64> = []
+    for i in 0..a.pool.len() {
+        let was = a.pool[i].oil
+        a.pool[i].oil = OilAt {}
+        if a.pool[i].free || a.pool[i].sh.brush.mode != MODE_OIL || a.pool[i].sh.oil.is_empty() || was.n == 0 { continue }
+        ids.push(i)
+        need += was.n
+    }
+    // Room for a third more than there is now, or this would come back with every stroke. Shelves are never quite full.
+    if need * 4 / 3 > OIL_W * (a.oils.most / TRACKS) * 9 / 10 && thin < 16 { thin = thin * 2 }
+    let fresh = a.oils.turn + 1
+    a.oils = OilSheet { thin: thin, turn: fresh, most: a.oils.most }
+    a.oil_room.clear()
+    a.oil_live.clear()
+    a.oil_tall = 0
+    for i in ids {
+        a.oil_lay(i)
+        a.oil_shape_row(i)
+    }
+}
+/// Puts a stroke's colours where it has its place, or gives it one. False when there is no room.
+fn App.oil_lay(mut a: App, i: u64) -> bool {
+    let px = fewer_colours(oil_px(a.pool[i].sh.oil), a.oils.thin)
+    let n = px.len() / (TRACKS * 4)
+    let at = a.pool[i].oil
+    if at.n != n || n == 0 {
+        at = a.oils.take(n)
+        a.pool[i].oil = at
+    }
+    if at.n > 0 { a.oils.put(at, px, 0, n) }
+    at.n > 0 || n == 0
+}
+/// Samples of a brush with two colours show both: those lie in the picture too, two places for each pair of colours that is on the screen.
+const DUOS: u64 = 4
+pub fn App.oil_sample_row(mut a: App, c: Col, c2: Col, b: Brush, seed: f32) -> GShape {
+    let two = if b.head is .Some(h) { h.two } else { false }
+    if !two { return oil_row(c, b, seed, 0, 0, 0, 0) }
+    let key = c.pack().to_u64() * 4294967296 + c2.pack().to_u64()
+    if a.oils.duo.n == 0 { a.oils.duo = a.oils.take(DUOS * 2) }
+    let all = a.oils.duo
+    if all.n == 0 { return oil_row(c, b, seed, 0, 0, 0, 0) }
+    let k = DUOS
+    for i in 0..a.oils.duo_keys.len() { if a.oils.duo_keys[i] == key { k = i } }
+    if k == DUOS {
+        k = a.oils.duo_next
+        a.oils.duo_next = (k + 1) % DUOS
+        while a.oils.duo_keys.len() <= k { a.oils.duo_keys.push(0) }
+        a.oils.duo_keys[k] = key
+        let o = Carry.start(Brush { size: 1.0 }, c, 0.37)
+        o.load_two(c2, false)
+        let px: Vec<u8> = []
+        for _ in 0..2u64 { for j in 0..TRACKS {
+            let q = from_pig([o.c[j * 3], o.c[j * 3 + 1], o.c[j * 3 + 2]])
+            for v in [q.r, q.g, q.b, 0.0] { px.push(oil_byte(v)) }
+        } }
+        a.oils.put(OilAt { x: all.x + k * 2, n: 2, ..all }, px, 0, 2)
+        a.frames = 3
+    }
+    oil_row(c, b, seed, all.x + k * 2, all.y, 2, a.oils.h)
+}

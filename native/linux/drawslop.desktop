@@ -7,7 +7,7 @@ Exec=drawslop %f
 Icon=drawslop
 Terminal=false
 Categories=Graphics;VectorGraphics;2DGraphics;
-MimeType=application/x-drawslop;image/svg+xml;
+MimeType=application/x-drawslop;application/x-drawslop-brushes;application/x-procreate-brushes;image/svg+xml;
 StartupWMClass=drawslop
 # Where there are two graphics cards the fast one is asked for. To have the other: take these two lines out.
 PrefersNonDefaultGPU=true
