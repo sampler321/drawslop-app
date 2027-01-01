@@ -17,6 +17,9 @@ L="$T/data/Previews/$(sed 's/.*"pic":"\([^"]*\)".*/\1/' "$T/data/Previews/last.j
 for f in "png 894 129 441" "psd 1064 179 441" "svg 1140 129 418" "slop 1140 179 279"; do
     set -- $f; { echo "wait 1000"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 20000"; echo "snap $O/$1-after.png"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
 done
+# Keys pressed for real, in the menu (undo, redo, select all) and not in it (the list of keys): the app hears each of them once. They all came twice once.
+printf 'wait 2000\nreal z 6 0\nreal z 6 1\nreal a 0 0\nreal k 40 0\nwait 500\n' > "$T/k.txt"; run "$T/k.txt" ""
+grep "^REAL" "$O/log.txt" || true; [ "$(grep -c "^REAL.*: heard 1 times" "$O/log.txt")" = 4 ] || { echo "a key of the menu works more than once, or not at all"; exit 1; }
 # Names in other scripts: two brush sets, whose letters the system's own fonts have to give. letters.png is to be looked at.
 mkdir -p "$T/data/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$T/data/Brushes/$n.slopbrush"; done
 { echo "wait 3000"; tap 410 26; echo "wait 1500"; tap 200 310; echo "wait 1000"; echo "snap $O/letters.png"; echo "wait 800"; } > "$T/l.txt"; run "$T/l.txt" ""

@@ -7,7 +7,8 @@ extern "C" int blood_main(int,char**,char**);
 static NSWindow*W;static std::atomic<bool>leaving_{false};static std::atomic<float>newDpi{0};
 static void onMain(void(^b)(void)){if(NSThread.isMainThread)b();else dispatch_async(dispatch_get_main_queue(),b);}
 static NSString*dataDir(){static NSString*d;static dispatch_once_t o;dispatch_once(&o,^{const char*e=getenv("DS_DATA");d=e&&*e?@(e):[NSHomeDirectory() stringByAppendingPathComponent:@"Drawslop"];[NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];});return d;}
-static void say(uint32_t kind,uint32_t key=0,uint32_t flags=0){DsEv e={};e.kind=kind;e.key=key;e.flags=flags;e.t=nowms();if(kind==8){e.x=cwWant;e.y=chWant;}post(e);}
+static std::atomic<int>heard{0}; // keys that went to the app, for the tests
+static void say(uint32_t kind,uint32_t key=0,uint32_t flags=0){DsEv e={};if(kind==5)heard++;e.kind=kind;e.key=key;e.flags=flags;e.t=nowms();if(kind==8){e.x=cwWant;e.y=chWant;}post(e);}
 static uint32_t mods(NSEventModifierFlags m){return(m&(NSEventModifierFlagControl|NSEventModifierFlagCommand)?8:0)|(m&NSEventModifierFlagShift?16:0)|(m&NSEventModifierFlagOption?32:0);}
 /// The number Windows gives a key. Letters go by what the keyboard types, or by their place where it types another alphabet; the rest by their place.
 static uint32_t vk(NSEvent*e){NSString*s=e.charactersIgnoringModifiers.uppercaseString;unichar c=s.length?[s characterAtIndex:0]:0;if(c>='A'&&c<='Z')return c;
@@ -68,7 +69,8 @@ static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say
  if(typing_&&!(e.modifierFlags&NSEventModifierFlagCommand))[self interpretKeyEvents:@[e]];}
 -(void)keyUp:(NSEvent*)e{if(uint32_t k=vk(e))say(6,k,mods(e.modifierFlags));}
 -(void)flagsChanged:(NSEvent*)e{NSEventModifierFlags now=e.modifierFlags;const struct{NSEventModifierFlags f;uint32_t k;}q[]={{NSEventModifierFlagShift,16},{NSEventModifierFlagControl|NSEventModifierFlagCommand,17},{NSEventModifierFlagOption,18}};for(auto&x:q){bool a=was&x.f,b=now&x.f;if(a!=b)say(b?5:6,x.k,mods(now));}was=now;}
--(BOOL)performKeyEquivalent:(NSEvent*)e{if(self.window.firstResponder!=self||!(e.modifierFlags&NSEventModifierFlagCommand)||[NSApp.mainMenu performKeyEquivalent:e])return[super performKeyEquivalent:e];[self keyDown:e];return YES;}
+// What the menu did is done: with NO for an answer the system asks the menu once more, and every one of its keys worked twice.
+-(BOOL)performKeyEquivalent:(NSEvent*)e{if(self.window.firstResponder!=self||!(e.modifierFlags&NSEventModifierFlagCommand))return[super performKeyEquivalent:e];if([NSApp.mainMenu performKeyEquivalent:e])return YES;[self keyDown:e];return YES;}
 -(void)insertText:(id)t{NSString*s=[t isKindOfClass:NSAttributedString.class]?[t string]:t;for(NSUInteger i=0;i<s.length;i++){unichar c=[s characterAtIndex:i];if(c>=32&&c!=127&&(c<0xF700||c>0xF8FF))say(13,c);}}
 -(void)insertNewline:(id)s{say(13,13);}
 -(void)deleteBackward:(id)s{say(13,8);}
@@ -117,6 +119,10 @@ static void gaps(){if(!tests)return;static double was;const double t=CACurrentMe
 static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep((useconds_t)(ms*1000));continue;}
   if(sscanf(b,"stat %399s",w)==1){static double ms_,px_;const double m=chipMs,x=chipPx;printf("STAT %s: the chip was busy for %.0f ms, %.0f million brush pixels\n",w,m-ms_,(x-px_)/1e6);{std::lock_guard<std::mutex>g(gapM);std::sort(gapV.begin(),gapV.end());if(size_t k=gapV.size())printf("GAPS %s: %zu pictures, usual %.1f ms, of ten the slowest %.1f, longest %.1f; speed %.2f\n",w,k,gapV[k/2],gapV[k*9/10],gapV[k-1],pace()/1e6);gapV.clear();}if(waits.n)printf("WAITS %s: %d rounds, %d late; each %.2f ms work (of these %.2f for one of %d pictures to draw in, longest %.2f), %.2f for the screen, %.2f for the chip\n",w,waits.n,waits.late,waits.work/waits.n,waits.drawn?waits.next/waits.drawn:0,waits.drawn,waits.most,waits.tick/waits.n,waits.chip/waits.n);waits={};fflush(stdout);ms_=m;px_=x;continue;}
   if(!strncmp(b,"anew",4)){bad=2;continue;} // as after a failed frame: all is made again, to compare with
+  // A key pressed for real, through all that the system does with it: "real z 6 0" is Command Z, its place on the keyboard, and 1 for Shift. Says how often the app heard it.
+  {unsigned code,sh;if(sscanf(b,"real %399s %u %u",w,&code,&sh)==3){const int n=heard;NSString*c=@(w);dispatch_sync(dispatch_get_main_queue(),^{[W makeFirstResponder:C];
+    [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand|(sh?NSEventModifierFlagShift:0) timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:W.windowNumber context:nil characters:c charactersIgnoringModifiers:c isARepeat:NO keyCode:(unsigned short)code]];});
+    usleep(300000);printf("REAL %s%s: heard %d times\n",sh?"Shift ":"",w,heard-n);fflush(stdout);continue;}}
   if(sscanf(b,"snap %399s",w)==1){{std::lock_guard<std::mutex>g(sm);snapTo=@(w);}dispatch_semaphore_signal(wake);dispatch_semaphore_wait(snapped,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC));continue;}
   if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)<7)continue;e.t=nowms();post(e);if(e.kind==2)usleep(4000);}
  fclose(f);printf("SCRIPT done\n");fflush(stdout);say(9);}
