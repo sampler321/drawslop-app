@@ -1,0 +1,130 @@
+namespace drawslop
+
+/// A row from `x0` to `x1` beside the middle of the list, in steps, `slant` down for each dot sideways.
+fn swipe_by(mut a: App, dev: u32, y: f32, x0: f32, x1: f32, slant: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let z = a.book.z
+    a.now += 500.0
+    drag_at(mut a, 1, dev, z.x + x0, z.y + y)
+    for k in 1..=10u64 {
+        a.now += 12.0
+        let u = (x1 - x0) * k.to_f32() / 10.0
+        drag_at(mut a, 2, dev, z.x + x0 + u, z.y + y + std.f32.abs(u) * slant)
+    }
+    a.now += 12.0
+    drag_at(mut a, 3, dev, z.x + x1, z.y + y + std.f32.abs(x1 - x0) * slant)
+}
+fn swipe_tap(mut a: App, y: f32, right: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let z = a.book.z
+    a.now += 500.0
+    drag_at(mut a, 1, 2, z.x + z.w - right, z.y + y)
+    a.now += 60.0
+    drag_at(mut a, 3, 2, z.x + z.w - right, z.y + y)
+    // As the app does after every tap.
+    a.hot = 0
+    a.build_ui()
+}
+test "a row that is swiped to the right is picked along, and once more it is not" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [0u32, 1, 2] {
+            let a = stacked(4)
+            let steps = a.undo.len()
+            a.cur = 3
+            // The rows are D, C, B, A.
+            swipe_by(mut a, dev, 62.0 * 2.5, 110.0, 220.0, 0.1)
+            assert a.has_picked(3) && a.has_picked(1) && a.many_layers().len() == 2 && a.swipe.row.is_none() && a.swipe.open.is_none()
+            swipe_by(mut a, dev, 62.0 * 2.5, 110.0, 220.0, 0.1)
+            assert !a.has_picked(1) && a.undo.len() == steps && stack_of(a) == "ABCD"
+            // Not far enough: nothing.
+            swipe_by(mut a, dev, 62.0 * 3.5, 110.0, 150.0, 0.0)
+            assert !a.has_picked(0) && a.cur == 3 && a.drag == .None && !a.down
+        }
+    }
+}
+test "swiped to the left a row shows lock, copy and delete, and only a tap on one of them does something" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        let steps = a.undo.len()
+        a.cur = 3
+        swipe_by(mut a, 2, 62.0 * 2.5, 220.0, 90.0, 0.1)
+        assert a.swipe.open.is_some() && a.undo.len() == steps && a.cur == 3 && stack_of(a) == "ABCD"
+        // Lock.
+        swipe_tap(mut a, 62.0 * 2.5, 140.0)
+        assert a.doc.layers[1].locked && a.undo.len() == steps + 1 && a.cur == 3 && a.swipe.open.is_none() && a.many_layers().len() == 0 && a.doc.layers[1].visible
+        // A locked one is not deleted.
+        swipe_by(mut a, 2, 62.0 * 2.5, 220.0, 90.0, 0.1)
+        swipe_tap(mut a, 62.0 * 2.5, 36.0)
+        assert stack_of(a) == "ABCD" && a.undo.len() == steps + 1
+        swipe_by(mut a, 2, 62.0 * 2.5, 220.0, 90.0, 0.1)
+        swipe_tap(mut a, 62.0 * 2.5, 140.0)
+        assert !a.doc.layers[1].locked
+        // Delete, and the layer in use stays in use.
+        swipe_by(mut a, 2, 62.0 * 2.5, 220.0, 90.0, 0.1)
+        swipe_tap(mut a, 62.0 * 2.5, 36.0)
+        assert stack_of(a) == "ACD" && a.doc.layers[a.cur].name == "D" && a.undo.len() == steps + 3
+        a.do_undo()
+        assert stack_of(a) == "ABCD"
+        // Copy, right above it.
+        a.build_ui()
+        swipe_by(mut a, 2, 62.0 * 2.5, 220.0, 90.0, 0.1)
+        swipe_tap(mut a, 62.0 * 2.5, 88.0)
+        assert a.doc.layers.len() == 5 && a.doc.layers[2].name == "B copy" && a.cur == 2
+        // It may begin on the pencil of the layer in use, or on an eye.
+        for from in [225.0f32, 262.0] {
+            let e = stacked(2)
+            swipe_by(mut e, 2, 31.0, from, from - 130.0, 0.0)
+            assert e.swipe.open.is_some() && e.naming.what == 0 && e.doc.layers[1].visible
+        }
+        // A tap beside the buttons puts them away, and the last layer stays.
+        let b = stacked(1)
+        swipe_by(mut b, 2, 31.0, 220.0, 90.0, 0.0)
+        swipe_tap(mut b, 31.0, 36.0)
+        assert b.doc.layers.len() == 1 && b.toast == "One layer has to stay" && b.swipe.open.is_none()
+        swipe_by(mut b, 2, 31.0, 220.0, 90.0, 0.0)
+        swipe_tap(mut b, 31.0, 200.0)
+        assert b.swipe.open.is_none() && b.doc.layers.len() == 1 && !b.doc.layers[0].locked
+    }
+}
+test "a slanted pull still scrolls the list or moves the row, a folder is swiped as one, and holding a button of the strip does no more than a tap" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(12)
+        let was = a.scroll[1]
+        a.scroll[1] = 100.0
+        a.build_ui()
+        swipe_by(mut a, 2, 200.0, 200.0, 120.0, 1.0)
+        assert a.swipe.open.is_none() && a.scroll[1] != 100.0 && was >= 0.0
+        // With the mouse down the list: the row goes along.
+        let b = stacked(4)
+        swipe_by(mut b, 0, 31.0, 150.0, 140.0, 12.0)
+        assert stack_of(b) != "ABCD" && b.swipe.open.is_none()
+        // A row under the strip is not reached: holding where its eye is shows no layer by itself.
+        let c = stacked(3)
+        swipe_by(mut c, 2, 31.0, 220.0, 90.0, 0.0)
+        let z = c.book.z
+        drag_at(mut c, 1, 2, z.x + z.w - 36.0, z.y + 31.0)
+        for _ in 0..30u64 {
+            c.now += 30.0
+            drag_at(mut c, 2, 2, z.x + z.w - 36.0, z.y + 31.0)
+        }
+        assert c.doc.layers[0].visible && c.doc.layers[1].visible && c.doc.layers.len() == 3 && c.book.lay.is_none()
+        drag_at(mut c, 3, 2, z.x + z.w - 36.0, z.y + 31.0)
+        assert c.doc.layers[0].visible && c.doc.layers[1].visible
+        // A folder with two layers in it.
+        let f = stacked(4)
+        f.book.many = [f.doc.layers[1].tex, f.doc.layers[2].tex]
+        f.folder_many()
+        f.choose(false)
+        f.book.many.clear()
+        f.cur = 0
+        f.build_ui()
+        f.build_ui()
+        let row = 0.0f32
+        for r in f.book.rows { if r.kind == FOLDER { row = r.y + 22.0 } }
+        let n = f.undo.len()
+        assert row > 0.0
+        swipe_by(mut f, 2, row, 200.0, 70.0, 0.0)
+        swipe_tap(mut f, row, 36.0)
+        assert stack_of(f) == "AD" && f.undo.len() == n + 1 && f.doc.layers[f.cur].name == "A"
+        f.do_undo()
+        assert stack_of(f) == "ABCD"
+    }
+}

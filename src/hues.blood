@@ -1,0 +1,283 @@
+/// The colours of a drawing: which there are and how much of each, and the ways to give all of them others that go together: a harmony round the colour
+/// wheel, or the colours of a palette. Nothing here changes a drawing, see tint.blood for that.
+namespace drawslop
+
+/// A head that is as near as this to a larger one goes along with it, once there are more colours than swatches.
+const HEADS_APART: f32 = 0.12
+
+/// Colours as they are counted, each with how much of the page it covers.
+struct Tally { at: Map<u32, u64> = Map.new(), all: Vec<u32> = [], much: Vec<f32> = [] }
+fn solid_key(c: Col) -> u32 { Col { a: 1.0, ..c }.pack() }
+fn Tally.add(mut t: Tally, c: Col, much: f32) {
+    if c.a <= 0.0 { return }
+    let k = solid_key(c)
+    if t.at.lookup(k) is .Some(i) {
+        t.much[i] += much
+        return
+    }
+    t.at.insert(k, t.all.len())
+    t.all.push(k)
+    t.much.push(much)
+}
+/// The swatches, the largest first. Up to sixteen colours each have their own; of more, those that differ most clearly, and the rest goes with the nearest.
+fn Tally.kin(t: Tally) -> Kin {
+    let k = Kin { all: t.all.clone() }
+    let n = t.all.len()
+    let near: Vec<f32> = Vec.filled(n, 9.0)
+    k.to = Vec.filled(n, 0)
+    let least = if n > SWATCH_MOST { HEADS_APART } else { 0.0 }
+    for h in 0..SWATCH_MOST {
+        let best = n
+        for i in 0..n { if near[i] > least && (best == n || t.much[i] > t.much[best]) { best = i } }
+        if best == n { break }
+        let c = t.all[best]
+        k.heads.push(c)
+        for i in 0..n {
+            let e = apart(c, t.all[i])
+            if e < near[i] {
+                near[i] = e
+                k.to[i] = h
+            }
+        }
+    }
+    k
+}
+/// Whether a shape has colours that can become others: not what takes paint away or only moves it, and not the mark of a hidden group.
+fn has_inks(s: Shape) -> bool { !(s.wipe || erases(s) || smears(s) || is_gap(s)) }
+/// Whether a brush shows the colours of its own artwork, not that of the stroke.
+fn art_inks(s: Shape, art: Vec<Art>) -> bool { s.stroke && has_own(s.brush, art) && !s.brush.mine }
+/// How much a fill covers, near enough.
+fn fill_much(s: Shape, box: f32) -> f32 {
+    if !s.tex.is_empty() { return box }
+    let sum: f32 = 0.0
+    for p in s.paths {
+        let n = p.a.len()
+        let e: f32 = 0.0
+        for i in 0..n { e += p.a[i].p.cross(p.a[(i + 1) % n].p) }
+        sum += std.f32.abs(e) * 0.5
+    }
+    // Two corners that bulge, or a shape that crosses itself, say little: then a part of its box.
+    fmin(fmax(sum, box * 0.05), box)
+}
+/// Counts the colours that can be seen in these shapes.
+fn App.tally(a: App, ids: [u64]) -> Tally {
+    let t = Tally {}
+    // What artwork is made of is asked once for each.
+    let arts: Map<u64, Kin> = Map.new()
+    for id in ids {
+        let e: view Ent = a.pool[id]
+        let s: view Shape = e.sh
+        if !has_inks(s) || s.burn.len() > 0 { continue }
+        let w = fmax(e.hi.x - e.lo.x, 0.0)
+        let h = fmax(e.hi.y - e.lo.y, 0.0)
+        let box = fmax(w * h, 0.01)
+        if s.fill || !s.tex.is_empty() {
+            let m = fill_much(s, box)
+            if s.grad.kind > 0 && s.grad.stops.len() > 0 { for q in s.grad.stops { t.add(q.c, m / s.grad.stops.len().to_f32()) } } else {
+                t.add(s.fc, m)
+                if s.tex.is_empty() && look_two(s.flook) > 0 { t.add(s.fc2, m * 0.5) }
+            }
+        }
+        if s.stroke {
+            let m = fmin((w + h) * fmax(s.brush.size, 0.1), box + 0.01)
+            if art_inks(s, a.art) {
+                let at = s.brush.tip - 6
+                if !arts.contains(at) { arts.insert(at, kin_of(a.art[at])) }
+                let k = arts.lookup(at) ?? Kin {}
+                // The heads come first, each of them less than the one before.
+                let n: f32 = 1.0
+                for c in k.heads {
+                    t.add(unpacked(swapped(a.art[at].swap, c)), m * 0.5 / n)
+                    n += 1.0
+                }
+                for c in k.all { t.add(unpacked(swapped(a.art[at].swap, c)), 0.0) }
+            } else { if takes_colour(s.brush, a.art) {
+                t.add(s.sc, m)
+                if brush_two(s.brush, a.art) > 0 || oil_two(s.brush) { t.add(s.sc2, m * 0.3) }
+            } }
+        }
+    }
+    t
+}
+/// All of the drawing that can be changed: what shows and isn't locked.
+fn App.open_shapes(a: App) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for l in 0..a.doc.layers.len() { if a.doc.layers[l].visible && !a.doc.layers[l].ghost && !a.doc.layers[l].locked { v.append_copy(a.free_items(l)) } }
+    v
+}
+
+// ---- Harmony
+pub const HARMONIES: [str; 6] = ["One hue", "Neighbours", "Opposites", "Split", "Three apart", "Four apart"]
+/// Where on the wheel the hues of a harmony lie, counted from its first.
+fn harmony_hues(how: u64) -> Vec<f32> {
+    match how {
+        1 => [0.0]
+        2 => [0.0, 0.0833333, 0.9166667]
+        3 => [0.0, 0.5]
+        4 => [0.0, 0.4166667, 0.5833333]
+        5 => [0.0, 0.3333333, 0.6666667]
+        6 => [0.0, 0.25, 0.5, 0.75]
+        _ => []
+    }
+}
+fn round_wheel(h: f32) -> f32 { h - std.f32.floor(h) }
+/// Another hue, as light to the eye as before: yellow that becomes blue would be much darker else, and the drawing would lose its light and shade.
+fn with_hue(c: Col, h: f32) -> Col {
+    let q = c.to_hsv()
+    let o = hsv(round_wheel(h), q.1, q.2)
+    let was = lightness(c)
+    let now = lightness(o)
+    let r = if now > was { o.mix(Col {}, 1.0 - was / fmax(now, 0.0001)) } else { o.mix(Col { r: 1.0, g: 1.0, b: 1.0 }, (was - now) / fmax(1.0 - now, 0.0001)) }
+    Col { a: c.a, ..r }
+}
+/// Whether a colour has a hue that anyone sees.
+fn is_strong(c: Col) -> bool {
+    let q = c.to_hsv()
+    q.1 > 0.08 && q.2 > 0.08
+}
+/// The colours in a harmony. Hues that lie together stay together: the wheel is cut where the widest gaps are, and each part gets one hue. The first is
+/// that of a colour that is kept, or else of the largest. Grey, black and white stay. `mix` hands the hues out in another order.
+fn in_harmony(v: [Col], kept: [bool], how: u64, mix: u64) -> Vec<Option<Col>> {
+    let out: Vec<Option<Col>> = Vec.filled(v.len(), .None)
+    let offs = harmony_hues(how)
+    let n = offs.len()
+    // From red round the wheel.
+    let order: Vec<u64> = []
+    let first: Option<u64> = .None
+    for i in 0..v.len() { if is_strong(v[i]) {
+        if first.is_none() || kept[i] && !kept[first ?? 0] { first = .Some(i) }
+        let h = v[i].to_hsv().0
+        let k: u64 = 0
+        while k < order.len() && v[order[k]].to_hsv().0 <= h { k += 1 }
+        order.insert(k, i) ?? ()
+    } }
+    let lead = first ?? return out
+    if n == 0 { return out }
+    let base = v[lead].to_hsv().0
+    let m = order.len()
+    // A cut lies behind a colour: between it and the next one.
+    let cut: Vec<bool> = Vec.filled(m, false)
+    for _ in 0..n {
+        let best = m
+        let wide: f32 = 0.04
+        for k in 0..m {
+            if cut[k] { continue }
+            let g = v[order[(k + 1) % m]].to_hsv().0 - v[order[k]].to_hsv().0
+            if k + 1 == m { g += 1.0 }
+            if g > wide {
+                wide = g
+                best = k
+            }
+        }
+        if best == m { break }
+        cut[best] = true
+    }
+    // Round the wheel from where the part of the first colour begins.
+    let from: u64 = 0
+    for k in 0..m { if order[k] == lead { from = k } }
+    for _ in 0..m { if cut[(from + m - 1) % m] { break } else { from = (from + m - 1) % m } }
+    let part: u64 = 0
+    for z in 0..m {
+        let k = (from + z) % m
+        let i = order[k]
+        let h = round_wheel(base + offs[(part + mix) % n])
+        let gap = std.f32.abs(h - v[i].to_hsv().0)
+        if gap > 0.002 && gap < 0.998 { out[i] = .Some(with_hue(v[i], h)) }
+        if cut[k] { part += 1 }
+    }
+    out
+}
+
+// ---- Palette
+/// The colours of a palette for these, by how light they are: what was lighter than another stays so, and two colours stay two as long as the palette has enough.
+fn by_palette(v: [Col], kept: [bool], pal: [Col]) -> Vec<Option<Col>> {
+    let out: Vec<Option<Col>> = Vec.filled(v.len(), .None)
+    let from: Vec<u64> = []
+    for i in 0..v.len() { if !kept[i] {
+        let k: u64 = 0
+        while k < from.len() && lightness(v[from[k]]) <= lightness(v[i]) { k += 1 }
+        from.insert(k, i) ?? ()
+    } }
+    let to: Vec<Col> = []
+    for c in pal {
+        let twin = false
+        for q in to { if alike(q, c) { twin = true } }
+        if twin { continue }
+        let k: u64 = 0
+        while k < to.len() && lightness(to[k]) <= lightness(c) { k += 1 }
+        to.insert(k, Col { a: 1.0, ..c }) ?? ()
+    }
+    let n = from.len()
+    let m = to.len()
+    if n == 0 || m == 0 { return out }
+    // The least that all of them together are off, for the first i colours with the last of them on place j.
+    let twice = m < n
+    let way: Vec<Vec<u64>> = []
+    let sum: Vec<f32> = Vec.filled(m, 0.0)
+    for i in 0..n {
+        let c = v[from[i]]
+        let now: Vec<f32> = []
+        let back: Vec<u64> = []
+        let best: f32 = 1.0e9
+        let at: u64 = 0
+        for j in 0..m {
+            if i > 0 && !twice && j > 0 && sum[j - 1] < best {
+                best = sum[j - 1]
+                at = j - 1
+            }
+            let least = if i == 0 { 0.0 } else { best }
+            let prev = at
+            if i > 0 && twice {
+                // Once more the same one is possible, but the next is better.
+                if sum[j] + 0.25 < least {
+                    least = sum[j] + 0.25
+                    prev = j
+                }
+                if sum[j] < best {
+                    best = sum[j]
+                    at = j
+                }
+            }
+            now.push(fmin(least + std.f32.abs(lightness(c) - lightness(to[j])) + apart(c.pack(), to[j].pack()) * 0.1, 1.0e9))
+            back.push(prev)
+        }
+        sum = move now
+        way.push(move back)
+    }
+    let j: u64 = 0
+    for k in 1..m { if sum[k] < sum[j] { j = k } }
+    for z in 0..n {
+        let i = n - 1 - z
+        out[from[i]] = .Some(to[j])
+        j = way[i][j]
+    }
+    out
+}
+
+// ---- Words
+fn hue_words(id: u64) -> (str, str) {
+    if id >= 622010 && id < 622030 { return said("One of the colours", "Tap it to choose another one. Everything that has this colour follows.") }
+    if id >= 622070 && id < 622080 { return said("Ready colours", "Tap one to use it here. The first is the colour you paint with.") }
+    match id {
+        622000 | 622001 => said("Colours of the drawing", "Shows all colours of your drawing. Change one everywhere, or give the whole drawing other colours.")
+        622030 => said("Adjust", "Gives all colours another hue, strength or lightness.")
+        622031 => said("Harmony", "Gives the drawing colours that go well together. Light stays light and dark stays dark.")
+        622032 => said("Palette", "Gives the drawing the colours of one of your palettes.")
+        622040 => said("One hue", "Everything in shades of one colour. Tap it again to switch it off.")
+        622041 => said("Neighbours", "Colours that lie side by side on the wheel. Calm.")
+        622042 => said("Opposites", "Two colours from opposite sides of the wheel. Strong.")
+        622043 => said("Split", "One colour, and the two beside its opposite.")
+        622044 => said("Three apart", "Three colours, evenly round the wheel. Lively.")
+        622045 => said("Four apart", "Four colours, evenly round the wheel. Colourful.")
+        622046 => said("Mix", "Hands the same colours out in another order.")
+        622050 => said("Palette before", "Shows the palette before this one.")
+        622051 => said("Next palette", "Shows the next palette.")
+        622052 => said("Use these colours", "Light colours become the light ones of the palette, dark ones the dark ones. Tap it again to switch it off.")
+        622060 => said("Light and strength", "Drag to make the colour lighter, darker, brighter or greyer.")
+        622061 => said("Kind of colour", "Drag to choose red, yellow, green, blue and all between them.")
+        622062 => said("Keep this colour", "On: it stays like this, whatever you do to the others. Off: it goes along with them.")
+        622063 => said("Back", "Goes back to all colours.")
+        622080 => said("Colour wheel", "The dots are the colours of your drawing. Drag to turn all of them.")
+        _ => said("", "")
+    }
+}

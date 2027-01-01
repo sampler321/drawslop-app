@@ -9,7 +9,7 @@ as 0.1.1 "$I"; as 0.1.2 "$T/new/Drawslop.app"; (cd "$T/new"; ditto -c -k --keepP
 echo "mac 0.1.2 $(shasum -a 256 "$T/new.zip" | cut -d' ' -f1) file://$T/new.zip" > "$T/latest.txt"
 S=${SCALE:-$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.mainScreen.backingScaleFactor')}
 tap() { awk -v s="$S" -v x="$1" -v y="$2" 'BEGIN{printf "10 0 1 0 %g %g 0\n1 0 1 0 %g %g 0.5\n3 0 1 0 %g %g 0.5\nwait 700\n",x*s,y*s,x*s,y*s,x*s,y*s}'; }
-{ echo "wait 5000"; tap 1208 26; echo "snap $O/update-1.png"; tap 1100 433; echo "wait 4000"; echo "snap $O/update-2.png"; tap 1100 433; echo "wait 9000"; echo "snap $O/update-3.png"; tap 1100 433; echo "wait 2000"; } > "$T/s.txt"
+{ echo "wait 5000"; tap 1208 26; echo "snap $O/update-1.png"; tap 1100 665; echo "wait 4000"; echo "snap $O/update-2.png"; tap 1100 665; echo "wait 9000"; echo "snap $O/update-3.png"; tap 1100 665; echo "wait 2000"; } > "$T/s.txt"
 DS_DATA="$T/data" DS_SIZE=1280x800 DS_SCRIPT="$T/s.txt" DS_UPDATE="file://$T/latest.txt" "$I/Contents/MacOS/Drawslop" > "$O/update.txt" 2>&1 & X=$!
 i=0; while kill -0 $X 2>/dev/null; do sleep 1; i=$((i+1)); [ $i -lt 90 ] || { echo "it does not close"; tail -20 "$O/update.txt"; exit 1; }; done
 i=0; while [ "$(is)" != 0.1.2 ] || ! pgrep -f "$I/Contents/MacOS/Drawslop" > /dev/null; do sleep 1; i=$((i+1)); [ $i -lt 40 ] || { echo "after the update: version $(is), running: $(pgrep -f "$I/Contents/MacOS/Drawslop" || echo no)"; ls "$T/Applications"; tail -20 "$O/update.txt"; exit 1; }; done

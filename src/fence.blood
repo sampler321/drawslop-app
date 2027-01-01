@@ -41,7 +41,7 @@ priv fn App.keep_own(mut a: App, id: u64) {
     if a.fence.kept[id].own.len() > 0 { return }
     let s = a.pool[id].sh.clone()
     let v: Vec<Vec<P>> = []
-    for r in ink_rings_by(s, 0.0, 0.12, 2) { v.push(thinned(r, 0.04)) }
+    for r in ink_rings_by(unbroken(s), 0.0, 0.12, 2) { v.push(thinned(r, 0.04)) }
     a.fence.kept[id].own = move v
 }
 /// Strokes that rub out, each with its layer and its place there.
@@ -59,7 +59,7 @@ pub fn App.keep_rings(mut a: App, id: u64) {
     if a.fence.kept[id].ver == a.pool[id].ver { return }
     let s = a.pool[id].sh.clone()
     let g = if erases(s) { 0.0 } else { fence_gap(a) }
-    let r: Vec<Vec<P>> = if s.stroke { ink_rings_by(s, g, 0.12, 2) } else { tidy(rings(s, 0.12)) }
+    let r: Vec<Vec<P>> = if s.stroke { ink_rings_by(unbroken(s), g, 0.12, 2) } else { tidy(rings(s, 0.12)) }
     if s.bit && s.area.len() > 0 { r = weld_rings(r, around_of(s.area, 9000.0)).0 }
     a.fence.kept[id] = Kept { ver: a.pool[id].ver, rings: move r }
 }

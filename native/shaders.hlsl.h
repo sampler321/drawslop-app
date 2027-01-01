@@ -26,6 +26,25 @@ float4 soaked(float2 u,float2 n){float2 p=u*n-.5,i=floor(p),f=p-i,g=1-f;float2 w
 // f is how many bristles one pixel spans: detail finer than that fades instead of flickering.
 float oilh(float v,float l,Shape s,float f){float q=(v*.5+.5)*34*s.scale+s.seed*37,e=(abs(v)-.87)/.085;
  return (noise(float2(q,l*.3))-.5)*saturate(1.5-f)+(noise(float2(q*2.3+9,l*.7))-.5)*.5*saturate(1.5-f*2.3)+(noise(float2(q*7.1+2,l*1.6))-.5)*.16*saturate(1.5-f*7.1)+(noise(float2(q*.23+4,l*1.1))-.5)*1.4+.6*exp(-e*e);}
+// The head of a live brush, from the stroke's last row k: follow its kind, scale how many bundles of hair, rough how far they part, angle its slant, seed how far it reaches, amount how
+// much canvas stays bare. The same sums as in src/head.blood, which says what the brush picks up. sd: the stroke's own seed.
+float bundle(Shape k,float v,float l,float sd){float q=(v*.5+.5)*k.scale;
+ if(k.follow>5.5){float w=k.follow>6.5?.1:.55;q+=w*(.5*sin(v*5.3+sd*40)+.24*sin(v*13.7+sd*91))+.05*(1+w)*sin(l*1.3+v*3+sd*17);return .5-.5*cos(6.2831853*q);}
+ q=q*6.2831853+.5*sin(l*.8+v*5+sd*17);return .5+.24*sin(q+sd*40)+.16*sin(q*.437+sd*91)+.1*sin(q*1.71+sd*23);}
+float parted(Shape k,float v,float l,float full,float sd){float y=1-full;
+ if(k.follow>6.5)return k.rough*(.7+.3*y)+.08*sin(v*17+sd*50);
+ if(k.follow>5.5)return k.rough*(.3+1.05*y+.3*v*v+.2*sin(v*7.1+sd*60));
+ return k.rough*(.35+.9*y+.3*(sin(l*1.1+v*9+sd*33)+sin(l*.47-v*14+sd*71)));}
+// How far the paint reaches past the end of the line, in half widths; side 1 at the end, -1 at the start.
+float headed(Shape k,float v,float side,float sd){float m=k.follow;
+ if(m<2.5)return k.seed*sqrt(max(1-v*v,0));if(m<3.5)return .33;if(m<4.5)return .26+.06*sin(v*11+sd*40);if(m<5.5)return .1+abs(k.angle)+v*side*k.angle;
+ if(m<6.5)return .2+1.1*sqrt(max(1-.75*v*v,0))+.16*sin(v*19+sd*70);return .3+.16*sin(v*15+sd*70);}
+// What a head adds to how high the paint stands, in place of the bead at both edges. lip: 1 where paint was pushed up at an end.
+float headh(Shape k,float v,float l,float lip,Shape s){float m=k.follow,sd=s.seed,q=(v*.5+.5)*34*s.scale+sd*37,e=(abs(v)-.87)/.085,b=.6*exp(-e*e);
+ if(m<1.5)return .5*(1-v*v)-b;if(m<2.5)return 2.6*(1-v*v)*(.6+.4*v*v)+.25*lip-b;if(m<3.5)return .5*lip;
+ if(m<4.5)return .3*b+(noise(float2(q*.45+1,l*.25))-.5)*2.6+1.3*lip;
+ if(m<5.5){float g=k.angle<0?-v:v,z=(g-.72)/.13;return 1.1*exp(-z*z)+.8*g+.4*lip-b;}
+ return bundle(k,v,l,sd)*(m<6.5?.7:1.6)-b;}
 // Whether a spot takes ink at coverage C. v: the tones of the print tile there, ch: which of them counts; from pattern 8 on, rows of dots, lines or squares, p in cells.
 bool inked(float4 v,float4 ch,float2 p,float kd,float C){if(C>.998)return true;if(C<.002)return false;if(kd<7.5){float t=dot(v,ch);return ((kd>3.5?1-t:t)-.5)*dot(ch,float4(1.025,1.05,1.015,1.07))<C-.5;} // reading between the tile's texels loses some of its extremes
  float2 g=abs(frac(p)-.5);if(kd<8.5)return length(g)<(C<.7854?sqrt(C/3.14159):.7071-.2071*sqrt((1-C)/.2146));return kd<9.5?g.y<C*.5:max(g.x,g.y)<sqrt(C)*.5;}
@@ -74,14 +93,19 @@ float4 ps(P i,out uint cov:SV_Coverage):SV_Target{cov=15;
   [branch]if(s.c1.z>.5){ // colours met on the way; bristles waver between tracks, which keeps streaks apart
    float b=(v*.5+.5)*24+(noise(float2(q*.9+21,l*.4))-.5)*2.6+(noise(float2(q*2.7,l*.6))-.5)*1.2;
    float4 g=water.SampleLevel(clampS,float2(s.c1.x+.5+(i.t<0?0:i.t>2?1:saturate(i.t))*(s.c1.z-1),s.c1.y+clamp(b,.5,23.5))/float2(1024,s.angle),0);c=g.rgb;paint=max(paint,g.a); }
-  float r=lerp(max(abs(v),o*3),length(float2(v,o)),s.soft); // straight or round ends
-  float d=r+s.rough*((hair-.5)*.16+(fine-.5)*.1+(weave-.5)*.12+saturate(o*4)*(noise(float2(q*.8+5,2))-.3)*.95);
-  float gap=paint*1.2-(hair*.4+fine*.2+weave*.4); // thin paint stays on the high threads and in the full bristles
-  al=saturate((.97-d)/max(fwidth(d),1e-4)+.5)*saturate(gap/max(fwidth(gap),1e-4)+.5);
+  float r=lerp(max(abs(v),o*3),length(float2(v,o)),s.soft),rag=.95,bare=0,g=1,th=0,dense=0,end=1,side=i.t<0?-1:1; // straight or round ends
+  [branch]if(ly.follow>.5){ // a head of its own
+   end=max(headed(ly,v,side,s.seed),.02);r=ly.follow<2.5?length(float2(v,o/ly.seed)):max(abs(v),.97*o/end);rag=.57;bare=ly.amount;
+   if(ly.rough>.001){float w=(ly.follow>6.5?.1:ly.follow>5.5?.55:1)*saturate(ly.rough*3);th=parted(ly,v,l,i.a,s.seed);g=bundle(ly,v,l,s.seed)-th+(hair-.5)*.5*w+(fine-.5)*.25*saturate(ly.rough*3);dense=smoothstep(.35,.8,f*ly.scale/(34*s.scale));} }
+  float open=lerp(saturate(g/max(fwidth(g),1e-4)+.5),saturate(.5+(.5-th)*1.5),dense); // gaps finer than the screen can show become an even, thinner tone
+  float d=r+s.rough*((hair-.5)*.16+(fine-.5)*.1+(weave-.5)*.12+saturate(o*4)*(noise(float2(q*.8+5,2))-.3)*rag);
+  float gap=paint*1.2-(hair*(.4-.15*bare)+fine*.2+weave*(.4+.35*bare)); // thin paint stays on the high threads and in the full bristles
+  al=saturate((.97-d)/max(fwidth(d),1e-4)+.5)*saturate(gap/max(fwidth(gap),1e-4)+.5)*open;
   float2 px=ddx(i.wp),py=ddy(i.wp);float k=px.x*py.y-px.y*py.x;k=abs(k)<1e-12?1:1/k;
   // Seen closer than life size the ridges get larger and sharper, but no new ones appear: paint looks the same at every zoom, and in an export.
   float near=max(max(length(px),length(py)),1e-6),fo=max(f,f/(near*1.25));
   float h=oilh(v,l,s,fo),hv=(oilh(v+.012/s.scale,l,s,fo)-h)*s.scale/.012,hl=(oilh(v,l+.02,s,fo)-h)/.02;
+  [branch]if(ly.follow>.5){float z=(o/end-.72)*5,y=((o+side*.04)/end-.72)*5,lip=o>0?exp(-z*z):0,a0=headh(ly,v,l,lip,s);hv+=(headh(ly,v+.01,l,lip,s)-a0)*100;hl+=(headh(ly,v,l+.02,o>0?exp(-y*y):0,s)-a0)*50;h+=a0;}
   float2 gx=float2(ddx(i.uv.y),ddx(i.uv.x)),gy=float2(ddy(i.uv.y),ddy(i.uv.x));float a=dot(gx,float2(hv,hl/s.c1.w)),b2=dot(gy,float2(hv,hl/s.c1.w));
   float2 slope=float2(a*py.y-b2*px.y,b2*px.x-a*py.x)*k*amt*s.c1.w*.022; // on the canvas, so the light stays put when the view turns
   float3 n=normalize(float3(-slope,1));float li=dot(n,float3(-.42,-.62,.663))/.663;
@@ -113,11 +137,21 @@ static const char *HLSL_BLEND = R"X(
 float lum(float3 c){return dot(c,float3(.3,.59,.11));}
 float3 clipc(float3 c){float l=lum(c),n=min(c.r,min(c.g,c.b)),x=max(c.r,max(c.g,c.b));if(n<0)c=l+(c-l)*l/(l-n);if(x>1)c=l+(c-l)*(1-l)/(x-l);return c;}
 float3 setl(float3 c,float l){return clipc(c+l-lum(c));}
+float satu(float3 c){return max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));}
+float3 sets(float3 c,float s){float n=min(c.r,min(c.g,c.b)),x=max(c.r,max(c.g,c.b));return(c-n)*(x>n?s/(x-n):0);}
 float3 blendf(float3 b,float3 s,int m){
  if(m==1)return b*s; if(m==2)return b+s-b*s; if(m==3)return lerp(2*b*s,1-2*(1-b)*(1-s),step(.5,b));
  if(m==4)return min(b,s); if(m==5)return max(b,s); if(m==6)return saturate(b/max(1-s,1e-3)); if(m==7)return 1-saturate((1-b)/max(s,1e-3));
  if(m==8)return lerp(2*b*s+b*b*(1-2*s),sqrt(b)*(2*s-1)+2*b*(1-s),step(.5,s)); if(m==9)return abs(b-s); if(m==10)return setl(s,lum(b)); if(m==11)return setl(b,lum(s));
- if(m==12)return lerp(2*b*s,1-2*(1-b)*(1-s),step(.5,s)); if(m==13)return saturate(b+s-1); if(m==14)return saturate(b+s); return s;}
+ if(m==12)return lerp(2*b*s,1-2*(1-b)*(1-s),step(.5,s)); if(m==13)return saturate(b+s-1); if(m==14)return saturate(b+s);
+ if(m==18)return lum(s)<lum(b)?s:b; if(m==19)return lum(s)>lum(b)?s:b; // the one colour or the other, whole
+ if(m==20)return lerp(1-saturate((1-b)/max(2*s,1e-3)),saturate(b/max(2-2*s,1e-3)),step(.5,s)); if(m==21)return saturate(b+2*s-1); if(m==22)return lerp(min(b,2*s),max(b,2*s-1),step(.5,s));
+ if(m==23)return step(.999,b+s); if(m==24)return b+s-2*b*s; if(m==25)return saturate(b-s); if(m==26)return saturate(b/max(s,1e-3));
+ if(m==27)return setl(sets(s,satu(b)),lum(b)); if(m==28)return setl(sets(b,satu(s)),lum(b));
+ if(m==29)return b+(2*s-1)*lerp(b*(1-b),lerp(((16*b-12)*b+4)*b,sqrt(b),step(.25,b))-b,step(.5,s)); return s;}
+// Paint of colour c that covers by A, on d, in way m. 32 more: only where the layer has paint. 16: only where it has none.
+float4 mixed(float4 d,float3 c,float A,int m){if(m>31){m-=32;if(d.a<=0)return float4(0,0,0,0);if(m==16)return d;float3 q=m!=15?blendf(d.rgb/d.a,c,m):c;return float4(q*A*d.a+d.rgb*(1-A),d.a);}
+ if(m==17)return d*(1-A);if(m==16)return d+float4(c*A,A)*(1-d.a);float3 dc=d.a>0?d.rgb/d.a:float3(0,0,0),r=lerp(c,blendf(dc,c,m),d.a);return float4(r*A+d.rgb*(1-A),A+d.a*(1-A));}
 )X";
 static const char *HLSL_COMP = R"X(
 cbuffer C:register(b1){float4 k;float4 k2;float4 k3;float4 k4;}; // k opacity blend clip warp (1 the layer and what clips it, 2 the layer only, 3 what clips it only); k2 k3 this view -> the view that was drawn in
@@ -152,6 +186,8 @@ float4 pscomp(Q i):SV_Target{int3 p=int3(i.sv.xy,0);float4 s=k.w>.5&&k.w<2.5?old
   if(k2.w>.5)s=grained(water,s,ea,w,wx,wy,k2.w,k4);if(k3.w>.5)b=grained(water,b,eb,w,wx,wy,k3.w,-1);}
  s*=k.x;if(k.z>.5)s*=b.a;
  float3 sc=s.a>0?s.rgb/s.a:0;float3 dc=d.a>0?d.rgb/d.a:0;float3 r=lerp(sc,blendf(dc,sc,(int)(k.y+.5)),d.a);return float4(r*s.a+d.rgb*(1-s.a),s.a+d.a*(1-s.a));}
+// A stroke that was painted by itself (src), laid on what was there (dst) in the way k.y, see mixed(). Paint so thin that its colour is mostly rounding leaves that as it is.
+float4 pslaid(Q i):SV_Target{int3 p=int3(i.sv.xy,0);float4 s=src.Load(p),d=dst.Load(p);if(s.a<.004)return d;return mixed(d,s.rgb/s.a,s.a,(int)(k.y+.5));}
 // An ordinary layer without grain: what pscomp works out for it is the same as laying it on top, and that a chip does without reading what lies below.
 float4 pslay(Q i):SV_Target{int3 p=int3(i.sv.xy,0);float4 s=k.w>.5&&k.w<2.5?old(src,i.sv.xy):src.Load(p);s*=k.x;if(k.z>.5)s*=((k.w>.5&&k.w<1.5)||k.w>2.5?old(basE,i.sv.xy):basE.Load(p)).a;return s;}
 float4 psburn(Q i):SV_Target{float4 s=src.Load(int3(i.sv.xy,0));float ea=fwidth(s.a),det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z),w=float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,x=float2(m1.y,-m1.x)/det,y=float2(-m0.y,m0.x)/det;return grained(water,s,ea,float2(dot(k.xy,w)+k.z,dot(k2.xy,w)+k2.z),float2(dot(k.xy,x),dot(k2.xy,x)),float2(dot(k.xy,y),dot(k2.xy,y)),k.w,k4);} // the layer so far as grain: k k2 from the canvas to where the grain was made, k.w its code, k4 the colours
@@ -222,7 +258,7 @@ float3 unpack(float a){return float3(fmod(floor(a/65536),256),fmod(floor(a/256),
 #ifndef TIGHT
 #define TIGHT(D) 1
 #endif
-DP vsdab(DI v){uint nr=v.s>>20;v.s&=0xfffff;DP o;float2 q=float2(v.vid&1,v.vid>>1)*2-1;Shape S=shapes[v.s],D=shapes[v.s+1];float R=abs(v.w),rn=max(abs(v.uv.y),.02);
+DP vsdab(DI v){uint nr=v.s>>20;v.s&=0xfffff;float am=0;DP o;float2 q=float2(v.vid&1,v.vid>>1)*2-1;Shape S=shapes[v.s],D=shapes[v.s+1];float R=abs(v.w),rn=max(abs(v.uv.y),.02);
  // On the page no dab is thinner than .8 of a dot, and it has a rim of one: what is traced for an export has both of a pencil too, or thin lines were gone.
  float zd=zoomf();if(ISPS&&m0.w<-.5&&zd>1&&shapes[v.s+2].c1.y>0)zd=1;
  float3 pk=unpack(v.a);float mr=.8/zd;if(R<mr){pk.x*=R/mr;R=mr;}
@@ -232,8 +268,11 @@ DP vsdab(DI v){uint nr=v.s>>20;v.s&=0xfffff;DP o;float2 q=float2(v.vid&1,v.vid>>
  if(ISPS){float k=floor(v.uv.x/6.2831853),h=(k-1)*.0490874-v.uv.x;o.lp=k<1?float2(rn+2,0):normalize(float2(cos(h)*(v.w<0?-1:1),sin(h)/rn*(v.uv.y<0?-1:1)))*rn;float g=floor(v.t)+.5;float3 c=lerp(S.c0.rgb,S.c1.rgb,frac(v.t));
   if(D.soft+D.rough+D.follow>0){c=tohsv(c);c.x=frac(c.x+1+(hash(float2(g,1.7))-.5)*2*D.soft);c.y=saturate(c.y+(hash(float2(g,5.3))-.5)*2*D.rough);c.z=saturate(c.z+(hash(float2(g,9.1))-.5)*2*D.follow);c=unhsv(c);}
   o.c=float4(c,v.t);return o;}
+ // A colour that follows the pen: half of the number says how far, the other half is still the chance. How far each part goes is behind the finish.
+ Shape F=shapes[v.s+2];bool tinge=D.seed>-5&&(F.soft!=0||F.rough!=0||F.follow!=0||F.seed!=0);if(tinge){am=float(nr/64)/63.;nr%=64;}
  float2 h=nr>0?float2(nr%64,nr/64)*.137+S.seed:frac(v.pos*.37)+v.t*.013+S.seed;float3 c=lerp(S.c0.rgb,S.c1.rgb,D.seed*hash(h*71.3));
- if(D.soft>0)c=hue(c,(hash(h*53.1+3)-.5)*6.2832*D.soft);if(D.rough>0)c=lerp(dot(c,float3(.3,.59,.11)),c,1+(hash(h*37.7+7)-.5)*2*D.rough);if(D.follow>0){float g=(hash(h*91.9+11)-.5)*2*D.follow;c=g<0?c*(1+g):lerp(c,1,g*.75);}
+ if(D.soft>0)c=hue(c,(hash(h*53.1+3)-.5)*6.2832*D.soft);if(D.rough>0)c=lerp(dot(c,float3(.3,.59,.11)),c,1+(hash(h*37.7+7)-.5)*2*D.rough);if(D.follow>0){float g=((hash(h*91.9+11)-.5)*2+shapes[v.s+4].c0.w)*D.follow;c=g<0?c*max(1+g,0):lerp(c,1,min(g*.75,1));}
+ [branch]if(tinge){c=lerp(c,S.c1.rgb,saturate(am*F.seed));if(F.soft!=0)c=hue(c,am*3.1416*F.soft);if(F.rough!=0)c=lerp(dot(c,float3(.3,.59,.11)),c,1+am*F.rough);float g=am*F.follow;c=g<0?c*(1+g):lerp(c,1,g*.75);}
  if(D.angle<0)o.lp=rot(q*float2(1,rn),v.uv.x); // solid ink: which way from the middle of the dab, 1 at its edge
  c*=1-shapes[v.s+2].c1.y*pk.z;o.c=float4(saturate(c),v.t);return o;}
 // Smooth enlargement: a magnified tile shows round shapes instead of squares.
@@ -347,38 +386,56 @@ float specked(float A,float2 w,Shape D,float z,float much){if(A<=0||A>=1)return 
  float dev=max(grT.SampleLevel(wrapS,.5,16).g/8,.004);[unroll]for(int j=0;j<2;j++){float q=j<1?5:10.5,m=q*n.x*abs(D.c0.z)/z,l=clamp(log2(max(m,1e-4)),0,3),a=(j<1?.75:.45)*saturate(1.6-.5*m)*(1-l/3);float2 p=rot(w,.4+1.3*j)*q*D.c0.zw;
   x+=a*(grT.SampleLevel(wrapS,p,l).r-grT.SampleLevel(wrapS,p,4).r)/(dev*max(1-.34*l,.05));v+=a*a;}
  float e=1/(1+exp(-1.75*x/sqrt(v))),b=A<r*.5?sqrt(2*r*A)-.5*r:A>1-r*.5?1+.5*r-sqrt(2*r*(1-A)):A;return lerp(A,saturate((b-e)/r+.5),min(1,s*1.5)*saturate(v*50)*much);}
-float4 covv(CP i){int3 p=int3(i.sv.xy,0);uint id=(uint)(k2.x+.5);Shape S=shapes[id],D=shapes[id+1],B=shapes[id+2],ly=shapes[id+5];
- float4 a4=pa.Load(p),m=pm.Load(p);float A=D.angle<0?saturate((m.g+m.b+m.a)*1.008):lerp(m.g,a4.a,D.angle);if(A*m.r<.002)discard;
+// What the marks of a heavy glaze come to, from the strongest and from all of them added up: heavy() in src/rendering.blood.
+float heavy(float most,float all){if(all>=.9999)return 1;float n=-log(1-saturate(all));return max(most,lerp(n/(1+n),1,smoothstep(.97,1,all)));}
+struct CV{float4 c;float burn;}; // burn: how strongly the rim burns the paint under it
+CV cvof(float4 c,float b){CV o;o.c=c;o.burn=b;return o;}
+// X is the stroke's row of extras. From an angle of 2 on it holds the settings of src/rendering.blood (lays_row): angle 2, +1 marks add less the more is
+// there, +2 colours mix as light; scale 1 + the blend mode of the rim, amount where the hard edge lies.
+CV covv(CP i){int3 p=int3(i.sv.xy,0);uint id=(uint)(k2.x+.5);Shape S=shapes[id],D=shapes[id+1],B=shapes[id+2],ly=shapes[id+5];
+ float4 a4=pa.Load(p),m=pm.Load(p);Shape X=shapes[id+4];bool my=X.angle>1.5;float cut=my?X.amount:0;
+ float A=D.angle<0?saturate((m.g+m.b+m.a)*1.008):lerp(m.g,a4.a,D.angle);[branch]if(my&&D.angle>=0&&fmod(X.angle+.25,2)>.75)A=heavy(m.g,a4.a);if(A*m.r<.002&&cut<=0)discard;
  if(k2.y>.5){float4 e4=qa.Load(p),n=qm.Load(p);float q=lerp(n.g,e4.a,shapes[id+3].angle)*n.r;A=ISPS?dualmode(A,q,(int)(B.c1.x+.5)):dmix(A,q,(int)(B.c1.x+.5));}
  float3 c=a4.rgb/max(a4.a,1e-4);float zm=zoomf();
  float det=m0.x*m1.y-m0.y*m1.x;float2 z=i.sv.xy-float2(m0.z,m1.z);float2 w=placed(float2(m1.y*z.x-m0.y*z.y,-m1.x*z.x+m0.x*z.y)/det,ly);float gu=1+ly.c1.z;
- if(ISPS){Shape X=shapes[id+4];[branch]if(X.c0.x>=0)A=papered(A,w,D,X.c0.x,zm,X.c0.y,gu);
-  SK sp;sp.c=0;sp.k=0;[branch]if(X.c0.z>0||abs(fmod(X.c1.x,32)-15)<.5)sp=speck(w/gu,zm*gu);
-  if(X.c0.z>0)A=saturate(A+(lerp(hash(sp.c.xy+.5),hash(sp.c.zw+.5),sp.k)-.5)*1.8*min(zm*gu,1)*A*(1-A));if(X.c0.w>0)A*=2.6-2*A; // wet edges, measured: 60% inside, 84% at the rim
-  [branch]if(B.c1.y>0&&abs(m0.w)<.5&&zm>1)A=specked(A,w,D,zm,B.c1.y); // a stroke made larger has its larger grain in D already
-  A*=m.r;if(abs(fmod(X.c1.x,32)-15)<.5)A=lerp(step(hash(sp.c.xy+3.7),A),step(hash(sp.c.zw+3.7),A),sp.k);A*=S.c0.a;if(A<.002)discard;return float4(saturate(c),saturate(A));}
  float edge=0;
  [branch]if(B.c0.x+B.c0.y>0){float r=max(B.c1.w*zm,1.);float2 iv=vp.zw;float lv=max(log2(r)-.5,0);float s=0;[unroll]for(int j=0;j<8;j++){float g=j*.7854+.3;s+=pa.SampleLevel(clampS,(i.sv.xy+float2(cos(g),sin(g))*r)*iv,lv).a;}
   edge=saturate((1-s/8/max(a4.a,.05))*2.6);edge*=edge*(3-2*edge);}
+ float burn=my&&X.scale>.5?B.c0.y*edge:0;
+ if(ISPS){[branch]if(X.c0.x>=0)A=papered(A,w,D,X.c0.x,zm,X.c0.y,gu);
+  SK sp;sp.c=0;sp.k=0;[branch]if(X.c0.z>0||abs(fmod(X.c1.x,32)-15)<.5)sp=speck(w/gu,zm*gu);
+  if(X.c0.z>0)A=saturate(A+(lerp(hash(sp.c.xy+.5),hash(sp.c.zw+.5),sp.k)-.5)*1.8*min(zm*gu,1)*A*(1-A));if(X.c0.w>0)A*=2.6-2*A; // wet edges, measured: 60% inside, 84% at the rim
+  [branch]if(B.c1.y>0&&abs(m0.w)<.5&&zm>1)A=specked(A,w,D,zm,B.c1.y); // a stroke made larger has its larger grain in D already
+  A*=m.r;if(abs(fmod(X.c1.x,32)-15)<.5)A=lerp(step(hash(sp.c.xy+3.7),A),step(hash(sp.c.zw+3.7),A),sp.k);if(cut>0)A=saturate((A-cut)/max(FW(A),.02)+.5);A*=S.c0.a;if(A<.002)discard;return cvof(float4(saturate(c),saturate(A)),burn);}
  if(B.c0.x>0)A=saturate(A*lerp(1,.38+.95*edge,B.c0.x));
  [branch]if(B.c0.z>0){float g=grainv(w*B.c1.z/512,false,B.c1.z/zm);float f=fbm(w*.012*B.c1.z+S.seed*9);A=saturate(A*(1+B.c0.z*((.5-g)*.9+(f-.55)*1.3)));}
- c*=1-B.c0.y*edge*.55;
+ if(burn<=0)c*=1-B.c0.y*edge*.55;
+ if(X.c0.y>0)A*=m.r; // a brush of ours whose strokes grow pale along their way, or are held back by the pen (src/rendering.blood): once for all that asks for it
+ if(cut>0){A=saturate((A-cut)/max(FW(A),.02)+.5);if(A<.002)discard;}
  [branch]if(B.c0.w>0){float r=max(B.c1.w*zm*.16,.7);float2 iv=vp.zw,u=i.sv.xy*iv;float2 g=float2(pm.SampleLevel(clampS,u+float2(r*iv.x,0),0).b-pm.SampleLevel(clampS,u-float2(r*iv.x,0),0).b,pm.SampleLevel(clampS,u+float2(0,r*iv.y),0).b-pm.SampleLevel(clampS,u-float2(0,r*iv.y),0).b);
   float l=dot(g,float2(.55,.83))*B.c0.w;c=saturate(c*(1+clamp(l*1.5,-.55,.8))+pow(saturate(l*1.2),2)*.5);}
- return float4(saturate(c),A*S.c0.a);}
-float4 pscov(CP i):SV_Target{float4 c=covv(i);return float4(c.rgb*c.a,c.a);}
+ return cvof(float4(saturate(c),A*S.c0.a),burn);}
+float4 pscov(CP i):SV_Target{float4 c=covv(i).c;return float4(c.rgb*c.a,c.a);}
 // Strokes with a blend mode of their own see what lies under them.
-float4 pscovb(CP i):SV_Target{float4 c=covv(i),d=udT.Load(int3(i.sv.xy,0));int m=(int)(shapes[(uint)(k2.x+.5)+4].c1.x+.5);float A=c.a;
- if(m>31){m-=32;if(d.a<=0)return 0;if(m==16)return d;float3 q=m<15?blendf(d.rgb/d.a,c.rgb,m):c.rgb;return float4(q*A*d.a+d.rgb*(1-A),d.a);} // only where the layer has paint
- if(m==17)return d*(1-A);if(m==16)return d+float4(c.rgb*A,A)*(1-d.a);float3 dc=d.a>0?d.rgb/d.a:0,r=lerp(c.rgb,blendf(dc,c.rgb,m),d.a);return float4(r*A+d.rgb*(1-A),A+d.a*(1-A));}
+float4 pscovb(CP i):SV_Target{CV v=covv(i);float4 c=v.c,d=udT.Load(int3(i.sv.xy,0));Shape X=shapes[(uint)(k2.x+.5)+4];int m=(int)(X.c1.x+.5);float A=c.a;
+ float4 o=mixed(d,c.rgb,A,m);bool on=m>31;if(on)m-=32;[branch]if(X.angle<1.5||o.a<.001||m==16||m==17)return o;
+ float3 q=o.rgb/o.a,dc=d.a>0?d.rgb/d.a:float3(0,0,0);
+ // As light: squared, which is close to how strong the light of a colour is. So red thinning out over green turns yellow, not brown. r: what it is where the stroke covers all.
+ if(X.angle>3.5){float3 r=m!=15?blendf(dc,c.rgb,m):c.rgb;if(!on)r=lerp(c.rgb,r,d.a);r=saturate(r);q=sqrt(lerp(dc*dc,r*r,on?A:A/o.a));}
+ // The rim: what came of it mixes once more with what was there. The thinnest paint does less, or it would end in a line.
+ if(v.burn>0)q=lerp(q,saturate(blendf(dc,q,(int)(X.scale+.5)-1)),d.a*v.burn*smoothstep(0,.35,A));
+ return float4(q*o.a,o.a);}
 // ---- Mixing and smudging. What the brush carries is worked out once along the stroke (see below) and kept as a row of small squares, one per
 // state; the dabs lay it down through the tip at whatever zoom is asked for.
 struct MO{float4 c:SV_Target0;float4 k:SV_Target1;};
 DP vsmix(DI v){v.s&=0xfffff;DP o=vsdab(v);o.c=float4(v.pos,0,v.t);return o;}
+// Thinned paint stays thin. Dabs lie over each other, and together they would cover whatever one of them lets through; so each is made that much weaker that all of
+// them (X.c0.w says how many) come to what the paint may cover, a. q is the tip. Without water or softening it is q*a, as it always was.
+float thinly(float q,float a,Shape X){float n=lerp(1,max(X.c0.w,1),saturate(max(X.follow,X.seed)*5));return 1-pow(max(1-a+a*pow(max(1-q,1e-30),n),1e-30),1/n);}
 MO psmix(DP i){Shape D=shapes[i.s+1],X=shapes[i.s+4];float t=tone(i,D).x*i.k.x;if(t<.002)discard;float N=X.c1.z*k2.w;float2 n;DIMS(dsT,n);
  float2 l=clamp((i.wp-i.c.xy)*X.c1.w*k2.w+N*.5,.5,N-.5);float st=min(i.c.w,k2.z),s0=floor(st),s1=min(s0+1,k2.z),per=floor(n.x/N+.01);
  float4 a=dsT.SampleLevel(clampS,(float2(fmod(s0,per),floor(s0/per))*N+l)/n,0),b=dsT.SampleLevel(clampS,(float2(fmod(s1,per),floor(s1/per))*N+l)/n,0);a=lerp(a,b,st-s0);
- float q=t;MO o;o.c=a*q;o.k=X.c1.y<1.5?q:q*a.a;return o;}
+ float q=t;MO o;[branch]if(X.follow+X.seed>0){q=thinly(t,a.a,X);o.c=float4(a.rgb/max(a.a,1e-4),1)*q;o.k=q;return o;}o.c=a*q;o.k=X.c1.y<1.5?q:q*a.a;return o;}
 )X";
 static const char *HLSL_SPEC = R"X(
 static const int BANDS=10;
@@ -398,11 +455,18 @@ float4 blend2(float4 a,float4 b,float f,bool pig){float4 o=lerp(a,b,f);if(!pig||
 uint2 stow(float4 c){uint4 h=f32tof16(c);return uint2(h.x|(h.y<<16),h.z|(h.w<<16));}
 float4 fetch(uint2 h){return f16tof32(uint4(h.x&65535,h.x>>16,h.y&65535,h.y>>16));}
 )X";
+// A larger canvas gets what is on the one before, see win/widen.h. sA: where that lies in it, and how large it is; sB.x: how wide the new one is.
+static const char *HLSL_GROW = R"X(
+[numthreads(8,8,1)]void csgrow(uint3 d:SV_DispatchThreadID){if(d.x>=(uint)sA.z||d.y>=(uint)sA.w)return;uint a=d.y*(uint)sA.z+d.x,b=(d.y+(uint)sA.y)*(uint)sB.x+d.x+(uint)sA.x;cv[b]=cv0[a];TAKE}
+)X";
 // Works out what a mixing brush carries: one call per state, over the square of cells the brush covers. Compiled with CS defined.
 static const char *HLSL_MIX = R"X(
 float4 carried(int2 p,int N){p=clamp(p,0,N-1);return fa[p.y*N+p.x];}
 // q is what was picked up, w how wet, m how much it mixes, left how much of its own paint is still there: an emptied brush only moves what it met.
-float4 laid(float4 q,Shape S,Shape X,float w,float m,float left){if(X.scale<=0)return q;float f=m*q.a*saturate(w*5);float3 p=q.a<.01?S.c0.rgb:saturate(q.rgb/q.a);return lerp(q,float4(X.angle>.5?km(S.c0.rgb,p,f):lerp(S.c0.rgb,p,f),1),left);}
+float4 laid(float4 q,Shape S,Shape X,float w,float m,float left){if(X.scale<=0)return q;float f=m*q.a*saturate(w*5);float3 p=q.a<.01?S.c0.rgb:saturate(q.rgb/q.a);
+ // Water (X.follow) takes the place of the brush's own paint: a wet brush then moves more of what it met, a dry one lets it show through. Softening (X.seed) lays back what was picked up, blurred.
+ [branch]if(X.follow+X.seed>0){float k=left*(1-X.follow)*(1-.6*X.seed*q.a);return q*(1-left)+q*(left-k)*saturate(2*max(w,X.seed))+float4(X.angle>.5?km(S.c0.rgb,p,f):lerp(S.c0.rgb,p,f),1)*k;}
+ return lerp(q,float4(X.angle>.5?km(S.c0.rgb,p,f):lerp(S.c0.rgb,p,f),1),left);}
 // sA position, angle, roundness; sB radius, packed settings, state, dabs in this step; sC step length in brush widths, first, step number, packed wetness and mix (4096 more: not the state's first dab); sD corner and size of the canvas; sE row, cells, cells per unit, squares per row
 void begincell(uint2 id){if(id.x>=(uint)sD.z||id.y>=(uint)sD.w)return;float4 c=dsT.Load(int3(int2(id)+int2(sA.xy),0));uint i=id.y*(uint)sD.z+id.x;cv[i]=stow(c);under[i]=stow(c);seen[i]=0;}
 // Rubbing with a finger instead: only paint moves. Empty canvas in the hold never thins the paint it meets, it just has nothing to give.
@@ -415,8 +479,11 @@ void mixcell(uint2 id){int N=(int)sE.y;float sg=sE.z,R=abs(sB.x),rn=max(abs(sA.w
  bool pig=X.angle>.5;bool smudge=X.c1.y<1.5;float t=0;if(max(abs(i.uv.x),abs(i.uv.y))<1+(ISPS&&D.scale<9e4?1/(R*sg):0))t=saturate(tone(i,D).x*i.k.x);
  bool first=sC.y>.5;float4 c=in1?fetch(cv[ci]):0,u=c;
  // Paint this same pass just laid is not picked up again, or the brush would only ever mix with itself.
- if(!smudge&&in1&&length(l)<R*1.05){uint q=(uint)sC.z;if(seen[ci]==0||q-seen[ci]>1){under[ci]=cv[ci];}else u=fetch(under[ci]);seen[ci]=q;}
+ if(!smudge&&in1&&length(l)<R*(X.seed>0?1.5:1.05)){uint q=(uint)sC.z;if(seen[ci]==0||q-seen[ci]>1){under[ci]=cv[ci];}else u=fetch(under[ci]);seen[ci]=q;}
  float4 f=fa[fi];if(first)f=smudge?(X.scale>.5?float4(S.c0.rgb,1):c):(X.scale<=0?c:0);
+ // Softens what it meets: what it holds spreads over the brush a little with every step, as far for a given length of line whatever the distance between dabs.
+ bool soft=!smudge&&X.seed>0;
+ [branch]if(soft){if(first)f=X.scale<=0?c:c*saturate(X.seed*5);else{float r=max(1,X.seed*.3*R*sg);float4 o=0;[loop]for(int j=0;j<8;j++){float h=j*.7854+.4;o+=carried(int2(id)+int2(round(float2(cos(h),sin(h))*r)),N);}f=lerp(f,o/8,1-exp(-sC.x*12*X.seed));}}
  int2 p=int2(id);float4 g=first?f:lerp(lerp(carried(p,N),carried(p+int2(1,0),N),fr.x),lerp(carried(p+int2(0,1),N),carried(p+1,N),fr.x),fr.y);
  uint st=(uint)sB.z,per=(uint)sE.w,wm=(uint)sC.w;bool keep=wm<4096;float wet=X.mat*float(wm&63)/63,mx=X.amount*float((wm>>6)&63)/63;uint2 to=uint2(st%per,st/per)*N+id;
  if(smudge){if(keep)ATW(to,g);
@@ -424,7 +491,10 @@ void mixcell(uint2 id){int N=(int)sE.y;float sg=sE.z,R=abs(sB.x),rn=max(abs(sA.w
   float m=max(sB.w,1.),q=1-pow(1-t,m),k=max(abs(i.uv.x),abs(i.uv.y))<1?1-pow(1-saturate(i.k.x),m):0;if(in1&&t>.001)cv[ci]=stow(pig?rubbed(c,f,q,pig):blend2(c,f,q,pig));
   // It holds whole tones, two thirds of an 8 bit level apart: fitted to strengths 70 and 90, where a strong finger keeps a trace of all it met.
   float4 n=blend2(c,f,k,pig);if(n.a>.001)n.rgb=floor(n.rgb/n.a*382.5+.5)/382.5*n.a;fb[fi]=n;return;}
- if(keep)ATW(to,laid(g,S,X,wet,mx,i.k.y));float4 d=laid(f,S,X,wet,mx,i.k.y);float q=1-pow(1-t,max(sB.w,1.));if(in1&&t>.001)cv[ci]=stow(c*(1-q*d.a)+d*q);
+ if(keep)ATW(to,laid(g,S,X,wet,mx,i.k.y));float4 d=laid(f,S,X,wet,mx,i.k.y);float q=1-pow(1-t,max(sB.w,1.));
+ [branch]if(X.follow+X.seed>0){q=1-pow(max(1-thinly(t,d.a,X),1e-30),max(sB.w,1.));d=float4(d.rgb/max(d.a,1e-4),1);}if(in1&&t>.001)cv[ci]=stow(c*(1-q*d.a)+d*q);
+ // To soften, it looks at all it stands on, not only at where its tip lays paint, or its rim would hold emptiness.
+ [branch]if(soft){fb[fi]=in1&&length(l)<R*1.5?lerp(f,u*saturate(5*max(wet,X.seed)),1-exp(-sC.x/(.1+1.2*max(wet,.5*X.seed)))):f;return;}
  // Wetter brushes carry what they pick up further.
  fb[fi]=wet>0&&t>.001?lerp(f,u,1-exp(-sC.x/(.1+1.2*wet))):f;}
 )X";

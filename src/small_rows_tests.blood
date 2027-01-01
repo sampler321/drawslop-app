@@ -1,0 +1,95 @@
+/// The small settings in the Studio: opening it changes nothing, and every row does what it says.
+namespace drawslop
+
+/// Holds a slider of the page with the pen, far to the right of it.
+priv fn hold_row(mut a: App, page: u64, id: u64) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    a.page = page
+    a.press = false
+    a.hot = id
+    a.down = true
+    a.mouse = pt(a.w * 3.0, 300.0)
+    a.build_ui()
+    a.hot = 0
+    a.down = false
+    a.build_ui()
+}
+test "a brush that is only looked at stays as it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        a.pop = .None
+        a.studio = true
+        for i in 0..a.presets.len() {
+            a.preset = i
+            a.brush = a.presets[i].b
+            let was = std.json.encode(a.brush)
+            for page in 0..13u64 {
+                a.page = page
+                a.build_ui()
+            }
+            assert std.json.encode(a.brush) == was
+        }
+    }
+}
+test "every small setting says what it does" {
+    for i in [612000u64, 612001, 612010, 612011, 612012, 612020, 612030, 612040, 612041, 612042, 612043, 612044, 612045, 612046, 612050, 612051, 612052, 612070, 612071, 612072, 612073] { assert !explain(i, "", .Brush).1.is_empty() }
+}
+test "each row is on its page and sets its own setting" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        a.pop = .None
+        a.studio = true
+        let told = ""
+        for e in [(1u64, 612000u64, "fall"), (1, 612001, "calm"), (2, 612040, "spin"), (2, 612041, "slim"), (3, 612030, "gap"), (5, 612020, "quick"), (6, 612050, "s_sat"), (6, 612051, "s_mix"), (10, 612010, "fade_in"), (10, 612011, "fade_out")] {
+            a.brush = homed(Brush { mode: MODE_DAB, size: 20.0 })
+            hold_row(mut a, e.0, e.1)
+            // At the end of its track none of them is nothing, and the others still are.
+            let now = std.json.encode(a.brush.small ?? Quirks {})
+            if !now.contains("\"${e.2}\":") || now.contains("\"${e.2}\":0.0") || now.contains("\"${e.2}\":0,") { told = "$told ${e.2}" }
+        }
+        assert told == ""
+        // The same for a plain line and for stamps.
+        for e in [(MODE_RIBBON, 0u64, 612000u64), (MODE_STAMP, 0, 612000), (MODE_RIBBON, 1, 612020), (MODE_RIBBON, 2, 612011), (MODE_STAMP, 4, 612030), (MODE_STAMP, 4, 612040)] {
+            a.brush = homed(Brush { mode: e.0, size: 20.0 })
+            hold_row(mut a, e.1, e.2)
+            assert a.brush.small.is_some()
+        }
+        // Live water has its own ways: only the pressure can be calmed.
+        a.brush = homed(Brush { mode: MODE_WATER, size: 20.0 })
+        hold_row(mut a, 0, 612000)
+        assert a.brush.small.is_none()
+        hold_row(mut a, 0, 612001)
+        assert a.brush.small is .Some(x) && x.calm == 1.0
+    }
+}
+test "a chosen stroke fades in one step, and back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        a.pop = .None
+        let id = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 100.0)), corner_at(pt(500.0, 100.0))] }], brush: homed(Brush { size: 20.0 }) })
+        a.sel = [id]
+        a.studio = true
+        let was = step_told(a)
+        let n = a.undo.len()
+        hold_row(mut a, 0, 612000)
+        assert a.undo.len() == n + 1 && step_told(a) != was
+        a.do_undo()
+        assert step_told(a) == was
+    }
+}
+test "limits push each other along and keep the brush between them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        a.pop = .None
+        a.studio = true
+        a.brush = homed(Brush { size: 20.0, opacity: 0.3 }).with_small(Quirks { most: 60.0, op_most: 0.5 })
+        hold_row(mut a, 7, 612072)
+        assert a.brush.op_span() == (1.0, 1.0) && a.brush.opacity == 1.0
+        hold_row(mut a, 7, 612070)
+        assert a.brush.size == SIZE_MAX
+        // A chosen stroke has no sliders to keep in bounds.
+        let id = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 100.0)), corner_at(pt(500.0, 100.0))] }], brush: homed(Brush { size: 20.0 }) })
+        a.sel = [id]
+        hold_row(mut a, 7, 612070)
+        assert a.pool[id].sh.brush.small.is_none()
+    }
+}

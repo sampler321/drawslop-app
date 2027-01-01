@@ -221,7 +221,7 @@ fn App.fades(a: App, j: StrokeJob, id: u64, part: u64, q: Path, mut p: AiPen) ->
     let b = a.pool[id].sh.brush
     if q.a.len() < 2 || p.grad.is_some() || p.fill.is_some() || b.mode == MODE_WATER || b.mode == MODE_OIL || p.op <= 0.004 { return Fade {} }
     // Artwork made of the stroke itself has all of that in it.
-    if j.own_pens.contains(id) || !pressed_unevenly(a.pool[id].sh) && b.taper_in <= 0.0 && b.taper_out <= 0.0 { return Fade {} }
+    if j.own_pens.contains(id) || !pressed_unevenly(a.pool[id].sh) && b.taper_in <= 0.0 && b.taper_out <= 0.0 && !b.pales() { return Fade {} }
     // Ink gets less where the pen presses less, not paler.
     if inky(b) && ink_by_pen(b.look) { return Fade {} }
     let plain = p.k.is_none()

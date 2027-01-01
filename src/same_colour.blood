@@ -6,12 +6,25 @@ pub struct Same { on: bool = false, ask: bool = false, c: Col = Col {}, ids: Vec
 
 /// The same colour, whatever the opacity.
 pub fn alike(a: Col, b: Col) -> bool { Col { a: 1.0, ..a }.pack() == Col { a: 1.0, ..b }.pack() }
-/// Which parts of a shape have a colour: its fill, its line.
+/// Whether oil is painted with two colours at once, see head_panel.blood.
+fn oil_two(b: Brush) -> bool { if b.mode != MODE_OIL { return false }
+    if b.head is .Some(h) { h.two } else { false }
+}
+/// Whether all of a line shows its second colour too.
+fn line_two(b: Brush) -> bool { oil_two(b) || b.mode < MODE_WATER && look_two(b.look) > 0 }
+/// Which parts of a shape show a colour: its fill, its line. A gradient shows its own colours, and some looks a second one.
 fn has_colour(s: Shape, c: Col) -> (bool, bool) {
     if s.wipe || erases(s) || smears(s) || s.burn.len() > 0 { return (false, false) }
     let f = s.fill || !s.tex.is_empty()
-    (f && alike(s.fc, c), s.stroke && alike(s.sc, c))
+    let fill = f && alike(s.fc, c)
+    if f && s.grad.kind > 0 && s.grad.stops.len() > 0 {
+        fill = false
+        for q in s.grad.stops { if alike(q.c, c) { fill = true } }
+    } else { if s.fill && s.tex.is_empty() && look_two(s.flook) > 0 && alike(s.fc2, c) { fill = true } }
+    (fill, s.stroke && (alike(s.sc, c) || line_two(s.brush) && alike(s.sc2, c)))
 }
+/// The new colour for one that was the old one. How see-through it is stays, unless that is what changes.
+fn now_as(q: Col, old: Col, c: Col, faded: bool) -> Col { if alike(q, old) { Col { a: if faded { c.a } else { q.a }, ..c } } else { q } }
 /// The colour of the first selected shape: of its fill if it has one, else of its line.
 pub fn App.same_from(a: App) -> Option<Col> {
     for id in a.sel {
@@ -62,8 +75,18 @@ pub fn App.change_same(mut a: App, c: Col, was: Col) needs { Host, std.tasks.Tas
     let ink: Vec<u64> = []
     for id in a.sel.clone() {
         let h = has_colour(a.pool[id].sh, old)
-        if h.0 { a.pool[id].sh.fc = Col { a: if faded { c.a } else { a.pool[id].sh.fc.a }, ..c } }
-        if h.1 { a.pool[id].sh.sc = Col { a: if faded { c.a } else { a.pool[id].sh.sc.a }, ..c } }
+        if h.0 {
+            a.pool[id].sh.fc = now_as(a.pool[id].sh.fc, old, c, faded)
+            if a.pool[id].sh.tex.is_empty() && look_two(a.pool[id].sh.flook) > 0 { a.pool[id].sh.fc2 = now_as(a.pool[id].sh.fc2, old, c, faded) }
+            for q in mut a.pool[id].sh.grad.stops { q.c = now_as(q.c, old, c, faded) }
+        }
+        if h.1 {
+            let to = now_as(a.pool[id].sh.sc, old, c, faded)
+            let to2 = if line_two(a.pool[id].sh.brush) { now_as(a.pool[id].sh.sc2, old, c, faded) } else { a.pool[id].sh.sc2 }
+            a.dye_oil(id, to, to2)
+            a.pool[id].sh.sc = to
+            a.pool[id].sh.sc2 = to2
+        }
         // Paint that flows has to be poured again; everything else only needs its colour.
         if a.shaped_by_ink(id) { form.push(id) } else { ink.push(id) }
     }

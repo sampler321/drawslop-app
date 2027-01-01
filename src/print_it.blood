@@ -15,10 +15,10 @@ fn paperish(c: Col) -> bool { fmin(c.r, fmin(c.g, c.b)) > 0.92 }
 pub fn overprints(top: Col, under: Col) -> bool { hue_gap(top, Col { r: top.r * under.r, g: top.g * under.g, b: top.b * under.b }) < (if lum(top) < 0.2 { 0.2 } else { 0.07 }) }
 /// Paint that lives off what lies under it cannot be taken apart into colours.
 fn tied(s: Shape) -> bool {
-    if s.atop || s.burn.len() > 0 { return true }
+    if s.atop || s.burn.len() > 0 || s.mode() > 0 { return true }
     if !s.stroke { return false }
     let b = s.brush
-    b.mode == MODE_WATER || b.mode == MODE_OIL || (b.mode == MODE_DAB && (b.dab.tool == 1 || b.dab.tool == 2 || (b.dab.tool != 3 && b.dab.blend > 0)))
+    b.mode == MODE_WATER || b.mode == MODE_OIL || (b.mode == MODE_DAB && (b.dab.tool == 1 || b.dab.tool == 2 || (b.dab.tool != 3 && b.dab.blend > 0) || b.minds_under()))
 }
 fn rubs(s: Shape) -> bool { s.wipe || (s.stroke && s.brush.mode == MODE_DAB && s.brush.dab.tool == 3) }
 /// The ink a filled shape asks for. One with a gradient is not seen in its plain colour: it goes by the mean of the gradient, where that has paint.

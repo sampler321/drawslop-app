@@ -1,0 +1,208 @@
+namespace drawslop
+
+/// From the bottom up, folders as brackets with their number.
+fn nest_of(a: App) -> str {
+    let o = ""
+    let was: u64 = 0
+    for l in a.doc.layers {
+        if l.folder != was {
+            if was > 0 { o = "$o)" }
+            if l.folder > 0 { o = "$o${l.folder}(" }
+        }
+        was = l.folder
+        o = "$o${l.name}"
+    }
+    if was > 0 { "$o)" } else { o }
+}
+fn pick_these(mut a: App, ls: Vec<u64>) {
+    a.book.many.clear()
+    for l in ls { a.book.many.push(a.doc.layers[l].tex) }
+}
+test "layers go into a folder and out again, and each change is one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(6)
+        let n = a.undo.len()
+        pick_these(mut a, [1, 3])
+        a.folder_many()
+        assert nest_of(a) == "AC1(BD)EF" && a.undo.len() == n + 1 && a.one_folder() == 1
+        a.build_ui()
+        assert a.book.rows.len() == 7 && a.book.rows[2].kind == FOLDER
+        a.do_undo()
+        assert nest_of(a) == "ABCDEF" && a.doc.folders.len() == 0
+        a.do_redo()
+        assert nest_of(a) == "AC1(BD)EF"
+        // The button again lets them out.
+        pick_these(mut a, [2, 3])
+        a.folder_many()
+        assert nest_of(a) == "ACBDEF" && a.doc.folders.len() == 0
+        a.do_undo()
+        // A new layer lies in the folder of the one in use, and so does a copy.
+        a.book.many.clear()
+        a.cur = 2
+        a.new_layer("N")
+        assert nest_of(a) == "AC1(BND)EF"
+        a.copy_layer(a.cur)
+        assert nest_of(a) == "AC1(BNN copyD)EF"
+    }
+}
+test "the arrows take a layer in and out of a folder without skipping one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        pick_these(mut a, [1, 2])
+        a.folder_many()
+        a.book.many.clear()
+        assert nest_of(a) == "A1(BC)D"
+        let said = ""
+        a.cur = 0
+        for _ in 0..6u64 {
+            a.step_layer(a.cur, true)
+            said = "$said ${nest_of(a)}"
+        }
+        assert said == " 1(ABC)D 1(BAC)D 1(BCA)D 1(BC)AD 1(BC)DA 1(BC)DA"
+        said = ""
+        a.doc.folders[0].shut = true
+        for _ in 0..4u64 {
+            a.step_layer(a.cur, false)
+            said = "$said ${nest_of(a)}"
+        }
+        assert said == " 1(BC)AD A1(BC)D A1(BC)D A1(BC)D"
+        // The folder itself, and its last layer out at the very top and bottom.
+        pick_these(mut a, [1, 2])
+        a.step_many(true)
+        assert nest_of(a) == "AD1(BC)"
+        a.step_many(true)
+        assert nest_of(a) == "AD1(BC)"
+        a.step_many(false)
+        a.step_many(false)
+        assert nest_of(a) == "1(BC)AD"
+        a.book.many.clear()
+        a.step_layer(0, false)
+        assert nest_of(a) == "B1(C)AD"
+        a.step_layer(1, true)
+        assert nest_of(a) == "BCAD" && a.doc.folders.len() == 0
+    }
+}
+test "the eye of a folder brings back only what was on show" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        pick_these(mut a, [1, 2])
+        a.folder_many()
+        a.doc.layers[1].visible = false
+        a.folder_eye(1)
+        assert !a.doc.layers[1].visible && !a.doc.layers[2].visible && a.doc.layers[3].visible
+        a.folder_eye(1)
+        assert !a.doc.layers[1].visible && a.doc.layers[2].visible
+        // All hidden one by one: then it shows all.
+        a.doc.layers[2].visible = false
+        a.folder_eye(1)
+        assert a.doc.layers[1].visible && a.doc.layers[2].visible
+    }
+}
+test "a layer is dragged into a folder and out, and a folder goes as one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(5)
+        pick_these(mut a, [1, 2])
+        a.folder_many()
+        a.book.many.clear()
+        a.build_ui()
+        assert nest_of(a) == "A1(BC)DE"
+        let z = a.book.z
+        let x = z.x + 150.0
+        // Rows: E 0, D 62, folder 124, C 168, B 230, A 292.
+        let pull: [(f32, f32, str); 9] = [(31.0, 150.0, "A1(BCE)D"), (31.0, 135.0, "A1(BC)ED"), (31.0, 225.0, "A1(BEC)D"), (31.0, 285.0, "A1(EBC)D"), (31.0, 300.0, "AE1(BC)D"), (199.0, 20.0, "A1(B)DEC"), (146.0, 10.0, "ADE1(BC)"), (146.0, 340.0, "1(BC)ADE"), (146.0, 100.0, "A1(BC)DE")]
+        for p in pull {
+            let n = a.undo.len()
+            drag_at(mut a, 1, 0, x, z.y + p.0)
+            drag_at(mut a, 2, 0, x, z.y + p.0 + 12.0)
+            drag_at(mut a, 2, 0, x, z.y + p.1)
+            drag_at(mut a, 3, 0, x, z.y + p.1)
+            assert nest_of(a) == p.2
+            if a.undo.len() > n { a.do_undo() }
+            a.build_ui()
+            assert nest_of(a) == "A1(BC)DE"
+            a.now += 2000.0
+        }
+    }
+}
+test "a tap on a folder picks what is in it, and a copy of it is a folder too" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        pick_these(mut a, [1, 2])
+        a.folder_many()
+        a.book.many.clear()
+        a.cur = 3
+        a.build_ui()
+        let z = a.book.z
+        drag_at(mut a, 1, 0, z.x + 150.0, z.y + 84.0)
+        drag_at(mut a, 3, 0, z.x + 150.0, z.y + 84.0)
+        assert a.one_folder() == 1 && a.wide()
+        a.copy_many()
+        assert nest_of(a) == "A1(BC)2(B copyC copy)D" && a.doc.folders[1].name == "Folder 1 copy" && a.one_folder() == 2
+        a.bin_many()
+        assert nest_of(a) == "A1(BC)D"
+        // Closed, only its row is there; what is in it can still be the layer in use.
+        a.doc.folders[0].shut = true
+        a.build_ui()
+        assert a.book.rows.len() == 3
+        a.do_undo()
+        assert a.doc.folders[0].shut
+    }
+}
+test "whatever a file says about folders comes out right" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(7)
+        let v: [u64; 7] = [1, 2, 1, 1, 9, 2, 0]
+        for i in 0..7u64 { a.doc.layers[i].folder = v[i] }
+        a.doc.folders = [Folder { id: 1, name: "x" }, Folder { id: 2, name: "y" }, Folder { id: 3, name: "nothing in it" }]
+        a.doc.layers[2].clip = true
+        a.doc.tidy_folders()
+        assert nest_of(a) == "1(A)2(BC)DEFG" && a.doc.folders.len() == 2
+        // A drawing of a later version, read by this one, and one from before there were folders.
+        let d = (try std.json.decode<Doc>("{\"zzz\":{\"a\":[1,2]},\"layers\":[{\"name\":\"A\",\"later\":3}],\"w\":300}")).ok() ?? Doc {}
+        assert d.layers.len() == 1 && d.w == 300.0 && d.folders.len() == 0
+        let back = (try std.json.decode<Doc>(std.json.encode(a.doc))).ok() ?? Doc {}
+        assert back.folders.len() == 2 && back.folders[1].name == "y" && back.layers[2].folder == 2
+    }
+}
+test "folders are in an SVG and in a Photoshop file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        for l in 0..4u64 {
+            a.cur = l
+            let _ = a.add(Shape { paths: [poly_path([pt(100.0, 100.0), pt(300.0, 100.0), pt(200.0, 300.0)])], fill: true, fc: Col { r: 0.2 * l.to_f32() } })
+        }
+        pick_these(mut a, [1, 2])
+        a.folder_many()
+        a.doc.folders[0].name = "Trees & <sky>"
+        for how in [1u64, 2, 3] {
+            let j = a.svg_begin(how)
+            while how < 3 && j.on { a.svg_step(mut j) }
+            let s = if how == 3 { a.svg_flat(ExportSet {}) } else { (try std.text.from_utf8(std.bytes.Bytes.into_vec(move j.o))).ok() ?? "" }
+            assert s.contains("<g id=\"Canvas\"")
+            assert s.contains("data-name=\"Trees &amp; &lt;sky&gt;\"")
+            let depth: i64 = 0
+            let most: i64 = 0
+            for p in s.split("<") {
+                if p.starts_with("g ") || p.starts_with("g>") { depth += 1 }
+                if p.starts_with("/g>") { depth -= 1 }
+                if depth > most { most = depth }
+            }
+            assert depth == 0 && most >= 2
+        }
+        let ls: Vec<PsdLayer> = []
+        for l in a.doc.layers { ls.push(PsdLayer { name: l.name.clone() }) }
+        a.psd_folders(mut ls, [0, 1, 2, 3], false)
+        let o = ""
+        for l in ls { o = "$o${l.name}${l.part} " }
+        assert o == "A0 </Layer group>3 B0 C0 Trees & <sky>1 D0 "
+    }
+}
+test "a PDF lists the layers of a folder under its name" {
+    let s = "<svg>\n"
+    for n in 1..6u64 { s = "$s<g id=\"Layer-$n\" opacity=\"1\">\n<path d=\"M1 2L3 4 5 6Z\" fill=\"#ff0000\"/>\n</g>\n" }
+    let one = (1u64, "Trees")
+    let two = (2u64, "Trees (far)")
+    let p = pdf_with(std.bytes.of_str("$s</svg>\n"), [], PdfHow { folders: [one.clone(), one.clone(), (0u64, ""), two.clone(), two.clone()], w: 100.0, h: 50.0, pw: 100.0, ph: 50.0 })
+    assert pdf_has(p, "/Order [[<FEFF")
+    assert pdf_has(p, " ] 19 0 R [(Trees) 13 0 R 7 0 R ] 6 0 R] /ON")
+}

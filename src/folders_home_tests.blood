@@ -1,0 +1,233 @@
+namespace drawslop
+
+/// The home page with drawings A to E and the folders Sea (with A and B) and Hills (empty).
+fn cabinet(name: str) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = shelf_with(name, ["A", "B", "C", "D", "E"])
+    let sea = a.new_drawer("Sea")
+    let _ = a.new_drawer("Hills")
+    let _ = a.put_in(["A", "B"], sea)
+    a.sort_as(BY_NAME)
+    a.list_cards()
+    a.build_ui()
+    a
+}
+fn drawer_id(a: App, name: str) -> u64 needs { std.sys.Fs } {
+    for p in a.gallery().piles { if p.name == name { return p.id } }
+    0
+}
+/// Presses, moves and lets go, with a mouse (0) or a finger (2), which first rests for `rest` ms.
+fn pull_card(mut a: App, dev: u32, from: P, to: P, rest: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let steps: [(u32, f32); 5] = [(1, 0.0), (2, 0.0), (2, 0.5), (2, 1.0), (3, 1.0)]
+    for i in 0..5u64 {
+        let p = from.add(to.sub(from).mul(steps[i].1))
+        let _ = a.event(Ev { kind: steps[i].0, dev: dev, id: 3, x: p.x, y: p.y })
+        a.build_ui()
+        a.press = false
+        a.rel = false
+        if i == 0 { a.now += rest }
+        a.now += 16.0
+    }
+    a.hot = 0
+    a.build_ui()
+}
+/// The middle of whatever has this number.
+fn mid_of(mut a: App, id: u64) -> P needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.hover = true
+    for j in 0..60u64 { for i in 0..90u64 {
+        a.mouse = pt(6.0 + i.to_f32() * 14.0, 6.0 + j.to_f32() * 14.0)
+        a.build_ui()
+        if a.tell.id == id { return pt(a.tell.box.x + a.tell.box.w * 0.5, a.tell.box.y + a.tell.box.h * 0.5) }
+    } }
+    pt(-1.0, -1.0)
+}
+test "folders hold drawings without moving a file, and looking for one looks in all of them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("folders")
+        assert shown_names(a) == "C;D;E;" && a.home.tiles.len() == 2 && a.home.tiles[0].name == "Hills" && a.home.tiles[1].n == 2
+        assert all_names(a, false) == "A;B;C;D;E;"
+        assert tap_id(mut a, G_TILE + 1) && shown_names(a) == "A;B;" && a.home.tiles.len() == 0
+        // Escape goes up first, then leaves.
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert a.home.on && a.home.pile == 0 && shown_names(a) == "C;D;E;"
+        let _ = a.event(Ev { kind: 5, key: 'F', flags: 8 })
+        type_word(mut a, "b")
+        a.build_ui()
+        assert shown_names(a) == "B;" && a.home.tiles.len() == 0
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        // Chosen and moved, to a new folder with a name that is taken already but for the capitals.
+        assert tap_id(mut a, G_SELECT) && tap_id(mut a, 6000) && tap_id(mut a, 6002) && tap_id(mut a, G_LOW + 3) && a.home.asks == ASK_MOVE
+        assert tap_id(mut a, G_TO + TILES) && a.home.asks == ASK_FOLDER
+        type_word(mut a, "sea")
+        assert tap_id(mut a, 1824) && a.home.asks == 0 && !a.home.choose && shown_names(a) == "E;"
+        assert drawer_id(a, "sea 2") > 0 && a.gallery().pile_of("C") == drawer_id(a, "sea 2")
+        // By the small menu of one drawing, back out of it.
+        a.open_drawer(drawer_id(a, "sea 2"))
+        a.home.menu = "C"
+        a.home.menu_at = pt(600.0, 300.0)
+        assert tap_id(mut a, 1812) && a.home.asks == ASK_MOVE && tap_id(mut a, G_TO + 1)
+        assert shown_names(a) == "D;" && a.gallery().pile_of("C") == 0 && all_names(a, false) == "A;B;C;D;E;"
+    }
+}
+test "a folder that is taken apart leaves every drawing where it was on the disk" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("apart")
+        let was: Vec<Vec<u8>> = []
+        for n in ["A", "B", "C", "D", "E"] { was.push(bytes_in(a.file_of(n, false))) }
+        assert tap_id(mut a, G_TILE_MORE + 1) && a.home.tile_menu > 0 && tap_id(mut a, G_FMENU + 2) && a.home.asks == ASK_APART
+        assert tap_id(mut a, G_SURE + 1) && a.home.tiles.len() == 2
+        assert tap_id(mut a, G_TILE_MORE + 1) && tap_id(mut a, G_FMENU + 2) && tap_id(mut a, G_SURE + 2)
+        assert a.home.tiles.len() == 1 && shown_names(a) == "A;B;C;D;E;"
+        for i in 0..5u64 { assert bytes_in(a.file_of(["A", "B", "C", "D", "E"][i], false)) == was[i] }
+    }
+}
+test "a lost or broken list of folders shows every drawing, and the last good one is used when there is one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("broken")
+        let to = index_path(a.data)
+        // Half a file: the one before it still knows the folders.
+        let _ = try std.sys.write_text(to, "{\"v\":1,\"sort\":1,\"piles\":[{\"id\"")
+        a.list_cards()
+        assert a.home.tiles.len() == 2 && a.gallery().piles.len() == 2
+        // Both are broken: everything is in sight, and the next change works. What was broken is put by.
+        let _ = try std.sys.write_text(index_old(a.data), "\0\0\0")
+        a.list_cards()
+        assert a.home.tiles.len() == 0 && a.home.cards.len() == 5
+        a.sort_as(BY_NAME)
+        assert shown_names(a) == "A;B;C;D;E;" && a.gallery().sort == BY_NAME && there("${a.data}/damaged library.json")
+        // Both are gone.
+        let _ = try std.sys.Fs.remove(to)
+        let _ = try std.sys.Fs.remove(index_old(a.data))
+        a.list_cards()
+        assert a.home.cards.len() == 5 && a.home.index.sort == BY_DATE
+        // It is there and can't be read: then it is not written over either.
+        let _ = try std.sys.Fs.make_dir_all("$to/in it")
+        a.list_cards()
+        assert a.home.cards.len() == 5 && !a.keep_gallery(Gallery { sort: 1 }) && there("$to/in it")
+        // Strange things in it: numbers of folders that are not there, the same drawing twice, a drawing that is not there.
+        let _ = try std.sys.Fs.remove_tree(to)
+        let _ = try std.sys.write_text(to, "{\"v\":9,\"more\":[1],\"piles\":[{\"id\":5,\"name\":\"X\"}],\"places\":[{\"name\":\"A\",\"pile\":77},{\"name\":\"B\",\"pile\":5},{\"name\":\"B\",\"pile\":6},{\"name\":\"Ghost\",\"pile\":5}]}")
+        a.list_cards()
+        let seen = a.home.cards.len()
+        for q in a.home.tiles { seen += q.n }
+        assert seen == 5 && a.home.tiles.len() == 1 && a.home.tiles[0].n == 1
+    }
+}
+test "names of drawings change, and they stay in their folder; from the bin they go back to it, or on top when it is gone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("backin")
+        let sea = drawer_id(a, "Sea")
+        assert a.rename_past("A", "a") == "a" && a.gallery().pile_of("a") == sea && a.gallery().pile_of("A") == 0
+        assert a.copy_past("a") == "a copy" && a.gallery().pile_of("a copy") == sea
+        assert a.bin_all(["a", "B", "C"]) == 3 && a.gallery().pile_of("a") == 0
+        // Meanwhile another one has the name.
+        let _ = try std.sys.Fs.write_atomic(a.file_of("B", false), bytes_in(a.file_of("D", false)))
+        assert a.unbin_past("B") == "B 2" && a.gallery().pile_of("B 2") == sea && a.gallery().pile_of("B") == 0
+        assert a.drop_drawer(sea)
+        // A new folder never has the number of an old one, also within the same moment.
+        assert a.new_drawer("Other") != sea
+        assert a.unbin_past("a") == "a" && a.gallery().pile_of("a") == 0
+        a.list_cards()
+        let n = a.home.cards.len()
+        for q in a.home.tiles { n += q.n }
+        assert n == a.names_in(false).len()
+    }
+}
+test "a new drawing goes in the folder it was begun in, also after a restart" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("begun")
+        let sea = drawer_id(a, "Sea")
+        a.open_drawer(sea)
+        a.form = Form { w: "400", h: "300" }
+        a.make_new()
+        daub(mut a, 33.0)
+        a.autosave()
+        let b = App { data: a.data.clone(), wall: a.wall }
+        b.sync_dirty()
+        assert b.load_text(drawn_text("${a.data}/autosave.slop") ?? "") && b.home.into == sea
+        assert b.set_aside() && b.gallery().pile_of(b.kept_as) == sea
+        // Home opens with the folder of the drawing that is open.
+        b.go_home()
+        assert b.home.pile == sea && b.home.cards.len() == 3
+        // The next one, begun outside it, is not in it.
+        b.open_drawer(0)
+        b.form = Form { w: "400", h: "300" }
+        b.make_new()
+        daub(mut b, 33.0)
+        assert b.set_aside() && b.gallery().pile_of(b.kept_as) == 0
+        // Nothing of this is in a drawing that is sent to somebody.
+        assert !b.encode(true).contains("\"into\"")
+    }
+}
+test "places are only forgotten when the list of drawings could be read" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("forget")
+        let _ = try std.sys.Fs.rename("${a.data}/Drawings", "${a.data}/Away")
+        a.tidy_places()
+        let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+        a.tidy_places()
+        assert a.gallery().places.len() == 2
+        let _ = try std.sys.Fs.remove_tree("${a.data}/Drawings")
+        let _ = try std.sys.Fs.rename("${a.data}/Away", "${a.data}/Drawings")
+        let _ = try std.sys.Fs.remove(a.file_of("A", false))
+        a.tidy_places()
+        assert a.gallery().places.len() == 1 && a.gallery().places[0].name == "B" && a.gallery().piles.len() == 2
+    }
+}
+test "drawings are dragged into a folder and to another place, with a mouse and with a finger that holds" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("drag")
+        let sea = drawer_id(a, "Sea")
+        // Hills and Sea stand first, then C, D and E.
+        let c = mid_of(mut a, 6000)
+        let tile = mid_of(mut a, G_TILE + 1)
+        assert c.x > 0.0 && tile.x > 0.0
+        pull_card(mut a, 0, c, tile, 0.0)
+        assert a.gallery().pile_of("C") == sea && shown_names(a) == "D;E;" && a.home.on && a.home.pile == 0
+        // By name there is no other place to go to: nothing happens.
+        let d = mid_of(mut a, 6000)
+        let e = mid_of(mut a, 6002)
+        pull_card(mut a, 0, d, pt(e.x + 60.0, e.y), 0.0)
+        assert shown_names(a) == "D;E;" && a.home.on
+        a.sort_as(BY_HAND)
+        let was = shown_names(a)
+        pull_card(mut a, 2, mid_of(mut a, 6000), pt(mid_of(mut a, 6002).x + 60.0, e.y), 500.0)
+        assert shown_names(a) != was && a.home.on
+        was = shown_names(a)
+        // A finger that moves at once scrolls.
+        pull_card(mut a, 2, mid_of(mut a, 6000), pt(mid_of(mut a, 6002).x + 60.0, e.y + 40.0), 0.0)
+        assert shown_names(a) == was && a.home.on && !a.home.lift.held
+        // And it is kept. A new one stands in front, and a tap still opens.
+        let _ = a.copy_past("E")
+        a.list_cards()
+        assert shown_names(a) == "E copy;$was"
+        assert tap_id(mut a, 6000) && !a.home.on && a.kept_as == "E copy"
+    }
+}
+test "with a full disk folders stay as they were, and so does every drawing" {
+    provide { Host, std.sim.SimDisk, std.sys.SimFs, std.tasks.PoolTasks } {
+        let a = cabinet("fullfolders")
+        let was: Vec<Vec<u8>> = []
+        for n in ["A", "B", "C", "D", "E"] { was.push(bytes_in(a.file_of(n, false))) }
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1 })
+        assert a.new_drawer("More") == 0 && !a.put_in(["C"], drawer_id(a, "Sea")) && !a.drop_drawer(drawer_id(a, "Sea"))
+        a.stand_at("E", 0)
+        a.list_cards()
+        assert a.home.tiles.len() == 2 && shown_names(a) == "C;D;E;"
+        // The bin works, and a drawing in it is never out of reach.
+        assert a.bin_all(["A", "C"]) == 2 && a.unbin_all(["A", "C"]).len() == 2
+        a.list_cards()
+        let n = a.home.cards.len()
+        for q in a.home.tiles { n += q.n }
+        assert n == 5
+        for i in 0..5u64 { assert bytes_in(a.file_of(["A", "B", "C", "D", "E"][i], false)) == was[i] }
+    }
+}
+test "an export of drawings from several folders keeps them apart" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = cabinet("tops")
+        let v = a.tops_of(["A", "C"])
+        assert v.len() == 2 && v[0] == "Sea" && v[1].is_empty() && a.tops_of(["A", "B"]).len() == 0 && a.tops_of(["C"]).len() == 0
+        for id in [G_TILE, G_TILE + 3, G_TILE_MORE, G_TILE_MORE + 7, G_TO, G_OUT] { assert !explain(id, "x", .Brush).1.is_empty() }
+    }
+}

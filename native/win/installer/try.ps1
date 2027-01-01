@@ -39,7 +39,7 @@ through "$n Setup"; $null=$i.WaitForExit(10000); ok 'then updated' ((ver) -ne $v
 # The button in the app itself (native/win/update.h): finds the newer one on this computer, brings it in, and is that one when it comes back.
 '8 updates itself'; $null=run $one '/S'; ok 'the older one is there' ((ver) -eq '0.1.1'); $srv="$room\srv"; mkdir -Force $srv | out-null; Copy-Item $two "$srv\two.exe"; $sum=(Get-FileHash $two -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText("$srv\latest.txt","win 0.1.99999 $sum http://127.0.0.1:8099/two.exe`n"); $web=Start-Process python -ArgumentList "-m http.server 8099 --bind 127.0.0.1 --directory `"$srv`"" -PassThru -WindowStyle Hidden; sleep 3
-$t={param($a,$b) "10 0 1 0 $a $b 0`n1 0 1 0 $a $b 0.5`n3 0 1 0 $a $b 0.5`nwait 700`n"}; $r=(& $t 1100 433)
+$t={param($a,$b) "10 0 1 0 $a $b 0`n1 0 1 0 $a $b 0.5`n3 0 1 0 $a $b 0.5`nwait 700`n"}; $r=(& $t 1100 665)
 [IO.File]::WriteAllText("$room\update.txt","wait 2000`n"+(& $t 1208 26)+$r+"wait 4000`nsnap $room\update-1.png`n"+$r+"wait 9000`nsnap $room\update-2.png`n"+$r+"wait 2000`n")
 $env:DS_SCRIPT="$room\update.txt"; $env:DS_REAL='1'; $env:DS_SIZE='1280x800x1'; $env:DS_UPDATE='http://127.0.0.1:8099/latest.txt'; Remove-Item "$x.log" -EA 0; $p=Start-Process $x -PassThru; $null=$p.WaitForExit(60000); $web.Kill(); ok 'the app closed' $p.HasExited
 foreach($i in 1..80){ if((ver) -eq '0.1.2' -and (Get-Process $n -EA 0)){ break }; sleep -m 500 }; ok 'the newer one is in place' ((ver) -eq '0.1.2'); $q=Get-Process $n -EA 0 | select -First 1; ok 'and started by itself' ($q -ne $null); if($q){ $null=$q.WaitForExit(60000) }

@@ -1,0 +1,134 @@
+namespace drawslop
+
+/// The pen goes along these places of the page.
+fn loop_by(mut a: App, v: [P]) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for i in 0..v.len() {
+        a.now += 8.0
+        let p = a.screen(v[i])
+        let _ = a.event(Ev { kind: if i == 0 { 1 } else { 2 }, x: p.x, y: p.y, p: 0.5, dev: 1, id: 7, t: a.now.to_u32() })
+    }
+    let p = a.screen(v[v.len() - 1])
+    a.now += 8.0
+    let _ = a.event(Ev { kind: 3, x: p.x, y: p.y, dev: 1, id: 7, t: a.now.to_u32() })
+    a.late_step(-1.0)
+}
+/// Part of a circle, or more than one round.
+fn arc_of(c: P, r: f32, from: f32, to: f32) -> Vec<P> {
+    let v: Vec<P> = []
+    for i in 0..=90u64 {
+        let g = from + (to - from) * i.to_f32() / 90.0
+        v.push(c.add(pt(std.f32.cos(g), std.f32.sin(g)).mul(r)))
+    }
+    v
+}
+fn free_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.tool = .Shape
+    a.shape_kind = FREE_SHAPE
+    a
+}
+test "a loop closes by itself and is filled, one step, on a turned and mirrored page too" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for k in 0..3u64 {
+            let a = free_desk()
+            a.shape_stroke = k == 1
+            if k == 2 { a.mirror_view() }
+            if k > 0 { a.turn_view(pt(600.0, 400.0), 0.8) }
+            // Three quarters of the way round.
+            loop_by(mut a, arc_of(pt(1000.0, 800.0), 300.0, 0.0, 4.7))
+            assert a.undo.len() == 1 && a.doc.layers[0].items.len() == 1 && a.drag == .None && a.trail.len() == 0
+            let id = a.doc.layers[0].items[0]
+            let s = a.pool[id].sh.clone()
+            assert s.fill && s.stroke == (k == 1) && s.paths.len() == 1 && s.paths[0].closed && s.paths[0].a.len() < 20
+            assert hits(a, id, pt(900.0, 900.0), 0.0) && !hits(a, id, pt(1250.0, 560.0), 0.0) && !hits(a, id, pt(600.0, 800.0), 0.0)
+            a.do_undo()
+            assert a.doc.layers[0].items.len() == 0
+        }
+    }
+}
+test "an end that goes past the beginning, and a ring gone round twice, leave no hole; an eight is two bodies" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = free_desk()
+        loop_by(mut a, arc_of(pt(1000.0, 800.0), 300.0, 0.0, 7.2))
+        let v: Vec<P> = []
+        for i in 0..=180u64 {
+            let g = i.to_f32() / 180.0 * 12.566371
+            v.push(pt(1000.0 + std.f32.cos(g) * (300.0 - i.to_f32() * 0.5), 800.0 + std.f32.sin(g) * (300.0 - i.to_f32() * 0.5)))
+        }
+        loop_by(mut a, v)
+        for id in a.doc.layers[0].items { for p in [pt(1000.0, 800.0), pt(1180.0, 850.0), pt(1000.0, 950.0), pt(800.0, 800.0)] { assert hits(a, id, p, 0.0) } }
+        let e: Vec<P> = []
+        for i in 0..=120u64 {
+            let g = i.to_f32() / 120.0 * 6.2831853
+            e.push(pt(1000.0 + std.f32.sin(g) * 300.0, 800.0 + std.f32.sin(g * 2.0) * 160.0))
+        }
+        loop_by(mut a, e)
+        let id = a.doc.layers[0].items[2]
+        assert hits(a, id, pt(800.0, 800.0), 0.0) && hits(a, id, pt(1200.0, 800.0), 0.0) && !hits(a, id, pt(1000.0, 900.0), 0.0) && a.undo.len() == 3
+    }
+}
+test "a tap, a straight line and a stroke taken back lay nothing, and a selection never becomes a shape" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = free_desk()
+        loop_by(mut a, [pt(900.0, 900.0)])
+        loop_by(mut a, [pt(900.0, 900.0), pt(902.0, 900.0), pt(902.0, 903.0), pt(900.0, 902.0), pt(900.0, 900.0)])
+        let v: Vec<P> = []
+        for i in 0..60u64 { v.push(pt(500.0 + i.to_f32() * 12.0, 700.0)) }
+        loop_by(mut a, v)
+        assert a.undo.len() == 0 && a.doc.layers[0].items.len() == 0
+        // A second finger: not a shape but a pinch.
+        a.finger = true
+        a.now += 5000.0
+        let _ = a.event(Ev { kind: 1, dev: 2, id: 1, x: 400.0, y: 400.0, p: 0.5, t: a.now.to_u32() })
+        for k in 1..9u64 { let _ = a.event(Ev { kind: 2, dev: 2, id: 1, x: 400.0 + 20.0 * k.to_f32(), y: 400.0 + 9.0 * (k % 3).to_f32(), p: 0.5, t: a.now.to_u32() }) }
+        assert a.drag == .Loop
+        let _ = a.event(Ev { kind: 1, dev: 2, id: 2, x: 700.0, y: 500.0, p: 0.5, t: a.now.to_u32() })
+        for k in 1..3u32 { let _ = a.event(Ev { kind: 3, dev: 2, id: k, x: 500.0, y: 400.0, t: a.now.to_u32() }) }
+        assert a.drag == .None && a.trail.len() == 0 && a.doc.layers[0].items.len() == 0
+        // Another tool in the middle of a lasso.
+        a.now += 5000.0
+        a.tool = .Select
+        let way = arc_of(pt(1000.0, 800.0), 300.0, 0.0, 5.0)
+        for i in 0..way.len() {
+            let p = a.screen(way[i])
+            let _ = a.event(Ev { kind: if i == 0 { 1 } else { 2 }, x: p.x, y: p.y, p: 0.5, dev: 1, id: 7, t: a.now.to_u32() + i.to_u32() * 8 })
+        }
+        a.tool = .Shape
+        let _ = a.event(Ev { kind: 3, x: 600.0, y: 400.0, dev: 1, id: 7, t: a.now.to_u32() + 999 })
+        assert a.doc.layers[0].items.len() == 0
+        // On a locked layer nothing begins.
+        a.doc.layers[0].locked = true
+        loop_by(mut a, way)
+        assert a.doc.layers[0].items.len() == 0 && a.drag == .None
+    }
+}
+test "a free shape comes back from a file, and out of an SVG, as it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = free_desk()
+        a.col = Col { r: 0.8, g: 0.2, b: 0.1 }
+        loop_by(mut a, arc_of(pt(1000.0, 800.0), 300.0, 0.0, 7.2))
+        let b = App { w: 1200.0, h: 800.0 }
+        assert b.load_text(a.encode(true)) && step_told(b) == step_told(a)
+        let s = a.svg_flat(ExportSet {})
+        assert s.contains("fill-rule=\"evenodd\"") && s.contains("<path")
+        // No part of it is gone round twice, so each way of telling inside from outside gives the same.
+        let q = a.pool[a.doc.layers[0].items[0]].sh.paths.clone()
+        let n = combine_paths(q.clone(), [], .Unite, true)
+        let m = combine_paths(q, [], .Unite, false)
+        assert n.len() == 1 && m.len() == 1
+        let (x, y): (Vec<P>, Vec<P>) = ([], [])
+        for e in flatten(n[0], 0.1, 4) { x.push(e.p) }
+        for e in flatten(m[0], 0.1, 4) { y.push(e.p) }
+        assert std.f32.abs(std.f32.abs(area(x)) - std.f32.abs(area(y))) < 20.0 && std.f32.abs(area(x)) > 270000.0
+    }
+}
+test "a free shape gets the blend mode that was chosen for fills" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = free_desk()
+        loop_by(mut a, arc_of(pt(1000.0, 800.0), 300.0, 0.0, 6.0))
+        a.mixing.fill = 1
+        loop_by(mut a, arc_of(pt(1000.0, 800.0), 200.0, 0.0, 6.0))
+        let v = a.doc.layers[0].items.clone()
+        assert v.len() == 2 && a.pool[v[0]].sh.mode() == 0 && a.pool[v[1]].sh.mode() == 1
+    }
+}

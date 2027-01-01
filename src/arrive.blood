@@ -3,23 +3,30 @@
 namespace drawslop
 
 /// Work for the other thread, and what comes back.
-pub enum Job { Write { q: Save }, Keep { q: Save, to: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Library { path: str, data: str } }
-pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Opened { c: Crate } }
+pub enum Job { Write { q: Save }, Keep { q: Save, to: str, dir: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Samples { j: SampleJob }, Library { path: str, data: str }, Fonts { dirs: Vec<str> }, Faces { v: Vec<FaceAsk>, keys: Vec<str>, dir: str }, Version { q: Save, dir: str, at: i64, name: str }, Divide { v: Vec<Shape> }, Offset { q: OffsetAsk }, Backup { t: BackTask }, Pack { q: Packing } }
+pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Samples { j: SampleJob }, Opened { c: Crate }, Fonts { v: Vec<FontRow> }, Faces { v: Vec<FaceMade> }, Versioned { ok: bool, dir: str, at: i64, name: str }, Divided { by: Vec<Vec<Shape>> }, Offset { r: OffsetMade }, Backed { t: BackTask }, Packed { r: SetPacked } }
 /// on: a drawing is on its way. all: its strokes, meshes: as triangles, at: how many of them are in place. oven: tips and papers still being made, trays: made and not put down yet.
 /// long: what may take minutes, for a thread that nothing else waits for. libs: brush libraries still being opened.
+/// packs: brush sets being written to share them, packed: written and not handed on yet.
 /// mine: what the brush in hand asked for and is not here yet. small: the same for the lists of brushes.
 /// past: the drawing from the shelf it is; empty for the autosave.
 /// keeping: the drawing on the canvas is being written to its own file, had: the name it had before.
-pub struct Arrive { on: bool = false, past: str = "", keeping: bool = false, had: str = "", f: FileDoc = FileDoc {}, all: Vec<Shape> = [], meshes: Vec<Worked> = [], shaped: bool = false, at: u64 = 0, oven: u64 = 0, mine: Vec<Want> = [], small: Vec<Want> = [], trays: Vec<(Batter, Baked)> = [], jobs: Vec<Job> = [], long: Vec<Job> = [], libs: u64 = 0, crates: Vec<Crate> = [] }
+pub struct Arrive { on: bool = false, past: str = "", keeping: bool = false, had: str = "", f: FileDoc = FileDoc {}, all: Vec<Shape> = [], meshes: Vec<Worked> = [], shaped: bool = false, at: u64 = 0, oven: u64 = 0, mine: Vec<Want> = [], small: Vec<Want> = [], trays: Vec<(Batter, Baked)> = [], jobs: Vec<Job> = [], long: Vec<Job> = [], libs: u64 = 0, crates: Vec<Crate> = [], packs: u64 = 0, packed: Vec<SetPacked> = [] }
 const PLACE_MS: f32 = 3.0
 
 /// The other thread: whatever it is given, one after the other, itself on every core that is free.
 pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
     match move j {
         .Write { q } => .Wrote { w: write_down(move q) }
-        .Keep { q, to } => {
+        .Keep { q, to, dir } => {
             let k = move q
-            .Kept { ok: keep_file(to, k.text()) }
+            let wall = k.wall
+            .Kept { ok: keep_over(to, dir, wall, k.text()) }
+        }
+        .Version { q, dir, at, name } => {
+            let k = move q
+            let ok = put_version(dir, at, name, k.text())
+            .Versioned { ok: ok, dir: move dir, at: at, name: move name }
         }
         .Read { path } => {
             let t = drawn_text(path) ?? ""
@@ -36,10 +43,21 @@ pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
             .Shaped { f: move doc, all: move v, v: move m }
         }
         .Bake { v } => {
+            // What lies on the disk is read here, where nobody waits for it.
+            for t in mut v { if !t.at.is_empty() { if t.q.pic is .Some(p) { t.raw = pic_raw(p, t.at) } } }
             let px = std.tasks.par_map_dynamic(v, 1, { t => cook(t) })
+            for t in mut v { t.raw.clear() }
             .Cooked { v: move v, px: move px }
         }
+        .Samples { j } => .Samples { j: samples_worked(move j) }
         .Library { path, data } => .Opened { c: open_crate(path, data) }
+        .Fonts { dirs } => .Fonts { v: all_fonts(dirs) }
+        .Faces { v, keys, dir } => .Faces { v: faces_made(v, keys, dir) }
+        .Divide { v } => .Divided { by: divided(v) }
+        .Offset { q } => .Offset { r: offset_work(move q) }
+        // Only the thread for what takes long does those, see long_job.
+        .Backup { t } => .Backed { t: move t }
+        .Pack { q } => .Packed { r: packed_up(move q) }
     }
 }
 /// Sends for the drawing in this file. Nothing is on the canvas until it is there.
@@ -55,6 +73,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
     match move r {
         .Wrote { w } => a.written_down(w)
         .Kept { ok } => a.aside_done(ok)
+        .Versioned { ok, dir, at, name } => a.version_kept(ok, dir, at, name)
         .Got { f, n } => {
             let good = false
             // Handed on whole: copying a large drawing takes longer than a frame.
@@ -66,17 +85,17 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
                 a.arrive.jobs.push(.Shape_ { f: move q, l: move l, art: if made { a.art.clone() } else { [] } })
                 good = true
             } }
-            if !good {
+            if !good && a.outing.on { a.batch_lost() } else { if !good {
                 a.arrive.on = false
-                if a.arrive.past.is_empty() { a.unreadable() } else {
+                if a.arrive.past.is_empty() { a.unreadable() } else { if !a.hist.land.is_empty() { a.not_landed() } else {
                     // The one that was open is on the shelf.
                     a.arrive.past = ""
                     a.doc = Doc { layers: a.doc.layers.clone() }
                     a.no_home()
                     a.go_home()
                     a.say("Could not read that drawing")
-                }
-            }
+                } }
+            } }
         }
         .Shaped { f, all, v } => {
             a.arrive.f = move f
@@ -88,9 +107,19 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
             a.arrive.oven -= 1
             for i in 0..v.len() { a.arrive.trays.push((v[i].clone(), px[i].clone())) }
         }
+        .Samples { j } => a.samples_came(move j)
         .Opened { c } => {
             a.arrive.libs -= 1
             a.arrive.crates.push(c.clone())
+        }
+        .Fonts { v } => a.fonts_came(v)
+        .Faces { v } => a.faces_came(v)
+        .Divided { by } => a.divide_back(by)
+        .Offset { r } => a.offset_back(move r)
+        .Backed { t } => a.backed(move t)
+        .Packed { r } => {
+            a.arrive.packs -= 1
+            a.arrive.packed.push(move r)
         }
     }
 }
@@ -139,6 +168,7 @@ pub const BRINGING: str = "Bringing in the brushes. You can go on drawing"
 pub fn App.unload_step(mut a: App) needs { Host, std.sys.Fs } {
     // A large library takes a tablet a while: the message stays until it is there, or it looks as if nothing happens. Another message goes first.
     if a.arrive.libs > 0 && a.now - a.toast_t > fmax(1900.0, a.toast.len().to_f32() * 75.0) - 100.0 { a.say(BRINGING) }
+    a.hand_on()
     if a.arrive.crates.len() == 0 || a.drag != .None || a.down || a.arrive.on { return }
     let c = a.arrive.crates.pop() ?? return
     let msg = a.unload(c)

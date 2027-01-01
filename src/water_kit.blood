@@ -1,0 +1,26 @@
+/// The live watercolour brushes with a head that come with the app. They are settings only: one head model does all of them, see water_head.blood.
+namespace drawslop
+
+priv fn water_kit(name: str, size: f32, least: f32, paint: f32, water: f32, load: f32, h: Head) -> Preset {
+    Preset { name: "Live Water $name", group: 2, b: Brush { size: size, min_size: least, smooth: 0.3, opacity: paint, wet: water, load: load, mode: MODE_WATER, look: Look { mat: 5, amount: 0.3, scale: 0.8 }, head: .Some(Head { hold: HOLD_LINE, ..h }) } }
+}
+pub fn water_brushes() -> Vec<Preset> {
+    [
+        water_kit("Flat", 80.0, 0.85, 0.34, 0.8, 1.0, Head { kind: HEAD_FLAT, edge: 0.6, grain: 0.2 })
+        water_kit("Hake", 190.0, 0.9, 0.26, 0.9, 1.0, Head { kind: HEAD_HAKE, split: 0.12, hairs: 24.0, edge: 0.5, grain: 0.3 })
+        water_kit("Mop", 150.0, 0.55, 0.26, 1.0, 1.0, Head { kind: HEAD_MOP, edge: 0.55, grain: 0.25 })
+        water_kit("Filbert", 64.0, 0.5, 0.38, 0.8, 1.0, Head { kind: HEAD_FILBERT, edge: 0.6, grain: 0.2 })
+        water_kit("Rigger", 9.0, 0.25, 0.62, 0.35, 1.0, Head { kind: HEAD_RIGGER, edge: 0.45, trail: 0.4 })
+        water_kit("Fan", 96.0, 0.7, 0.42, 0.25, 0.8, Head { kind: HEAD_FAN, split: 0.25, hairs: 18.0, edge: 0.4, grain: 0.3 })
+        water_kit("Dry Round", 58.0, 0.5, 0.5, 0.25, 0.5, Head { kind: HEAD_ROUND, split: 0.5, edge: 0.4, grain: 0.35 })
+        water_kit("Dry Flat", 92.0, 0.85, 0.48, 0.25, 0.5, Head { kind: HEAD_FLAT, split: 0.5, hairs: 18.0, edge: 0.4, grain: 0.35 })
+        water_kit("Detail", 16.0, 0.25, 0.6, 0.3, 1.0, Head { kind: HEAD_ROUND, edge: 0.6, grain: 0.1 })
+        Preset { name: "Live Grainy Wash", ..water_kit("", 230.0, 0.75, 0.3, 1.0, 1.0, Head { kind: HEAD_ROUND, edge: 0.5, grain: 0.85 }) }
+    ]
+}
+/// Live brushes with a head are offered on computers; everywhere else they are drawn, changed and exported all the same when a drawing or a library has them.
+pub fn offered(v: Vec<Preset>, sys: u64) -> Vec<Preset> {
+    let o: Vec<Preset> = []
+    for p in v { if on_desk(sys) || p.group >= 5 || p.b.head.is_none() { o.push(p.clone()) } }
+    o
+}

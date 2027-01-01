@@ -1,0 +1,207 @@
+/// My pen: settings of its own for every pen.
+namespace drawslop
+
+fn pen_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.pop = .MyPen
+    a.build_ui()
+    a.build_ui()
+    a
+}
+fn pen_press(mut a: App, kind: u32, dev: u32, x: f32, y: f32, p: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 10.0
+    let _ = a.event(Ev { kind: kind, dev: dev, id: dev + 3, x: x, y: y, p: p, t: a.now.to_u32() })
+    a.build_ui()
+    a.press = false
+    a.rel = false
+}
+fn pen_tap(mut a: App, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 1000.0
+    pen_press(mut a, 1, 0, x, y, 0.5)
+    pen_press(mut a, 3, 0, x, y, 0.5)
+    a.build_ui()
+}
+fn pen_near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.02 }
+test "a pen that was never set up comes out to the bit as it went in" {
+    let a = App {}
+    for i in 0..500u64 {
+        let v = i.to_f32()
+        for kind in [1u32, 2, 3, 10] {
+            let e = Ev { kind: kind, dev: 1, p: v / 499.0, tx: v * 0.3 - 70.0, ty: 60.0 - v * 0.2, tw: v * 0.7 }
+            let o = a.tuned(e)
+            assert o.p == e.p && o.tx == e.tx && o.ty == e.ty && o.tw == e.tw
+        }
+    }
+}
+test "a mouse and a finger have nothing to do with the pen's settings" {
+    let a = App {}
+    a.mypen.box.pens[0] = PenKind { curve: .Some(curve_like(3.0)), up: pt(9.0, 9.0), roll0: 40.0 }
+    for dev in [0u32, 2] {
+        let o = a.tuned(Ev { kind: 2, dev: dev, p: 0.5, tx: 5.0, tw: 3.0 })
+        assert o.p == 0.5 && o.tx == 5.0 && o.tw == 3.0
+    }
+    assert a.tuned(Ev { kind: 2, dev: 1, p: 0.5 }).p < 0.2
+}
+test "upright and flat are where they were set, and the way the pen leans stays" {
+    let k = PenKind { up: pt(4.0, -3.0) }
+    let o = k.leaned(pt(4.0, -3.0))
+    assert o.x == 0.0 && o.y == 0.0
+    let q = PenKind { lean_lo: 20.0, lean_hi: 60.0 }
+    assert q.leaned(pt(15.0, 0.0)).x == 0.0
+    assert pen_near(q.leaned(pt(40.0, 0.0)).x, 37.5) && pen_near(q.leaned(pt(0.0, -60.0)).y, -75.0) && pen_near(q.leaned(pt(0.0, 80.0)).y, 75.0)
+    let s = q.leaned(pt(30.0, 30.0))
+    assert pen_near(s.x, s.y) && s.x > 0.0
+    // Flat on the table, and numbers no pen gives.
+    for v in [90.0f32, -90.0, 500.0] { assert std.f32.abs(q.leaned(pt(v, v)).x) < 90.0 }
+}
+test "turning is counted from its own zero, without ever saying that it was not told" {
+    let k = PenKind { roll0: 30.0 }
+    assert pen_near(k.turned(40.0, true), 10.0) && pen_near(k.turned(10.0, true), 340.0) && k.turned(30.0, true) == 360.0
+    assert k.turned(0.0, false) == 0.0 && pen_near(k.turned(0.0, true), 330.0)
+    assert PenKind { roll: false }.turned(40.0, true) == 0.0
+    assert pen_near(PenKind { roll0: -90.0 }.turned(-170.0, true), 280.0)
+}
+test "a pen that comes back brings its settings, and one nobody knows goes on with what is in use" {
+    let a = App {}
+    let _ = a.tuned(Ev { kind: 10, dev: 1, key: 11 })
+    a.pen_feel = -0.5
+    let _ = a.tuned(Ev { kind: 10, dev: 1, key: 22 })
+    assert a.mypen.box.at == 0 && a.pen_feel == -0.5 && a.mypen.box.pens[0].key == 11
+    a.pen_new()
+    assert a.mypen.box.at == 1 && a.pen_feel == 0.0 && a.mypen.box.pens[1].key == 22 && a.mypen.box.pens[1].name == "Pen 2"
+    a.pen_feel = 0.7
+    // Halfway a line nothing changes hands.
+    let _ = a.tuned(Ev { kind: 2, dev: 1, key: 11, p: 0.4 })
+    assert a.mypen.box.at == 1
+    let _ = a.tuned(Ev { kind: 1, dev: 1, key: 11, p: 0.4 })
+    assert a.mypen.box.at == 0 && a.pen_feel == -0.5
+    let _ = a.tuned(Ev { kind: 10, dev: 1, key: 22 })
+    assert a.mypen.box.at == 1 && a.pen_feel == 0.7
+    // Chosen by hand it stays chosen for this pen.
+    a.pen_pick(0)
+    let _ = a.tuned(Ev { kind: 10, dev: 1, key: 22 })
+    assert a.mypen.box.at == 0 && a.mypen.box.pens[1].key == 0
+    a.pen_pick(99)
+    assert a.mypen.box.at == 0
+}
+test "pens come and go, and the last one stays" {
+    let a = App {}
+    for i in 0..20u64 { a.pen_new() }
+    assert a.mypen.box.pens.len() == 8 && a.mypen.box.at == 7
+    a.pen_name(2, "Brush pen")
+    a.pen_name(3, "")
+    assert a.mypen.box.pens[3].name == "Pen 4"
+    a.pen_pick(0)
+    a.pen_feel = 0.3
+    a.pen_drop()
+    assert a.mypen.box.at == 0 && a.mypen.box.pens[0].name == "Pen 2" && a.pen_feel == 0.0
+    for i in 0..20u64 { a.pen_drop() }
+    assert a.mypen.box.pens.len() == 1 && a.mypen.box.at == 0
+    a.pen_new()
+    a.pen_drop()
+    assert a.mypen.box.pens.len() == 1
+}
+test "pens are there after a restart, and a damaged file gives the normal one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = ".blood/room/my-pen"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let _ = try std.sys.Fs.remove("$dir/pens.json")
+        // From a version without pens: as soft as it was.
+        let old = App { data: dir.clone(), pen_feel: -0.4 }
+        old.load_pens()
+        assert old.mypen.box.pens.len() == 1 && old.mypen.box.pens[0].feel == -0.4
+        let a = App { data: dir.clone() }
+        a.pen_new()
+        a.pen_feel = 0.25
+        a.mypen.box.pens[1] = PenKind { name: "Łapka", curve: .Some(curve_like(2.0)), up: pt(3.0, 1.0), lean_lo: 12.0, lean_hi: 50.0, roll0: 90.0, roll: false, key: 4000000000 }
+        a.keep_pens()
+        let b = App { data: dir.clone() }
+        b.load_pens()
+        assert std.json.encode(b.mypen.box) == std.json.encode(a.mypen.box) && b.pen_feel == 0.25 && b.mypen.box.at == 1
+        for s in ["", "{", "[]", "{\"pens\":[]}", "{\"v\":1,\"at\":77,\"pens\":[{\"lean_lo\":900,\"lean_hi\":-4,\"feel\":50,\"name\":\"\"}]}"] {
+            let _ = try std.sys.Fs.write_atomic("$dir/pens.json", s)
+            let c = App { data: dir.clone() }
+            c.load_pens()
+            assert c.mypen.box.pens.len() == 1 && c.mypen.box.at == 0 && c.mypen.box.pens[0].name == "My pen"
+            let k = c.mypen.box.pens[0].clone()
+            assert k.lean_hi - k.lean_lo >= 10.0 && std.f32.abs(c.pen_feel) <= 1.0
+        }
+    }
+}
+test "the curve fits the hand that drew: a light hand gets more, a heavy one less" {
+    let light: Vec<f32> = []
+    let heavy: Vec<f32> = []
+    let even: Vec<f32> = []
+    for i in 0..400u64 {
+        let u = i.to_f32() / 399.0
+        light.push(0.02 + u * 0.35)
+        heavy.push(0.5 + u * 0.5)
+        even.push(u)
+    }
+    let l = curve_for(light) ?? Curve {}
+    let h = curve_for(heavy) ?? Curve {}
+    let e = curve_for(even) ?? Curve { a: pt(0.9, 0.9) }
+    assert l.at(0.2) > 0.35 && l.at(0.4) > 0.97 && h.at(0.6) < 0.5 && h.at(1.0) == 1.0
+    for v in [0.1f32, 0.3, 0.5, 0.7, 0.9] { assert std.f32.abs(e.at(v) - v) < 0.03 }
+    // Too little, or a pen without pressure.
+    assert curve_for([]).is_none() && curve_for(Vec.filled(900, 0.5f32)).is_none() && curve_for(light.slice(0, 20)).is_none()
+}
+test "the hand is measured in the panel, and nothing lands on the page" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pen_desk()
+        let z = a.pad_z
+        assert z.w > 100.0
+        // The button left under the field.
+        pen_tap(mut a, z.x + 40.0, z.y + z.h + 62.0 + 19.0)
+        assert a.mypen.setting == 1
+        for line in 0..6u64 { for i in 0..=100u64 {
+            let f = 0.03 + 0.3 * std.f32.sin(i.to_f32() / 100.0 * 3.1415927)
+            pen_press(mut a, if i == 0 { 1 } else { if i == 100 { 3 } else { 2 } }, 1, z.x + 10.0 + i.to_f32(), z.y + 80.0, f)
+        } }
+        assert a.mypen.setting == 0 && a.mypen.box.pens[0].curve.is_some() && a.pen_curve().at(0.3) > 0.5
+        assert a.doc.layers[0].items.len() == 0 && a.pad.len() > 0 && a.undo.len() == 0
+    }
+}
+test "drawing with a mouse instead of a pen ends the measuring and says so" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pen_desk()
+        let z = a.pad_z
+        a.mypen.setting = 1
+        pen_press(mut a, 1, 0, z.x + 20.0, z.y + 80.0, 0.5)
+        pen_press(mut a, 2, 0, z.x + 60.0, z.y + 80.0, 0.5)
+        assert a.mypen.setting == 0 && a.toast.contains("pen") && a.mypen.box.pens[0].curve.is_none()
+    }
+}
+test "a dragged point of the curve changes the pen, and back to normal undoes it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pen_desk()
+        let z = a.pad_z
+        let (x, y, s) = (z.x + z.w + 10.0 + 12.0, z.y + z.h - 12.0, z.w - 24.0)
+        pen_press(mut a, 1, 0, x + s * 0.667, y - s * 0.667, 0.5)
+        assert a.mypen.box.pens[0].curve.is_none()
+        pen_press(mut a, 2, 0, x + s * 0.667, y - s * 0.9, 0.5)
+        pen_press(mut a, 3, 0, x + s * 0.667, y - s * 0.9, 0.5)
+        assert a.tuned(Ev { kind: 2, dev: 1, p: 0.667 }).p > 0.85
+        a.pen_feel = 0.5
+        assert a.tuned(Ev { kind: 2, dev: 1, p: 0.667 }).p < 0.85
+        pen_tap(mut a, z.x + z.w + 60.0, z.y + z.h + 62.0 + 19.0)
+        assert a.mypen.box.pens[0].curve.is_none() && a.pen_feel == 0.0
+    }
+}
+test "the panel fits in a low window, and every button in it has a name" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pen_desk()
+        for i in 0..7u64 { a.pen_new() }
+        for s in [pt(1200.0, 800.0), pt(700.0, 420.0), pt(380.0, 640.0)] { for page in 0..3u64 { for light in [false, true] {
+            a.w = s.x
+            a.h = s.y
+            a.light = light
+            a.mypen.page = page
+            a.build_ui()
+            a.build_ui()
+            let z = a.lids[a.lids.len() - 1].z
+            assert z.x >= 0.0 && z.x + z.w <= a.w && z.y + z.h <= a.h
+        } } }
+        for i in 609001..609004u64 { assert !pen_words(i).0.is_empty() }
+    }
+}

@@ -21,6 +21,8 @@ open() { adb shell am start -n app.drawslop/.Main > /dev/null; }
 open; for i in $(seq 1 30); do adb logcat -d | grep -q 'drawslop: first picture' && break; sleep 2; done; sleep 12; P=$(pid)
 [ -n "$P" ] && say "it runs" ok || say "it does not run" no
 snap 1-start
+# Android's own notice about full screen can come all the same, and takes the first Back.
+adb shell dumpsys window | grep -q ImmersiveModeConfirmation && { adb shell input tap 1758 377; sleep 2; }
 for y in 500 800 1100; do adb shell input stylus swipe 700 $y 1700 $((y + 200)) 900; sleep 1; done; sleep 4; snap 2-drawn
 cmp -s "$O/1-start.png" "$O/2-drawn.png" && say "nothing was drawn" no || say "it draws" ok
 adb shell input keyevent KEYCODE_BACK; sleep 5; snap 3-back; front && say "Back: still here, on the home page" ok || say "Back left the app at once" no
@@ -30,11 +32,14 @@ adb shell am force-stop app.drawslop; sleep 2; open; sleep 20; snap 5-again; [ -
 # A crash: it says so at the next start, keeps a note, and the note can be sent from the share menu. Places on a pixel_c: 2.39 dots to one of the interface.
 adb shell kill -SEGV "$(pid)"; sleep 4; open; sleep 14; snap 6-crashed; N=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name crashes.txt 2>/dev/null | head -1 | tr -d '\r')
 [ -n "$N" ] && adb shell cat "$N" | grep -q SIGSEGV && say "the crash is written down" ok || say "no note of the crash" no
-adb shell input tap 2388 62; sleep 2; snap 7-menu; adb shell input tap 2090 872; sleep 5; snap 8-send
+adb shell input tap 2388 62; sleep 2; snap 7-menu; adb shell input tap 2090 1340; sleep 5; snap 8-send
 adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -qiE 'chooser|resolver|intentresolver' && say "the note can be sent" ok || say "the note can not be sent" no
 # Names in other scripts, with Android's own fonts: 9-letters.png is to be looked at.
 D=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name autosave.slop 2>/dev/null | head -1 | tr -d '\r'); D=${D%/*}; adb shell am force-stop app.drawslop; adb shell mkdir -p "$D/Brushes"
 i=0; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do i=$((i+1)); echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$W/s$i"; adb push "$W/s$i" "/data/local/tmp/s$i" > /dev/null; adb shell "cp /data/local/tmp/s$i '$D/Brushes/$n.slopbrush'"; done
 adb shell "chown -R \$(stat -c %u:%g '$D') '$D/Brushes'; chmod -R 770 '$D/Brushes'; restorecon -R '$D/Brushes'"; open; sleep 16; adb shell input tap 725 62; sleep 4; snap 9-letters; [ -n "$(pid)" ] && say "it runs with names in other scripts" ok || say "names in other scripts end it" no
+# Ctrl Shift C puts the page on the clipboard as a picture; opened anew the app takes that for what another app copied, and Ctrl V makes it the photo to draw from.
+adb shell input keycombination 113 59 31; sleep 6; adb shell am force-stop app.drawslop; sleep 2; open; sleep 16; adb shell input keycombination 113 50; sleep 6; snap 10-pasted
+adb shell "ls '$D/Photos'" 2>/dev/null | grep -q . && say "copy as a picture, and paste it" ok || say "the picture was not pasted" no
 adb logcat -d > "$O/log.txt"; grep -E ' [IWEF] drawslop|FATAL|F DEBUG  ' "$O/log.txt" | cut -c1-240 | tail -50
 adb emu kill > /dev/null 2>&1; [ $bad = 0 ] && echo "ALL OK"; exit $bad

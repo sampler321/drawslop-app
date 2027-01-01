@@ -1,0 +1,269 @@
+/// Nodes: pushed, lined up and bent, of one line and of several.
+namespace drawslop
+
+fn node_line(mut a: App, ps: [P], smooth: bool) -> u64 needs { Host } {
+    let q = Path {}
+    for p in ps { q.a.push(if smooth { Anchor { p: p, i: p.sub(pt(30.0, 0.0)), o: p.add(pt(30.0, 0.0)) } } else { corner_at(p) }) }
+    a.add(Shape { paths: [move q], brush: Brush { size: 6.0, min_size: 1.0 } })
+}
+/// Two lines, one above the other, with the first selected and the node tool in hand.
+fn node_desk(smooth: bool) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    let i = node_line(mut a, [pt(400.0, 400.0), pt(800.0, 420.0), pt(1200.0, 400.0)], smooth)
+    let _ = node_line(mut a, [pt(400.0, 900.0), pt(800.0, 940.0), pt(1200.0, 900.0)], smooth)
+    a.tool = .Node
+    a.sel = [i]
+    a
+}
+fn node_pen(mut a: App, kind: u32, p: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let q = a.screen(p)
+    let _ = a.event(Ev { kind: kind, dev: 1, id: 5, x: q.x, y: q.y, p: 0.5, t: a.now.to_u32(), flags: if a.shift { 16 } else { 0 } })
+}
+fn node_tap(mut a: App, p: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 1000.0
+    node_pen(mut a, 1, p)
+    a.now += 40.0
+    node_pen(mut a, 3, p)
+}
+fn node_pull(mut a: App, p: P, q: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 1000.0
+    node_pen(mut a, 1, p)
+    for k in 1..=8u64 {
+        a.now += 9.0
+        node_pen(mut a, 2, p.mix(q, k.to_f32() / 8.0))
+    }
+    node_pen(mut a, 3, q)
+}
+fn node_ring(mut a: App, lo: P, hi: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 1000.0
+    node_pen(mut a, 1, lo)
+    for c in [(lo, pt(hi.x, lo.y)), (pt(hi.x, lo.y), hi), (hi, pt(lo.x, hi.y)), (pt(lo.x, hi.y), lo)] { for k in 1..=6u64 { node_pen(mut a, 2, c.0.mix(c.1, k.to_f32() / 6.0)) } }
+    node_pen(mut a, 3, lo)
+}
+fn node_key(mut a: App, k: u32, held: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } { let _ = a.event(Ev { kind: 5, key: k, flags: if held { 64 } else { 0 } }) }
+fn node_of(a: App, item: u64, k: u64) -> Anchor { a.pool[a.doc.layers[0].items[item]].sh.paths[0].a[k] }
+
+test "an arrow pushes only the picked nodes with their handles, and holding it is one step to undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(true)
+        let was = step_told(a)
+        // Nothing picked: nothing moves.
+        node_key(mut a, 39, false)
+        assert step_told(a) == was && a.undo.len() == 0
+        a.nodes = [NodeId { at: 1 }]
+        node_key(mut a, 39, false)
+        for _ in 0..9u64 { node_key(mut a, 39, true) }
+        let e = node_of(a, 0, 1)
+        assert near(e.p.x, 810.0, 0.01) && near(e.i.x, 780.0, 0.01) && near(e.o.x, 840.0, 0.01) && near(e.p.y, 420.0, 0.01)
+        assert near(node_of(a, 0, 0).p.x, 400.0, 0.001) && a.undo.len() == 1
+        // Another push is another step, and after an undo a key that is still down does not touch the old drawing.
+        node_key(mut a, 40, false)
+        assert a.undo.len() == 2
+        let later = step_told(a)
+        a.do_undo()
+        let one = step_told(a)
+        node_key(mut a, 40, true)
+        assert step_told(a) == one
+        a.do_redo()
+        assert step_told(a) == later
+        a.do_undo()
+        a.do_undo()
+        assert step_told(a) == was
+    }
+}
+test "arrows go as they look on a turned and mirrored page" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(false)
+        a.turn_view(pt(600.0, 400.0), 1.5707963)
+        a.flipped = true
+        a.nodes = [NodeId { at: 1 }]
+        let p = a.screen(node_of(a, 0, 1).p)
+        node_key(mut a, 39, false)
+        let q = a.screen(node_of(a, 0, 1).p)
+        assert q.x > p.x + 0.01 && near(q.y, p.y, 0.01)
+    }
+}
+test "picked nodes line up flat and upright, across lines too, with their handles" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(true)
+        a.sel = a.doc.layers[0].items.clone()
+        a.nodes = [NodeId { at: 1 }, NodeId { of: 1, at: 2 }]
+        let was = step_told(a)
+        a.level_nodes(true)
+        assert node_of(a, 0, 1).p.y == 660.0 && node_of(a, 1, 2).p.y == 660.0
+        assert near(node_of(a, 0, 1).o.y, 660.0, 0.01) && near(node_of(a, 0, 1).p.x, 800.0, 0.01) && a.undo.len() == 1
+        a.level_nodes(true)
+        assert a.undo.len() == 1
+        a.level_nodes(false)
+        assert node_of(a, 0, 1).p.x == 1000.0 && node_of(a, 1, 2).p.x == 1000.0 && a.undo.len() == 2
+        a.do_undo()
+        a.do_undo()
+        assert step_told(a) == was
+        a.nodes = [NodeId { at: 1 }]
+        a.level_nodes(true)
+        assert a.undo.len() == 0
+    }
+}
+test "a bent line goes through the pen, and what was smooth stays smooth" {
+    for closed in [false, true] { for smooth in [false, true] { for k in 0..2u64 { for t in [0.1f32, 0.3, 0.5, 0.77, 0.9] {
+        let q = Path { closed: closed }
+        for p in [pt(0.0, 0.0), pt(100.0, 20.0), pt(210.0, -10.0)] { q.a.push(if smooth { Anchor { p: p, i: p.sub(pt(25.0, 9.0)), o: p.add(pt(50.0, 18.0)) } } else { corner_at(p) }) }
+        let by = pt(13.0, 44.0)
+        let want = path_at(q, k, t).p.add(by)
+        let r = bent(q, k, t, by)
+        let at = nearest_on([r.clone()], want)
+        assert at.2 < 0.05 && at.1.to_u64() == k
+        for z in 0..3u64 {
+            assert same_p(r.a[z].p, q.a[z].p) && r.a[z].smooth == q.a[z].smooth
+            let inner = closed || z == 1
+            if smooth && inner {
+                let e = r.a[z]
+                assert e.i.sub(e.p).unit().dot(e.o.sub(e.p).unit()) < -0.999
+            }
+        }
+    } } } }
+    // Nothing to bend.
+    assert bent(Path { a: [corner_at(pt(1.0, 1.0))] }, 0, 0.5, pt(5.0, 5.0)).a.len() == 1
+    let two = Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(9.0, 0.0))] }
+    assert bent(two, 1, 0.5, pt(5.0, 5.0)).a[0].o.len() == 0.0 && bent(two, 0, 0.5, pt(0.0, 0.0)).a[0].o.len() == 0.0
+}
+test "dragging the line between two nodes bends it in one step, a tap adds exactly one node" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(false)
+        let was = step_told(a)
+        node_pull(mut a, pt(600.0, 410.0), pt(600.0, 560.0))
+        let q = a.pool[a.sel[0]].sh.paths[0].clone()
+        assert q.a.len() == 3 && a.undo.len() == 1 && nearest_on([q], pt(600.0, 560.0)).2 < 0.5 && a.nodes.len() == 2
+        a.do_undo()
+        assert step_told(a) == was && a.sel.len() == 0
+        a.sel = [a.doc.layers[0].items[0]]
+        node_tap(mut a, pt(600.0, 410.0))
+        let r = a.pool[a.sel[0]].sh.paths[0].clone()
+        assert r.a.len() == 4 && r.a[1].p.dist(pt(600.0, 410.0)) < 1.0 && a.undo.len() == 1 && a.nodes.len() == 1 && a.nodes[0].at == 1
+    }
+}
+test "undo in the middle of a bend ends it, and the drawing of before stays whole" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(false)
+        let both = a.doc.layers[0].items.clone()
+        a.sel = both.clone()
+        let was = step_told(a)
+        node_pen(mut a, 1, pt(600.0, 410.0))
+        node_pen(mut a, 2, pt(600.0, 480.0))
+        node_pen(mut a, 2, pt(600.0, 500.0))
+        assert a.undo.len() == 1
+        a.do_undo()
+        node_pen(mut a, 2, pt(600.0, 640.0))
+        node_pen(mut a, 3, pt(600.0, 640.0))
+        assert step_told(a) == was && a.undo.len() == 0
+    }
+}
+test "a loop around nodes of several lines picks them all, and they move as one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(true)
+        a.sel.clear()
+        let was = step_told(a)
+        // With nothing selected the lines are taken along.
+        node_ring(mut a, pt(1100.0, 300.0), pt(1300.0, 1000.0))
+        assert a.sel.len() == 2 && a.nodes.len() == 2 && a.undo.len() == 0
+        node_pull(mut a, pt(1200.0, 900.0), pt(1200.0, 1000.0))
+        assert near(node_of(a, 0, 2).p.y, 500.0, 0.5) && near(node_of(a, 1, 2).p.y, 1000.0, 0.5)
+        assert near(node_of(a, 0, 1).p.y, 420.0, 0.001) && a.undo.len() == 1
+        a.set_nodes(.Corner)
+        assert node_kind(node_of(a, 0, 2)) == .Corner && node_kind(node_of(a, 1, 2)) == .Corner && node_kind(node_of(a, 1, 1)) == .Smooth && a.undo.len() == 2
+        a.do_undo()
+        a.do_undo()
+        assert step_told(a) == was
+    }
+}
+test "Add takes a second line along and lets go of it, and of single nodes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(false)
+        let both = a.doc.layers[0].items.clone()
+        node_tap(mut a, pt(400.0, 400.0))
+        a.shift = true
+        node_tap(mut a, pt(600.0, 920.0))
+        assert a.sel == both && a.nodes.len() == 1
+        node_tap(mut a, pt(800.0, 940.0))
+        assert a.nodes.len() == 2 && a.nodes[1].of == 1
+        // That node again, and then the whole first line: the second is the first one now.
+        node_tap(mut a, pt(400.0, 400.0))
+        assert a.nodes.len() == 1 && a.nodes[0].of == 1
+        node_tap(mut a, pt(600.0, 410.0))
+        assert a.sel == [both[1]] && a.nodes.len() == 1 && a.nodes[0].of == 0 && a.nodes[0].at == 1 && a.undo.len() == 0
+        // Without Add another line comes instead.
+        a.shift = false
+        node_tap(mut a, pt(600.0, 410.0))
+        assert a.sel == [both[0]] && a.nodes.len() == 0
+    }
+}
+test "only the lines whose nodes change become new, and deleting all nodes of one takes that one away" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(false)
+        let both = a.doc.layers[0].items.clone()
+        a.sel = both.clone()
+        a.nodes = [NodeId { of: 1, at: 1 }]
+        node_key(mut a, 38, false)
+        assert a.sel[0] == both[0] && a.sel[1] != both[1] && a.doc.layers[0].items == a.sel
+        a.nodes = [NodeId { at: 1 }, NodeId { of: 1, at: 0 }, NodeId { of: 1, at: 1 }, NodeId { of: 1, at: 2 }]
+        a.delete_nodes()
+        assert a.doc.layers[0].items.len() == 1 && a.sel == a.doc.layers[0].items && a.nodes.len() == 0 && a.pool[a.sel[0]].sh.paths[0].a.len() == 2
+        assert a.undo.len() == 2
+        a.do_undo()
+        assert a.doc.layers[0].items.len() == 2
+    }
+}
+test "rounding corners works on all simple shapes that are selected" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        for x in [300.0f32, 900.0] { let _ = a.add(Shape { paths: [poly_path([pt(x, 300.0), pt(x + 400.0, 300.0), pt(x + 400.0, 700.0), pt(x, 700.0)])], fill: true, stroke: false }) }
+        a.tool = .Node
+        a.sel = a.doc.layers[0].items.clone()
+        let g = a.corner_grips()
+        assert g.len() == 8
+        node_pull(mut a, g[5].1, g[5].1.add(pt(-60.0, 60.0)))
+        for i in a.sel { assert a.pool[i].sh.paths[0].a.len() == 8 }
+        assert a.undo.len() == 1
+    }
+}
+test "nodes that are gone are never touched" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(false)
+        let was = step_told(a)
+        a.nodes = [NodeId { at: 77 }, NodeId { of: 9 }, NodeId { path: 4 }]
+        a.build_ui()
+        node_key(mut a, 39, false)
+        a.level_nodes(true)
+        a.nodes = [NodeId { at: 77 }, NodeId { of: 9 }]
+        a.set_nodes(.Smooth)
+        a.nodes = [NodeId { at: 77 }, NodeId { of: 9 }]
+        a.toggle_nodes()
+        assert step_told(a) == was && a.undo.len() == 0
+        // On a locked layer they stay as they are.
+        a.nodes = [NodeId { at: 1 }]
+        a.doc.layers[0].locked = true
+        node_key(mut a, 39, false)
+        a.set_nodes(.Smooth)
+        assert near(node_of(a, 0, 1).p.x, 800.0, 0.001) && a.undo.len() == 0
+    }
+}
+test "the buttons for lining up show with two nodes, and the bar stays in a small window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for size in [(1200.0f32, 800.0f32), (620.0, 760.0), (480.0, 800.0)] {
+            let a = node_desk(false)
+            a.w = size.0
+            a.h = size.1
+            a.fit_view()
+            a.nodes = [NodeId { at: 0 }]
+            a.build_ui()
+            assert find_control(mut a, 619000).x < 0.0 && find_control(mut a, 933).x > 0.0
+            a.nodes.push(NodeId { at: 1 })
+            a.build_ui()
+            for id in [930u64, 931, 932, 619000, 619001, 933] {
+                let p = find_control(mut a, id)
+                assert p.x > 0.0 && p.x < a.w - 40.0
+            }
+            for z in a.zones { assert z.y + z.h <= a.h + 1.0 }
+        }
+    }
+}

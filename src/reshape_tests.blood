@@ -1,0 +1,163 @@
+/// The list of the button Shape and Divide, see reshape.blood.
+namespace drawslop
+
+/// How much a list of paths with holes covers.
+fn cover_sum(v: Vec<Path>) -> f32 {
+    let sum: f32 = 0.0
+    for w in loose_parts(v) { for k in 0..w.len() {
+        let r = cut_ring(w[k])
+        sum += if k == 0 { std.f32.abs(area(r)) } else { 0.0 - std.f32.abs(area(r)) }
+    } }
+    sum
+}
+fn within_by(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
+fn tinted_box(x: f32, y: f32, w: f32, h: f32, c: Col) -> Shape { Shape { fc: c, ..flat_box(x, y, w, h) } }
+fn has_at(a: App, id: u64, p: P) -> bool {
+    let rs: Vec<Vec<P>> = []
+    for q in a.pool[id].sh.paths { rs.push(cut_ring(q)) }
+    inside_all(rs, p)
+}
+test "Divide makes three pieces of two shapes that overlap, in one step, each in the colour it shows" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = a.add(tinted_box(100.0, 100.0, 100.0, 100.0, rgb(0xff0000)))
+        let q = a.add(tinted_box(150.0, 150.0, 100.0, 100.0, rgb(0x0000ff)))
+        let was = step_told(a)
+        let n = a.undo.len()
+        a.sel = [q, p]
+        a.divide_sel()
+        assert a.undo.len() == n + 1 && a.sel.len() == 3 && a.doc.layers[0].items.len() == 3
+        let sum: f32 = 0.0
+        for i in a.sel {
+            sum += cover_sum(a.pool[i].sh.paths)
+            let want = if has_at(a, i, pt(120.0, 120.0)) { 0xff0000u32 } else { 0x0000ff }
+            assert a.pool[i].sh.fc.pack() == rgb(want).pack() && a.pool[i].sh.fill && !a.pool[i].sh.stroke
+        }
+        assert within_by(sum, 17500.0, 5.0)
+        a.do_undo()
+        assert step_told(a) == was
+    }
+}
+test "the pieces of Divide add up to all that was covered, and none lies over another" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let v: Vec<Shape> = []
+        let sets: Vec<Vec<Path>> = []
+        for k in 0..7u64 {
+            let g = k.to_f32() * 0.9
+            v.push(disc_at(300.0 + std.f32.cos(g) * 60.0, 300.0 + std.f32.sin(g) * 60.0, 90.0 - k.to_f32() * 3.0))
+            sets.push(v[k].paths.clone())
+        }
+        let all: Vec<Vec<Path>> = []
+        let sum: f32 = 0.0
+        for o in divided(v) { for s in o {
+            sum += cover_sum(s.paths)
+            all.push(s.paths.clone())
+        } }
+        assert all.len() > 20
+        let whole = cover_sum(unite_all(sets))
+        assert within_by(sum, whole, whole * 0.002)
+        for i in 0..all.len() { for j in 0..i { assert cover_sum(crumbless(combine_paths(all[i], all[j], .Intersect, true))) < 1.0 } }
+    }
+}
+test "a piece under a colour that lets light through has the colour that shows there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let by = divided([tinted_box(0.0, 0.0, 100.0, 100.0, rgb(0xff0000)), tinted_box(25.0, 25.0, 50.0, 50.0, Col { a: 0.5, ..rgb(0x0000ff) })])
+        assert by[0].len() == 1 && by[1].len() == 1
+        // The outer one has a hole now.
+        assert by[0][0].paths.len() == 2 && within_by(cover_sum(by[0][0].paths), 7500.0, 2.0)
+        let c = by[1][0].fc
+        assert c.a == 1.0 && within_by(c.r, 0.5, 0.01) && within_by(c.b, 0.5, 0.01)
+    }
+}
+test "Divide leaves alone what does not overlap, and says why it can't for stamps, rubbed out paint and painted lines" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = a.add(flat_box(100.0, 100.0, 50.0, 50.0))
+        let q = a.add(flat_box(300.0, 100.0, 50.0, 50.0))
+        let n = a.undo.len()
+        for k in 0..3u64 {
+            a.sel = if k == 0 { [p] } else { if k == 1 { [p, q] } else { [] } }
+            a.divide_sel()
+            assert a.undo.len() == n && a.doc.layers[0].items.len() == 2
+        }
+        assert !can_cut(Shape { tex: "x", stroke: false }) && !can_cut(Shape { fill: true, wipe: true }) && !can_cut(Shape { brush: Brush { mode: MODE_DAB } }) && !can_cut(Shape { stroke: false })
+        // A locked layer stays as it is.
+        let r = a.add(flat_box(120.0, 120.0, 50.0, 50.0))
+        a.sel = [p, r]
+        a.doc.layers[0].locked = true
+        a.divide_sel()
+        assert a.undo.len() == n
+    }
+}
+test "a plain line takes part in Divide as its outline, and pieces stay in the group of their shape" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = a.add(flat_box(100.0, 100.0, 100.0, 100.0))
+        let q = a.add(flat_box(400.0, 100.0, 50.0, 50.0))
+        a.sel = [p, q]
+        a.group_sel()
+        let l = a.add(Shape { paths: [Path { a: [corner_at(pt(50.0, 150.0)), corner_at(pt(250.0, 150.0))] }], sc: rgb(0x00ff00), brush: Brush { size: 10.0, min_size: 1.0 } })
+        let first = a.doc.layers[0].groups[0].items[0]
+        a.sel = [first, l]
+        a.divide_sel()
+        // Above and below the line, and of the line before, in and behind the box.
+        assert a.sel.len() == 5
+        let g = a.doc.layers[0].groups[0].items.clone()
+        assert g.len() == 3
+        for i in a.sel { assert a.pool[i].sh.fill && !a.pool[i].sh.stroke && g.contains(i) == (a.pool[i].sh.fc.pack() != rgb(0x00ff00).pack()) }
+    }
+}
+test "Divide of many points goes to the other thread, and is dropped when the drawing changed meanwhile" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for late in [false, true] {
+        let a = lined_up_room()
+        let ids: Vec<u64> = []
+        for k in 0..2u64 {
+            let v: Vec<P> = []
+            for i in 0..240u64 {
+                let g = i.to_f32() / 240.0 * 6.2831853
+                let r = if i % 2 == 0 { 100.0 } else { 92.0 }
+                v.push(pt(300.0 + k.to_f32() * 60.0 + std.f32.cos(g) * r, 300.0 + std.f32.sin(g) * r))
+            }
+            ids.push(a.add(Shape { paths: [poly_path(v)], fill: true, stroke: false }))
+        }
+        a.sel = ids.clone()
+        let n = a.undo.len()
+        a.divide_sel()
+        assert a.undo.len() == n && a.arrive.long.len() == 1
+        if late { a.mark() }
+        let j = a.arrive.long.remove(0) ?? Job.Divide { v: [] }
+        a.took(do_job(move j))
+        if late { assert a.sel == ids } else { assert a.undo.len() == n + 1 && a.sel.len() > 2 }
+    } }
+}
+test "parts that lie apart are told from holes, also islands in holes" {
+    let r: Vec<Path> = [flat_box(0.0, 0.0, 100.0, 100.0).paths[0].clone(), flat_box(10.0, 10.0, 80.0, 80.0).paths[0].clone(), flat_box(30.0, 30.0, 20.0, 20.0).paths[0].clone(), flat_box(200.0, 0.0, 10.0, 10.0).paths[0].clone()]
+    let v = loose_parts(r)
+    assert v.len() == 3 && v[0].len() == 2 && v[1].len() == 1 && v[2].len() == 1
+    assert loose_parts([]).len() == 0 && within_by(cover_sum(r), 4100.0, 0.5)
+}
+test "the button Shape opens its list, a row in it does its work and closes it, also in a low window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for s in [pt(1280.0, 800.0), pt(600.0, 600.0)] {
+        let a = lined_up_room()
+        a.w = s.x
+        a.h = s.y
+        a.fit_view()
+        let p = a.add(flat_box(100.0, 100.0, 100.0, 100.0))
+        let q = a.add(flat_box(150.0, 150.0, 100.0, 100.0))
+        a.sel = [p, q]
+        a.build_ui()
+        a.lined.ask = true
+        let at = find_control(mut a, R_SHAPE)
+        assert at.x > 0.0
+        click(mut a, at.x, at.y)
+        assert a.reshape.ask && !a.lined.ask
+        for z in a.lids_new { assert z.z.x >= 0.0 && z.z.y >= a.top() && z.z.x + z.z.w <= s.x && z.z.y + z.z.h <= s.y }
+        let row = find_control(mut a, R_DIVIDE)
+        assert row.x > 0.0
+        click(mut a, row.x, row.y)
+        assert !a.reshape.ask && a.sel.len() == 3
+    } }
+}
+test "every button of Shape, Offset and Build has an explanation" {
+    for r in [(620000u64, 620003u64), (620010, 620012), (620020, 620022)] { for i in r.0..=r.1 { assert !explain(i, "Word", .Select).1.is_empty() } }
+}

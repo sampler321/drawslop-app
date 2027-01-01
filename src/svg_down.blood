@@ -79,7 +79,7 @@ fn App.down_step(a: App, mut j: SvgJob) -> bool needs { Host, std.tasks.Tasks } 
             if !a.doc.layers[l].clip { j.base = l }
             if !a.goes(j, l) { continue }
             let s = Sheaf { l: l, base: j.base, clipped: a.doc.layers[l].clip && j.base < l, v: a.pieces(l) }
-            if a.doc.layers[l].grain > 0 || a.burnt(l) {
+            if a.doc.layers[l].grain > 0 || a.burnt(l) || a.worked(l) {
                 s.v = whole_layer(s.v, a.doc.layers[l].items)
                 s.settled = s.v.len()
             }
@@ -116,7 +116,7 @@ fn App.down_step(a: App, mut j: SvgJob) -> bool needs { Host, std.tasks.Tasks } 
         if j.down.at < j.down.sheaves.len() {
             let l = j.down.sheaves[j.down.at].l
             // Paint that mixes with what is under it hides nothing for sure.
-            if a.doc.layers[l].blend == 0 {
+            if a.doc.layers[l].blend == 0 || a.worked(l) {
                 let own = std.mem.replace(mut j.down.own, Veil {})
                 j.down.top.sink(own, a.doc.layers[l].opacity)
             }
@@ -233,9 +233,10 @@ fn App.down_some(a: App, mut j: SvgJob) -> bool needs { Host, std.tasks.Tasks } 
     let ss: Vec<Shot> = []
     let sees: Vec<Vec<u8>> = []
     let cost: Vec<u64> = []
+    let bed = a.bed_of(j.set, l)
     for q in v {
         let s = landed(q.s)
-        let bad = s.bad
+        let bad = s.bad || !bed.work(mut s)
         if q.was is .Some(g) {
             let e = landed(g)
             if e.bad { bad = true } else { if !bad { let _ = lay_over(mut s, e) } }
