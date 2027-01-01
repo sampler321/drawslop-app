@@ -312,7 +312,7 @@ test "a plain SVG written on every core is the same to the letter" (seed: u64) {
         let v = a.doc.layers[0].items.clone()
         a.doc.layers[0].groups = [Group { id: 1, name: "Leaf", items: v.slice(9, 20) }]
         let o = std.bytes.Bytes.new()
-        let set = ExportSet {}
+        let set = ExportSet { paper: false }
         let z = a.export_area(set)
         let w = z.w.to_u64()
         let h = z.h.to_u64()

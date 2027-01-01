@@ -271,7 +271,7 @@ test "groups have their names in an svg" {
         a.sel = [v[0], v[1]]
         a.group_sel()
         a.doc.layers[0].groups[0].name = "My dog"
-        let s = a.svg_flat(ExportSet {})
+        let s = a.svg_flat(ExportSet { paper: false })
         assert s.contains("<g id=\"My_dog\" data-name=\"My dog\"") && s.split("<g ").len() == 3 && s.split("</g>").len() == 3
     }
 }

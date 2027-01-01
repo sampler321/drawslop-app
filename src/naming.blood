@@ -54,6 +54,7 @@ pub fn App.name_it(mut a: App, what: u64, at: u64) {
     match what {
         1 => if at < a.doc.layers.len() { s = a.doc.layers[at].name.clone() } else { return }
         2 => if at < a.presets.len() { s = shown_name(a.presets[at]) } else { return }
+        5 => if a.folder_at(at) is .Some(q) { s = a.doc.folders[q].name.clone() } else { return }
         4 => if a.group_at(at) is .Some(q) { s = a.doc.layers[q.0].groups[q.1].name.clone() } else { return }
         _ => if at >= 6 && at - 6 < a.sets.len() { s = a.group_name(at) } else { return }
     }
@@ -136,6 +137,11 @@ pub fn App.name_done(mut a: App, keep: bool) needs { std.sys.Fs } {
         }
         2 => a.name_brush(q.at, s)
         3 => a.name_set(q.at, s)
+        5 => if a.folder_at(q.at) is .Some(k) {
+            if s.is_empty() || a.doc.folders[k].name == s { return }
+            a.mark()
+            a.doc.folders[k].name = s
+        }
         4 => if a.group_at(q.at) is .Some(g) {
             if s.is_empty() || a.doc.layers[g.0].groups[g.1].name == s { return }
             a.mark()
@@ -216,7 +222,7 @@ pub fn App.naming_window(mut a: App) needs { Host, std.sys.Fs } {
     a.zone(0.0, 0.0, a.w, a.h)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
-    a.text(2, ix, y + 28.0 * d, if what == 1 { "Rename layer" } else { if what == 2 { "Rename brush" } else { if what == 4 { "Rename group" } else { "Rename brush set" } } }, t.ink)
+    a.text(2, ix, y + 28.0 * d, if what == 1 { "Rename layer" } else { if what == 2 { "Rename brush" } else { if what == 4 { "Rename group" } else { if what == 5 { "Rename folder" } else { "Rename brush set" } } } }, t.ink)
     let fy = y + 52.0 * d
     let fh = 44.0 * d
     a.box(ix, fy, iw, fh, 11.0 * d, t.field)

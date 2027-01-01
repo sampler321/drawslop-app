@@ -1129,7 +1129,7 @@ pub fn way_of(s: Shape) -> Way {
     if s.stroke && s.brush.mode == MODE_DAB {
         let b = s.brush.dab.stroke_blend()
         if b == 17 { return .Wipe }
-        if s.brush.dab.tool == 1 || s.brush.dab.tool == 2 || b > 12 { return .Mixed }
+        if s.brush.dab.tool == 1 || s.brush.dab.tool == 2 || !blend_known(b) { return .Mixed }
     }
     if s.area.len() > 0 { return .Alone }
     if s.stroke && !plain_stroke(s.brush) { return .Alone }
@@ -1139,8 +1139,6 @@ pub fn way_of(s: Shape) -> Way {
 }
 priv fn plain_look(l: Look) -> bool { l.mat == 0 && l.soft <= 0.001 && l.rough <= 0.001 }
 priv fn plain_stroke(b: Brush) -> bool { b.mode == MODE_RIBBON && plain_look(b.look) && b.press_op <= 0.001 }
-/// SVG's names for the blend modes both sides have.
-pub const CSS_BLENDS: [str; 13] = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "soft-light", "difference", "color", "luminosity", "hard-light"]
 
 /// One object of the export: the items in it, the wipes that go over it, and its box.
 struct Piece { ids: Vec<u64> = [], wipes: Vec<u64> = [], lo: P = P {}, hi: P = P {}, way: Way = .Plain, whole: bool = false, gone: bool = false, flat: bool = false }
@@ -1306,7 +1304,8 @@ pub const SHOT_MOST: f32 = 20000000.0
 /// An export under way, a bit of it at a time. `done` is what to tell when it is over, until that was read.
 pub struct SvgJob {
     on: bool = false, path: str = "", done: str = "", more: str = "", d: Detail = Detail {}, o: std.bytes.Bytes = std.bytes.Bytes.new(), v: Vec<Piece> = [], open: bool = false
-    l: u64 = 0, base: u64 = 0, clipped: bool = false, settled: u64 = 0, at: u64 = 0, count: u64 = 0, past: u64 = 0, all: u64 = 0, bad: bool = false, stop: Zone = Zone {}
+    // folder: the one that is open in what is written
+    l: u64 = 0, folder: u64 = 0, base: u64 = 0, clipped: bool = false, settled: u64 = 0, at: u64 = 0, count: u64 = 0, past: u64 = 0, all: u64 = 0, bad: bool = false, stop: Zone = Zone {}
     // For a PDF painted layers are cut into squares, kept apart; what is written says only which one goes where. raw: painted, not
     // measured yet, and which one it is; had: which are painted; told: what was measured, until all of them are there to be written in their order.
     pdf: bool = false, tiles: Vec<PdfTile> = [], flats: Vec<FlatTile> = [], solid: Vec<u64> = [], raw: Vec<RawTile> = [], raw_at: Vec<u64> = [], had: Vec<bool> = [], told: Vec<(u64, Traced)> = []
@@ -1373,18 +1372,20 @@ pub fn App.svg_part(a: App, j: SvgJob) -> f32 {
     if j.pap.wide > 0.0 { part * 0.8 + j.pap.part() * 0.2 } else { part }
 }
 fn App.layer_head(a: App, mut j: SvgJob, l: u64) {
+    if !j.pdf && !j.set.one { a.svg_folder(mut j.o, mut j.folder, l) }
     // The PDF is made from this too, and looks the names up by number.
     j.o.push_str("<g ${if j.pdf { "id=\"Layer-${l + 1}\"" } else { a.layer_tag(l) }} opacity=\"")
     put_float(mut j.o, a.doc.layers[l].opacity)
     j.o.push_str("\" style=\"isolation:isolate")
     let b = a.doc.layers[l].blend
-    if b > 0 && b < 13 { j.o.push_str(";mix-blend-mode:${CSS_BLENDS[b]}") }
+    if near_blend(b) > 0 { j.o.push_str(";mix-blend-mode:${css_blend(b)}") }
     j.o.push_str("\">\n")
 }
 /// The next bit of work. Afterwards `on` is off when all is there, or `bad` is on when a part of it could not be painted.
 pub fn App.svg_step(a: App, mut j: SvgJob) needs { Host, std.tasks.Tasks } {
     if j.l >= a.doc.layers.len() {
         if j.pap.on { return j.pap.step(a.doc.sheet) }
+        a.svg_folder(mut j.o, mut j.folder, a.doc.layers.len())
         if !j.pdf {
             put_sheet_svg(mut j.o, j.pap, j.x, j.y, j.w, j.h)
         }
@@ -1668,7 +1669,7 @@ fn App.svg_piece(a: App, mut j: SvgJob, l: u64, i: u64) -> GoingPiece needs { Ho
     if mixed { out.was = .Some(a.shot_go(a.beneath(l, j.v[i], false), lo, hi, k, false, GLayer {})) }
     if j.clipped { out.by = .Some(a.shot_go(a.doc.layers[j.base].items, lo, hi, k, false, a.grainy(j.base, GLayer {}))) }
     let bl = if j.v[i].way == .Alone && sh.stroke && sh.brush.mode == MODE_DAB { sh.brush.dab.stroke_blend() } else { 0 }
-    out.style = if bl > 0 && bl < 13 { "mix-blend-mode:${CSS_BLENDS[bl]}" } else { "" }
+    out.style = if near_blend(bl) > 0 { "mix-blend-mode:${css_blend(bl)}" } else { "" }
     let name = if d.exact { "Painted" } else { if j.v[i].whole { "Painting" } else { if mixed { "Mixed" } else { "Stroke" } } }
     out.id = "$name-${l + 1}-${i + 1}"
     out.ink = j.v[i].whole && a.doc.layers[l].grain > 0 || (j.v[i].way == .Alone && !j.v[i].whole && j.v[i].wipes.len() == 0 && sh.is_print())
