@@ -22,10 +22,10 @@ fn same_line(a: Path, b: Path) -> bool {
     for i in 0..a.a.len() {
         let p = a.a[i]
         let q = b.a[i]
-        if !same_p(p.p, q.p) || !same_p(p.i, q.i) || !same_p(p.o, q.o) || p.w != q.w || p.smooth != q.smooth || p.f != q.f || !same_p(p.t, q.t) || p.v != q.v { return false }
+        if !same_p(p.p, q.p) || !same_p(p.i, q.i) || !same_p(p.o, q.o) || p.w != q.w || p.smooth != q.smooth || p.f != q.f || !same_p(p.t, q.t) || p.v != q.v || !same_p(kept_turn(p.k), kept_turn(q.k)) { return false }
     }
     for i in 0..a.ws.len() { if a.ws[i].at != b.ws[i].at || a.ws[i].w != b.ws[i].w { return false } }
-    for i in 0..a.fs.len() { if a.fs[i].at != b.fs[i].at || a.fs[i].f != b.fs[i].f || !same_p(a.fs[i].t, b.fs[i].t) || a.fs[i].v != b.fs[i].v { return false } }
+    for i in 0..a.fs.len() { if a.fs[i].at != b.fs[i].at || a.fs[i].f != b.fs[i].f || !same_p(a.fs[i].t, b.fs[i].t) || a.fs[i].v != b.fs[i].v || !same_p(kept_turn(a.fs[i].k), kept_turn(b.fs[i].k)) { return false } }
     true
 }
 /// Whether a stroke has the lines of `s`.
@@ -57,6 +57,7 @@ fn App.lines_awake(a: App, id: u64) -> Shape {
         for a in q.a {
             h = stir_p(stir_p(stir_p(stir_p(h, a.p), a.i), a.o), a.t)
             h = stir(stir(stir(h, a.w), a.f), a.v) ^ (if a.smooth { 7 } else { 0 })
+            if a.k is .Some(k) { h = stir_p(h, k) }
         }
         for w in q.ws { h = stir(stir(h, w.at), w.w) }
         for f in q.fs { h = stir(stir_p(stir(stir(h, f.at), f.f), f.t), f.v) }
@@ -199,9 +200,11 @@ fn App.free_lost(mut a: App) {
     let kept: Vec<bool> = Vec.filled(n, false)
     for d in a.undo { note_ids(d, mut kept) }
     for d in a.redo { note_ids(d, mut kept) }
+    for d in a.left.v { note_ids(d, mut kept) }
     note_ids(a.before, mut kept)
     // What Cancel gives back.
     for d in a.tint.redo { note_ids(d, mut kept) }
+    for d in a.offs.redo { note_ids(d, mut kept) }
     for d in a.tune.redo { note_ids(d, mut kept) }
     // Who sleeps needs the one it came from.
     let k = n

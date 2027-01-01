@@ -79,6 +79,7 @@ pub fn App.put_doc(mut a: App, f: FileDoc) needs { Host, std.sys.Fs } {
     a.fit_view()
     a.back_here(f.here)
     a.kept_mark = a.doc_mark()
+    if f.v > FILE_KNOWN { a.say(NEWER_FILE) }
 }
 /// Puts a picture that came with a document in the folder Photos. The name is only ever a name: false when it is a path.
 fn App.unpack_photo(a: App, name: str, packed: str) -> bool needs { std.sys.Fs } {
@@ -103,8 +104,8 @@ fn App.keep_photo(a: App, p: str) -> Option<str> needs { std.sys.Fs } {
     if (try std.sys.Fs.write_atomic("${a.data}/Photos/$name", raw)).is_ok() { .Some(name) } else { .None }
 }
 pub fn App.autosave(mut a: App) needs { std.sys.Fs } {
-    // A drawing that is still on its way is safe where it comes from.
-    if a.data.is_empty() || a.arrive.on { return }
+    // A drawing that is still on its way is safe where it comes from, and so is one that is only here to be exported.
+    if a.data.is_empty() || a.arrive.on || a.outing.on { return }
     a.keep_shelf()
     a.keep_kit()
     // One that is still being written is older than this.
@@ -171,7 +172,8 @@ pub fn App.load_brush(mut a: App, mode: u64) needs { Host, std.sys.Fs, std.tasks
 }
 /// Brings in a brush library, or makes a brush of an SVG.
 pub fn App.load_brush_file(mut a: App, p: str, mode: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
-    if p.ends_with(".slopbrush") || p.ends_with(".abr") || p.ends_with(".ABR") || p.ends_with(".ai") || p.ends_with(".AI") {
+    let low = p.lower()
+    if low.ends_with(".slopbrush") || low.ends_with(".abr") || low.ends_with(".ai") || is_procreate(p) || zip_file(p) {
         if a.scribe.there {
             // A library may take minutes. Drawing goes on meanwhile.
             a.arrive.libs += 1
@@ -191,21 +193,15 @@ pub fn App.load_brush_file(mut a: App, p: str, mode: u64) needs { Host, std.sys.
     let parts = base.split("/")
     let name = parts[parts.len() - 1].replace(".svg", "")
     if a.brush_from(import_svg(t), mode, name) {
-        a.keep_brushes()
-        a.say("Brush added to Mine")
+        if a.keep_brushes() { a.say("Brush added to Mine") }
     } else { a.say("No usable shapes in that SVG") }
 }
-pub fn App.share_brush(mut a: App) needs { Host, std.sys.Fs } {
-    let .Some(p) = a.ask(6) else { return }
-    let name = if a.preset < a.presets.len() { if a.presets[a.preset].label.is_empty() && a.presets[a.preset].group >= 5 { a.presets[a.preset].name.clone() } else { shown_name(a.presets[a.preset]) } } else { "Brush" }
-    let one: Vec<Preset> = [Preset { name: move name, group: 5, b: a.brush }]
-    a.say(if write(p, a.pack_file(one, true)) { "Brush exported" } else { "Export failed" })
-}
-pub fn App.keep_brushes(mut a: App) needs { std.sys.Fs } {
-    if a.data.is_empty() { return }
+/// Says so and gives false when they could not be written.
+pub fn App.keep_brushes(mut a: App) -> bool needs { std.sys.Fs } {
+    if a.data.is_empty() { return true }
     let v: Vec<Preset> = []
     for q in a.presets { if q.group == 5 { v.push(q.clone()) } }
-    let _ = write("${a.data}/brushes.json", a.pack_file(v, false))
+    a.kept_well(keep_file("${a.data}/brushes.json", a.pack_file(v, false)))
 }
 /// A file of one's own that can not be read is put beside its place, or the next one that is kept would be written over it.
 pub fn App.keep_damaged(mut a: App, name: str, what: str) needs { std.sys.Fs } {

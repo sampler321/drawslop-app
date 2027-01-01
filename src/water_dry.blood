@@ -1,0 +1,68 @@
+/// What is left in the paper when watercolour dries: a darker rim where the wash ended, pigment that settled in the hollows, and bare spots where a brush
+/// was nearly dry. Only what shows of a pool is changed by it, never the paint itself, so paints mix as they always did. It is no finer than the cells of the pool.
+namespace drawslop
+
+/// How many cells the rim reaches, 0 when nothing in this pool dries in a way of its own.
+fn Pool.rim(q: Pool) -> u64 { if q.trait.len() == 0 { 0 } else { clampf(std.f32.round(q.unit * 3.5 / q.cell), 1.0, 4.0).to_u64() } }
+fn Pool.other_traits(a: Pool, b: Pool, i: u64, j: u64, n: u64) -> bool {
+    if a.trait.len() == 0 && b.trait.len() == 0 { return false }
+    for k in 0..n * 3 { if (if a.trait.len() > 0 { a.trait[i * 3 + k] } else { 0 }) != (if b.trait.len() > 0 { b.trait[j * 3 + k] } else { 0 }) { return true } }
+    false
+}
+/// Whether a cell dries in a way of its own within two of x0 to x1 in row j.
+fn Pool.bears(q: Pool, j: u64, x0: u64, x1: u64) -> bool {
+    let a = if x0 > 2 { x0 - 2 } else { 0 }
+    let b = if x1 + 2 < q.w { x1 + 2 } else { q.w }
+    for v in (if j > 2 { j - 2 } else { 0 })..(if j + 3 < q.h { j + 3 } else { q.h }) { for u in (v * q.w + a) * 3..(v * q.w + b) * 3 { if q.trait[u] > 0 { return true } } }
+    false
+}
+/// How dense the paint is on average around the cells x0 to x1 of a row, dry paper counted as none. Empty when no cell there asks for it.
+fn Pool.mean_row(q: Pool, j: u64, x0: u64, x1: u64) -> Vec<f32> {
+    if q.trait.len() == 0 || x0 >= x1 { return [] }
+    if !q.bears(j, x0, x1) { return [] }
+    let rim = q.rim()
+    let from = if x0 > rim { x0 - rim } else { 0 }
+    let to = if x1 + rim < q.w { x1 + rim } else { q.w }
+    let col: Vec<f32> = Vec.filled(to - from, 0.0)
+    for v in (if j > rim { j - rim } else { 0 })..(if j + rim < q.h { j + rim + 1 } else { q.h }) {
+        for i in from..to { col[i - from] += q.c[(v * q.w + i) * 4 + 3] }
+    }
+    // Each from scratch: a sum that is carried along would depend on where the row begins.
+    let side = (rim * 2 + 1).to_f32()
+    let o: Vec<f32> = []
+    for i in x0..x1 {
+        let sum: f32 = 0.0
+        for u in (if i > rim { i - rim } else { 0 })..(if i + rim < q.w { i + rim + 1 } else { q.w }) { sum += col[u - from] }
+        o.push(sum / (side * side))
+    }
+    o
+}
+/// How high the paper stands at a place, 0 to 1. Three sizes of bumps, each turned another way: along one grid they look woven.
+fn tooth(x: f32, y: f32) -> f32 {
+    let a = blotch(x * 0.31 + y * 0.19 + 11.0, y * 0.31 - x * 0.19)
+    let b = blotch(x * 0.1 - y * 0.21, y * 0.1 + x * 0.21 + 9.0)
+    let c = blotch(x * 0.07 + y * 0.05, y * 0.07 - x * 0.05 + 3.0)
+    a * 0.45 + b * 0.33 + c * 0.22
+}
+/// The density that shows in cell i, j, of what is really there, `d`. `k`: the cell it has its ways from.
+fn Pool.dried(q: Pool, k: u64, i: u64, j: u64, d: f32, mean: f32) -> f32 {
+    let edge = q.trait[k * 3].to_f32() / 255.0
+    let grain = q.trait[k * 3 + 1].to_f32() / 255.0
+    let bare = q.trait[k * 3 + 2].to_f32() / 255.0
+    if edge + grain + bare <= 0.0 { return d }
+    // It comes as the water goes.
+    let rest = clampf(1.03 - q.lively[k], 0.0, 1.0)
+    rest = rest * rest * rest
+    let x = (q.x.to_f32() + i.to_f32() + 0.5) * q.cell / q.unit
+    let y = (q.y.to_f32() + j.to_f32() + 0.5) * q.cell / q.unit
+    let o = d + edge * rest * (clampf((d - mean) * 3.6, 0.0 - d * 0.4, d * 1.9) - d * 0.2)
+    if edge + grain > 0.0 { o = o * (1.0 + fmax(edge, grain) * rest * 0.5 * (blotch(x * 0.021 + 5.0, y * 0.021) - 0.5)) }
+    if grain + bare > 0.0 {
+        let fine = tooth(x, y)
+        o = o * (1.0 + grain * (0.35 + 0.65 * rest) * 2.0 * (fine - 0.5))
+        // A dry brush only meets the tops of the paper.
+        let t = clampf((fine - bare * bare * 0.7 + 0.1) / 0.16, 0.0, 1.0)
+        o = o * t * t * (3.0 - 2.0 * t)
+    }
+    fmax(o, 0.0)
+}

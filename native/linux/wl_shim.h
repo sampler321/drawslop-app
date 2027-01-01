@@ -27,6 +27,7 @@ int32_t dslx_wl_take_resized(uint32_t *out_phys_w, uint32_t *out_phys_h, float *
 int32_t dslx_wl_mhz(void);
 int32_t dslx_wl_is_open(void);
 int32_t dslx_wl_is_closing(void);
+uint32_t dslx_wl_key_sign(uint32_t key);
 void    dslx_wl_set_title(const uint8_t *title, size_t len);
 void    dslx_wl_set_cursor(uint32_t kind);
 /* A field for words is open (1, 2) or not (0): the desktop shows its keyboard on the screen, if it has one. */

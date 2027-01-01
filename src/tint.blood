@@ -1,9 +1,23 @@
-/// Another hue, strength or lightness for everything that is selected at once: every colour in it moves the same way, so what was different stays different.
+/// The window Colours: every colour of the drawing, or of what is selected, to change one everywhere, or all at once: another hue, strength or lightness, a harmony,
+/// or the colours of a palette. All of it shows on the drawing while you choose, and is one step to undo.
 namespace drawslop
 
-/// on: the window has a selection in hand, `sel` as it is now and `old` as it was. base: the shapes before any change, the sliders always start from those. arts: brushes with colours
-/// of their own, each with its copy. hue: -0.5 to 0.5, a half turn to either side; the others -1 to 1. marks: so many steps to undo there were after its own.
-pub struct Tint { on: bool = false, made: bool = false, sel: Vec<u64> = [], old: Vec<u64> = [], redo: Vec<Doc> = [], base: Vec<Shape> = [], arts: Vec<(u64, u64)> = [], hue: f32 = 0.0, strength: f32 = 0.0, light: f32 = 0.0, marks: u64 = 0 }
+/// What a shape had for colours before any change, and the number of the artwork of its brush plus one when it shows that. step: one between two others, see live_make.blood.
+/// Its mixed colours are no swatches, they go with the nearest until it is made anew.
+struct Inks { fc: Col = Col {}, fc2: Col = Col {}, sc: Col = Col {}, sc2: Col = Col {}, stops: Vec<Shade> = [], oil: str = "", burn: Vec<f32> = [], art: u64 = 0, skip: bool = false, step: bool = false, two: bool = false }
+/// An outline that a live group makes: the group, its place in the recipe, and its colour before.
+/// TintArt is artwork with colours of its own: its number, all it is painted with, what it painted instead before, and the copy that gets the new ones, plus one.
+struct TintEdge { id: u64 = 0, at: u64 = 0, col: Col = Col {} }
+struct TintArt { at: u64 = 0, cols: Vec<u32> = [], swap: Vec<u32> = [], copy: u64 = 0 }
+/// on: the window is at work, on `ids`: what is selected, or with `all` the whole drawing. base: their colours before any change, everything starts from those. loose: those that
+/// are copies already, made when their colour first changes. sel, old: the selection as it is now and as it was. hue: -0.5 to 0.5, a half turn to either side; the others -1 to 1.
+/// marks: so many steps to undo there were after its own. seen, steps: how many there are, to notice that somebody took one back.
+/// kin: the swatches. mine: what was chosen for one of them, which stays. how: 0 none, 1 to 6 a harmony, 7 a palette; goal: what that makes of each swatch.
+/// page, pick: what the window shows. h, s, v: the colour being picked. owed: something changed that the drawing doesn't show yet.
+pub struct Tint { on: bool = false, made: bool = false, all: bool = false, sel: Vec<u64> = [], old: Vec<u64> = [], redo: Vec<Doc> = [], ids: Vec<u64> = [], base: Vec<Inks> = [], loose: Vec<bool> = [], arts: Vec<TintArt> = [], edges: Vec<TintEdge> = []
+    hue: f32 = 0.0, strength: f32 = 0.0, light: f32 = 0.0, marks: u64 = 0, seen: u64 = 0, steps: u64 = 0
+    kin: Kin = Kin {}, at: Map<u32, u64> = Map.new(), mine: Vec<Option<Col>> = [], goal: Vec<Option<Col>> = [], how: u64 = 0, mix: u64 = 0, set: u64 = 0
+    page: u64 = 0, pick: Option<u64> = .None, h: f32 = 0.0, s: f32 = 0.0, v: f32 = 0.0, grip: f32 = 0.0, owed: bool = false, took: f32 = 0.0, ran: f32 = 0.0 }
 
 /// A colour moved that way. Grey stays grey: it has no hue to make stronger.
 pub fn hued(c: Col, hue: f32, strength: f32, light: f32) -> Col {
@@ -18,72 +32,220 @@ pub fn hued(c: Col, hue: f32, strength: f32, light: f32) -> Col {
     let to = if light > 0.0 { Col { r: 1.0, g: 1.0, b: 1.0 } } else { Col {} }
     Col { r: mixf(o.r, to.r, k), g: mixf(o.g, to.g, k), b: mixf(o.b, to.b, k), a: c.a }
 }
-fn Tint.still(t: Tint) -> bool { t.hue == 0.0 && t.strength == 0.0 && t.light == 0.0 }
-/// A whole shape: fill, line, second colours, gradient, and what oil took along on its way.
-fn Tint.shape(t: Tint, from: Shape) -> Shape {
-    let s = from.clone()
-    s.fc = hued(s.fc, t.hue, t.strength, t.light)
-    s.fc2 = hued(s.fc2, t.hue, t.strength, t.light)
-    s.sc = hued(s.sc, t.hue, t.strength, t.light)
-    s.sc2 = hued(s.sc2, t.hue, t.strength, t.light)
-    for q in mut s.grad.stops { q.c = hued(q.c, t.hue, t.strength, t.light) }
-    if !s.oil.is_empty() {
+/// A colour that goes along when `from` becomes `to`: it moves as far.
+fn goes_with(c: Col, from: Col, to: Col) -> Col { Col { r: clampf(to.r + c.r - from.r, 0.0, 1.0), g: clampf(to.g + c.g - from.g, 0.0, 1.0), b: clampf(to.b + c.b - from.b, 0.0, 1.0), a: c.a } }
+/// What becomes of a colour. One that isn't among the swatches goes with the nearest when it can be seen (`seen`), else only the sliders move it.
+fn Tint.col(t: Tint, c: Col, seen: bool) -> Col {
+    let i = t.kin.heads.len()
+    if t.at.lookup(solid_key(c)) is .Some(j) { i = t.kin.to[j] } else { if seen && i > 0 {
+        let k = solid_key(c)
+        i = 0
+        for j in 1..t.kin.heads.len() { if apart(t.kin.heads[j], k) < apart(t.kin.heads[i], k) { i = j } }
+    } }
+    let q = c
+    if i < t.kin.heads.len() {
+        let h = unpacked(t.kin.heads[i])
+        if t.mine[i] is .Some(m) { return if same_col(m, h) { c } else { goes_with(c, h, m) } }
+        if t.goal[i] is .Some(g) { if !same_col(g, h) { q = goes_with(c, h, g) } }
+    }
+    hued(q, t.hue, t.strength, t.light)
+}
+/// What a swatch shows now.
+fn Tint.head(t: Tint, i: u64) -> Col { t.col(unpacked(t.kin.heads[i]), true) }
+/// Whether everything has the colour it began with.
+fn Tint.still(t: Tint) -> bool {
+    for c in t.kin.all { if solid_key(t.col(unpacked(c), true)) != c { return false } }
+    t.kin.all.len() > 0 || t.hue == 0.0 && t.strength == 0.0 && t.light == 0.0
+}
+/// Works out what the harmony or the palette makes of the swatches. Those that are kept don't take part.
+fn Tint.aim(mut t: Tint, sets: Vec<Palette>) {
+    let v: Vec<Col> = []
+    let kept: Vec<bool> = []
+    for i in 0..t.kin.heads.len() {
+        v.push(t.mine[i] ?? unpacked(t.kin.heads[i]))
+        kept.push(t.mine[i].is_some())
+    }
+    t.goal = if t.how == 7 && t.set < sets.len() { by_palette(v, kept, sets[t.set].cols) } else { if t.how > 0 && t.how < 7 { in_harmony(v, kept, t.how, t.mix) } else { Vec.filled(v.len(), .None) } }
+    t.owed = true
+}
+fn inks_of(s: Shape, art: Vec<Art>) -> Inks { Inks { fc: s.fc, fc2: s.fc2, sc: s.sc, sc2: s.sc2, stops: s.grad.stops.clone(), oil: s.oil.clone(), burn: s.burn.clone(), art: if art_inks(s, art) { s.brush.tip - 5 } else { 0 }, skip: !has_inks(s), two: s.stroke && oil_two(s.brush) } }
+/// The colours of a whole shape: fill, line, second colours, gradient, what oil took along on its way, and the grain that was burnt into a layer.
+fn Tint.inks(t: Tint, o: Inks) -> Inks {
+    let s = Inks { fc: t.col(o.fc, o.step), fc2: t.col(o.fc2, o.step), sc: t.col(o.sc, o.step), sc2: t.col(o.sc2, o.step), stops: o.stops.clone(), oil: o.oil.clone(), burn: o.burn.clone(), art: o.art }
+    for q in mut s.stops { q.c = t.col(q.c, true) }
+    // Painted with two colours at once, each place has its share of both.
+    if o.two && !s.oil.is_empty() {
+        if !same_col(s.sc, o.sc) || !same_col(s.sc2, o.sc2) { s.oil = dye_two(o.oil, o.sc, o.sc2, s.sc, s.sc2) }
+    } else { if !s.oil.is_empty() {
         let px = oil_px(s.oil)
+        let any = false
         for i in 0..px.len() / 4 {
-            let c = hued(Col { r: px[i * 4].to_f32() / 255.0, g: px[i * 4 + 1].to_f32() / 255.0, b: px[i * 4 + 2].to_f32() / 255.0 }, t.hue, t.strength, t.light)
+            let was = Col { r: px[i * 4].to_f32() / 255.0, g: px[i * 4 + 1].to_f32() / 255.0, b: px[i * 4 + 2].to_f32() / 255.0 }
+            let c = t.col(was, true)
+            if same_col(c, was) { continue }
+            any = true
             px[i * 4] = (clampf(c.r, 0.0, 1.0) * 255.0 + 0.5).to_u8()
             px[i * 4 + 1] = (clampf(c.g, 0.0, 1.0) * 255.0 + 0.5).to_u8()
             px[i * 4 + 2] = (clampf(c.b, 0.0, 1.0) * 255.0 + 0.5).to_u8()
         }
-        s.oil = pack_px(px)
-    }
+        if any { s.oil = pack_px(px) }
+    } }
+    // The specks are in the colours the paint under them had.
+    for i in 1..5u64 { if i < s.burn.len() && s.burn[i] >= 0.0 {
+        let was = s.burn[i].to_u32()
+        let c = solid_key(t.col(unpacked(was | 0xff000000), true)) & 0xffffff
+        if c != was { s.burn[i] = c.to_f32() }
+    } }
     s
 }
-fn App.open_tint(mut a: App) {
-    let base: Vec<Shape> = []
-    for i in a.sel { base.push(a.pool[i].sh.clone()) }
-    a.tint = Tint { on: true, sel: a.sel.clone(), old: a.sel.clone(), redo: a.redo.clone(), base: move base }
+fn exact(a: Col, b: Col) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
+/// Whether a shape has just these colours now.
+fn Inks.worn(o: Inks, s: Shape) -> bool {
+    if !exact(o.fc, s.fc) || !exact(o.fc2, s.fc2) || !exact(o.sc, s.sc) || !exact(o.sc2, s.sc2) || o.stops.len() != s.grad.stops.len() || o.oil != s.oil || o.burn.len() != s.burn.len() { return false }
+    for i in 0..o.stops.len() { if !exact(o.stops[i].c, s.grad.stops[i].c) { return false } }
+    for i in 0..o.burn.len() { if o.burn[i] != s.burn[i] { return false } }
+    true
 }
-/// Gives what is selected its colours by the sliders.
-fn App.run_tint(mut a: App) needs { Host, std.tasks.Tasks } {
-    if !a.tint.made {
-        if a.sel_shut() { return }
-        a.edit_sel_soon()
-        a.tint.made = true
-        a.tint.marks = a.marks
-        a.tint.sel = a.sel.clone()
-    }
-    let t = std.mem.replace(mut a.tint, Tint {})
-    for k in 0..a.sel.len() {
-        let id = a.sel[k]
-        let was: view Shape = t.base[k]
-        if erases(was) || smears(was) && was.brush.mode != MODE_OIL || is_gap(was) { continue }
-        let n = t.shape(was)
-        // A brush with colours of its own: its artwork gets them, in a copy that only this selection has.
-        if was.stroke && has_own(was.brush, a.art) {
-            let at = was.brush.tip - 6
-            let to: Option<u64> = .None
-            for q in t.arts { if q.0 == at { to = .Some(q.1) } }
-            if to is .None {
-                a.art.push(a.art[at].clone())
-                to = .Some(a.art.len() - 1)
-                t.arts.push((at, a.art.len() - 1))
-            }
-            n.brush.tip = (to ?? at) + 6
-            n.brush.own = true
-            n.brush.mine = false
+/// Begins with what is selected, or with the whole drawing when nothing is.
+fn App.open_tint(mut a: App) {
+    let all = a.sel.len() == 0
+    let t = Tint { on: true, all: all, sel: a.sel.clone(), old: a.sel.clone(), seen: a.marks, steps: a.undo.len(), ids: if all { a.open_shapes() } else { a.sel.clone() }, set: a.pal.k.at }
+    for i in t.ids { t.base.push(inks_of(a.pool[i].sh, a.art)) }
+    t.loose = Vec.filled(t.ids.len(), false)
+    for o in t.base { if o.art > 0 {
+        let known = false
+        for q in t.arts { if q.at == o.art - 1 { known = true } }
+        if !known { t.arts.push(TintArt { at: o.art - 1, cols: kin_of(a.art[o.art - 1]).all.clone(), swap: a.art[o.art - 1].swap.clone() }) }
+    } }
+    let plain: Vec<u64> = []
+    let on = a.ticked(t.ids)
+    let steps: Vec<u64> = []
+    for l in 0..a.doc.layers.len() { for g in 0..a.doc.layers[l].groups.len() {
+        let k: view Group = a.doc.layers[l].groups[g]
+        if k.live.len() == 0 || k.hide { continue }
+        let made = false
+        for i in a.live_copies(l, g) { if on[i] { made = true } }
+        if !made { continue }
+        for z in 0..k.live.len() {
+            if k.live[z].kind == L_EDGE { t.edges.push(TintEdge { id: k.id, at: z, col: k.live[z].col }) }
+            if k.live[z].kind == L_BLEND { for i in k.items { for w in a.pool[i].sh.twin { if w.key == k.live[z].key { steps.push(i) } } } }
         }
-        a.pool[id].sh = move n
+    } }
+    let between = a.ticked(steps)
+    for k in 0..t.ids.len() { if between[t.ids[k]] { t.base[k].step = true } else { plain.push(t.ids[k]) } }
+    let n = a.tally(plain)
+    t.kin = n.kin()
+    t.at = move n.at
+    t.mine = Vec.filled(t.kin.heads.len(), .None)
+    t.goal = t.mine.clone()
+    a.tint = move t
+}
+/// Copies of these, in their places, whose colours are about to change: the old ones stay for undo.
+fn App.loosen(mut a: App, ids: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in ids {
+        let lo = a.pool[id].lo
+        let hi = a.pool[id].hi
+        let n = a.place(a.pool[id].sh.clone())
+        a.pool[n].lo = lo
+        a.pool[n].hi = hi
+        a.pool[n].bare = true
+        a.born(n, id)
+        out.push(n)
     }
-    for q in t.arts {
-        let cols = if a.art[q.0].swap.len() > 0 { a.art[q.0].swap.clone() } else { kin_of(a.art[q.0]).all.clone() }
+    a.raw.append_copy(out)
+    a.swap_ones(ids, out)
+    out
+}
+/// Gives everything its colours as they are chosen now. Only what really gets another colour is touched.
+fn App.run_tint(mut a: App) needs { Host, std.tasks.Tasks } {
+    a.tint.owed = false
+    if !a.tint.made && !a.tint.all && a.sel_shut() { return }
+    let t = std.mem.replace(mut a.tint, Tint {})
+    // Artwork first: which of it paints with other colours than a moment ago.
+    let fresh: Vec<u64> = []
+    for k in 0..t.arts.len() {
         let swap: Vec<u32> = []
-        for c in cols { swap.push(hued(unpacked(c), t.hue, t.strength, t.light).pack()) }
-        a.art[q.1].swap = move swap
-        a.art[q.1].key = 0
+        for c in t.arts[k].cols {
+            let was = swapped(t.arts[k].swap, c)
+            let u = unpacked(was)
+            let e = t.col(u, true)
+            let now = if same_col(e, u) { was } else { e.pack() }
+            if now != c {
+                swap.push(c)
+                swap.push(now)
+            }
+        }
+        let at = if t.arts[k].copy > 0 { t.arts[k].copy - 1 } else { t.arts[k].at }
+        if swap == a.art[at].swap { continue }
+        if t.arts[k].copy == 0 {
+            a.art.push(a.art[at].clone())
+            t.arts[k].copy = a.art.len()
+        }
+        let to = t.arts[k].copy - 1
+        a.art[to].swap = move swap
+        a.art[to].key = 0
+        fresh.push(t.arts[k].at + 1)
+    }
+    let todo: Vec<u64> = []
+    let next: Vec<Inks> = []
+    for k in 0..t.ids.len() {
+        if t.base[k].skip || t.ids[k] >= a.pool.len() { continue }
+        let n = t.inks(t.base[k])
+        if n.worn(a.pool[t.ids[k]].sh) && !(n.art > 0 && fresh.contains(n.art)) { continue }
+        todo.push(k)
+        next.push(move n)
+    }
+    if todo.len() == 0 {
+        a.tint = move t
+        return
+    }
+    if !t.made {
+        t.redo = a.redo.clone()
+        a.mark()
+        t.made = true
+        t.marks = a.marks
+        t.seen = a.marks
+        t.steps = a.undo.len()
+    }
+    let old: Vec<u64> = []
+    for k in todo { if !t.loose[k] { old.push(t.ids[k]) } }
+    let by = a.loosen(old)
+    let z: u64 = 0
+    for k in todo { if !t.loose[k] {
+        t.loose[k] = true
+        t.ids[k] = by[z]
+        z += 1
+    } }
+    // The recipe of a live group has the colour of its outlines too, or it would take them for the work of somebody else.
+    for e in t.edges { if a.group_at(e.id) is .Some(q) { if e.at < a.doc.layers[q.0].groups[q.1].live.len() { a.doc.layers[q.0].groups[q.1].live[e.at].col = t.col(e.col, true) } } }
+    let form: Vec<u64> = []
+    let ink: Vec<u64> = []
+    for j in 0..todo.len() {
+        let id = t.ids[todo[j]]
+        let n = next[j].clone()
+        a.pool[id].sh.fc = n.fc
+        a.pool[id].sh.fc2 = n.fc2
+        a.pool[id].sh.sc = n.sc
+        a.pool[id].sh.sc2 = n.sc2
+        a.pool[id].sh.grad.stops = n.stops.clone()
+        a.pool[id].sh.oil = n.oil.clone()
+        a.pool[id].sh.burn = n.burn.clone()
+        // A brush with colours of its own: its artwork got them, in a copy that only these have.
+        for q in t.arts { if n.art == q.at + 1 && q.copy > 0 { a.pool[id].sh.brush.tip = q.copy + 5 } }
+        if n.art > 0 || a.shaped_by_ink(id) { form.push(id) } else { ink.push(id) }
+    }
+    a.rebuild_all(form)
+    a.tinted(ink)
+    let ids: Vec<u64> = []
+    for k in todo { ids.push(t.ids[k]) }
+    a.soil_all(ids)
+    if !t.all {
+        a.sel = t.ids.clone()
+        t.sel = t.ids.clone()
     }
     a.tint = move t
-    a.refresh_sel()
+    if a.sel.len() > 0 { a.hand_redo() }
     a.nav_new = true
     a.frames = 3
 }
@@ -91,60 +253,281 @@ fn App.run_tint(mut a: App) needs { Host, std.tasks.Tasks } {
 pub fn App.end_tint(mut a: App, keep: bool) {
     if !a.tint.on { return }
     let t = std.mem.replace(mut a.tint, Tint {})
-    for q in t.arts {
-        let r = ready_art(a.art[q.1].clone())
-        a.art[q.1] = move r
-    }
-    if t.made && same_ids(a.sel, t.sel) && a.marks == t.marks && (!keep || t.still()) { if (try a.undo.pop()).ok() is .Some(d) {
+    for q in t.arts { if q.copy > 0 {
+        let r = ready_art(a.art[q.copy - 1].clone())
+        a.art[q.copy - 1] = move r
+    } }
+    let none = !keep || t.still()
+    if t.made && same_ids(a.sel, t.sel) && a.marks == t.marks && none { if (try a.undo.pop()).ok() is .Some(d) {
         a.doc = move d
         a.marks -= 1
         a.wake()
-        a.redo = t.redo.clone()
+        a.ahead_again(t.redo.clone())
         a.sel = t.old.clone()
         a.nodes.clear()
         a.sync_dirty()
         a.touch()
+        a.nav_new = true
     } }
+    // What live groups make is made anew from what was drawn where the two don't agree now: nothing of it was spoilt.
+    if t.made && !none { for n in mut a.lives.notes { n.by = 0 } }
+    if t.made && !none { for i in 0..t.mine.len() { if t.mine[i] is .Some(c) { if !same_col(c, unpacked(t.kin.heads[i])) { a.used(c) } } } }
     a.frames = 3
 }
 /// To a middle that holds on a little.
 fn mid_hold(v: f32, k: f32) -> f32 { if std.f32.abs(v) < k { 0.0 } else { v } }
-pub fn App.tint_window(mut a: App) needs { Host, std.tasks.Tasks } {
-    // Another selection, or a step back: this one is done, the next begins.
-    if a.tint.on && (!same_ids(a.sel, a.tint.sel) || a.tint.made && a.marks != a.tint.marks) { a.end_tint(true) }
-    if !a.tint.on && a.sel.len() > 0 && a.drag != .Move && a.drag != .Scale && a.drag != .Turn { a.open_tint() }
+/// A swatch of the drawing: its colour now, with what it was in the corner once it changed, and a lock on one that is kept.
+fn App.tint_swatch(mut a: App, i: u64, x: f32, y: f32, s: f32) -> bool {
     let d = a.dpi
     let t = a.theme()
-    let w = 300.0 * d
-    let x = a.right_x(w)
-    let y = a.top() + 10.0 * d
-    let some = a.tint.on
-    a.panel(x, y, w, (if some { 262.0 } else { 92.0 }) * d)
-    let ix = x + 18.0 * d
-    let iw = w - 36.0 * d
-    a.text(2, ix, y + 26.0 * d, "Adjust colours", t.ink)
-    if !some {
-        a.text(3, ix, y + 58.0 * d, "Select what should get other colours.", t.dim)
+    let c = a.tint.head(i)
+    let was = unpacked(a.tint.kin.heads[i])
+    if a.tint.pick == .Some(i) { a.box(x, y, s, s, 11.0 * d, t.on) }
+    a.box(x + 3.0 * d, y + 3.0 * d, s - 6.0 * d, s - 6.0 * d, 8.0 * d, c)
+    a.ring(x + 3.0 * d, y + 3.0 * d, s - 6.0 * d, s - 6.0 * d, 8.0 * d, t.ink.fade(0.16))
+    if !same_col(c, was) {
+        a.dot(pt(x + s - 12.0 * d, y + s - 12.0 * d), 6.5 * d, rgb(0xffffff))
+        a.dot(pt(x + s - 12.0 * d, y + s - 12.0 * d), 5.3 * d, was)
+    }
+    if a.tint.mine[i].is_some() { a.icon(I_LOCK, x + 13.0 * d, y + 13.0 * d, 14.0 * d, if lightness(c) > 0.55 { rgb(0x17191f) } else { rgb(0xffffff) }) }
+    let hit = a.tap(622010 + i, x, y, s, s)
+    a.bare(622010 + i)
+    hit
+}
+fn App.tint_pick(mut a: App, i: u64) {
+    let c = a.tint.head(i).to_hsv()
+    a.tint.pick = .Some(i)
+    a.tint.h = c.0
+    a.tint.s = c.1
+    a.tint.v = c.2
+}
+/// Gives one swatch another colour. From then on it stays like that, whatever happens to the others.
+fn App.tint_mine(mut a: App, i: u64, c: Option<Col>) {
+    a.tint.mine[i] = c
+    a.tint.aim(a.pal.k.sets)
+}
+/// How tall the part below the swatches is.
+fn App.tint_page_h(a: App) -> f32 {
+    if a.tint.pick.is_some() { return 352.0 }
+    match a.tint.page {
+        1 => 46.0 + 84.0 + 152.0
+        2 => 46.0 + 46.0 + ((a.pal.k.sets[a.tint.set].cols.len() + 15) / 16).to_f32() * 21.0 + 54.0
+        _ => 46.0 + 156.0
+    }
+}
+/// The colour of one swatch: a field and a strip, its code, and colours that are at hand.
+fn App.tint_picker(mut a: App, i: u64, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    if a.icon_btn(622063, I_BACKWARD, x + 18.0 * d, y + 18.0 * d, 40.0 * d, false, true) {
+        a.tint.pick = .None
         return
     }
-    let was = (a.tint.hue, a.tint.strength, a.tint.light)
-    let h = mid_hold(a.slider(3850, ix, y + 46.0 * d, iw, "Hue", was.0, -0.5, 0.5, 1.0, 6), 0.012)
-    let s = mid_hold(a.slider(3851, ix, y + 98.0 * d, iw, "Strength", was.1, -1.0, 1.0, 1.0, 0), 0.03)
-    let l = mid_hold(a.slider(3852, ix, y + 150.0 * d, iw, "Lightness", was.2, -1.0, 1.0, 1.0, 0), 0.03)
-    if h != was.0 || s != was.1 || l != was.2 {
-        a.tint.hue = h
-        a.tint.strength = s
-        a.tint.light = l
-        a.run_tint()
+    a.text(1, x + 44.0 * d, y + 18.0 * d, "Another colour for this one", t.ink)
+    let fy = y + 42.0 * d
+    let fh = 126.0 * d
+    let sy = fy + fh + 12.0 * d
+    a.field(5.0, x, fy, w, fh, a.tint.h, rgb(0xffffff))
+    a.field(6.0, x + 10.0 * d, sy, w - 20.0 * d, 18.0 * d, 0.0, rgb(0xffffff))
+    if a.grabs(622060, x, fy, w, fh, "") { a.hot = 622060 }
+    if a.grabs(622061, x, sy - 8.0 * d, w, 34.0 * d, "") { a.hot = 622061 }
+    let m = a.mouse
+    let moved = false
+    if a.down && a.hot == 622060 {
+        a.tint.s = clampf((m.x - x) / w, 0.0, 1.0)
+        a.tint.v = 1.0 - clampf((m.y - fy) / fh, 0.0, 1.0)
+        moved = true
     }
+    if a.down && a.hot == 622061 {
+        a.tint.h = clampf((m.x - x - 10.0 * d) / (w - 20.0 * d), 0.0, 0.9999)
+        moved = true
+    }
+    let (h, s, v) = (a.tint.h, a.tint.s, a.tint.v)
+    a.knob_dot(pt(x + 10.0 * d + h * (w - 20.0 * d), sy + 9.0 * d), 10.0 * d, hsv(h, 1.0, 1.0))
+    a.knob_dot(pt(x + s * w, fy + (1.0 - v) * fh), 10.0 * d, hsv(h, s, v))
+    if moved {
+        a.busy = true
+        a.tint_mine(i, .Some(hsv(h, s, v)))
+    }
+    let take = a.hex_row(x, sy + 26.0 * d, a.tint.head(i))
+    // The colour in hand, and those used lately.
+    let ry = sy + 76.0 * d
+    let c = w / 8.0
+    let v8: Vec<Col> = [Col { a: 1.0, ..a.col }]
+    for q in a.pal.k.recent { if v8.len() < 8 && !same_col(q, a.col) { v8.push(q) } }
+    for k in 0..v8.len() {
+        if a.big_swatch(622070 + k, x + k.to_f32() * c, ry, c, v8[k], false) { take = .Some(v8[k]) }
+        a.bare(622070 + k)
+    }
+    if take is .Some(q) {
+        a.tint_mine(i, .Some(Col { a: 1.0, ..q }))
+        a.tint_pick(i)
+    }
+    let keep = a.tint.mine[i].is_some()
+    if a.switch(622062, x, ry + c + 8.0 * d, w, "Keep this colour", keep) {
+        let now = a.tint.head(i)
+        a.tint_mine(i, if keep { .None } else { .Some(now) })
+        a.tint_pick(i)
+    }
+}
+/// Ways to colours that go together, and the wheel with those there are.
+fn App.tint_harmony(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let bw = (w - 12.0 * d) / 3.0
+    for i in 0..6u64 {
+        let on = a.tint.how == i + 1
+        if a.btn(622040 + i, x + (i % 3).to_f32() * (bw + 6.0 * d), y + (i / 3).to_f32() * 42.0 * d, bw, 36.0 * d, HARMONIES[i], on) {
+            a.tint.how = if on { 0 } else { i + 1 }
+            a.tint.mix = 0
+            a.tint.aim(a.pal.k.sets)
+        }
+    }
+    let r = 68.0 * d
+    let mid = pt(x + r + 2.0 * d, y + 86.0 * d + r)
+    let inn = r - 14.0 * d
+    a.wheel_ring(mid, r, inn)
+    let m = a.mouse
+    let g = std.f32.atan2(mid.y - m.y, m.x - mid.x) / 6.2831853
+    if a.grabs(622080, mid.x - r, mid.y - r, r * 2.0, r * 2.0, "") && m.dist(mid) < r + 6.0 * d {
+        a.hot = 622080
+        a.tint.grip = g - a.tint.hue
+    }
+    if a.down && a.hot == 622080 {
+        a.busy = true
+        let h = round_wheel(g - a.tint.grip + 0.5) - 0.5
+        if h != a.tint.hue && m.dist(mid) > 6.0 * d {
+            a.tint.hue = h
+            a.tint.owed = true
+        }
+    }
+    let n = a.tint.kin.heads.len()
+    for z in 0..n {
+        // The largest lie on top.
+        let i = n - 1 - z
+        let c = a.tint.head(i)
+        let q = c.to_hsv()
+        let e = q.0 * 6.2831853
+        let p = mid.add(pt(std.f32.cos(e), 0.0 - std.f32.sin(e)).mul(q.1 * (inn - 10.0 * d)))
+        a.dot(p, (if i < 3 { 8.5 } else { 6.0 }) * d, rgb(0xffffff))
+        a.dot(p, (if i < 3 { 7.0 } else { 4.8 }) * d, c)
+    }
+    let tx = mid.x + r + 16.0 * d
+    a.text(3, tx, y + 106.0 * d, "Drag the wheel to turn", t.dim)
+    a.text(3, tx, y + 123.0 * d, "all colours together.", t.dim)
+    if a.tint.how > 1 { if a.btn(622046, tx, y + 144.0 * d, 110.0 * d, 38.0 * d, "Mix", false) {
+        a.tint.mix = (a.tint.mix + 1) % harmony_hues(a.tint.how).len()
+        a.tint.aim(a.pal.k.sets)
+    } }
+}
+/// One of the palettes, to look at and to use.
+fn App.tint_palette(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let n = a.pal.k.sets.len()
+    let go = a.tint.set
+    if n > 1 {
+        if a.icon_btn(622050, I_PREV, x + 18.0 * d, y + 18.0 * d, 40.0 * d, false, true) { go = (go + n - 1) % n }
+        if a.icon_btn(622051, I_NEXT, x + w - 18.0 * d, y + 18.0 * d, 40.0 * d, false, true) { go = (go + 1) % n }
+    }
+    let name = a.fitted(1, a.pal.k.sets[a.tint.set].name, w - 90.0 * d)
+    a.text_mid(1, x + w * 0.5, y + 18.0 * d, name, t.ink)
+    let s = w / 16.0
+    let cols = a.pal.k.sets[a.tint.set].cols.clone()
+    for i in 0..cols.len() { a.box(x + (i % 16).to_f32() * s + 1.0 * d, y + 46.0 * d + (i / 16).to_f32() * 21.0 * d, s - 2.0 * d, 19.0 * d, 4.0 * d, Col { a: 1.0, ..cols[i] }) }
+    let by = y + 46.0 * d + ((cols.len() + 15) / 16).to_f32() * 21.0 * d + 6.0 * d
+    if cols.len() == 0 { a.text_mid(3, x + w * 0.5, by + 18.0 * d, "This palette is empty.", t.dim) } else {
+        let on = a.tint.how == 7
+        if a.btn(622052, x, by, w, 38.0 * d, "Use these colours", on) {
+            a.tint.how = if on { 0 } else { 7 }
+            a.tint.aim(a.pal.k.sets)
+        }
+    }
+    if go != a.tint.set {
+        a.tint.set = go
+        if a.tint.how == 7 { a.tint.aim(a.pal.k.sets) }
+    }
+}
+pub fn App.tint_window(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    // Another selection, or a step back: this one is done, the next begins.
+    if a.tint.on && (!same_ids(a.sel, a.tint.sel) || a.tint.seen != a.marks || a.tint.steps != a.undo.len()) { a.end_tint(true) }
+    a.some_palette()
+    if !a.tint.on && a.drag != .Move && a.drag != .Scale && a.drag != .Turn { a.open_tint() }
+    if a.tint.set >= a.pal.k.sets.len() { a.tint.set = 0 }
+    let d = a.dpi
+    let t = a.theme()
+    let s = fmin(42.0 * d, (a.w - 104.0 * d) / 8.0)
+    let iw = s * 8.0
+    let w = iw + 28.0 * d
+    let x = a.right_x(w)
+    let n = a.tint.kin.heads.len()
+    let rows = ((n + 7) / 8).to_f32() * s
+    let y0 = a.top() + 10.0 * d
+    // Dragging in here picks a colour, it doesn't scroll.
+    if a.down && (a.hot == 622060 || a.hot == 622061 || a.hot == 622080) { a.busy = true }
+    let h = if n == 0 { 92.0 * d } else { 66.0 * d + rows + 10.0 * d + a.tint_page_h() * d + 52.0 * d }
+    let y = a.tall_panel(x, y0, w, h)
+    let ix = x + 14.0 * d
+    a.text(2, ix + 2.0 * d, y + 26.0 * d, "Colours", t.ink)
+    if n == 0 {
+        a.text(3, ix + 2.0 * d, y + 58.0 * d, if a.tint.all { "Nothing here has a colour that can change." } else { "What you selected has no colour to change." }, t.dim)
+        return
+    }
+    let what = if a.tint.all { "your drawing" } else { "what you selected" }
+    a.text(3, ix + 2.0 * d, y + 50.0 * d, if a.tint.kin.all.len() > n { "The main colours of $what. Shades go along." } else { "All colours of $what. Tap one to change it." }, t.dim)
+    for i in 0..n { if a.tint_swatch(i, ix + (i % 8).to_f32() * s, y + 66.0 * d + (i / 8).to_f32() * s, s) {
+        if a.tint.pick == .Some(i) { a.tint.pick = .None } else { a.tint_pick(i) }
+    } }
+    let py = y + 76.0 * d + rows
+    let end = py + a.tint_page_h() * d
+    if a.tint.pick is .Some(i) { a.tint_picker(i, ix, py, iw) } else {
+        let names: [str; 3] = ["Adjust", "Harmony", "Palette"]
+        let bw = (iw - 12.0 * d) / 3.0
+        for i in 0..3u64 { if a.btn(622030 + i, ix + i.to_f32() * (bw + 6.0 * d), py, bw, 36.0 * d, names[i], a.tint.page == i) { a.tint.page = i } }
+        let cy = py + 46.0 * d
+        match a.tint.page {
+            1 => a.tint_harmony(ix, cy, iw)
+            2 => a.tint_palette(ix, cy, iw)
+            _ => {
+                let was = (a.tint.hue, a.tint.strength, a.tint.light)
+                let h = mid_hold(a.slider(3850, ix + 4.0 * d, cy, iw - 8.0 * d, "Hue", was.0, -0.5, 0.5, 1.0, 6), 0.012)
+                let s = mid_hold(a.slider(3851, ix + 4.0 * d, cy + 52.0 * d, iw - 8.0 * d, "Strength", was.1, -1.0, 1.0, 1.0, 0), 0.03)
+                let l = mid_hold(a.slider(3852, ix + 4.0 * d, cy + 104.0 * d, iw - 8.0 * d, "Lightness", was.2, -1.0, 1.0, 1.0, 0), 0.03)
+                if h != was.0 || s != was.1 || l != was.2 {
+                    a.tint.hue = h
+                    a.tint.strength = s
+                    a.tint.light = l
+                    a.tint.owed = true
+                }
+            }
+        }
+    }
+    // When it takes long, steps on the way are left out, never the last.
+    if a.tint.owed { if !a.down || a.now - a.tint.ran >= a.tint.took * 2.0 {
+        let info = GInfo {}
+        Host.info(mut info)
+        let from = info.ms
+        a.run_tint()
+        Host.info(mut info)
+        a.tint.took = info.ms - from
+        a.tint.ran = a.now
+    } else { a.frames = 3 } }
     let bw = (iw - 8.0 * d) * 0.5
-    if a.btn(3853, ix, y + 206.0 * d, bw, 38.0 * d, "Cancel", false) {
+    if a.btn(3853, ix, end, bw, 38.0 * d, "Cancel", false) {
         a.end_tint(false)
         a.pop = .None
         return
     }
-    if a.btn(3854, ix + bw + 8.0 * d, y + 206.0 * d, bw, 38.0 * d, "Done", true) {
+    if a.btn(3854, ix + bw + 8.0 * d, end, bw, 38.0 * d, "Done", true) {
         a.end_tint(true)
         a.pop = .None
     }
+}
+/// Opens the window for the whole drawing, whatever is selected.
+fn App.all_colours(mut a: App) {
+    a.end_tint(true)
+    a.sel.clear()
+    a.nodes.clear()
+    a.within = .None
+    a.pop = .Tint
 }

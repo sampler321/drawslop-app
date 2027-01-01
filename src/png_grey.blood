@@ -1,0 +1,64 @@
+/// Any PNG as a grey picture: how much paint each dot is, white all of it and black or clear none. Brushes of others come as all kinds: grey, by palette,
+/// in colour, see-through, with few or many bits.
+namespace drawslop
+
+/// A file may say it is this large at most, one way, and all its dots together before they are made grey.
+const PNG_SIDE: u64 = 16384
+pub const PNG_RAW: u64 = 300000000
+
+/// How many bytes a PNG becomes when it is unpacked; 0 when it is none we can read.
+pub fn png_weight(b: [u8]) -> u64 {
+    if b.len() < 57 || b[0] != 137 || b[1] != 80 || b[2] != 78 || b[3] != 71 || !tag_is(b, 12, "IHDR") { return 0 }
+    let (w, h, deep, kind) = (be32(b, 16), be32(b, 20), b[24].to_u64(), b[25].to_u64())
+    if w == 0 || h == 0 || w > PNG_SIDE || h > PNG_SIDE || b[26] != 0 || b[27] != 0 || b[28] != 0 { return 0 }
+    let fits = match kind {
+        0 => deep == 1 || deep == 2 || deep == 4 || deep == 8 || deep == 16
+        3 => deep == 1 || deep == 2 || deep == 4 || deep == 8
+        2 | 4 | 6 => deep == 8 || deep == 16
+        _ => false
+    }
+    let n = ((w * deep * png_parts(kind) + 7) / 8 + 1) * h
+    if fits && n <= PNG_RAW { n } else { 0 }
+}
+fn png_parts(kind: u64) -> u64 { match kind { 2 => 3, 4 => 2, 6 => 4, _ => 1 } }
+pub fn png_grey(b: [u8]) -> Option<Dots> {
+    let all = png_weight(b)
+    if all == 0 { return .None }
+    let (w, h, deep, kind) = (be32(b, 16), be32(b, 20), b[24].to_u64(), b[25].to_u64())
+    let z = std.bytes.Bytes.new()
+    let pal: Vec<u8> = []
+    let clear: Vec<u8> = []
+    let i: u64 = 8
+    while i + 12 <= b.len() {
+        let n = be32(b, i)
+        if i + 12 + n > b.len() { return .None }
+        if tag_is(b, i + 4, "IDAT") { z.push_bytes(b[i + 8..i + 8 + n]) }
+        if tag_is(b, i + 4, "PLTE") { pal = b[i + 8..i + 8 + n].to_vec() }
+        if tag_is(b, i + 4, "tRNS") { clear = b[i + 8..i + 8 + n].to_vec() }
+        if tag_is(b, i + 4, "IEND") { break }
+        i += 12 + n
+    }
+    let .Some(v) = (try std.compress.deflate.inflate_zlib(z.view_of(), std.compress.deflate.Options { max_out: all + 64 })).ok() else { return .None }
+    if v.len() < all { return .None }
+    let parts = png_parts(kind)
+    let line = all / h - 1
+    let .Some(q) = png_lines(v, line, h, fmax((parts * deep / 8).to_f32(), 1.0).to_u64()) else { return .None }
+    let o: Vec<u8> = Vec.filled(w * h, 0)
+    let step: u64 = deep / 8
+    // One tone of a grey or coloured picture can be marked as clear.
+    let gone = if kind == 0 && clear.len() >= 2 { n16(clear, 0) } else { 1000000 }
+    let most: u64 = (1 << deep) - 1
+    for y in 0..h { for x in 0..w {
+        let at = y * line
+        o[y * w + x] = if kind == 0 || kind == 3 {
+            let c = if deep == 16 { n16(q, at + x * 2) } else { if deep == 8 { q[at + x].to_u64() } else { (q[at + x * deep / 8].to_u64() >> (8 - deep - x * deep % 8)) & most } }
+            if kind == 0 { if c == gone { 0 } else { if deep == 16 { (c >> 8).to_u8() } else { (c * 255 / most).to_u8() } } } else { if c * 3 + 2 < pal.len() { over_black(grey(pal[c * 3], pal[c * 3 + 1], pal[c * 3 + 2]), if c < clear.len() { clear[c] } else { 255 }) } else { 0 } }
+        } else {
+            let k = at + x * parts * step
+            let g = if kind == 4 { q[k] } else { grey(q[k], q[k + step], q[k + step * 2]) }
+            if kind == 2 { g } else { over_black(g, q[k + (parts - 1) * step]) }
+        }
+    } }
+    .Some(Dots { w: w, h: h, n: 1, px: move o })
+}
+fn over_black(g: u8, a: u8) -> u8 { ((g.to_u64() * a.to_u64() + 127) / 255).to_u8() }

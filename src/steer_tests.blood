@@ -1,0 +1,118 @@
+/// Settings of a textured brush that follow the pen along a curve of their own.
+namespace drawslop
+
+priv fn steer_line(f: f32, t: P, v: f32) -> Vec<S> {
+    let s: Vec<S> = []
+    for i in 0..=40u64 { s.push(S { p: pt(i.to_f32() * 8.0, 0.0), w: 1.0, f: f, t: t, v: v }) }
+    s
+}
+priv fn steer_dabs(b: Brush, s: Vec<S>) -> Vec<Vtx> {
+    let m = Mesh {}
+    stroke_mesh(mut m, s, b, false, 0, 7, [])
+    m.v.clone()
+}
+priv fn steer_brush(k: u64, v: Steer) -> Brush {
+    let b = Brush { mode: MODE_DAB, size: 20.0, dab: Dab { p_size: 0.0, p_grain: 0.3, main: Tip { spacing: 0.3, side: 0.5, round: 0.8, grain: 1 } } }
+    b.dab = b.dab.steer(k, .Some(v))
+    b
+}
+fn third_of(v: Vtx) -> f32 { v.a - std.f32.floor(v.a / 256.0) * 256.0 }
+fn first_of(v: Vtx) -> f32 { std.f32.floor(v.a / 65536.0) }
+test "brushes that steer nothing are laid by the quick loop and say nothing of it in a file" {
+    assert !std.json.encode(Dab {}).contains("feel")
+    let b = Brush { mode: MODE_DAB }
+    assert lays_simply(b, b.dab.main, K_DAB)
+    let c = b
+    c.dab = c.dab.steer(FEEL_FLOW, .Some(Steer {}))
+    assert !lays_simply(c, c.dab.main, K_DAB)
+    // Put back to off, it is the same brush again.
+    c.dab = c.dab.steer(FEEL_FLOW, .None)
+    assert std.json.encode(c) == std.json.encode(b)
+    // And what is set comes back out of a file.
+    let e = steer_brush(FEEL_SPACE, Steer { by: BY_SPEED, flip: true })
+    let r = std.json.decode<Brush>(std.json.encode(e)) ?? Brush {}
+    assert std.json.encode(r) == std.json.encode(e) && r.dab.steered(FEEL_SPACE).is_some() && r.dab.steered(FEEL_SIZE).is_none()
+}
+test "a light touch gives less of whatever is steered, a firm one all of it" {
+    let none = pt(0.0, 0.0)
+    for k in 0..6u64 {
+        let b = steer_brush(k, Steer {})
+        let bare = b
+        bare.dab.feel = .None
+        let all = steer_dabs(b, steer_line(1.0, none, 0.3))
+        let base = steer_dabs(bare, steer_line(1.0, none, 0.3))
+        let low = steer_dabs(b, steer_line(0.25, none, 0.3))
+        let was = steer_dabs(bare, steer_line(0.25, none, 0.3))
+        assert all.len() == base.len()
+        for i in 0..all.len() { assert all[i].x == base[i].x && all[i].y == base[i].y && all[i].w == base[i].w && all[i].v == base[i].v && first_of(all[i]) == first_of(base[i]) }
+        match k {
+            0 => assert std.f32.abs(std.f32.abs(low[3].w) - std.f32.abs(was[3].w) * 0.25) < 0.01
+            1 => assert std.f32.abs(first_of(low[3]) - first_of(was[3]) * 0.25) < 1.5
+            2 => assert std.f32.abs(std.f32.abs(low[3].v) - 0.2) < 0.01
+            3 => for i in 0..low.len() { assert std.f32.abs(low[i].y - was[i].y * 0.25) < 0.01 }
+            4 => assert low.len() > was.len() * 3
+            _ => assert third_of(low[3]) > third_of(was[3]) + 50.0
+        }
+    }
+}
+test "the lean and the speed steer too, either way round, and a pen that can't lean changes nothing" {
+    let up = pt(0.0, 0.0)
+    let b = steer_brush(FEEL_SIZE, Steer { by: BY_LEAN, flip: true })
+    let w = std.f32.abs(steer_dabs(b, steer_line(0.5, up, 0.0))[3].w)
+    assert w > 9.0
+    assert std.f32.abs(steer_dabs(b, steer_line(0.5, pt(0.6, 0.0), 0.0))[3].w) < w * 0.6
+    assert std.f32.abs(steer_dabs(b, steer_line(0.5, pt(0.1, 0.0), 0.0))[3].w) > w * 0.99
+    let c = steer_brush(FEEL_SIZE, Steer { by: BY_SPEED })
+    assert std.f32.abs(steer_dabs(c, steer_line(0.5, up, 0.8))[3].w) > std.f32.abs(steer_dabs(c, steer_line(0.5, up, 0.3))[3].w) * 2.0
+    assert b.leans() && !c.leans()
+    // Nothing at all still leaves marks to go on from, and ends.
+    assert steer_dabs(c, steer_line(0.5, up, 0.0)).len() > 10
+}
+test "the line under the pen is laid as the finished one is" {
+    let b = steer_brush(FEEL_SIZE, Steer {})
+    b.dab = b.dab.steer(FEEL_SPACE, .Some(Steer { by: BY_SPEED })).steer(FEEL_FLOW, .Some(Steer { by: BY_LEAN }))
+    let s: Vec<S> = []
+    for i in 0..=60u64 {
+        let u = i.to_f32() / 60.0
+        s.push(S { p: pt(u * 400.0, std.f32.sin(u * 6.0) * 20.0), w: 1.0, f: 0.2 + u * 0.8, t: pt(u * 0.9, 0.0), v: 1.0 - u })
+    }
+    let r = spine(s, Brush { round: 1.0, ..b }, false)
+    let whole = Mesh {}
+    let w = Roll {}
+    lay_on(mut whole, r, b, b.dab.main, 0, 7, K_DAB, mut w, r[r.len() - 1].s)
+    let bits = Mesh {}
+    let q = Roll {}
+    for e in [40.0f32, 41.0, 180.0, 300.0, r[r.len() - 1].s] { lay_on(mut bits, r, b, b.dab.main, 0, 7, K_DAB, mut q, e) }
+    assert whole.v.len() == bits.v.len() && whole.v.len() > 20
+    for i in 0..whole.v.len() { assert whole.v[i].x == bits.v[i].x && whole.v[i].w == bits.v[i].w && whole.v[i].a == bits.v[i].a }
+}
+test "the pen mark opens the curve, a chip sets it, Off takes it away, and Back closes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_at(2, Brush { size: 20.0, mode: MODE_DAB })
+        a.page = 1
+        a.build_ui()
+        let press = [611111u64, 611122, 611120, 611121, 611130]
+        for i in 0..press.len() {
+            assert poke_nr(mut a, press[i])
+            a.build_ui()
+            let now = a.brush.dab.steered(FEEL_FLOW)
+            match i {
+                0 => assert a.steering == 2 && now.is_none()
+                1 => assert (now ?? Steer {}).by == BY_LEAN
+                2 => assert now.is_none() && a.brush.dab.feel.is_none()
+                3 => assert now.is_some() && a.steering == 2
+                _ => assert now.is_some() && a.steering == 0
+            }
+        }
+        // Another page closes it as well.
+        a.steering = 1
+        a.steer_page_of = 1
+        a.page = 2
+        a.build_ui()
+        assert a.steering == 0
+    }
+}
+test "every control for the curves is explained" {
+    for i in [611002u64, 611110, 611111, 611112, 611113, 611114, 611115, 611120, 611121, 611122, 611123, 611124, 611130, 611131] { assert !explain(i, "", .Brush).1.is_empty() }
+    assert explain(611113, "", .Brush).0 == "Scatter follows the pen"
+}

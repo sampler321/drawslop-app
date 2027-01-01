@@ -1,6 +1,6 @@
 /// The two ways to erase. Cut takes lines away for real: what stays are lines of their own. Rub out hides paint, as softly as you like, and
 /// leaves the lines whole underneath. Neither ever turns into the other by itself.
-/// erase_how: 1 cut a part, 2 cut the whole line, 0 rub out with a hard round edge, 3 rub out with the brush in hand.
+/// erase_how: 1 cut a part, 2 cut the whole line, 0 rub out with a hard round edge, 3 rub out with a brush, which the eraser remembers for itself.
 namespace drawslop
 
 pub fn App.cuts(a: App) -> bool { a.erase_how == 1 || a.erase_how == 2 }
@@ -13,7 +13,7 @@ pub fn App.tell_eraser(mut a: App) {
     a.say(match a.erase_how {
         1 => "Eraser: cuts lines"
         2 => "Eraser: takes away whole lines"
-        3 => "Eraser: rubs out with your brush"
+        3 => "Eraser: rubs out with a brush of its own"
         _ => "Eraser: rubs out paint"
     })
 }
@@ -25,7 +25,7 @@ pub fn App.erase_menu(mut a: App) {
     let w = 320.0 * d
     let x = fmax(a.w * 0.5 - 184.0 * d - w * 0.5, 62.0 * d)
     let cut = a.cuts()
-    let y = a.tall_panel(x, a.top() + 8.0 * d, w, if cut { 196.0 * d } else { 246.0 * d })
+    let y = a.tall_panel(x, a.top() + 8.0 * d, w, if cut { 196.0 * d } else { (if a.erase_how == 3 { 290.0 } else { 246.0 }) * d })
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
     let bw = (iw - 8.0 * d) * 0.5
@@ -40,10 +40,12 @@ pub fn App.erase_menu(mut a: App) {
         return
     }
     if a.btn(666, ix, by, bw, 36.0 * d, "Hard edge", a.erase_how == 0) { a.erase_how = 0 }
-    if a.btn(667, ix + bw + 8.0 * d, by, bw, 36.0 * d, "My brush", a.erase_how == 3) { a.erase_how = 3 }
+    if a.btn(667, ix + bw + 8.0 * d, by, bw, 36.0 * d, "Any brush", a.erase_how == 3) { a.erase_how = 3 }
+    a.sync_trio()
     if a.erase_how == 3 {
-        a.brush.size = a.slider(662, ix, by + 50.0 * d, iw, "Size", a.brush.size, 1.0, SIZE_MAX, SIZE_CURVE, 3)
-        a.brush.opacity = a.slider(664, ix, by + 100.0 * d, iw, "Opacity", a.brush.opacity, 0.02, 1.0, 1.0, 0)
+        a.erase_brush_row(ix, by + 44.0 * d, iw)
+        a.brush.size = a.slider(662, ix, by + 94.0 * d, iw, "Size", a.brush.size, 1.0, SIZE_MAX, SIZE_CURVE, 3)
+        a.brush.opacity = a.slider(664, ix, by + 144.0 * d, iw, "Opacity", a.brush.opacity, 0.02, 1.0, 1.0, 0)
         return
     }
     a.eraser = a.slider(662, ix, by + 50.0 * d, iw, "Size", a.eraser, 1.0, SIZE_MAX, SIZE_CURVE, 3)

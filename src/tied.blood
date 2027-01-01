@@ -75,6 +75,7 @@ pub fn App.is_tied(a: App) -> bool {
 }
 pub fn App.tie_ask(mut a: App) {
     a.tying = !a.tying
+    a.way.ask = false
     a.book.space = 0
     if a.tying { a.say("Now tap the shape or group it should show inside, here or in the Layers panel") }
 }
@@ -227,7 +228,12 @@ fn App.tie_note(mut a: App, id: u64) {
     a.ties.push(Tie { id: id, by: by, all: sign_of(a, e.1, by) })
 }
 /// Undo, redo, another drawing: everything is as it was when it was last right.
-pub fn App.tie_trust(mut a: App) { a.ties.clear() }
+pub fn App.tie_trust(mut a: App) {
+    a.ties.clear()
+    a.lives.notes.clear()
+    a.lives.due = false
+    a.lives.later = true
+}
 /// Works masks out again after something they are made of, or something they hold, was changed. Part of the step that changed it.
 pub fn App.tie_step(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.tie_for.len() > 0 {
@@ -323,6 +329,7 @@ pub fn App.tie_step(mut a: App) needs { Host, std.tasks.Tasks } {
 }
 /// Copies of both ends of a mask get a mask of their own; a copy of only the shape is just a shape.
 pub fn App.tie_copies(mut a: App, mut v: Vec<Shape>) {
+    a.way_copies(mut v)
     let top: u64 = 1
     for e in a.pool {
         if e.sh.tied >= top { top = e.sh.tied + 1 }

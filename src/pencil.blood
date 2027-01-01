@@ -1,0 +1,67 @@
+/// The double tap and the squeeze of an Apple Pencil: event kind 16, see native/host.h. They come without a touch, so they never draw and never count as the pen being down.
+/// What they do is chosen on the page "Pen and gestures"; as long as nobody chose, they do what the settings of the iPad say.
+namespace drawslop
+
+/// What the iPad can want: the numbers of UIPencilPreferredAction.
+const WANT_ERASER: u32 = 1
+const WANT_LAST: u32 = 2
+const WANT_COLOURS: u32 = 3
+const WANT_BRUSHES: u32 = 4
+const WANT_MENU: u32 = 5
+const WANT_SHORTCUT: u32 = 6
+/// The list of brushes is no job of its own; this stands for it here.
+const JOB_BRUSH_LIST: u64 = 9998
+
+/// The job for a double tap or a squeeze. own: what was chosen in the app, want: what the iPad says.
+fn pencil_job(own: u64, want: u32) -> u64 {
+    // The iPad runs the shortcut by itself: doing something as well would be two things at once.
+    if want == WANT_SHORTCUT { return JOB_NONE }
+    if own > 0 { return own }
+    match want {
+        WANT_ERASER => JOB_ERASE_BACK
+        WANT_LAST => JOB_LAST
+        WANT_COLOURS => JOB_COLOURS
+        WANT_BRUSHES => JOB_BRUSH_LIST
+        WANT_MENU => JOB_QUICK
+        _ => JOB_NONE
+    }
+}
+/// One of them happened. Says whether the interface has something new to show.
+pub fn App.pencil_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    // A squeeze that is over: it lets go of the quick menu when that came by it, and nothing else. A pen that is down on the menu meanwhile decides when it lifts.
+    if e.key == 3 || e.key == 4 {
+        if !a.quick.on || !a.quick.squeezed { return false }
+        a.quick.squeezed = false
+        if e.key == 4 { a.quick_shut() } else { if a.quick.hand.is_none() { a.quick_let_go() } }
+        return true
+    }
+    if e.key != 1 && e.key != 2 { return false }
+    // Broken or later numbers: as if the iPad said nothing.
+    let want = if e.tw >= 0.5 && e.tw < 100.0 { (e.tw + 0.5).to_u32() } else { 0 }
+    let n = pencil_job(if e.key == 1 { a.gst.twice } else { a.gst.squeeze }, want)
+    // The grip changes while a line is drawn; that is no wish.
+    if n == JOB_NONE || a.drag != .None { return false }
+    // A tool that was tapped just now counts as well.
+    a.sync_circle()
+    a.sync_trio()
+    if e.x >= 0.0 && e.y >= 0.0 {
+        a.mouse = pt(e.x, e.y)
+        a.hover = true
+    }
+    if n == JOB_QUICK {
+        a.do_job(n)
+        a.quick.squeezed = a.quick.on && e.key == 2
+        return true
+    }
+    if a.quick.on { a.quick_shut() }
+    let was = a.tool
+    if n == JOB_BRUSH_LIST {
+        if a.naming.what > 0 || a.typing || a.help || a.merge.on { return false }
+        a.zen = false
+        a.pop = if a.pop == .Brushes { .None } else { .Brushes }
+    } else { a.do_job(n) }
+    // The hand is on the page, far from the buttons: say what is in it now. The eraser says that itself.
+    if a.tool != was && a.tool != .Eraser { a.say(if a.tool == .Pick { "Tap a colour to take it" } else { "Back to: ${tool_word(a.tool)}" }) }
+    a.frames = 3
+    true
+}

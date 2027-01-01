@@ -1,0 +1,102 @@
+namespace drawslop
+
+fn keys_open(w: f32, h: f32) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.w = w
+    a.h = h
+    a.data = "/nowhere/at/all"
+    let _ = a.event(Ev { kind: 5, key: 75, flags: 8 })
+    a.build_ui()
+    a
+}
+fn keys_say(mut a: App, s: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for c in letters(s) {
+        // A keyboard sends the key and the letter.
+        let _ = a.event(Ev { kind: 5, key: if c >= 97 && c < 123 { c - 32 } else { c } })
+        let _ = a.event(Ev { kind: 13, key: c })
+    }
+    a.build_ui()
+}
+/// Where a control lies, found as a pointer finds it.
+fn key_spot(mut a: App, id: u64) -> Option<P> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.hover = true
+    for y in 0..(a.h / 9.0).to_u64() { for x in 0..(a.w / 24.0).to_u64() {
+        a.mouse = pt(x.to_f32() * 24.0 + 5.0, y.to_f32() * 9.0 + 4.0)
+        a.build_ui()
+        if a.tell.id == id { return .Some(a.mouse) }
+    } }
+    .None
+}
+fn click_on(mut a: App, id: u64) -> bool needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let p = key_spot(mut a, id) ?? return false
+    drag_at(mut a, 1, 0, p.x, p.y)
+    drag_at(mut a, 3, 0, p.x, p.y)
+    a.hot = 0
+    a.build_ui()
+    true
+}
+test "a shortcut is found by its name and by its key, and letters that are typed choose no tool" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = keys_open(1200.0, 800.0)
+        assert a.pop == .Keys
+        a.tool = .Select
+        assert click_on(mut a, 600000) && a.typing
+        keys_say(mut a, "b")
+        assert a.tool == .Select && a.keys.find == "b" && a.typing && a.pop == .Keys
+        a.keys.find = "undo"
+        assert a.key_fits(19, "undo") && !a.key_fits(20, "undo")
+        assert a.key_fits(19, "ctrl z") && !a.key_fits(20, "ctrl z") && a.key_fits(20, "ctrl shift z") && a.key_fits(0, "b") && !a.key_fits(48, "z")
+        assert a.key_fits(56, "brush before") && !a.key_fits(56, "xyz") && a.key_fits(5, "")
+        keys_say(mut a, "xxq")
+        let _ = a.event(Ev { kind: 13, key: 8 })
+        assert a.keys.find == "undoxx"
+        a.build_ui()
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert !a.typing && a.pop == .Keys
+        // Closed and opened again it begins anew.
+        let _ = a.event(Ev { kind: 5, key: 75, flags: 8 })
+        a.build_ui()
+        assert a.pop == .None && a.keys.find.is_empty()
+    }
+}
+test "tapping a line, a key, and Put it back; then a set, and Put it back brings all of one's own keys" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = keys_open(1200.0, 800.0)
+        assert click_on(mut a, 600000)
+        assert click_on(mut a, 980000) && a.keys.wait == .Some(0) && !a.typing
+        let _ = a.event(Ev { kind: 5, key: 72 })
+        a.build_ui()
+        assert a.keys.now(0).key == 72 && a.tool == .Brush && a.keys.before.is_some()
+        // The second key of another one.
+        assert click_on(mut a, 980001) && click_on(mut a, 600031) && a.keys.second
+        let _ = a.event(Ev { kind: 5, key: 74 })
+        a.build_ui()
+        assert a.keys.live(1, false).key == 69 && a.keys.live(1, true).key == 74
+        assert click_on(mut a, 600002) && a.keys.sets_open && click_on(mut a, 600011)
+        assert a.keys.set == 1 && a.keys.own.len() == 0 && a.key_text(24) == "Cmd J"
+        assert click_on(mut a, 600003)
+        assert a.keys.set == 0 && a.keys.now(0).key == 72 && a.keys.live(1, true).key == 74 && a.keys.from.len() == 0
+        assert click_on(mut a, 980900) && a.keys.own.len() == 0
+    }
+}
+test "the window with all keys stays inside a narrow and a low one, and a group opens with a tap" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for z in [pt(360.0, 640.0), pt(900.0, 420.0), pt(600.0, 420.0), pt(1280.0, 900.0)] {
+            let a = keys_open(z.x, z.y)
+            for s in ["", "undo", "nothing at all"] {
+                a.keys.find = s.clone()
+                a.build_ui()
+                let n: u64 = 0
+                for q in a.lids_new { if q.level == 5 {
+                    n += 1
+                    assert q.z.x >= 0.0 && q.z.x + q.z.w <= a.w && q.z.y + q.z.h <= a.h
+                } }
+                assert n == 1
+            }
+        }
+        let a = keys_open(360.0, 640.0)
+        a.keys.folded = 3
+        a.build_ui()
+        assert key_spot(mut a, 980000).is_none() && click_on(mut a, 600020) && key_spot(mut a, 980000).is_some()
+    }
+}

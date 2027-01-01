@@ -100,7 +100,7 @@ int main(void) {
     pinch_update(0, 0, 9, F(0), F(0), F(2), F(0)); IS(!next()); /* not under a line that is being drawn */
     ptr_button(0, 0, 1, 9, BTN_LEFT, 0); IS(next() && e.kind == 3 && !next());
 
-    /* A held key says itself again after a while; Ctrl+D held is still one copy; a key that is up says nothing. */
+    /* A held key says itself again after a while; Ctrl+D as well; a key that is up says nothing. */
     if (g_wl.xkb_state) {
         kb_repeat_info(0, 0, 50, 30);
         kb_key(0, 0, 1, 1, KEY_BACKSPACE, 1);
@@ -115,7 +115,7 @@ int main(void) {
         IS(next() && e.kind == 5 && !next()); kb_key(0, 0, 1, 1, KEY_LEFTSHIFT, 0); next();
         kb_modifiers(0, 0, 1, 1 << xkb_keymap_mod_get_index(g_wl.xkb_keymap, XKB_MOD_NAME_CTRL), 0, 0, 0);
         kb_key(0, 0, 1, 1, KEY_D, 1); usleep(40000); key_again();
-        IS(next() && e.kind == 5 && e.key == 'D' && !next());
+        IS(next() && e.kind == 5 && e.key == 'D' && !(e.flags & 64)); IS(next() && e.kind == 5 && e.key == 'D' && (e.flags & 64) && !next()); /* the app knows that this is still one copy */
         kb_leave(0, 0, 1, 0); IS(next() && e.kind == 6 && !next());
         kb_key(0, 0, 1, 1, KEY_Z, 1); next(); kb_leave(0, 0, 1, 0); next();
         /* A Russian keyboard: letters are typed as they are, and shortcuts are where they are on an American one. */
@@ -129,6 +129,40 @@ int main(void) {
             IS(key_vk(KEY_M) == 'M' && key_vk(KEY_A) == 'A' && key_vk(KEY_L) == 'L' && key_vk(KEY_P) == 'P' && key_vk(KEY_LEFTBRACE) == 219 && key_vk(KEY_1) == '1');
         }
     }
+
+    /* Keys with signs, page up, and the numbers at the side; with Shift it is still the same key. */
+    if (g_wl.xkb_state) {
+        const struct { const char *at; uint32_t key, vk, sign; } rows[] = {
+            {"us", KEY_PAGEUP, 33, 0}, {"us", KEY_PAGEDOWN, 34, 0}, {"us", KEY_SEMICOLON, 186, 0}, {"us", KEY_EQUAL, 187, 0}, {"us", KEY_COMMA, 188, 0}, {"us", KEY_MINUS, 189, 0}, {"us", KEY_DOT, 190, 0},
+            {"us", KEY_SLASH, 191, 0}, {"us", KEY_GRAVE, 192, 0}, {"us", KEY_BACKSLASH, 220, 0}, {"us", KEY_APOSTROPHE, 222, 0}, {"us", KEY_LEFTBRACE, 219, '['}, {"us", KEY_RIGHTBRACE, 221, ']'}, {"us", KEY_7, '7', 0},
+            {"fr", KEY_1, '1', 0}, {"fr", KEY_6, '6', 0}, {"fr", KEY_0, '0', 0}, {"fr", KEY_Q, 'A', 0}, {"fr", KEY_LEFTBRACE, 219, 0}, {"de", KEY_LEFTBRACE, 219, 0xDC}, {"de", KEY_RIGHTBRACE, 221, '+'}, {"de", KEY_Y, 'Z', 0},
+            {"ru", KEY_SEMICOLON, 0, 0}, {"ru", KEY_Z, 'Z', 0}, {"ru", KEY_LEFTBRACE, 219, 0x425}, {"pl", KEY_S, 'S', 0} };
+        for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) {
+            const struct xkb_rule_names n = { .layout = rows[i].at };
+            struct xkb_keymap *m = xkb_keymap_new_from_names(g_wl.xkb_ctx, &n, XKB_KEYMAP_COMPILE_NO_FLAGS);
+            if (!m) continue;
+            g_wl.xkb_keymap = m; g_wl.xkb_state = xkb_state_new(m);
+            const uint32_t flat = key_vk(rows[i].key);
+            xkb_state_update_mask(g_wl.xkb_state, 1u << xkb_keymap_mod_get_index(m, XKB_MOD_NAME_SHIFT), 0, 0, 0, 0, 0);
+            const uint32_t up = key_vk(rows[i].key);
+            xkb_state_update_mask(g_wl.xkb_state, 0, 0, 0, 0, 0, 0);
+            if (rows[i].vk && (flat != rows[i].vk || up != rows[i].vk)) { printf("FAILED %s key %u: %u, with Shift %u, not %u\n", rows[i].at, rows[i].key, flat, up, rows[i].vk); bad++; }
+            if (rows[i].sign && dslx_wl_key_sign(rows[i].vk) != rows[i].sign) { printf("FAILED %s key %u has the sign %u\n", rows[i].at, rows[i].key, dslx_wl_key_sign(rows[i].vk)); bad++; }
+            /* AltGr types a Polish letter, and that is no Ctrl. */
+            if (!strcmp(rows[i].at, "pl")) {
+                const xkb_mod_index_t alt = xkb_keymap_mod_get_index(m, "Mod5");
+                if (alt != XKB_MOD_INVALID) { kb_modifiers(0, 0, 1, 1u << alt, 0, 0, 0); IS(!(g_wl.mods & 8)); kb_key(0, 0, 1, 1, KEY_S, 1); IS(next() && e.kind == 5); IS(next() && e.kind == 13 && e.key == 0x15B && !next()); kb_key(0, 0, 1, 1, KEY_S, 0); next(); kb_modifiers(0, 0, 1, 0, 0, 0, 0); }
+            }
+        }
+        /* A sign is typed once. */
+        const struct xkb_rule_names us = { .layout = "us" };
+        g_wl.xkb_keymap = xkb_keymap_new_from_names(g_wl.xkb_ctx, &us, XKB_KEYMAP_COMPILE_NO_FLAGS); g_wl.xkb_state = xkb_state_new(g_wl.xkb_keymap);
+        kb_key(0, 0, 1, 1, KEY_SEMICOLON, 1); IS(next() && e.kind == 5 && e.key == 186); IS(next() && e.kind == 13 && e.key == ';' && !next());
+        kb_key(0, 0, 1, 1, KEY_SEMICOLON, 0); IS(next() && e.kind == 6 && e.key == 186 && !next());
+    }
+    /* The buttons at the thumb are keys. */
+    ptr_button(0, 0, 1, 1, BTN_SIDE, 1); IS(next() && e.kind == 5 && e.key == 5); ptr_button(0, 0, 1, 1, BTN_SIDE, 0); IS(next() && e.kind == 6 && e.key == 5 && !next());
+    ptr_button(0, 0, 1, 1, BTN_EXTRA, 1); IS(next() && e.kind == 5 && e.key == 6); ptr_button(0, 0, 1, 1, BTN_EXTRA, 0); IS(next() && e.kind == 6 && !next());
 
     /* What is clicked while a file window is open is not for the page; that the window should close is. */
     ptr_button(0, 0, 1, 1, BTN_LEFT, 1);
@@ -155,7 +189,9 @@ int main(void) {
     {
         g_wl.scale = 1; g_wl.pen_in_prox = 0; g_wl.pen_pending_kind = 0; g_wl.pen_dirty = 0; g_wl.mods = 0;
         struct x_dev q = { .id = 9, .pen = 1, .eraser = 1, .turns = 1, .at = { 2, 3, 4, 5 }, .lo = { 0, -64, -64, -900 }, .hi = { 2048, 63, 63, 899 } };
-        q.tool.is_eraser = 1; q.tool.has_pressure = 1;
+        q.tool.is_eraser = 1; q.tool.has_pressure = 1; q.tool.has_turn = 1;
+        tool_hw_id(&q.tool, 0, 0, 2083); IS(q.tool.key == 2083);
+        tool_hw_serial(&q.tool, 0, 0, 77); tool_hw_id(&q.tool, 0, 0, 2083); IS(q.tool.key == 77);
         g_x.dev[0] = q; g_x.devs = 1;
         double v[6] = { 0, 0, 1024, 30, -20, -900 };
         unsigned char m[1] = { 63 };
@@ -163,7 +199,7 @@ int main(void) {
         x.mods.effective = ControlMask;
         XGenericEventCookie c = { .evtype = XI_ButtonPress, .data = &x };
         x_input(&c);
-        IS(next() && e.kind == 1 && e.dev == 1 && e.x == 100.5f && e.y == 50.25f && fabsf(e.p - .5f) < .001f && e.tx == 30 && e.ty == -20 && e.flags == (1 | 8) && fabsf(e.tw - 180) < .1f);
+        IS(next() && e.kind == 1 && e.dev == 1 && e.x == 100.5f && e.y == 50.25f && fabsf(e.p - .5f) < .001f && e.tx == 30 && e.ty == -20 && e.flags == (1 | 8) && e.key == 77 && fabsf(e.tw - 180) < .1f);
         double w[1] = { 2048 };
         m[0] = 4; x.evtype = c.evtype = XI_Motion; x.detail = 0; x.valuators.values = w; x.mods.effective = 0; x.event_x = 101;
         x_input(&c);
@@ -171,6 +207,10 @@ int main(void) {
         x.evtype = c.evtype = XI_ButtonRelease; x.detail = 1; m[0] = 0;
         x_input(&c);
         IS(next() && e.kind == 3 && e.p == 0 && !next());
+        /* A pen that can not tell says nothing, also after one that could. */
+        g_x.dev[0].tool.has_turn = g_x.dev[0].turns = 0; x.evtype = c.evtype = XI_Motion; x.detail = 0; x.event_x = 103; m[0] = 0;
+        x_input(&c);
+        IS(next() && e.tw == 0 && !next());
     }
     printf(bad ? "%d failed\n" : "all good\n", bad);
     return bad != 0;

@@ -7,7 +7,7 @@ struct Run{std::vector<DsVtx>v;size_t same=0,sure=0;std::vector<Spot>part;Spot t
 // part: where each PART corners of a line lie; tail: where those lay that could still change when they were last drawn; look: of the brush then
 static const size_t PART=192;static std::vector<Run>runs;
 API void ds_run(uint32_t slot,uint32_t from,const DsVtx*v,size_t n){if(slot>=4096)return;if(runs.size()<=slot)runs.resize(slot+1);Run&r=runs[slot];size_t k=std::min<size_t>(from,r.v.size());if(k<r.up){r.up=0;r.kept=nil;}r.v.resize(k);r.part.resize(std::min(r.part.size(),k/PART));r.v.insert(r.v.end(),v,v+n);r.same=std::min(r.same,k);r.sure=k;}
-static Run*runOf(const DsDraw&x){return x.src==1&&x.ver&&x.ver<=runs.size()&&runs[x.ver-1].v.size()>=x.count?&runs[x.ver-1]:nullptr;}
+static Run*runOf(const DsDraw&x){return x.src==1&&x.kind!=10/* a group: there ver says how it mixes */&&x.ver&&x.ver<=runs.size()&&runs[x.ver-1].v.size()>=x.count?&runs[x.ver-1]:nullptr;}
 static const DsVtx*dabsOf(const DsDraw&x){Run*r=runOf(x);return r?r->v.data():(const DsVtx*)vbL[ring].contents+x.start;}
 static id<MTLBuffer>vbR[RING];static size_t lentN,liveN; // liveN: corners in vbL this frame
 /// Puts `n` dabs where the chip can read them this frame; `at` tells where they are.

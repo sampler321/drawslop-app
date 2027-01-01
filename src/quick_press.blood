@@ -1,0 +1,133 @@
+/// The pressure curve of the brush in hand, one tap away on any screen: a small button under the one for the blend mode opens it beside the sliders, and it stays
+/// open while one tries the brush on the page. What is changed here stays with that brush, in shelf.json under its name, until one puts it back; no other
+/// brush and nothing that is drawn already changes with it.
+namespace drawslop
+
+/// The curve somebody gave a brush from the list.
+@derive(std.Json)
+pub struct Bent { key: str = "", bend: Curve = Curve {} }
+
+const T_QUICK: u64 = 611500
+const T_QUICK_BOX: u64 = 611501
+const T_QUICK_BACK: u64 = 611502
+const T_QUICK_SHUT: u64 = 611503
+const I_PRESS: str = "M4 4V20H20M4.5 19.5C12 19 16.5 14 19.5 5"
+pub fn quick_words(id: u64) -> (str, str) {
+    match id {
+        T_QUICK => said("Pressure curve", "How this brush answers a light and a firm hand. Tap, bend the curve and try it on the page. Every brush keeps its own. A dot shows that you changed this one.")
+        T_QUICK_BOX => said("Pressure curve", "From a light touch on the left to a firm one on the right. Drag a point up and the brush gives more there, down and it gives less.")
+        T_QUICK_BACK => said("", "Gives this brush the curve it came with.")
+        T_QUICK_SHUT => said("Close", "Closes the curve. What you changed stays.")
+        _ => said("", "")
+    }
+}
+/// The brush in hand as it is in the list.
+fn App.home_brush(a: App) -> Option<Brush> {
+    if a.held.is_empty() { return .None }
+    if a.brush_at(a.held) is .Some(i) { .Some(a.presets[i].b) } else { .None }
+}
+/// On a first start nobody chose the brush in hand yet, but it is one of the list all the same: now it goes by its name there.
+pub fn App.name_hand(mut a: App) {
+    if !a.held.is_empty() || a.preset >= a.presets.len() { return }
+    let h = a.presets[a.preset].b
+    let b = a.brush
+    if std.json.encode(homed(Brush { size: h.size, at: h.at, opacity: h.opacity, ..b })) == std.json.encode(homed(h)) { a.held = a.key_of(a.preset) }
+}
+/// Whether the brush in hand has another curve than it came with.
+pub fn App.bend_changed(a: App) -> bool { if a.home_brush() is .Some(h) { !nearly_same(h.answer(), a.trio_brush().answer()) } else { false } }
+/// Notes the curve of the brush in hand with its name, or that it has its own again. The other tools may have the same brush: it is one brush.
+pub fn App.keep_bend(mut a: App) {
+    let .Some(h) = a.home_brush() else { return }
+    let key = a.held.clone()
+    let now = a.brush
+    a.shelf.bends.retain { e => e.key != key }
+    if a.bend_changed() { a.shelf.bends.push(Bent { key: key.clone(), bend: now.answer() }) }
+    a.shelf_new = true
+    for t in 0..3u64 { if a.trio.kept.remove(t) is .Some(k) {
+        if k.held == key { k.b = Brush { bend: now.bend, curve: now.curve, ..k.b } }
+        a.trio.kept.insert(t, move k)
+    } }
+    let _ = h
+}
+/// The brush with the curve that was noted for it.
+pub fn App.with_bend(a: App, b: Brush, key: str) -> Brush {
+    for e in a.shelf.bends { if e.key == key { return b.bent(e.bend) } }
+    b
+}
+pub fn App.bend_back(mut a: App) {
+    let .Some(h) = a.home_brush() else { return }
+    a.brush = Brush { bend: h.bend, curve: h.curve, ..a.brush }
+    a.keep_bend()
+}
+/// Whether it makes a difference to this brush how hard one presses.
+pub fn Brush.heeds_press(b: Brush) -> bool {
+    if b.min_size < 1.0 && (b.mode != MODE_DAB || b.dab.p_size > 0.0 || b.dab.ps.is_some()) || b.press_op > 0.0 { return true }
+    if b.mode != MODE_DAB { return b.look.prints() && b.look.grit > 0.0 }
+    let d = b.dab
+    if d.ps is .Some(p) {
+        for c in [p.size, p.ang, p.rnd, p.op, p.fl, p.dep, p.fgbg, p.wet, p.mix, p.a.sc, p.a.cnt] { if c.c == 2 { return true } }
+        return p.size.c == 3 || p.thin != p.press
+    }
+    d.p_flow > 0.0 || d.p_dark > 0.0 || d.bleed > 0.0 || d.p_grain > 0.0 && d.main.grain > 0 || d.feels(BY_PRESS)
+}
+/// The button. rests: something is in hand that has no brush.
+pub fn App.press_chip(mut a: App, x: f32, y: f32, w: f32, rests: bool) {
+    let d = a.dpi
+    let t = a.theme()
+    let h = 34.0 * d
+    let open = a.pop == .Press
+    let o = a.over(x, y, w, h)
+    a.box(x + 3.0 * d, y, w - 6.0 * d, h, 8.0 * d, if open { t.on } else { if o && !rests { t.field.mix(t.ink, 0.12) } else { t.field } })
+    a.icon(I_PRESS, x + w * 0.5, y + h * 0.5, 19.0 * d, if open { rgb(0xffffff) } else { if rests { t.ink.fade(0.25) } else { t.dim } })
+    if !rests && a.bend_changed() {
+        a.dot(pt(x + w - 9.0 * d, y + 6.0 * d), 5.0 * d, t.panel)
+        a.dot(pt(x + w - 9.0 * d, y + 6.0 * d), 3.5 * d, if open { rgb(0xffffff) } else { t.on })
+    }
+    let hit = a.tap(T_QUICK, x, y, w, h)
+    a.bare(T_QUICK)
+    a.quick_at = pt(x + w, y + h * 0.5)
+    if rests && open { a.pop = .None }
+    if !hit { return }
+    if rests { return a.say("Take a brush first: the curve belongs to the brush") }
+    a.pop = if open { .None } else { .Press }
+}
+const QUICK_W: f32 = 264.0
+pub fn App.press_box(mut a: App) {
+    let d = a.dpi
+    let t = a.theme()
+    let b = a.trio_brush()
+    let changed = a.bend_changed()
+    let deaf = !b.heeds_press()
+    let w = fmin(QUICK_W * d, a.w - a.quick_at.x - 24.0 * d)
+    let h = (if deaf { 292.0 } else { 264.0 }) * d
+    // Clear of the corner circle.
+    let x = a.quick_at.x + 16.0 * d
+    let y = a.tall_panel(x, clampf(a.quick_at.y - h * 0.6, a.top() + 8.0 * d, fmax(a.h - h - 8.0 * d, a.top() + 8.0 * d)), w, h)
+    let ix = x + 14.0 * d
+    let iw = w - 28.0 * d
+    a.text(1, ix, y + 24.0 * d, a.fitted(1, if a.home_brush().is_some() { a.held_name() } else { "This brush" }, iw - 40.0 * d), t.ink)
+    if a.icon_btn(T_QUICK_SHUT, I_CLOSE, x + w - 24.0 * d, y + 24.0 * d, 34.0 * d, false, true) { a.pop = .None }
+    let was = b.answer()
+    let z = y + 46.0 * d
+    let c = a.curve_box(T_QUICK_BOX, ix, z, iw, 142.0 * d, "Pressure curve", was, a.page_press(b))
+    a.text(3, ix + 4.0 * d, z + 153.0 * d, "Light", t.dim)
+    a.text(3, ix + iw - 4.0 * d - a.text_w(3, "Firm"), z + 153.0 * d, "Firm", t.dim)
+    let q = z + 168.0 * d
+    if deaf {
+        a.text(3, ix, q + 8.0 * d, a.fitted(3, "Pressing does nothing with this brush", iw), t.dim)
+        q += 28.0 * d
+    }
+    // While the pen smudges or rubs out, the brush in hand is another one.
+    if a.lent || a.trio.smears { return }
+    if !nearly_same(c, was) {
+        a.brush = a.brush.bent(c)
+        a.keep_bend()
+    }
+    if changed { if a.btn(T_QUICK_BACK, ix, q, iw, 36.0 * d, "Back to how it was", false) { a.bend_back() } } else { a.text(3, ix, q + 18.0 * d, a.fitted(3, "Bend it, then try it on the page", iw), t.dim) }
+}
+fn App.held_name(a: App) -> str { if a.brush_at(a.held) is .Some(i) { shown_name(a.presets[i]) } else { "" } }
+/// How hard the pen presses on the page now, for the dot; below 0 when it doesn't.
+fn App.page_press(a: App, b: Brush) -> f32 {
+    let _ = b
+    if a.ink.on && a.pen_seen { clampf(a.ink.last.w, 0.0, 1.0) } else { -1.0 }
+}

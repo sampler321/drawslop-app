@@ -1,0 +1,432 @@
+namespace drawslop
+
+/// Does the work of the other thread until there is none.
+fn back_all_done(mut a: App) needs { Host, Depot, std.sys.Fs, std.tasks.Tasks } {
+    for _ in 0..400u64 {
+        a.backup_step()
+        if a.arrive.long.len() == 0 { return }
+        a.took(long_job(a.arrive.long.remove(0) ?? .Read { path: "" }))
+    }
+}
+/// The first drawing of what was found.
+fn back_first(a: App) -> u64 {
+    for i in 0..a.backup.found.len() { if a.backup.found[i].kind == "Drawings" { return i } }
+    a.backup.found.len()
+}
+fn back_text(p: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(p)).ok() ?? "" }
+fn back_bytes(p: str) -> Vec<u8> needs { std.sys.Fs } { (try std.sys.Fs.read(p)).ok() ?? [] }
+fn back_desk(name: str) -> App needs { Host, std.sys.Fs } {
+    let a = desk_of(name)
+    let _ = try std.sys.Fs.remove_tree("${a.data}-stick")
+    let _ = try std.sys.Fs.create_dir("${a.data}-stick")
+    a.backup.note.folder = "${a.data}-stick"
+    a.backup.note.called = "stick"
+    a
+}
+fn back_go(mut a: App) needs { Host, Depot, std.sys.Fs, std.tasks.Tasks } {
+    a.backup_now()
+    back_all_done(mut a)
+}
+fn back_has_file(a: App, rel: str) -> bool needs { std.sys.Fs } { there("${a.data}-stick/$BACKUP/$rel") }
+fn back_date(p: str, at: i64) needs { std.sys.Fs } { let _ = try std.sys.Fs.set_times(p, .Omit, .At { value: std.time.Timestamp { ns: at } }) }
+/// The middle of January and of February 1970.
+const IN_JAN: i64 = 14 * DAY_NS
+const IN_FEB: i64 = 45 * DAY_NS
+/// Looks in the folder of `a` and brings back all there is, or what is chosen by itself.
+fn back_fetch(mut b: App, a: App, all: bool) needs { Host, Depot, std.sys.Fs, std.tasks.Tasks } {
+    b.back_seek("${a.data}-stick", "stick")
+    back_all_done(mut b)
+    if all {
+        for i in 0..b.backup.pick.len() { b.backup.pick[i] = b.backup.found[i].kind == "Drawings" && b.backup.found[i].newest }
+        b.backup.brushes = true
+    }
+    b.back_bring()
+    back_all_done(mut b)
+}
+
+test "a backup brings drawings, brushes with their pictures and settings to an empty app" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-all")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        let _ = a.rename_past("Drawing 1", "Sea")
+        back_date(a.file_of("Sea", false), IN_JAN)
+        // A set whose paper lies in a file of its own.
+        let _ = try std.sys.Fs.make_dir_all("${a.data}/Brushes/pics")
+        let _ = try std.sys.write_text(pic_path(a.data, 77), "a paper")
+        a.grains.push(Pic { name: "Paper", key: 77, w: 8, h: 8, far: true })
+        let b = Brush { mode: MODE_DAB, size: 31.0 }
+        b.dab.main.grain = USER_GRAIN
+        a.sets = ["Inks"]
+        a.presets.push(Preset { name: "Dry", group: 6, b: b })
+        a.presets.push(Preset { name: "Own", group: 5, b: Brush { size: 9.0 } })
+        a.keep_group(6)
+        a.keep_brushes()
+        let _ = try std.sys.write_text("${a.data}/shelf.json", "{\"fav\":[\"Inks\\tDry\"]}")
+        back_go(mut a)
+        assert a.backup.why == "" && a.backup.note.count == 1 && a.backup.note.last == a.wall && a.backup.bad.len() == 0
+        assert back_has_file(a, "iPad/Drawings/1970-01/Sea.slop") && back_has_file(a, "iPad/Brushes/pics/77.px") && back_has_file(a, "Read me.txt")
+        let c = desk_of("backup-all-new")
+        back_fetch(mut c, a, false)
+        assert c.names_in(false).len() == 1 && c.names_in(false)[0] == "Sea"
+        assert (try std.sys.Fs.read(c.file_of("Sea", false))).ok() == (try std.sys.Fs.read(a.file_of("Sea", false))).ok()
+        // With the date it had.
+        assert written(c.file_of("Sea", false)) == IN_JAN
+        assert c.sets.len() == 1 && c.sets[0] == "Inks" && back_text(pic_path(c.data, 77)) == "a paper"
+        assert there("${c.data}/Brushes/Inks.slopbrush") && there("${c.data}/brushes.json")
+        let own = false
+        for p in c.presets { own = own || p.name == "Own" && p.group == 5 && p.b.size == 9.0 }
+        assert own
+        // The settings only count from the next start: until then this app would write its own over them.
+        assert !there("${c.data}/shelf.json")
+        let _ = try std.sys.write_text("${c.data}/shelf.json", "mine")
+        settings_back(c.data)
+        assert ((try std.sys.Fs.read_text("${c.data}/shelf.json")).ok() ?? "").contains("Dry")
+        assert back_text("${c.data}/Settings from before/shelf.json") == "mine"
+        assert !there("${c.data}/Settings to bring back") && !there("${c.data}/Previews/back")
+    }
+}
+test "only what is named goes into a backup: no key, no log, nothing unknown" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-key")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        let _ = try std.sys.Fs.create_dir("${a.data}/Brushes")
+        for n in ["pairing.key", "pairingFile.plist", "secret.json", "crashes.txt", "autosave.slop", "Drawings/key.pem", "Drawings/.hidden.slop", "Brushes/key.p8", "Brushes/notes.txt"] { let _ = try std.sys.write_text("${a.data}/$n", "TOPSECRET") }
+        back_go(mut a)
+        let all: std.Map<str, u64> = std.Map.new()
+        back_walk("${a.data}-stick", "", 0, mut all)
+        let odd = ""
+        for k in all.keys_view() {
+            if !(k.contains("/iPad/Settings/") && is_setting(back_file(k)) || k.ends_with("Read me.txt") || k.ends_with("list.json") || k.ends_with("Drawing 1.slop")) { odd = "$odd $k" }
+            if ((try std.sys.Fs.read_text("${a.data}-stick/$k")).ok() ?? "").contains("TOPSECRET") { odd = "$odd IN $k" }
+        }
+        assert odd == "" && all.len() > 3
+    }
+}
+test "every file with settings is either in the backup or left out on purpose" {
+    provide { std.sys.Host } {
+        // ties, last: about this device only. library: goes along by itself, see Folders in backup.blood.
+        let left: Vec<str> = ["library.json", "library.old.json", "damaged library.json", "ties.json", "last.json", "backup.json", "list.json", "brushes.json"]
+        let miss = ""
+        for e in (try std.sys.Fs.list("src")).ok() ?? [] {
+            if !e.name.ends_with(".blood") || e.name.ends_with("_tests.blood") { continue }
+            let t = back_text("src/${e.name}")
+            for how in ["{a.data}/", "data/"] {
+                let v = t.split(how)
+                for i in 1..v.len() {
+                    let n = (try v[i].split_once("\"")).ok() ?? continue
+                    if n.before.ends_with(".json") && !n.before.contains("/") && !n.before.contains("$") && !is_setting(n.before) && !left.contains(n.before) { miss = "$miss ${n.before}" }
+                }
+            }
+        }
+        assert miss == ""
+    }
+}
+test "older months stay, a month has the latest, and nothing in a backup is ever lost" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-months")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        let file = a.file_of("Drawing 1", false)
+        back_date(file, IN_JAN)
+        back_go(mut a)
+        let jan = "${a.data}-stick/$BACKUP/iPad/Drawings/1970-01/Drawing 1.slop"
+        let feb = jan.replace("1970-01", "1970-02")
+        let first = back_bytes(jan)
+        assert first.len() > 2 && !there(feb)
+        daub(mut a, 50.0)
+        let _ = a.set_aside()
+        back_date(file, IN_JAN + DAY_NS)
+        back_go(mut a)
+        let second = back_bytes(jan)
+        assert second.len() > first.len()
+        daub(mut a, 80.0)
+        let _ = a.set_aside()
+        back_date(file, IN_FEB)
+        back_go(mut a)
+        assert back_bytes(jan) == second && there(feb)
+        // Nothing changed: nothing is written again.
+        let when = written(feb)
+        back_go(mut a)
+        assert written(feb) == when
+        // Deleted for good, and another one gets its name in the same month: both are kept.
+        let last = back_bytes(feb)
+        a.start_new()
+        let _ = try std.sys.Fs.remove(file)
+        back_go(mut a)
+        assert there(feb)
+        daub(mut a, 33.0)
+        let _ = a.set_aside()
+        assert a.kept_as == "Drawing 1"
+        back_date(file, IN_FEB + DAY_NS)
+        back_go(mut a)
+        assert back_bytes(feb) == last && there(feb.replace("Drawing 1", "Drawing 1 2"))
+        // The same when only the capitals differ.
+        let _ = a.rename_past("Drawing 1", "DRAWING 1")
+        back_go(mut a)
+        assert back_bytes(feb) == last
+    }
+}
+test "bringing back twice adds nothing, and a drawing that is here is never written over" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-twice")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        back_go(mut a)
+        back_fetch(mut a, a.clone_folder(), true)
+        assert a.names_in(false).len() == 1 && a.toast.contains("here already")
+        // It is drawn on: newer than the backup.
+        daub(mut a, 50.0)
+        let _ = a.set_aside()
+        let now = back_bytes(a.file_of("Drawing 1", false))
+        back_fetch(mut a, a.clone_folder(), true)
+        assert back_bytes(a.file_of("Drawing 1", false)) == now
+        assert a.names_in(false).len() == 2 && there(a.file_of("Drawing 1 (from backup)", false))
+        back_fetch(mut a, a.clone_folder(), true)
+        assert a.names_in(false).len() == 2
+        // By itself only what is missing is chosen.
+        a.back_seek("${a.data}-stick", "stick")
+        back_all_done(mut a)
+        assert a.back_chosen().len() == 0 && a.backup.found[back_first(a)].here == 1
+    }
+}
+/// Only where its backup lies.
+fn App.clone_folder(a: App) -> App { App { data: a.data.clone() } }
+test "a drawing comes back in the folder it was in on the home page" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-piles")
+        for n in ["Sea", "Fox"] {
+            daub(mut a, 20.0)
+            let _ = a.set_aside()
+            let _ = a.rename_past(a.kept_as.clone(), n)
+            a.start_new()
+        }
+        assert a.keep_gallery(Gallery { piles: [Drawer { id: 4, name: "Trips" }], places: [Place { name: "Sea", pile: 4 }] })
+        back_go(mut a)
+        let b = desk_of("backup-piles-new")
+        // It has a folder of that name already, with another number.
+        assert b.keep_gallery(Gallery { piles: [Drawer { id: 1, name: "Work" }, Drawer { id: 2, name: "trips" }] })
+        back_fetch(mut b, a, true)
+        let g = b.gallery()
+        assert b.names_in(false).len() == 2 && g.piles.len() == 2 && g.places.len() == 1 && g.places[0].name == "Sea" && g.places[0].pile == 2
+        let c = desk_of("backup-piles-none")
+        back_fetch(mut c, a, true)
+        assert c.gallery().piles.len() == 1 && c.gallery().piles[0].name == "Trips"
+    }
+}
+test "versions with a name are in the backup and come back with their drawing, those without are not" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-versions")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        let _ = a.rename_past(a.kept_as.clone(), "Sea")
+        let dir = a.early_dir("Sea", false)
+        let t = a.encode(true)
+        assert put_version(dir, IN_JAN, "Before colour: 1/2", t)
+        let _ = try std.sys.write_text("$dir/${IN_JAN + DAY_NS}.slop", t)
+        back_go(mut a)
+        let n: u64 = 0
+        for q in a.backup.note.done { if q.to.starts_with("Versions/") { n += 1 } }
+        assert n == 1 && back_has_file(a, "iPad/Versions/1970-01/Sea, Before colour- 1-2.slop") && a.backup.note.count == 1
+        let b = desk_of("backup-versions-new")
+        back_fetch(mut b, a, true)
+        let v = early_in(b.early_dir("Sea", false))
+        assert b.names_in(false).len() == 1 && v.len() == 1 && v[0].name == "Before colour: 1/2" && v[0].at == IN_JAN
+        assert back_text("${b.early_dir("Sea", false)}/$IN_JAN.slop") == t
+        // Another name for it is another copy; the first one stays.
+        let _ = try std.sys.write_text("$dir/$IN_JAN.name", "Sketch")
+        back_go(mut a)
+        assert back_has_file(a, "iPad/Versions/1970-01/Sea, Sketch.slop") && back_has_file(a, "iPad/Versions/1970-01/Sea, Before colour- 1-2.slop")
+    }
+}
+test "without the folder it says so and tries again by itself" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-gone")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        let stick = "${a.data}-stick"
+        let _ = try std.sys.Fs.rename(stick, "$stick-away")
+        a.now = 60000.0
+        a.backup.want = true
+        back_all_done(mut a)
+        assert a.backup.why == BACK_GONE && !a.backup_warns().is_empty() && a.backup.note.last == 0 && !there(stick)
+        // Not over and over.
+        a.backup_step()
+        assert a.arrive.long.len() == 0
+        let _ = try std.sys.Fs.rename("$stick-away", stick)
+        a.wall += EARLY_NS + 1
+        back_all_done(mut a)
+        assert a.backup.why == "" && a.backup_warns() == "" && a.backup.note.count == 1 && back_has_file(a, "iPad/list.json")
+        // An empty folder in its place, such as another stick: everything is copied again.
+        let _ = try std.sys.Fs.remove_tree(stick)
+        let _ = try std.sys.Fs.create_dir(stick)
+        back_go(mut a)
+        assert a.backup.why == "" && back_has_file(a, "iPad/Drawings/${month_of(written(a.file_of("Drawing 1", false)), 0)}/Drawing 1.slop")
+        // While somebody draws nothing begins.
+        a.wall += 2 * BACK_HOUR
+        a.busy_at = a.now
+        a.backup_step()
+        assert a.arrive.long.len() == 0
+    }
+}
+test "two devices share a folder and keep apart" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-two")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        back_go(mut a)
+        let b = desk_of("backup-two-other")
+        b.backup.note.folder = "${a.data}-stick"
+        b.backup.note.called = "stick"
+        daub(mut b, 20.0)
+        daub(mut b, 60.0)
+        let _ = b.set_aside()
+        back_go(mut b)
+        assert b.backup.note.mine == "iPad 2" && a.backup.note.mine == "iPad"
+        // After a restart each still knows its own.
+        let c = App { data: a.data.clone(), wall: a.wall + 1, now: 90000.0 }
+        c.backup_read()
+        back_go(mut c)
+        assert c.backup.note.mine == "iPad"
+        b.back_seek("${a.data}-stick", "stick")
+        back_all_done(mut b)
+        assert b.backup.devs.len() == 2 && b.backup.dev == "iPad 2"
+        // Also when the folder of one device is picked, or "Drawslop backup" itself.
+        b.back_seek("${a.data}-stick/$BACKUP/iPad", "iPad")
+        back_all_done(mut b)
+        assert b.backup.devs.len() == 1 && b.backup.found[back_first(b)].rel.ends_with("Drawing 1.slop")
+        b.back_seek("${a.data}-stick/$BACKUP", BACKUP)
+        back_all_done(mut b)
+        assert b.backup.devs.len() == 2
+        b.back_seek(b.data, "other")
+        back_all_done(mut b)
+        assert b.backup.none == BACK_NONE
+    }
+}
+test "a drawing that only names its pictures gets them in the backup, and a damaged one never replaces a good copy" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-whole")
+        daub(mut a, 20.0)
+        let _ = try std.sys.Fs.create_dir("${a.data}/Photos")
+        let _ = try std.sys.write_text("${a.data}/Photos/p.png", "a photo")
+        a.doc.photo = Photo { file: "p.png", how: 1 }
+        let whole = a.encode(true)
+        let part = a.encode(false)
+        assert !lacks_pictures(whole) && lacks_pictures(part)
+        // Words in a name are no pictures that are missing.
+        let n = App { doc: a.doc.clone(), data: a.data.clone() }
+        n.doc.photo = Photo {}
+        n.doc.layers[0].items.clear()
+        n.doc.layers[0].name = "\"far\":true],\"photo\":\"\""
+        assert !lacks_pictures(n.encode(true))
+        let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+        let file = a.file_of("Old", false)
+        let _ = try std.sys.write_text(file, part)
+        back_date(file, IN_JAN)
+        back_go(mut a)
+        let copy = "${a.data}-stick/$BACKUP/iPad/Drawings/1970-01/Old.slop"
+        let got = back_text(copy)
+        assert !lacks_pictures(got) && !got.contains(a.data)
+        let b = desk_of("backup-whole-new")
+        assert b.load_text(got) && strokes(b) == 1 && back_text("${b.data}/Photos/p.png") == "a photo"
+        // The drawing itself was not touched.
+        assert back_text(file) == part
+        let _ = try std.sys.write_text(file, "\0\0\0\0\0\0")
+        back_date(file, IN_JAN + DAY_NS)
+        back_go(mut a)
+        assert back_text(copy) == got && a.backup.bad.len() == 1 && a.backup.bad[0] == "Old" && a.backup.why == ""
+    }
+}
+test "another folder or none while a backup is under way: that counts" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("backup-stop")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        a.backup_now()
+        a.backup_step()
+        assert a.arrive.long.len() == 1
+        a.backup_stop()
+        a.took(long_job(a.arrive.long.remove(0) ?? .Read { path: "" }))
+        assert !a.backup_is_on() && !a.backup.away
+        let b = App { data: a.data.clone() }
+        b.backup_read()
+        assert !b.backup_is_on()
+        a.backup_step()
+        assert a.arrive.long.len() == 0
+        // Words for months.
+        assert month_words("2027-01") == "January 2027" && month_words("2027-13") == "2027-13" && month_words("x") == "x" && !is_month("2027-1") && is_month("2026-12")
+    }
+}
+
+// ---- The window
+/// Where a button lies, found by asking what is under the pointer, in the columns where this window has any.
+fn back_spot(mut a: App, id: u64) -> Option<P> needs { Host, Depot, std.sys.Fs, std.tasks.Tasks } {
+    a.hover = true
+    let half = fmin(a.w - 16.0, 560.0) * 0.5
+    let y = 32.0
+    while y < a.h {
+        for x in [a.w * 0.5, a.w * 0.5 + half - 110.0, a.w * 0.5 + half - 50.0, a.w * 0.5 + 196.0, a.w - 30.0, a.w * 0.5 + half - 34.0, a.w - 420.0] {
+            a.mouse = pt(x, y)
+            a.tell.id = 0
+            a.lids.clear()
+            a.ui.clear()
+            a.cmds.clear()
+            a.home_screen()
+            if a.tell.id == id { return .Some(pt(x, y)) }
+        }
+        y += 20.0
+    }
+    .None
+}
+fn back_tap(mut a: App, id: u64) -> bool needs { Host, Depot, std.sys.Fs, std.tasks.Tasks } {
+    let p = back_spot(mut a, id) ?? return false
+    for k in [1u32, 3] {
+        a.press = false
+        a.rel = false
+        let _ = a.event(Ev { kind: k, dev: 2, id: 9, x: p.x, y: p.y, p: 0.5 })
+        a.build_ui()
+        if a.rel { a.hot = 0 }
+        a.press = false
+        a.rel = false
+    }
+    true
+}
+test "the window for backups works in a large and in a very small window" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let s = back_desk("backup-window")
+        daub(mut s, 20.0)
+        let _ = s.set_aside()
+        back_go(mut s)
+        for z in [pt(1280.0, 900.0), pt(330.0, 360.0)] {
+            let a = touch_desk()
+            a.data = s.data.clone()
+            a.wall = s.wall
+            a.w = z.x
+            a.h = z.y
+            a.home.on = true
+            while a.scroll.len() <= 6 { a.scroll.push(0.0) }
+            a.list_cards()
+            assert back_tap(mut a, G_MENU) && back_tap(mut a, 604015) && a.backup.sheet == 1
+            // No folder yet: two ways to go.
+            assert back_spot(mut a, 604004).is_some() && back_spot(mut a, 604003).is_some()
+            a.backup.note = s.backup.note.clone()
+            assert back_spot(mut a, 604006).is_some()
+            let _ = a.home_event(Ev { kind: 5, key: 27 })
+            assert a.backup.sheet == 0 && a.home.on
+            a.back_seek(s.backup.note.folder, "stick")
+            a.build_ui()
+            back_all_done(mut a)
+            assert !a.backup.looking && !a.backup.pick[back_first(a)]
+            assert back_tap(mut a, 604011) && a.backup.pick[back_first(a)]
+            assert back_tap(mut a, 604012) && !a.backup.pick[back_first(a)]
+            // A tap beside the window does nothing to the home page behind it.
+            let _ = a.home_event(Ev { kind: 5, key: 27 })
+            assert a.backup.sheet == 1
+            let _ = a.home_event(Ev { kind: 5, key: 27 })
+            a.backup.why = BACK_GONE.clone()
+            assert back_tap(mut a, 604001) && a.backup.sheet == 1
+        }
+        for i in 1..16u64 { assert !backup_said(604000 + i).1.is_empty() }
+    }
+}

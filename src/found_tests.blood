@@ -63,7 +63,7 @@ test "a set with an underscore in its name keeps its changes" {
         let a = found_room("h04")
         a.sets = ["Kit - 01_Inks"]
         for n in ["One", "Two", "Three"] { a.presets.push(Preset { name: n.clone(), group: 6 }) }
-        a.keep_group(6)
+        assert a.keep_group(6)
         // Started again.
         let b = App { data: a.data.clone() }
         b.load_sets()

@@ -74,7 +74,7 @@ pub fn all_fonts(dirs: Vec<str>) -> Vec<FontRow> needs { std.sys.Fs } {
         v.push(r.clone())
     } }
     let keyed: Vec<(str, FontRow)> = []
-    for r in v { keyed.push(("${r.family.lower()}|${style_rank(r.style) + 10}|${r.style}", r.clone())) }
+    for r in v { keyed.push(("${r.family.lower()}\n${style_rank(r.style) + 10}|${r.style}", r.clone())) }
     keyed.sort_by { x, y => if x.0 < y.0 { Ordering.Less } else { if x.0 > y.0 { Ordering.Greater } else { Ordering.Equal } } }
     keyed.map { q => q.1.clone() }
 }

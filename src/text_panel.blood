@@ -28,6 +28,7 @@ pub fn App.open_text(mut a: App) {
     a.text_.look = .None
     a.text_.q.a = P {}
     a.text_.q.b = P {}
+    a.text_.q.way = []
     a.text_.v.clear()
     a.text_.caret = 0
     a.text_.kind = 0
@@ -137,6 +138,10 @@ fn App.text_from(mut a: App, l: u64, g: u64) needs { std.sys.Fs } {
 /// Where a text lies now. It may have been moved, turned or stretched since it was written: that is found by comparing its letters with what they would be.
 fn App.text_place(a: App, l: u64, g: u64) -> Mat needs { std.sys.Fs } {
     let k = a.doc.layers[l].groups[g].clone()
+    // On a line that is kept up to date, see way_follow.
+    if k.said[0].way.len() > 0 { return k.said[0].place() }
+    // The letters themselves, without an outline or copies that were made of them.
+    k.items = a.live_firsts(l, g)
     let q = a.font_here(k.said[0])
     let old = q.place()
     let was: Vec<Vec<Path>> = if a.text_.font_of == "${q.which}|${q.file}" { said_rings(a.text_.font, q) } else { if a.own_font(q) is .Some(f) { said_rings(f, q) } else { [] } }
@@ -214,9 +219,11 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         a.text_.q.put(Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: c.x - (if a.text_.q.side == 0 { size * 1.5 } else { if a.text_.q.side == 2 { 0.0 - size * 1.5 } else { 0.0 } }), f: c.y })
     }
     if at is .Some(q) {
+        if a.doc.layers[q.0].groups[q.1].said[0].way.len() > 0 { let _ = a.way_follow(q.0, q.1, a.way_lines()) }
+        a.text_.q.way = a.doc.layers[q.0].groups[q.1].said[0].way.clone()
         let m = a.text_place(q.0, q.1)
         a.text_.q.put(m)
-        a.text_.look = .Some(a.pool[a.doc.layers[q.0].groups[q.1].items[0]].sh.clone())
+        a.text_.look = .Some(a.pool[a.live_firsts(q.0, q.1)[0]].sh.clone())
     }
     let like = a.text_.look.clone() ?? Shape { fill: true, fc: a.col, fc2: a.col2, stroke: false }
     // Something else was done in between, the text was moved for one: that is a step of its own.
@@ -226,7 +233,8 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         a.text_.kind = kind
     }
     let v: Vec<Shape> = []
-    for r in said_rings(a.text_.font, a.text_.q) { v.push(Shape { paths: r.clone(), fill: true, fc: like.fc, fc2: like.fc2, flook: like.flook.clone(), grad: like.grad.clone(), stroke: like.stroke && like.fill, sc: like.sc, sc2: like.sc2, brush: like.brush, seed: like.seed, atop: like.atop, gives: like.gives.clone(), tied: like.tied }) }
+    let laid = said_laid(a.text_.font, a.text_.q)
+    for r in laid.0 { v.push(Shape { paths: r.clone(), fill: true, fc: like.fc, fc2: like.fc2, flook: like.flook.clone(), grad: like.grad.clone(), stroke: like.stroke && like.fill, sc: like.sc, sc2: like.sc2, brush: like.brush, seed: like.seed, atop: like.atop, gives: like.gives.clone(), tied: like.tied, mix: like.mix }) }
     // What it is masked with goes on. What an eraser took out of one letter alone is not for the others.
     for s in mut v {
         if !like.bit { s.area = like.area.clone() }
@@ -237,8 +245,13 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
     }
     // Nothing to be seen, only spaces: something has to hold its place.
     let made = a.alloc_all(move v)
+    if a.text_.q.way.len() > 0 && made.len() > 0 {
+        a.text_.q.way[0].at = laid.1.clone()
+        a.text_.q.way[0].seen = a.way_seen(made)
+    }
     if at is .Some(q) {
-        let old = a.doc.layers[q.0].groups[q.1].items.clone()
+        let old = if made.len() == 0 { a.doc.layers[q.0].groups[q.1].items.clone() } else { a.live_firsts(q.0, q.1) }
+        let rest = a.live_copies(q.0, q.1)
         if made.len() == 0 {
             // Emptied: gone for now, and there again with the next letter.
             a.swap_all(old, Vec.filled(old.len(), []))
@@ -251,6 +264,7 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         by[0] = made.clone()
         a.swap_all(old, by)
         a.sel = move made
+        a.sel.append_copy(rest)
         if a.sel_group() is .Some(z) {
             // Its name goes along until somebody gives it one.
             let was = a.doc.layers[z.0].groups[z.1].said[0].s.clone()
@@ -372,7 +386,7 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.text_group() is .Some(q) {
         let g: view Group = a.doc.layers[q.0].groups[q.1]
         let (s, w) = (a.font_here(g.said[0]), a.text_.q.clone())
-        if g.id != a.text_.id || s.s != w.s || s.size != w.size || s.file != w.file || s.side != w.side || s.lead != w.lead || s.space != w.space { a.text_from(q.0, q.1) }
+        if g.id != a.text_.id || s.s != w.s || s.size != w.size || s.file != w.file || s.side != w.side || s.lead != w.lead || s.space != w.space || s.way.len() != w.way.len() { a.text_from(q.0, q.1) }
     } else { if a.text_.id != 0 {
         a.text_.id = 0
         a.text_.v.clear()
@@ -380,6 +394,7 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.text_.look = .None
         a.text_.q.a = P {}
         a.text_.q.b = P {}
+        a.text_.q.way = []
     } }
     let d = a.dpi
     let t = a.theme()
@@ -387,7 +402,7 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     // At the side, or it would lie over the text.
     let x = fmax(a.w - w - 66.0 * d - a.studio_w(), 8.0 * d)
     let y = a.top() + 8.0 * d
-    y = a.tall_panel(x, y, w, (if a.text_.list > 0 { 556.0 } else { 436.0 }) * d)
+    y = a.tall_panel(x, y, w, (if a.text_.list > 0 { 556.0 } else { if a.text_.q.way.len() > 0 { 482.0 } else { 436.0 } }) * d)
     a.shape_tabs_(x, y, w, 2)
     if a.pop != .Words { return }
     let ix = x + 18.0 * d
@@ -423,6 +438,13 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.text_.q.space = space
         a.text_write(4)
     }
+    // Only for words on a line.
+    let .Some(z) = a.text_group() else { return }
+    let g: view Group = a.doc.layers[z.0].groups[z.1]
+    if g.said[0].way.len() == 0 { return }
+    let now = g.said[0].way[0].rise
+    let rise = a.slider(624003, ix, q + 200.0 * d, iw, "Above the line", clampf(now, -1.2, 1.2), -1.2, 1.2, 1.0, 1)
+    if rise != clampf(now, -1.2, 1.2) { a.way_rise(if std.f32.abs(rise) < 0.02 { 0.0 } else { rise }) }
 }
 /// A button that opens a list.
 fn App.pick_btn(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, on: bool) -> bool {
@@ -506,17 +528,20 @@ fn App.font_list(mut a: App, x: f32, y: f32, w: f32, h: f32, now: FontRow) needs
     a.clip_to(x, y, w, h - foot)
     let off = std.f32.round(a.scroller(TEXT_SCROLL, at.len().to_f32() * rh))
     let pick: Option<u64> = .None
+    let asks: Vec<FaceAsk> = []
     for k in 0..at.len() {
         let ry = y + k.to_f32() * rh - off
         if ry + rh < y || ry > y + h { continue }
         let r = a.text_.rows[at[k]].clone()
         let on = if a.text_.list == 2 { r.style == now.style } else { r.family == now.family }
         if on { a.box(x, ry, w, rh - 2.0 * d, 8.0 * d, t.field) }
-        a.text(if on { 1 } else { 0 }, x + 12.0 * d, ry + rh * 0.5 - 1.0 * d, a.fitted(0, if a.text_.list == 2 { r.style } else { r.family }, w - 24.0 * d), t.ink)
+        let s = if a.text_.list == 2 { r.style.clone() } else { r.family.clone() }
+        if !a.face_text(r, s, x + 12.0 * d, ry + rh * 0.5 - 1.0 * d, w - 24.0 * d, mut asks) { a.text(if on { 1 } else { 0 }, x + 12.0 * d, ry + rh * 0.5 - 1.0 * d, a.fitted_row(0, s, w - 24.0 * d), t.ink) }
         if a.tap(50000 + k, x, ry, w, rh) { pick = .Some(at[k]) }
     }
     if at.len() == 0 { a.text(0, x + 12.0 * d, y + 20.0 * d, if a.text_.here { "No fonts found" } else { "Looking for fonts..." }, t.dim) }
     a.clip_off()
+    a.ask_faces(asks)
     if foot > 0.0 { if a.btn(4889, x, y + h - 44.0 * d, w, 44.0 * d, "Add a font...", false) {
         let .Some(p) = a.ask(12) else { return }
         let _ = a.bring_font(p)

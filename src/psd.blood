@@ -3,7 +3,7 @@
 namespace drawslop
 
 /// One layer of the file. ch: see-through, red, green, blue, packed, each with the lengths of its lines in front.
-pub struct PsdLayer { name: str = "", x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0, ch: Vec<Packed> = [], blend: u64 = 0, op: f32 = 1.0, clip: bool = false, off: bool = false }
+pub struct PsdLayer { name: str = "", x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0, ch: Vec<Packed> = [], blend: u64 = 0, op: f32 = 1.0, clip: bool = false, off: bool = false, part: u64 = 0 }
 /// One colour of a picture: how long every line is once packed, and the lines.
 pub struct Packed { rows: Vec<u16> = [], d: Vec<u8> = [] }
 /// A picture as it comes out of a file, top line first. n: how many numbers a dot has, 3 or 4.
@@ -11,29 +11,12 @@ pub struct Dots { w: u64 = 0, h: u64 = 0, n: u64 = 4, px: Vec<u8> = [] }
 /// An export under way. at: which layer is being painted; past the last one it is the whole picture.
 pub struct PsdJob { at: u64 = 0, ls: Vec<PsdLayer> = [], todo: Vec<u64> = [], all: PsdLayer = PsdLayer {}, going: bool = false, tmp: str = "" }
 
-const PSD_BLENDS: [str; 13] = ["norm", "mul ", "scrn", "over", "dark", "lite", "div ", "idiv", "sLit", "diff", "colr", "lum ", "hLit"]
 
 fn be32(b: [u8], i: u64) -> u64 { (b[i].to_u64() << 24) | (b[i + 1].to_u64() << 16) | (b[i + 2].to_u64() << 8) | b[i + 3].to_u64() }
-/// Reads a PNG of eight bits a colour, as this app writes them itself.
-pub fn png_dots(b: [u8]) -> Option<Dots> {
-    if b.len() < 57 || b[1] != 80 || b[2] != 78 || b[3] != 71 { return .None }
-    let o = Dots { w: be32(b, 16), h: be32(b, 20) }
-    if b[24] != 8 || b[28] != 0 || b[25] != 2 && b[25] != 6 || o.w == 0 || o.h == 0 || o.w > 30000 || o.h > 30000 { return .None }
-    o.n = if b[25] == 6 { 4 } else { 3 }
-    let z = std.bytes.Bytes.new()
-    let i: u64 = 8
-    while i + 12 <= b.len() {
-        let n = be32(b, i)
-        if i + 12 + n > b.len() { return .None }
-        if b[i + 4] == 73 && b[i + 5] == 68 && b[i + 6] == 65 && b[i + 7] == 84 { z.push_bytes(b[i + 8..i + 8 + n]) }
-        i += 12 + n
-    }
-    let line = o.w * o.n
-    let .Some(v) = (try std.compress.deflate.inflate_zlib(z.view_of(), std.compress.deflate.Options { max_out: (line + 1) * o.h + 64 })).ok() else { return .None }
-    if v.len() < (line + 1) * o.h { return .None }
-    let px: Vec<u8> = Vec.filled(line * o.h, 0)
-    let bp = o.n
-    for y in 0..o.h {
+/// The lines of a PNG as they were before each was written as what differs from its neighbours. line: bytes in one, bp: bytes from one dot to the next.
+pub fn png_lines(v: [u8], line: u64, h: u64, bp: u64) -> Option<Vec<u8>> {
+    let px: Vec<u8> = Vec.filled(line * h, 0)
+    for y in 0..h {
         let f = v[y * (line + 1)]
         let from = y * (line + 1) + 1
         let to = y * line
@@ -58,7 +41,26 @@ pub fn png_dots(b: [u8]) -> Option<Dots> {
             px[to + x] = ((c + add) & 255).to_u8()
         }
     }
-    o.px = move px
+    .Some(px)
+}
+/// Reads a PNG of eight bits a colour, as this app writes them itself.
+pub fn png_dots(b: [u8]) -> Option<Dots> {
+    if b.len() < 57 || b[1] != 80 || b[2] != 78 || b[3] != 71 { return .None }
+    let o = Dots { w: be32(b, 16), h: be32(b, 20) }
+    if b[24] != 8 || b[28] != 0 || b[25] != 2 && b[25] != 6 || o.w == 0 || o.h == 0 || o.w > 30000 || o.h > 30000 { return .None }
+    o.n = if b[25] == 6 { 4 } else { 3 }
+    let z = std.bytes.Bytes.new()
+    let i: u64 = 8
+    while i + 12 <= b.len() {
+        let n = be32(b, i)
+        if i + 12 + n > b.len() { return .None }
+        if b[i + 4] == 73 && b[i + 5] == 68 && b[i + 6] == 65 && b[i + 7] == 84 { z.push_bytes(b[i + 8..i + 8 + n]) }
+        i += 12 + n
+    }
+    let line = o.w * o.n
+    let .Some(v) = (try std.compress.deflate.inflate_zlib(z.view_of(), std.compress.deflate.Options { max_out: (line + 1) * o.h + 64 })).ok() else { return .None }
+    if v.len() < (line + 1) * o.h { return .None }
+    o.px = png_lines(v, line, o.h, o.n) ?? return .None
     .Some(move o)
 }
 /// One line packed: runs of the same number, and stretches as they are.
@@ -174,6 +176,8 @@ fn put_psd_name(mut o: std.bytes.Bytes, s: str) {
     for c in wide_ { o.push_u16_be(c) }
     if n % 4 != 0 { o.push_u16_be(0) }
 }
+/// The start (from below) and the end of a folder are layers of their own in such a file. part: 1 an open one, 2 a closed one, 3 where it begins.
+fn psd_mark(name: str, part: u64) -> PsdLayer { PsdLayer { name: name.clone(), part: part, ch: Vec.filled(4, Packed {}) } }
 /// The whole file. see: the picture has no background.
 pub fn psd_file(w: u64, h: u64, dpi: f32, ls: Vec<PsdLayer>, all: PsdLayer, see: bool) -> Vec<u8> {
     let o = std.bytes.Bytes.new()
@@ -208,7 +212,7 @@ pub fn psd_file(w: u64, h: u64, dpi: f32, ls: Vec<PsdLayer>, all: PsdLayer, see:
             b.push_u32_be((2 + l.ch[c].rows.len() * 2 + l.ch[c].d.len()).to_u32())
         }
         b.push_str("8BIM")
-        b.push_str(PSD_BLENDS[if l.blend < 13 { l.blend } else { 0 }])
+        b.push_str(PSD_BLENDS[if l.blend < PSD_BLENDS.len() { l.blend } else { 0 }])
         b.push_byte(std.f32.round(clampf(l.op, 0.0, 1.0) * 255.0).to_u8())
         b.push_byte(if l.clip { 1 } else { 0 })
         b.push_byte(if l.off { 10 } else { 8 })
@@ -217,6 +221,13 @@ pub fn psd_file(w: u64, h: u64, dpi: f32, ls: Vec<PsdLayer>, all: PsdLayer, see:
         x.push_u32_be(0)
         x.push_u32_be(0)
         put_psd_name(mut x, l.name)
+        if l.part > 0 {
+            x.push_str("8BIMlsct")
+            x.push_u32_be(12)
+            x.push_u32_be(l.part.to_u32())
+            // What is in it lies over the rest as if there were no folder.
+            x.push_str("8BIMpass")
+        }
         b.push_u32_be(x.len().to_u32())
         b.push_bytes(x.view_of())
     }
@@ -295,8 +306,9 @@ pub fn App.psd_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         for l in j.ls { v.push(l.clone()) }
         j.ls = move v
     }
-    let b = psd_file(q.0.to_u64(), q.1.to_u64(), s.dpi.to_f32(), j.ls, j.all, see)
     let n = j.ls.len()
+    if !s.one { a.psd_folders(mut j.ls, j.todo, !see) }
+    let b = psd_file(q.0.to_u64(), q.1.to_u64(), s.dpi.to_f32(), j.ls, j.all, see)
     a.job.shot = 0
     a.job.on = false
     a.touch()
@@ -304,5 +316,21 @@ pub fn App.psd_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if b.len() > 2000000000 { return a.svg_told("Export failed", "That is more than a Photoshop file can hold. Try a smaller size") }
     let mb = (b.len() + 99999) / 100000
     if (try std.sys.Fs.write_atomic(a.job.path, b)).is_ok() { a.svg_told("Exported", "${q.0} x ${q.1} pixels, $n layer${if n == 1 { "" } else { "s" }}, ${mb / 10}.${mb % 10} MB") } else { a.svg_told("Export failed", "The file could not be written") }
+}
+/// Puts the folders around the layers that are in them. paper: there is one below all of them.
+fn App.psd_folders(a: App, mut ls: Vec<PsdLayer>, todo: Vec<u64>, paper: bool) {
+    let out: Vec<PsdLayer> = []
+    let was: u64 = 0
+    let n = if paper { 1u64 } else { 0u64 }
+    for k in 0..=ls.len() {
+        let f = if k >= n && k < ls.len() { a.doc.layers[todo[k - n]].folder } else { 0 }
+        if f != was {
+            if a.folder_at(was) is .Some(q) { out.push(psd_mark(a.doc.folders[q].name, if a.doc.folders[q].shut { 2 } else { 1 })) }
+            if f > 0 { out.push(psd_mark("</Layer group>", 3)) }
+            was = f
+        }
+        if k < ls.len() { out.push(ls[k].clone()) }
+    }
+    ls = move out
 }
 pub fn App.psd_part(a: App) -> f32 { (a.psd.at.to_f32() + (if a.psd.going { clampf((a.job.shot.to_f32() - 2.0) / 99.0, 0.0, 1.0) } else { 0.0 })) / (a.psd.todo.len() + 1).to_f32() }

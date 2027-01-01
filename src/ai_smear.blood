@@ -30,7 +30,7 @@ const SMEAR_STOPS: f32 = 1600.0
 
 pub fn drags(s: Shape) -> bool {
     if !s.stroke || rubs_out(s) { return false }
-    s.brush.mode == MODE_DAB && (s.brush.dab.tool == 1 || s.brush.dab.tool == 2) || s.brush.mode == MODE_OIL && !s.oil.is_empty()
+    s.brush.mode == MODE_DAB && (s.brush.dab.tool == 1 || s.brush.dab.tool == 2) || s.brush.mode == MODE_OIL && !s.oil.is_empty() && !s.brush.gappy()
 }
 fn clear4() -> [f32; 4] { [0.0, 0.0, 0.0, 0.0] }
 /// The paint around a point: premultiplied, parts of 1.
@@ -237,7 +237,7 @@ pub fn smear_line(q: Path, r: Vec<R>) -> Path {
     if q.a.len() > 1 && r[r.len() - 1].s >= hi * 0.7 { return Path { a: q.a.clone(), closed: q.closed } }
     let e = r[r.len() / 2]
     let d = (if e.d.len() > 0.5 { e.d } else { pt(1.0, 0.0) }).mul(hi * 0.8)
-    Path { a: [Anchor { f: e.f, t: e.t, ..corner_at(e.p.sub(d)) }, Anchor { f: e.f, t: e.t, ..corner_at(e.p.add(d)) }] }
+    Path { a: [Anchor { f: e.f, t: e.t, k: turn_kept(e.k), ..corner_at(e.p.sub(d)) }, Anchor { f: e.f, t: e.t, k: turn_kept(e.k), ..corner_at(e.p.add(d)) }] }
 }
 /// Smudges with more nodes than this get a new line. Every stroke keeps the nodes it was drawn with, as long as Illustrator is quick enough with all
 /// of them together; else the longest are fitted, as many as it takes.

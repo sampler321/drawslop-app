@@ -26,7 +26,8 @@ test "searching finds brushes by name and set, best first" {
         assert last
         a.query = ""
         write_in(mut a, "filbert oil")
-        assert a.rows.len() == 1 && a.presets[a.rows[0]].group == 6
+        // The one that came along with a set, and our own.
+        assert a.rows.len() == 2 && (a.presets[a.rows[0]].group == 6 || a.presets[a.rows[1]].group == 6)
         a.query = ""
         write_in(mut a, "gouache")
         assert a.rows.len() == 2
@@ -37,7 +38,7 @@ test "searching finds brushes by name and set, best first" {
         assert a.rows.len() == 0
         // Return takes the first one found.
         a.query = ""
-        write_in(mut a, "filb")
+        write_in(mut a, "filb maker")
         let _ = a.type_in(13)
         assert a.preset == a.presets.len() - 4 && !a.typing && a.brush.size == 40.0
     }
@@ -143,7 +144,7 @@ test "a brush of your own goes from the list, one that comes with the app does n
     provide { Host, std.sys.Host } {
         let a = App {}
         for g in [1u64, 5, 5, 5] { a.presets.push(Preset { name: "B ${a.presets.len()}", group: g }) }
-        a.data = "/nowhere/at/all"
+        a.data = ""
         a.preset = 3
         a.drop_brush(0)
         assert a.presets.len() == 4

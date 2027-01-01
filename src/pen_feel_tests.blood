@@ -80,7 +80,7 @@ test "the slider in the menu sets the pen, holds on to its middle, and is there 
         a.build_ui()
         a.build_ui()
         let z = a.lids[a.lids.len() - 1].z
-        let (x0, x1, y) = (z.x + 20.0, z.x + z.w - 20.0, z.y + 8.0 + 240.0 + 76.0 + 28.0)
+        let (x0, x1, y) = (z.x + 20.0, z.x + z.w - 20.0, z.y + menu_at(a, 614) + 3.0 + 28.0)
         for q in [(x1, 1.0f32), (x0, -1.0f32), ((x0 + x1) * 0.5 + 5.0, 0.0f32), (x0 + (x1 - x0) * 0.25, -0.5f32)] {
             a.now += 1000.0
             for k in [1u32, 3] {

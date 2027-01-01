@@ -1,5 +1,5 @@
 #!/bin/bash
-# emu_smoke.sh APK FOLDER : on GitHub, puts the app on an Android 16 tablet that this computer plays, draws, goes back, opens it again. Pictures and the log go to FOLDER.
+# emu_smoke.sh APK FOLDER [NEXT] : on GitHub, puts the app on an Android 16 tablet that this computer plays, draws, goes back, opens it again. Pictures and the log go to FOLDER. NEXT: the same app with a higher number: then only whether it renews itself is tried, see update_try.sh.
 # Drawslop needs OpenGL ES 3.2, which the emulator only has with Google's ANGLE inside, told to show it, on Mesa's software chip.
 set -u
 A=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); export ANDROID_AVD_HOME=$W/avd; mkdir -p "$ANDROID_AVD_HOME"
@@ -12,6 +12,7 @@ timeout 200 adb wait-for-device || { tail -20 "$O/emulator.log"; exit 1; }
 for i in $(seq 1 100); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
 adb root > /dev/null; sleep 4; adb wait-for-device; adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell setprop debug.angle.feature_overrides_enabled exposeES32ForTesting:exposeNonConformantExtensionsAndVersions
+[ -z "${3:-}" ] || { "$(dirname "$0")/update_try.sh" "$W/a.apk" "$3" "$O" "$W/k"; R=$?; adb logcat -d > "$O/log.txt"; adb emu kill > /dev/null 2>&1; exit $R; }
 timeout 120 adb install "$W/a.apk" || exit 1; adb logcat -c
 bad=0; say() { echo "$1"; [ "$2" = ok ] || bad=1; }
 pid() { adb shell pidof app.drawslop | tr -d '\r'; }
@@ -32,7 +33,7 @@ adb shell am force-stop app.drawslop; sleep 2; open; sleep 20; snap 5-again; [ -
 # A crash: it says so at the next start, keeps a note, and the note can be sent from the share menu. Places on a pixel_c: 2.39 dots to one of the interface.
 adb shell kill -SEGV "$(pid)"; sleep 4; open; sleep 14; snap 6-crashed; N=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name crashes.txt 2>/dev/null | head -1 | tr -d '\r')
 [ -n "$N" ] && adb shell cat "$N" | grep -q SIGSEGV && say "the crash is written down" ok || say "no note of the crash" no
-adb shell input tap 2388 62; sleep 2; snap 7-menu; adb shell input tap 2090 1168; sleep 5; snap 8-send
+adb shell input tap 2388 62; sleep 2; snap 7-menu; adb shell input tap 2090 1477; sleep 5; snap 8-send
 adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -qiE 'chooser|resolver|intentresolver' && say "the note can be sent" ok || say "the note can not be sent" no
 # Names in other scripts, with Android's own fonts: 9-letters.png is to be looked at.
 D=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name autosave.slop 2>/dev/null | head -1 | tr -d '\r'); D=${D%/*}; adb shell am force-stop app.drawslop; adb shell mkdir -p "$D/Brushes"

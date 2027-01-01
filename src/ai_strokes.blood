@@ -6,6 +6,8 @@ namespace drawslop
 
 /// The work before the file can be written, a bit at a time: which brushes there are, their artwork, and what colour smudged paint has.
 pub struct StrokeJob {
+    // Textured lines with a style of their own, that go out as outlines
+    bands: u64 = 0
     // Outlines of smudges that take paint away, worked out ahead, see drawn_ahead
     holes: Map<u64, Vec<Vec<P>>> = Map.new()
     on: bool = false, weave_at: u64 = 0, weaves: Map<u64, (AiSheet, f32)> = Map.new(), ridge_at: u64 = 0, ridges: Map<u64, u64> = Map.new(), paper_at: u64 = 0, sheets: Vec<(u64, u64)> = [], shown: Map<u64, f32> = Map.new(), kinds: Vec<AiKind> = [], of: Map<u64, u64> = Map.new(), layers: Vec<u64> = [], longs: Vec<f32> = [], wides: Vec<f32> = [], used: Vec<u64> = [], at: u64 = 0
@@ -99,6 +101,11 @@ pub fn App.pens_begin(a: App, set: ExportSet) -> StrokeJob needs { std.sys.Fs } 
             let line = false
             for q in s.paths { if q.a.len() > 0 { line = true } }
             if !line { j.empty += 1 }
+            if s.brush.lined().is_some() {
+                // Never a brush in the panel: Illustrator has no dashes on those.
+                if !plain_enough(s.brush) { j.bands += 1 }
+                continue
+            }
             let name = brush_word(known.of(s))
             if name == "Brush" && rubs_out(s) { name = "Eraser" }
             let how = live_kind(s.brush, a.art)
@@ -164,6 +171,8 @@ pub fn App.pens_begin(a: App, set: ExportSet) -> StrokeJob needs { std.sys.Fs } 
                     force[at].push(mean_force(r))
                     wide[at].push(r[r.len() / 2].h)
                     j.kinds[at].lean = j.kinds[at].lean.add(r[r.len() / 2].t)
+                // The others are told by how much further round they were turned than this one.
+                if j.kinds[at].held.len() < 0.5 { j.kinds[at].held = r[r.len() / 2].k.unit() }
                     continue
                 }
                 if r.len() < 2 { continue }
@@ -184,6 +193,8 @@ pub fn App.pens_begin(a: App, set: ExportSet) -> StrokeJob needs { std.sys.Fs } 
                 let l = r[r.len() - 1].s
                 turns[at] = (turns[at].0 + tightness(r) * l, turns[at].1 + l, turns[at].2 + (eased_corners(q, 1.0).a.len() - q.a.len()).to_f32())
                 j.kinds[at].lean = j.kinds[at].lean.add(r[r.len() / 2].t)
+                // The others are told by how much further round they were turned than this one.
+                if j.kinds[at].held.len() < 0.5 { j.kinds[at].held = r[r.len() / 2].k.unit() }
                 while tilt.len() <= at { tilt.push((0.0, 0.0)) }
                 tilt[at] = (tilt[at].0 + r[r.len() / 2].t.len(), tilt[at].1 + 1.0)
             }
@@ -1043,7 +1054,7 @@ fn App.guess_pale(a: App, k: AiKind) -> f32 needs { std.sys.Fs } {
     if k.b.mode != MODE_DAB { return 0.8 }
     let b = sample_brush(k.b)
     let long = if k.dot { 0.05 } else { fmax(k.half * 6.0, 1.0) }
-    let line = Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, ..corner_at(pt(long, 0.0)) }] }
+    let line = Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(long, 0.0)) }] }
     let m = shape_mesh(Shape { fill: false, paths: [line], brush: b, seed: 0.37 }, 0, a.art)
     let flow: f32 = 0.0
     let most: f32 = 0.0
@@ -1198,7 +1209,7 @@ fn put_keys(mut o: std.bytes.Bytes, k: AiKind, scale: f64, flip: bool, spin: f32
 
 // ---- Strokes in the file
 /// grad: colours along (1) or across (2) the stroke. How one stroke comes out: its line, the brush on it or .None, how wide it is where, its colour, strength and blending.
-struct AiPen { press: Vec<(f32, f32)> = [], spin: f32 = 0.0, apart: f32 = 1.0, q: Path, k: Option<u64> = .None, wide: f64 = 1.0, stops: Vec<(f32, f32)> = [], c: Col = Col {}, op: f64 = 1.0, blend: u64 = 0, flat: bool = false, flip: bool = false, baked: bool = false, name: str = "", grad: Option<(Grad, u64)> = .None, fill: Option<AiFill> = .None, sheet: Option<AiSheet> = .None }
+struct AiPen { press: Vec<(f32, f32)> = [], spin: f32 = 0.0, apart: f32 = 1.0, q: Path, k: Option<u64> = .None, wide: f64 = 1.0, stops: Vec<(f32, f32)> = [], c: Col = Col {}, op: f64 = 1.0, blend: u64 = 0, flat: bool = false, flip: bool = false, baked: bool = false, name: str = "", grad: Option<(Grad, u64)> = .None, fill: Option<AiFill> = .None, sheet: Option<AiSheet> = .None, line: Option<LineOut> = .None }
 /// The inside of a shape that has a stroke as well: one object in Illustrator too.
 struct AiFill { c: Col = Col {}, op: f64 = 1.0, grad: str = "", at: str = "" }
 const PART_OPENS: str = "/CompoundFilter :\n(Chain Style Filter) 0 0 /Filter ,\n1 /Visible ,\n"
@@ -1227,9 +1238,10 @@ fn AiFile.put_look(mut w: AiFile, me: str, p: AiPen, ks: Vec<AiKind>) {
     } else { ai_col(mut t, u.0, u.1, u.2, true) }
     ai_state(mut t, 0, 1.0, false)
     // Corners are round, also between flat ends: pointed ones grow into long hairs at sharp turns.
-    t.push_str(if how != LIVE_LINE { "0 J 0 j " } else { if p.flat { "0 J 1 j " } else { "1 J 1 j " } })
+    t.push_str(if p.line is .Some(e) { e.turns() } else { if how != LIVE_LINE { "0 J 0 j " } else { if p.flat { "0 J 1 j " } else { "1 J 1 j " } } })
     put_fine(mut t, fmax(p.wide.to_f32(), 0.0).to_f64())
-    t.push_str("w 10 M []0 d\n0 XR\n1 0 Xd\n/Def ; \n (StrokeStyle) ,\n")
+    t.push_str(if p.line is .Some(e) { e.breaks(1.0) } else { "w 10 M []0 d\n" })
+    t.push_str("0 XR\n1 0 Xd\n/Def ; \n (StrokeStyle) ,\n")
     if p.k is .Some(i) {
         let n = ai_text_of(ks[i].name)
         t.push_str("/GObjRef : ($n) (Adobe ${AI_TOOLS[how]} Brush Tool) /PluginObject ; (Brush) ,\n($n) /UnicodeString (DisplayString) ,\n")
@@ -1285,9 +1297,10 @@ fn AiFile.put_pen(mut w: AiFile, p: AiPen, ks: Vec<AiKind>, seen: Vec<(Vec<Path>
         w.o.push_str(pre)
         ai_state(mut w.o, p.blend, p.op, false)
         w.o.push_str(pre)
-        w.o.push_str(if p.flat { "0 J 1 j " } else { "1 J 1 j " })
+        w.o.push_str(if p.line is .Some(e) { e.turns() } else { if p.flat { "0 J 1 j " } else { "1 J 1 j " } })
         put_fine(mut w.o, fmax(p.wide.to_f32(), 0.0).to_f64())
-        w.o.push_str("w 10 M []0 d\n${pre}0 XR\n")
+        w.o.push_str(if p.line is .Some(e) { e.breaks(1.0) } else { "w 10 M []0 d\n" })
+        w.o.push_str("${pre}0 XR\n")
         w.path_on(mut s, p.q)
         w.o.push_bytes(s.o.view_of())
         w.o.push_str("$pre${if p.q.closed { "s\n" } else { "S\n" }}")
@@ -1324,22 +1337,13 @@ fn AiFile.put_pen(mut w: AiFile, p: AiPen, ks: Vec<AiKind>, seen: Vec<(Vec<Path>
     w.o.push_str("${pre}1 ($me) XW\n")
     w.turn(AI_CHUNK)
 }
-/// Blend modes of strokes that layers do not have, as the nearest of those.
-fn near_blend(b: u64) -> u64 {
-    match b {
-        // Adding and taking away light straight: these two are never more than a quarter off, dodge and burn can miss altogether on black and white.
-        13 => 1
-        14 => 2
-        _ => if b < 13 { b } else { 0 }
-    }
-}
 /// The colour of a stroke as one: gradients give their middle, oil what it became on its way.
 fn App.one_colour(a: App, j: StrokeJob, id: u64) -> Col {
     let s = a.pool[id].sh.clone()
     let b = s.brush
     let c = s.sc
     if b.mode == MODE_DAB {
-        c = pure_tint(stroke_tint(c, b.dab, s.seed), b.dab)
+        c = pure_tint(stroke_ink(c, s.sc2, b, s.seed), b.dab)
         // Smudged paint has no colour of its own. What lies there afterwards is the nearest, and half of it, as it only moved what was there.
         if j.met.lookup(id) is .Some(m) { return if b.dab.tool == 1 { m.fade(0.5) } else { Col { a: c.a, ..m } } }
         if b.dab.tool == 1 { return c.fade(0.0) }
@@ -1391,7 +1395,7 @@ fn App.pen_of(a: App, j: StrokeJob, id: u64, q: Path, paint: Option<Col>) -> (Ai
     if at is .Some(i) { if j.kinds[i].empty() { op *= j.kinds[i].faint() } }
     // A brush that mixes without paint of its own is nothing by itself: like a smudge, it shows half of what it moved.
     if b.mode == MODE_DAB && b.dab.tool == 2 { if j.met.lookup(id) is .Some(m) { op = fmax(op, m.a * 0.5 * b.opacity) } }
-    let p = AiPen { q: Path { a: q.a.clone(), closed: q.closed }, c: c, op: clampf(op, 0.0, 1.0).to_f64(), blend: near_blend(if b.mode == MODE_DAB && b.dab.tool == 0 { b.dab.blend } else { 0 }), name: move name }
+    let p = AiPen { q: Path { a: q.a.clone(), closed: q.closed }, c: c, op: clampf(op, 0.0, 1.0).to_f64(), blend: near_blend(if s.fill && b.mode != MODE_DAB { 0 } else { b.mode_now() }), name: move name }
     if j.own_pens.lookup(id) is .Some(e) {
         p.q = Path { a: e.0.a.clone(), closed: e.0.closed }
         p.k = at
@@ -1421,7 +1425,7 @@ fn App.pen_of(a: App, j: StrokeJob, id: u64, q: Path, paint: Option<Col>) -> (Ai
     if at is .Some(i) { if j.kinds[i].marks {
         // The marks bring their colours; the stroke has the one they were made from.
         if j.kinds[i].many && paint.is_none() { p.c = Col { a: c.a, ..pure_tint(s.sc, b.dab) } }
-        if by_lean(b) && j.kinds[i].dots.len() == 0 { p.spin = lean_apart(r, j.kinds[i].lean) }
+        if by_lean(b) && j.kinds[i].dots.len() == 0 { p.spin = lean_apart(b, r, j.kinds[i].lean, j.kinds[i].held) }
         let k = j.kinds[i].clone()
         if (len < 0.01 || q.a.len() < 2 || k.dots.len() > 0) && r.len() > 0 {
             // A tap leaves one bunch.
@@ -1436,6 +1440,14 @@ fn App.pen_of(a: App, j: StrokeJob, id: u64, q: Path, paint: Option<Col>) -> (Ai
             }
             return (p, r)
         }
+    } }
+    if how == LIVE_LINE && b.lined().is_some() { if line_out(q, b) is .Some(e) {
+        p.q = e.q.clone()
+        p.wide = e.wide.to_f64()
+        r = e.r.clone()
+        if !e.even { for z in stops_of(r, fmax(e.wide * 0.006, 0.015)) { p.stops.push((z.0, z.1 * 2.0 / e.wide)) } }
+        p.line = .Some(move e)
+        return (p, r)
     } }
     if len < hi * 0.7 && how != LIVE_SCATTER || q.a.len() < 2 || len < 0.01 {
         // A dot is the shortest of lines with round ends.
@@ -1462,7 +1474,7 @@ fn App.pen_of(a: App, j: StrokeJob, id: u64, q: Path, paint: Option<Col>) -> (Ai
         }
         // Nor does it end like a ribbon, which is cut off straight: a nib reaches past the end with all of its length. A mask cuts that off, unless
         // the stroke itself comes back there.
-        if small > big * 0.45 && (b.mode != MODE_RIBBON || q.closed || nib_ends(r, big).is_some()) {
+        if small > big * 0.45 && !nib_moves(b, r) && (b.mode != MODE_RIBBON || q.closed || nib_ends(r, big).is_some()) {
             if at is .Some(i) { p.wide = (sum * 2.0 / fmax(j.kinds[i].across(), 0.001)).to_f64() }
             p.k = at
             return (p, r)
@@ -1524,6 +1536,16 @@ fn fill_grad(s: Shape) -> Grad {
 }
 /// A shape with its strokes. `paint`: everything in this one colour, for a mask.
 fn App.put_live(a: App, mut w: AiFile, j: StrokeJob, id: u64, paint: Option<Col>, pre: str) {
+    // A fill that mixes with what is under it is in a group that does, with its outline.
+    let m = if paint.is_none() && pre.is_empty() && a.pool[id].sh.fill { near_blend(a.pool[id].sh.mix ?? 0) } else { 0 }
+    if m == 0 { return a.put_live_one(mut w, j, id, paint, pre) }
+    w.o.push_str("u\n")
+    a.put_live_one(mut w, j, id, paint, pre)
+    w.o.push_str("U\n")
+    ai_state(mut w.o, m, 1.0, true)
+    w.o.push_str("0 0 Xd\n6 () XW\n")
+}
+fn App.put_live_one(a: App, mut w: AiFile, j: StrokeJob, id: u64, paint: Option<Col>, pre: str) {
     let s = a.pool[id].sh.clone()
     if s.burn.len() > 0 { return }
     let way = AiWay { pre: pre.clone() }
@@ -1540,7 +1562,7 @@ fn App.put_live(a: App, mut w: AiFile, j: StrokeJob, id: u64, paint: Option<Col>
         // An inside and a stroke are one object, so they are reshaped together. With holes in it, or colours that turn, it takes two.
         if s.stroke && paint.is_none() && s.paths.len() == 1 && s.paths[0].a.len() > 1 && g.kind != G_TURN {
             let p = a.pen_of(j, id, s.paths[0], .None)
-            if p.0.q.a.len() == s.paths[0].a.len() {
+            if p.0.q.a.len() == s.paths[0].a.len() && (s.brush.lined().is_none() || plain_enough(s.brush) && p.0.line is .Some(e) && e.heads.len() == 0) {
                 let lies = if g.kind > 0 { w.grad_laid(g, rings(s, 0.1)) } else { ("", "") }
                 p.0.fill = .Some(AiFill { c: c, op: c.a.to_f64(), grad: lies.0.clone(), at: lies.1.clone() })
                 return w.put_pen(p.0, j.kinds, [], pre)
@@ -1561,6 +1583,10 @@ fn App.put_live(a: App, mut w: AiFile, j: StrokeJob, id: u64, paint: Option<Col>
             continue
         }
         if j.shows_none(id) { if j.of.lookup(id) is .Some(i) { if j.kinds[i].guessed { w.guessed += 1 } } }
+        if s.brush.lined().is_some() && (p.0.line.is_none() || !pre.is_empty() || !plain_enough(s.brush) || p.0.op < 0.999 && p.0.line is .Some(e) && e.heads.len() > 0) {
+            w.put_band(q, s.brush, p.0.c, p.0.op, p.0.name, pre)
+            continue
+        }
         // Artwork of the stroke itself has all of that in it already.
         let fade = if paint.is_none() && pre.is_empty() && !j.own_pens.contains(id) { a.fades(j, id, n, q, mut p.0) } else { Fade {} }
         let soft: Vec<AiBit> = []
@@ -1599,6 +1625,7 @@ fn App.put_live(a: App, mut w: AiFile, j: StrokeJob, id: u64, paint: Option<Col>
         }
         if fade.v.len() < 2 {
             w.put_pen(p.0, j.kinds, seen, pre)
+            if p.0.line is .Some(e) { w.put_ends(p.0, e, pre) }
             continue
         }
         w.o.push_str("u\n")
@@ -1606,6 +1633,7 @@ fn App.put_live(a: App, mut w: AiFile, j: StrokeJob, id: u64, paint: Option<Col>
         p.0.blend = 0
         let reach = band_reach(j, p.0)
         w.put_pen(p.0, j.kinds, seen, pre)
+        if p.0.line is .Some(e) { w.put_ends(p.0, e, pre) }
         w.put_fade(p.1, fade, reach, how)
     }
 }
@@ -1654,7 +1682,7 @@ pub fn App.drawn_ahead(mut a: App, mut j: StrokeJob, page: bool) needs { Host, s
     let v: Vec<Ahead> = []
     for id in a.mask_ids(j) {
         let s = a.pool[id].sh.clone()
-        if s.burn.len() > 0 || !s.stroke || !s.tex.is_empty() || j.looks.contains(id) { continue }
+        if s.burn.len() > 0 || !s.stroke || !s.tex.is_empty() || j.looks.contains(id) || s.brush.lined().is_some() { continue }
         for n in 0..s.paths.len() {
             if s.paths[n].a.len() == 0 { continue }
             let p = a.pen_of(j, id, s.paths[n], .Some(Col {}))
@@ -1663,7 +1691,7 @@ pub fn App.drawn_ahead(mut a: App, mut j: StrokeJob, page: bool) needs { Host, s
     }
     if page { for l in j.layers { for id in a.doc.layers[l].items {
         let s = a.pool[id].sh.clone()
-        if s.burn.len() > 0 || rubs_out(s) || !s.stroke || !s.tex.is_empty() { continue }
+        if s.burn.len() > 0 || rubs_out(s) || !s.stroke || !s.tex.is_empty() || s.brush.lined().is_some() { continue }
         let c = a.one_colour(j, id).fade(s.brush.opacity)
         for n in 0..s.paths.len() {
             let r = paint_run(s.paths[n], s.brush)
@@ -1747,10 +1775,10 @@ fn fewer_points(v: Vec<Path>, near: f32) -> Vec<Path> {
     out
 }
 /// A stroke as wide as it is, without its texture.
-fn band_of(r: Vec<R>, closed: bool) -> Vec<Path> { solid_paths(band_line(r, closed)) }
+fn band_of(r: Vec<R>, closed: bool) -> Vec<Path> { solid_paths(plain_line(r, closed)) }
 /// The same for the page other apps show: there a tenth of a pixel is close enough, and a long scribble takes a fraction of the time.
 fn page_band(r: Vec<R>, closed: bool) -> Vec<Path> {
-    let s = band_line(r, closed)
+    let s = plain_line(r, closed)
     let out: Vec<Path> = []
     for e in solid_within(s, clampf(s.brush.size * 0.004, 0.005, 0.1), 2) {
         let q = ring_path(e, clampf(s.brush.size * 0.004, 0.02, 0.25))
@@ -1758,12 +1786,36 @@ fn page_band(r: Vec<R>, closed: bool) -> Vec<Path> {
     }
     out
 }
-fn band_line(r: Vec<R>, closed: bool) -> Shape {
-    let v: Vec<S> = []
+/// The line as it goes, less the points that lie where the line between others goes anyway. A curve through them cut the inside of sharp corners off: a wide line was half as wide there.
+fn plain_line(r: Vec<R>, closed: bool) -> Shape {
     let big: f32 = 0.0
     for e in r { big = fmax(big, e.h) }
-    for e in r { v.push(S { p: e.p, w: e.h / fmax(big, 0.001) }) }
-    let q = fit(v, closed, fmax(big * 0.01, 0.02), 0.02)
+    let near = clampf(big * 0.006, 0.02, 0.12)
+    let q = Path { closed: closed }
+    let put = 0u64
+    let n = r.len()
+    while put < n {
+        q.a.push(Anchor { w: r[put].h / fmax(big, 0.001), ..corner_at(r[put].p) })
+        if put == n - 1 { break }
+        // As far as everything in between is close to the straight line, in place and in width.
+        let to = put + 1
+        while to + 1 < n && to - put < 64 {
+            let (a, b) = (r[put], r[to + 1])
+            let u = b.p.sub(a.p)
+            let l2 = fmax(u.dot(u), 1.0e-9)
+            let good = true
+            for k in put + 1..=to {
+                let t = clampf(r[k].p.sub(a.p).dot(u) / l2, 0.0, 1.0)
+                if r[k].p.dist(a.p.mix(b.p, t)) > near || std.f32.abs(r[k].h - mixf(a.h, b.h, t)) > near {
+                    good = false
+                    break
+                }
+            }
+            if !good { break }
+            to += 1
+        }
+        put = to
+    }
     Shape { paths: [move q], brush: Brush { size: big * 2.0, min_size: 1.0 } }
 }
 const MASK_OPEN: str = "U\n%_/ArtDictionary :\n%_/Mask :\n%_0 /Bool (Inverted) ,\n"
@@ -1784,7 +1836,7 @@ fn App.behind_first(a: App, l: u64) -> Vec<u64> {
     let v = a.doc.layers[l].items.clone()
     for i in 1..v.len() {
         let s = a.pool[v[i]].sh.clone()
-        if !s.stroke || s.fill || rubs_out(s) || s.brush.mode != MODE_DAB || s.brush.dab.tool != 0 || s.brush.dab.blend != 16 { continue }
+        if rubs_out(s) || s.fill && s.stroke || s.mode() != PAINT_BEHIND { continue }
         if a.doc.layers[l].group_with(v[i]).is_some() { continue }
         let to = i
         let k = i
@@ -1846,8 +1898,25 @@ fn App.paper_shade(a: App) -> Col {
     let k = 1.0 - a.doc.paper * 0.024
     Col { r: a.doc.bg.r * k, g: a.doc.bg.g * k, b: a.doc.bg.b * k }
 }
+/// So many strokes times erasers are worked out for the plain page.
+const PAGE_CUTS: u64 = 40000
+/// One thing on it: a shape, or a stroke along `r`; f: what it is cut by. done: its words, when they are there already.
+struct PagePart { s: Shape = Shape {}, r: Vec<R> = [], closed: bool = false, f: Option<Flat> = .None, done: Vec<u8> = [] }
+fn PagePart.words(e: PagePart, holes: Vec<Vec<Path>>) -> Vec<u8> {
+    if e.done.len() > 0 { return e.done.clone() }
+    let s = e.s.clone()
+    if e.r.len() > 0 { s.paths = page_band(e.r, e.closed) }
+    if e.f is .Some(f) {
+        let v = f.seen(s.paths, holes)
+        if v.len() == 0 { return [] }
+        s.paths = move v
+    }
+    let o = std.bytes.Bytes.new()
+    put_shape(mut o, s)
+    std.bytes.Bytes.into_vec(move o)
+}
 /// The same drawing for apps that only read the PDF around it: smooth outlines without texture, as small as can be.
-pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> {
+pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> needs { std.tasks.Tasks } {
     let o = std.bytes.Bytes.new()
     let w = whole_or(z.w)
     let h = whole_or(z.h)
@@ -1862,21 +1931,44 @@ pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> 
         o.push_str("<g id=\"Layer-${l + 1}\" opacity=\"")
         put_float(mut o, a.doc.layers[l].opacity)
         let b = a.doc.layers[l].blend
-        o.push_str("\" style=\"isolation:isolate${if b > 0 && b < 13 { ";mix-blend-mode:${CSS_BLENDS[b]}" } else { "" }}\">\n")
-        for i in a.doc.layers[l].items {
-            let s = a.pool[i].sh.clone()
-            if s.burn.len() > 0 || rubs_out(s) { continue }
-            if s.fill || !s.tex.is_empty() { put_shape(mut o, Shape { stroke: false, ..s.clone() }) }
+        o.push_str("\" style=\"isolation:isolate${if near_blend(b) > 0 { ";mix-blend-mode:${css_blend(b)}" } else { "" }}\">\n")
+        let items: view Vec<u64> = a.doc.layers[l].items
+        // What was rubbed out, masked or clipped is not there. In a drawing with very much of that it would take too long for a page that is only looked at.
+        let (hole_at, holes) = a.rubbed_out(l)
+        let much = items.len() * hole_at.len() > PAGE_CUTS
+        let ons = if items.len() > 4000 { Map.new() } else { a.paint_under(l) }
+        let base: Option<Vec<Path>> = if a.doc.layers[l].clip && !set.one { if a.clip_base(l) is .Some(b) { if a.doc.layers[b].items.len() > 1500 { .None } else { .Some(a.layer_shown(b)) } } else { .None } } else { .None }
+        let v: Vec<PagePart> = []
+        for k in 0..items.len() {
+            let s = a.pool[items[k]].sh.clone()
+            if is_gap(s) || s.burn.len() > 0 || rubs_out(s) { continue }
+            let f = Flat { s: Shape { area: s.area.clone(), grow: s.grow }, on: if ons.lookup(k) is .Some(q) { .Some(q.clone()) } else { .None } }
+            if base is .Some(b) { f.on = .Some(if f.on is .Some(q) { combine_paths(q, b, .Intersect, true) } else { b.clone() }) }
+            let w = hull(s.paths)
+            let r = if s.stroke { s.brush.size } else { 0.0 }
+            if !much { for h in 0..hole_at.len() {
+                let q = hole_at[h]
+                if q.0 > k && q.1.x < w.1.x + r && q.2.x > w.0.x - r && q.1.y < w.1.y + r && q.2.y > w.0.y - r { f.by.push(h) }
+            } }
+            let whole = !s.tex.is_empty() || f.by.len() == 0 && f.s.area.len() == 0 && f.on.is_none()
+            if s.fill || !s.tex.is_empty() { v.push(PagePart { s: Shape { stroke: false, ..s.clone() }, f: if whole { .None } else { .Some(f.clone()) } }) }
             if !s.stroke || !s.tex.is_empty() { continue }
+            if s.brush.lined().is_some() {
+                let c = a.one_colour(j, items[k])
+                let one = Shape { paths: s.paths.clone(), sc: c, brush: s.brush }
+                v.push(PagePart { s: if whole { one } else { Shape { paths: solid_paths(one), fill: true, stroke: false, fc: c.fade(s.brush.opacity) } }, f: if whole { .None } else { .Some(f.clone()) } })
+                continue
+            }
             for n in 0..s.paths.len() {
-                if j.plain.lookup(way_key(i, n)) is .Some(v) {
-                    o.push_bytes(v)
+                if whole { if j.plain.lookup(way_key(items[k], n)) is .Some(q) {
+                    v.push(PagePart { done: q.clone() })
                     continue
-                }
+                } }
                 let r = paint_run(s.paths[n], s.brush)
-                if r.len() > 1 { put_shape(mut o, Shape { paths: page_band(r, s.paths[n].closed), fill: true, stroke: false, fc: a.one_colour(j, i).fade(s.brush.opacity) }) }
+                if r.len() > 1 { v.push(PagePart { r: r.clone(), closed: s.paths[n].closed, s: Shape { fill: true, stroke: false, fc: a.one_colour(j, items[k]).fade(s.brush.opacity) }, f: if whole { .None } else { .Some(f.clone()) } }) }
             }
         }
+        for q in std.tasks.par_map_dynamic(v, 1, { e => e.words(holes) }) { o.push_bytes(q) }
         o.push_str("</g>\n")
     }
     o.push_str("</svg>\n")
@@ -1913,6 +2005,7 @@ pub fn StrokeJob.told(j: StrokeJob) -> str {
     if j.rubs > 0 { o = "$o, ${j.rubs} of them ${if j.rubs == 1 { "an eraser" } else { "erasers" }} (in the masks)" }
     if j.empty > 0 { o = "$o. ${j.empty} touched no paint and can't be seen" }
     if j.smudges > 0 { o = "$o. ${j.smudges} smudge${if j.smudges == 1 { "" } else { "s" }} became plain see-through strokes" }
+    if j.bands > 0 { o = "$o. ${j.bands} line${if j.bands == 1 { "" } else { "s" }} with a texture and dashes, ends or arrows became plain outlines" }
     if j.left > 0 { o = "$o. ${j.left} grain effect${if j.left == 1 { "" } else { "s" }} left out" }
     o
 }

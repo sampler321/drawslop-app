@@ -6,12 +6,13 @@
 #include <mutex>
 /// What a picture has in common with others, see `Same` in android/d3d.h.
 struct Same{uint64_t id=0;LONG l=0,t=0,r=0,b=0;void none(){l=t=r=b=0;}bool empty()const{return r<=l||b<=t;}void grow(LONG L,LONG T,LONG R,LONG B){if(R<=L||B<=T)return;if(empty()){l=L;t=T;r=R;b=B;}else{l=std::min(l,L);t=std::min(t,T);r=std::max(r,R);b=std::max(b,B);}}};
+#include "since.h"
 static uint64_t contents; // numbers for what is in a picture
 struct Pic;static std::unordered_map<ID3D11Resource*,Pic*>&pics=*new std::unordered_map<ID3D11Resource*,Pic*>;static std::mutex&picsLock=*new std::mutex; // a file is written, and its picture let go of, by a thread of its own
 /// What is known of one picture. It hangs on that and goes with it.
-struct Pic:IUnknown{Same same[2],rough;uint64_t no=++contents;D3D11_TEXTURE2D_DESC d={};ID3D11Resource*of;ULONG refs=1;static const bool soft=false;Pic(ID3D11Resource*o):of(o){std::lock_guard<std::mutex>g(picsLock);pics[o]=this;}virtual ~Pic(){std::lock_guard<std::mutex>g(picsLock);pics.erase(of);}
+struct Pic:IUnknown{Same same[2],rough;Since lacks;uint64_t copyOf=0;/* see since.h */uint64_t no=++contents;D3D11_TEXTURE2D_DESC d={};ID3D11Resource*of;ULONG refs=1;static const bool soft=false;Pic(ID3D11Resource*o):of(o){std::lock_guard<std::mutex>g(picsLock);pics[o]=this;}virtual ~Pic(){std::lock_guard<std::mutex>g(picsLock);pics.erase(of);}
  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void**o)override{*o=this;AddRef();return S_OK;}ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{const ULONG k=--refs;if(!k)delete this;return k;}
- void changed(){no=++contents;same[0].id=same[1].id=rough.id=0;}void changed(LONG L,LONG T,LONG R,LONG B){no=++contents;for(auto&q:same)if(q.id)q.grow(L,T,R,B);if(rough.id)rough.grow(L,T,R,B);}void settled(){rough=Same{};rough.id=1;}};
+ void changed(){no=++contents;copyOf=0;lacks.n=0;lacks.add({0,0,(LONG)d.Width,(LONG)d.Height});same[0].id=same[1].id=rough.id=0;}void changed(LONG L,LONG T,LONG R,LONG B){no=++contents;copyOf=0;if(lacks.id)lacks.add({std::max<LONG>(L,0),std::max<LONG>(T,0),std::min<LONG>(R,(LONG)d.Width),std::min<LONG>(B,(LONG)d.Height)});for(auto&q:same)if(q.id)q.grow(L,T,R,B);if(rough.id)rough.grow(L,T,R,B);}void settled(){rough=Same{};rough.id=1;}};
 static const GUID PIC_ID={0x5d1b6a0e,0x3c52,0x4f0e,{0x9a,0x11,0x7e,0x20,0x44,0x8b,0xd1,0x03}};
 static Pic*known(ID3D11Resource*r){std::lock_guard<std::mutex>g(picsLock);auto i=pics.find(r);return i==pics.end()?0:i->second;}
 static Pic&marks(ID3D11Resource*r){if(Pic*p=known(r))return*p;Pic*p=new Pic(r);ID3D11Texture2D*t=0;if(SUCCEEDED(r->QueryInterface(IID_PPV_ARGS(&t)))&&t){t->GetDesc(&p->d);t->Release();}r->SetPrivateDataInterface(PIC_ID,p);p->Release();return*p;}
@@ -25,7 +26,8 @@ struct Chip{
  static D3D11_RECT both(D3D11_RECT a,const D3D11_RECT&b){a={std::max(a.left,b.left),std::max(a.top,b.top),std::min(a.right,b.right),std::min(a.bottom,b.bottom)};a.right=std::max(a.right,a.left);a.bottom=std::max(a.bottom,a.top);return a;}
  bool fenced(const Pic*p)const{return fence.on&&p&&p->of==fence.on;}
  void clip(const D3D11_RECT&r){if(memcmp(&r,&put_,sizeof r)){put_=r;c->RSSetScissorRects(1,&r);}}
- void ready(){const D3D11_RECT to=fenced(rt[0])?both(sc,fence.r):sc;clip(to);if(rt[0])rt[0]->changed(to.left,to.top,to.right,to.bottom);if(rt[1])rt[1]->changed(to.left,to.top,to.right,to.bottom);}
+ const D3D11_RECT*told=0; // all that is painted now lies in there, whatever `sc` is
+ void ready(){const D3D11_RECT to=fenced(rt[0])?both(sc,fence.r):sc,in=told?Since::both(to,*told):to;clip(to);if(rt[0]&&(!told||Since::size(in)))rt[0]->changed(in.left,in.top,in.right,in.bottom);if(rt[1])rt[1]->changed(to.left,to.top,to.right,to.bottom);}
  /// All that a shape of our own in between changes, put back at the end.
  struct Aside{ID3D11DeviceContext*c;ID3D11RenderTargetView*r[2]={};ID3D11DepthStencilView*z=0;ID3D11BlendState*b=0;float f[4];UINT m=0,ref=0,n=1;ID3D11DepthStencilState*s=0;ID3D11VertexShader*v=0;ID3D11PixelShader*p=0;ID3D11InputLayout*l=0;D3D11_PRIMITIVE_TOPOLOGY t;D3D11_VIEWPORT w={};ID3D11ShaderResourceView*sv=0;
   Aside(ID3D11DeviceContext*o):c(o){c->OMGetRenderTargets(2,r,&z);c->OMGetBlendState(&b,f,&m);c->OMGetDepthStencilState(&s,&ref);c->VSGetShader(&v,0,0);c->PSGetShader(&p,0,0);c->IAGetInputLayout(&l);c->IAGetPrimitiveTopology(&t);c->RSGetViewports(&n,&w);c->PSGetShaderResources(0,1,&sv);}
@@ -36,8 +38,9 @@ struct Chip{
  Way*way(ID3D11Texture2D*t,bool paints){for(auto&w:ways)if(w.of==t&&(paints?w.r!=0:w.v!=0)){w.used=++asked;return&w;}if(ways.size()>7){auto o=std::min_element(ways.begin(),ways.end(),[](const Way&a,const Way&b){return a.used<b.used;});SAFE(o->r);SAFE(o->v);ways.erase(o);}
   Way w={t,0,0,++asked};if(paints){D3D11_RENDER_TARGET_VIEW_DESC q={};q.Format=marks(t).d.Format;q.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;d->CreateRenderTargetView(t,&q,&w.r);}else d->CreateShaderResourceView(t,0,&w.v);if(!w.r&&!w.v)return 0;ways.push_back(w);return&ways.back();}
  /// The box `x` of t gets the mean of the four samples of every dot of f. False: it can't, and nothing happened.
- bool some(ID3D11Texture2D*t,ID3D11Texture2D*f,const D3D11_RECT&x){const Pic&a=marks(t),&b=marks(f);if(!psOne||!vsAll||b.d.SampleDesc.Count!=4||!(b.d.BindFlags&D3D11_BIND_SHADER_RESOURCE)||!(a.d.BindFlags&D3D11_BIND_RENDER_TARGET)||a.d.Width!=b.d.Width||a.d.Height!=b.d.Height)return false;Way*w=way(t,true);if(!w)return false;ID3D11RenderTargetView*r=w->r;w=way(f,false);if(!w)return false;ID3D11ShaderResourceView*v=w->v;
-  {Aside back(c);ID3D11ShaderResourceView*no=0;c->PSSetShaderResources(0,1,&no);c->OMSetRenderTargets(1,&r,0);c->PSSetShaderResources(0,1,&v);c->OMSetBlendState(bPlain,0,~0u);c->OMSetDepthStencilState(0,0);const D3D11_VIEWPORT z={0,0,(float)a.d.Width,(float)a.d.Height,0,1};c->RSSetViewports(1,&z);c->PSSetShader(psOne,0,0);shape(x);}
+ bool some(ID3D11Texture2D*t,ID3D11Texture2D*f,const D3D11_RECT&x){return some(t,f,&x,1);}
+ bool some(ID3D11Texture2D*t,ID3D11Texture2D*f,const D3D11_RECT*x,size_t n){const Pic&a=marks(t),&b=marks(f);if(!psOne||!vsAll||b.d.SampleDesc.Count!=4||!(b.d.BindFlags&D3D11_BIND_SHADER_RESOURCE)||!(a.d.BindFlags&D3D11_BIND_RENDER_TARGET)||a.d.Width!=b.d.Width||a.d.Height!=b.d.Height)return false;Way*w=way(t,true);if(!w)return false;ID3D11RenderTargetView*r=w->r;w=way(f,false);if(!w)return false;ID3D11ShaderResourceView*v=w->v;
+  {Aside back(c);ID3D11ShaderResourceView*no=0;c->PSSetShaderResources(0,1,&no);c->OMSetRenderTargets(1,&r,0);c->PSSetShaderResources(0,1,&v);c->OMSetBlendState(bPlain,0,~0u);c->OMSetDepthStencilState(0,0);const D3D11_VIEWPORT z={0,0,(float)a.d.Width,(float)a.d.Height,0,1};c->RSSetViewports(1,&z);c->PSSetShader(psOne,0,0);for(size_t i=0;i<n;i++)shape(x[i]);}
   return true;}
  void PSSetShaderResources(UINT a,UINT n,ID3D11ShaderResourceView*const*v){c->PSSetShaderResources(a,n,v);}void VSSetShaderResources(UINT a,UINT n,ID3D11ShaderResourceView*const*v){c->VSSetShaderResources(a,n,v);}void CSSetShaderResources(UINT a,UINT n,ID3D11ShaderResourceView*const*v){c->CSSetShaderResources(a,n,v);}
  void OMSetRenderTargets(UINT n,ID3D11RenderTargetView*const*r,ID3D11DepthStencilView*z){for(UINT i=0;i<2;i++){auto*q=i<n&&r?behindOf(r[i]):0;rt[i]=q?&marks(q):0;}ds=z;c->OMSetRenderTargets(n,r,z);}
@@ -61,8 +64,14 @@ struct Chip{
  void ClearView(ID3D11RenderTargetView*v,const float*z,const D3D11_RECT*r,UINT n){c1->ClearView(v,z,r,n);if(auto*q=behindOf(v))for(UINT i=0;i<n;i++)marks(q).changed(r[i].left,r[i].top,r[i].right,r[i].bottom);}
  void wipe(ID3D11Texture2D*t,const float*z,const D3D11_RECT*){if(Way*w=way(t,true))ClearRenderTargetView(w->r,z);}
  void ClearDepthStencilView(ID3D11DepthStencilView*v,UINT f,float a,UINT8 s){const D3D11_RECT&r=fence.r;if(v==ds&&vsAll&&fenced(rt[0])&&(int64_t)(r.right-r.left)*(r.bottom-r.top)*2<(int64_t)rt[0]->d.Width*rt[0]->d.Height){if(r.right<=r.left||r.bottom<=r.top)return;Aside back(c);c->OMSetBlendState(bBlind,0,~0u);c->OMSetDepthStencilState(dWipe,s);c->PSSetShader(0,0,0);shape(r);}else c->ClearDepthStencilView(v,f,a,s);}
- void ResolveSubresource(ID3D11Texture2D*t,UINT,ID3D11Texture2D*f,UINT,DXGI_FORMAT q){if(!t||!f)return;static uint64_t next=(uint64_t)1<<40;Pic&T=marks(t),&F=marks(f);const LONG w=(LONG)F.d.Width,h=(LONG)F.d.Height;Same x;x.grow(0,0,w,h);if(T.d.Width==F.d.Width&&T.d.Height==F.d.Height)for(auto&a:T.same)for(auto&b:F.same)if(a.id&&a.id==b.id){Same u=a;u.grow(b.l,b.t,b.r,b.b);if(u.empty()){x=u;continue;}
-   u.l=std::max(u.l,(LONG)0);u.t=std::max(u.t,(LONG)0);u.r=std::min(u.r,w);u.b=std::min(u.b,h);if((int64_t)(u.r-u.l)*(u.b-u.t)<(int64_t)(x.r-x.l)*(x.b-x.t))x=u;}
+ /// Where two pictures may differ, as far as their numbers tell.
+ static Same apart(const Pic&T,const Pic&F){const LONG w=(LONG)F.d.Width,h=(LONG)F.d.Height;Same x;x.grow(0,0,w,h);if(T.d.Width==F.d.Width&&T.d.Height==F.d.Height)for(auto&a:T.same)for(auto&b:F.same)if(a.id&&a.id==b.id){Same u=a;u.grow(b.l,b.t,b.r,b.b);if(u.empty()){x=u;continue;}
+   u.l=std::max(u.l,(LONG)0);u.t=std::max(u.t,(LONG)0);u.r=std::min(u.r,w);u.b=std::min(u.b,h);if((int64_t)(u.r-u.l)*(u.b-u.t)<(int64_t)(x.r-x.l)*(x.b-x.t))x=u;}return x;}
+ /// Brings t, a copy of f, up to date in these boxes only, see since.h. What it lacks elsewhere is remembered.
+ void refresh(ID3D11Texture2D*t,ID3D11Texture2D*f,const D3D11_RECT*v,size_t n){if(!t||!f)return;Pic&T=marks(t),&F=marks(f);const Same x=apart(T,F);const D3D11_RECT in={x.l,x.t,x.r,x.b},all={0,0,(LONG)F.d.Width,(LONG)F.d.Height};Since&s=F.lacks;static uint64_t next;if(!s.id||T.copyOf!=s.id)s.begin(++next,in);else s.only(in);
+  std::vector<D3D11_RECT>o;for(size_t i=0;i<n;i++){D3D11_RECT k=Since::both(v[i],all),r;if(fenced(&F))k=Since::both(k,fence.from);if(Since::size(k)&&s.lacks(k,r)){o.push_back(r);s.got(r);}}
+  if(!o.empty()){int64_t sum=0;for(auto&r:o)sum+=Since::size(r);if(sum*3>Since::size(all)*2||!some(t,f,o.data(),o.size())){c->ResolveSubresource(t,0,f,0,DXGI_FORMAT_R8G8B8A8_UNORM);o.assign(1,all);sum=Since::size(all);}for(auto&r:o){T.changed(r.left,r.top,r.right,r.bottom);s.got(r);}underDid.dots+=(double)sum;underDid.times++;}else underDid.spared++;T.copyOf=s.id;}
+ void ResolveSubresource(ID3D11Texture2D*t,UINT,ID3D11Texture2D*f,UINT,DXGI_FORMAT q){if(!t||!f)return;static uint64_t next=(uint64_t)1<<40;Pic&T=marks(t),&F=marks(f);const LONG w=(LONG)F.d.Width,h=(LONG)F.d.Height;Same x=apart(T,F);
   const bool cut=fenced(&F);if(cut){const D3D11_RECT k=both({x.l,x.t,x.r,x.b},fence.from);x.l=k.left;x.t=k.top;x.r=k.right;x.b=k.bottom;}
   if(!x.empty()){const bool most=(int64_t)(x.r-x.l)*(x.b-x.t)*3>(int64_t)w*h*2;if(most||!some(t,f,{x.l,x.t,x.r,x.b})){c->ResolveSubresource(t,0,f,0,q);x.l=x.t=0;x.r=w;x.b=h;}T.no=++contents;}
   if(cut){T.changed(x.l,x.t,x.r,x.b);return;} // the rest may differ as before
