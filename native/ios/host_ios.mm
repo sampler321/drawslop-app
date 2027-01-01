@@ -32,6 +32,9 @@
 #define API extern "C"
 #ifdef DRAWSLOP_MAC
 static std::atomic<float>cwWant{0},chWant{0};static NSCursor*cursor_; // the size of the window, and the pointer over it
+#ifdef DRAWSLOP_MAC
+static void nextTold(double ms); // see mac/app.h
+#endif
 static std::atomic<bool>unseen{false};static const bool tests=getenv("DS_SCRIPT"); // whether the window is hidden behind others
 #endif
 static const int MAXL=64,AT=1024,ATH=2048,FONTS=4,RING=2;
@@ -417,7 +420,7 @@ static void shift(id<MTLRenderCommandEncoder>e,int fmt,id<MTLTexture>t,int x,int
 /// Lays one finished mixing stroke on `to`, in fine steps so soft strokes don't band.
 static void mixStroke(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,id<MTLTexture>to){const DsDraw&x=d[q];Box r;if(!x.count||!vbS||!worldBox(m,x.x0,x.y0,x.x1,x.y1,0,s,r))return;Carried k=carryOf(d,q);if(!k||!to||laidAhead(s,c,m,d,q,to))return;r=meet(r,{0,0,s.w,s.h});if(r.empty())return;int w=r.x1-r.x0,h=r.y1-r.y0;Paint p=take(w,h,false);if(!p)return;
  auto a=pass(p->c);a.renderTargetWidth=w;a.renderTargetHeight=h;id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:a];shift(e,1,to,r.x0,r.y0);Con z=c;z.k[2]-=r.x0;z.k[6]-=r.y0;z.k[8]=p->w;z.k[9]=p->h;z.k[10]=1.f/p->w;z.k[11]=1.f/p->h;[e setViewport:MTLViewport{0,0,(double)p->w,(double)p->h,0,1}];[e setScissorRect:MTLScissorRect{0,0,(NSUInteger)w,(NSUInteger)h}];mixDabs(e,1,vbS,x.start,x.count,x.row&0x3fffffff,z,*k);[e endEncoding];
- a=pass(to);a.colorAttachments[0].loadAction=MTLLoadActionLoad;e=[cmd() renderCommandEncoderWithDescriptor:a];[e setScissorRect:rect(r)];shift(e,0,p->c,-r.x0,-r.y0);[e endEncoding];}
+ e=onto(to,true,r)/* only as far as it reaches: the chip fetched and kept all of the layer for it */;[e setScissorRect:rect(r)];shift(e,0,p->c,-r.x0,-r.y0);[e endEncoding];}
 // The mixing stroke under the pen: dabs that have settled are carried out for good, in the simulation and in a fine copy of the layer.
 // ahead: the dabs that may still change are worked out as well, from what is settled, which is put back after that (`kept`), and anew for every picture. Without that they only showed what the last
 // settled one carried: a wide brush pushed the paint along as it was, and it became something else when the pen was lifted. last: how far what is settled goes.
@@ -430,6 +433,8 @@ struct LiveMix{Sim sim,kept;bool ahead=false;int last=-1;
   copy(sim.cv,kept.cv,from*8,many*8);copy(sim.un,kept.un,from*8,many*8);copy(sim.seen,kept.seen,from*4,many*4);for(int i=0;i<2;i++)copy(sim.f[i],kept.f[i],0,64*64*16);[z endEncoding];}
  Carry c;std::vector<DsVtx>was;size_t m=0,laid=0,guard=3;bool missed=false; /* missed: a guess at which dabs stay was wrong, or a long end of the stroke still moves: from now on only those that are known to are worked out for good */ /* m: so many are worked out; laid: so many lie on the picture for good. A dab blends what is carried in two steps, so it has to wait for the second */uint32_t row=~0u;uint64_t look=0;float sg=0,bb[4];std::shared_ptr<Base>base;};static std::vector<LiveMix>lm;static id<MTLTexture>lmAcc;static uint64_t lmKey;
 #include "blend_live.h"
+/// What the picture of it shows, since which frame, and where the dabs lay that had not settled: the next one differs from it only there and where dabs came. As lmWas in native/host_win.cpp.
+static struct{id<MTLTexture>to=nil;uint64_t at=0;size_t n=0;Box box;}lmWas;static id<MTLRenderCommandEncoder>upTo(MTLRenderPassDescriptor*r,id<MTLTexture>t,Box b);
 static void liveMixes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t k,size_t b,id<MTLTexture>to,const float*warpK,id<MTLTexture>ly){
  uint64_t key=hash(m,24,s.w*31ull+s.h);for(size_t i=layerAt;i<k;i++)key=(key^idAt(d,i))*1099511628211ull;size_t n=0;for(size_t q=k;q<b;q++)n+=d[q].kind==7;
  bool reset=!lmAcc||(int)lmAcc.width!=s.w||(int)lmAcc.height!=s.h||key!=lmKey||lm.size()!=n;
@@ -438,7 +443,7 @@ static void liveMixes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t k,si
  if(reset){std::vector<size_t>g;std::vector<char>w;for(auto&a:lm){g.push_back(a.guard);w.push_back(a.missed);}bool keepG=lm.size()==n&&key==lmKey;if(!lmAcc||(int)lmAcc.width!=s.w||(int)lmAcc.height!=s.h)lmAcc=tex(s.w,s.h,MTLPixelFormatRGBA16Float,1,false);lm.resize(n);lmKey=key;id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:pass(lmAcc)];[e setFragmentBytes:warpK length:64 atIndex:2];[e setFragmentTexture:ly atIndex:0];quad(e,pWarp[1]);[e endEncoding];
   for(size_t i=0;i<n;i++){LiveMix&a=lm[i];a.was.clear();a.m=a.laid=0;a.c=Carry{};a.last=-1;a.ahead=false;a.base=nullptr;a.guard=keepG?g[i]:3;a.missed=keepG&&w[i];a.row=~0u;}std::fill(same_.begin(),same_.end(),0);}
  // The layer below has another picture, as when the stroke before this one is finished: the dabs laid so far go on that. What they carry stays.
- static uint32_t lmGen;{int t=0;while(t<MAXL&&s.ly[t]!=ly)t++;uint32_t gen=t<MAXL?s.mip[t].gen:0;if(!reset&&gen!=lmGen){id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:pass(lmAcc)];[e setFragmentBytes:warpK length:64 atIndex:2];[e setFragmentTexture:ly atIndex:0];quad(e,pWarp[1]);j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){LiveMix&a=lm[j++];if(a.laid&&a.c.last>=0){size_t o=d[q].start;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(dabsOf(d[q]),a.laid,o);mixDabs(e,1,vb,o,a.laid,d[q].row&0x3fffffff,c,a.c);}}[e endEncoding];}lmGen=gen;}
+ static uint32_t lmGen;bool anew=reset;std::vector<size_t>laid0;{int t=0;while(t<MAXL&&s.ly[t]!=ly)t++;uint32_t gen=t<MAXL?s.mip[t].gen:0;anew|=gen!=lmGen;if(!reset&&gen!=lmGen){id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:pass(lmAcc)];[e setFragmentBytes:warpK length:64 atIndex:2];[e setFragmentTexture:ly atIndex:0];quad(e,pWarp[1]);j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){LiveMix&a=lm[j++];if(a.laid&&a.c.last>=0){size_t o=d[q].start;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(dabsOf(d[q]),a.laid,o);mixDabs(e,1,vb,o,a.laid,d[q].row&0x3fffffff,c,a.c);}}[e endEncoding];}lmGen=gen;}for(auto&a:lm)laid0.push_back(a.laid);
  j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){LiveMix&a=lm[j];const DsVtx*v=dabsOf(d[q]);size_t cnt=d[q].count;uint32_t row=d[q].row&0x3fffffff;const DsShape&X=rows()[row+4];a.row=row;a.look=hash(&rows()[row],sizeof(DsShape)*6,gens(row));size_t i=same_[j];j++;
   const size_t had=a.was.size();a.was.resize(i);a.was.insert(a.was.end(),v+i,v+cnt);size_t to_=i>a.guard?i-a.guard:0;
   // Much smoothing moves a long end of the stroke. To take that for settled and then to start all over is worse than to wait for it.
@@ -458,9 +463,10 @@ static void liveMixes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t k,si
   a.c.N=N;a.c.cols=4096/N;int need=std::min(8192,((int)v[cnt-1].t/a.c.cols+1)*N);if(!a.c.t||(int)a.c.t.height<need||(int)a.c.t.width!=a.c.cols*N){id<MTLTexture>t=squares(a.c.cols*N,std::min(8192,need*2));if(a.c.t&&!fresh){id<MTLBlitCommandEncoder>z=[cmd() blitCommandEncoder];[z copyFromTexture:a.c.t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)sourceSize:MTLSizeMake(a.c.t.width,a.c.t.height,1)toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[z endEncoding];}a.c.t=t;}
   const id<MTLTexture>sees=fresh?met(*a.base,d,q):a.base->t;work+=st.size()*std::max(500.f,(float)N*N);if(!st.empty())simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,fresh);
   a.last=a.c.last;a.m=to_;size_t up=to_;while(up>a.laid&&(int)v[up-1].t>=a.c.last)up--;if(up>a.laid){
-  auto r=pass(lmAcc);r.colorAttachments[0].loadAction=MTLLoadActionLoad;id<MTLRenderCommandEncoder>en=[cmd() renderCommandEncoderWithDescriptor:r];{size_t o=d[q].start+a.laid;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(v+a.laid,up-a.laid,o);mixDabs(en,1,vb,o,up-a.laid,row,c,a.c);}[en endEncoding];a.laid=up;}
+  auto r=pass(lmAcc);r.colorAttachments[0].loadAction=MTLLoadActionLoad;const Box at=meet(dabBox(v+a.laid,up-a.laid,c,zoom(m),4),{0,0,s.w,s.h});id<MTLRenderCommandEncoder>en=upTo(r,lmAcc,at.empty()?Box{0,0,1,1}:at);/* as far as they reach: a pass fetches and keeps all of its picture */{size_t o=d[q].start+a.laid;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(v+a.laid,up-a.laid,o);mixDabs(en,1,vb,o,up-a.laid,row,c,a.c);}[en endEncoding];a.laid=up;}
   st.clear();steps(v,cnt,to_,st,parts(row));if(const size_t most=(4u<<20)/((size_t)N*N);st.size()>most)st.resize(most);if(!st.empty()&&a.aside(st,a.sg)){const int flip=a.sim.flip;work+=st.size()*std::max(500.f,(float)N*N);simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back(flip);}a.ahead=true;}
- id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:pass(to)];shift(e,0,lmAcc,0,0);j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){LiveMix&a=lm[j++];if(a.c.last>=0&&a.laid<d[q].count){size_t o=d[q].start+a.laid;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(dabsOf(d[q])+a.laid,d[q].count-a.laid,o);mixDabs(e,0,vb,o,d[q].count-a.laid,d[q].row&0x3fffffff,c,a.c);}}[e endEncoding];}
+ const Box scr={0,0,s.w,s.h};Box now={0,0,0,0},bit=lmWas.box;j=0;bool whole=anew||lmWas.to!=to||lmWas.at!=stamp-1||lmWas.n!=n;for(size_t q=k;q<b;q++){whole|=(d[q].more&2)!=0;if(d[q].kind!=7)continue;const DsVtx*v=dabsOf(d[q]);const size_t cnt=d[q].count,l=std::min<size_t>(lm[j].laid,cnt),o=std::min(laid0[j],l);if(cnt>l)now=join(now,meet(dabBox(v+l,cnt-l,c,zoom(m),4),scr));if(cnt>o)bit=join(bit,meet(dabBox(v+o,cnt-o,c,zoom(m),4),scr));j++;}
+ lmWas.to=to;lmWas.at=stamp;lmWas.n=n;lmWas.box=now;if(!whole&&bit.empty())return;auto to_=pass(to);if(!whole)to_.colorAttachments[0].loadAction=MTLLoadActionLoad;id<MTLRenderCommandEncoder>e=upTo(to_,to,whole?Box{0,0,0,0}:bit);if(!whole)[e setScissorRect:rect(bit)];shift(e,0,lmAcc,0,0);j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){LiveMix&a=lm[j++];if(a.c.last>=0&&a.laid<d[q].count){size_t o=d[q].start+a.laid;id<MTLBuffer>vb=vbL[ring];if(runOf(d[q]))vb=lend(dabsOf(d[q])+a.laid,d[q].count-a.laid,o);mixDabs(e,0,vb,o,d[q].count-a.laid,d[q].row&0x3fffffff,c,a.c);}}[e endEncoding];}
 
 // ---- layers
 static std::vector<id<MTLTexture>>poolT; // pictures of wet paint, see ds_water
@@ -706,7 +712,7 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
  // The stacked picture is only replaced once every layer is there: until then the last one, moved along, shows more than a half-painted one.
  if(main){there=true;for(size_t i=0;i<nl;i++)there&=!l[i].visible||(s.ls[l[i].tex%MAXL].ok&&!s.ls[l[i].tex%MAXL].bare&&!memcmp(s.ls[l[i].tex%MAXL].m,f.m,24));}
  if(wait&&(main?keepAc&&!there:madeN)){s.drawn=false;return;}if(!main)madeN=!wait;
- if(main&&!liveSlot){accs.clear();lastOf.clear();thinned(0);crowded=false;}if(main&&!liveMixing&&!lm.empty()){lm.clear();lmAcc=nil;}
+ if(main&&!liveSlot){accs.clear();lastOf.clear();thinned(0);crowded=false;}if(main&&!liveMixing&&!lm.empty()){lm.clear();lmAcc=nil;lmWas={};}
  bool fresh=force; // all of it, not only what changed
  float shk[4]={f.sheet[0],sheetT&&f.sheet[0]>0?f.sheet[1]:0,f.sheet[2],0};if(shk[1]>0)shk[3]=(float)sheetG;else shk[0]=shk[2]=0;if(memcmp(shk,s.shK,16)){memcpy(s.shK,shk,16);fresh=true;}
  Con pk=c;pk.k[25]=pk.k[27]=0;float phk[16]={};memcpy(phk,f.photo,16);phk[4]=photoT?f.photo_a:0;if(!s.drawn||memcmp(pk.k,s.artK,sizeof pk.k)||memcmp(phk,s.phK,20)||(phk[4]>0&&s.phG!=photoG)){memcpy(s.artK,pk.k,sizeof pk.k);memcpy(s.phK,phk,20);s.phG=photoG;id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:pass(s.art)];[e setFragmentBytes:&c length:sizeof c atIndex:1];quad(e,pArt);if(phk[4]>0){[e setFragmentBytes:phk length:64 atIndex:2];[e setFragmentTexture:photoT atIndex:0];quad(e,pPhoto);}[e endEncoding];fresh=true;}
@@ -823,7 +829,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,siz
  id<CAMetalDrawable>dr=quiet?nil:[ML nextDrawable];id<MTLTexture>to=dr.texture;
 #elif defined(DRAWSLOP_MAC)
  // Nobody sees the window: it is painted aside, for no picture of the screen would come.
- id<CAMetalDrawable>dr=quiet||unseen?nil:[ML nextDrawable];id<MTLTexture>to=quiet?nil:unseen?screen(M.w,M.h):dr.texture;
+ const double asked=CACurrentMediaTime();id<CAMetalDrawable>dr=quiet||unseen?nil:[ML nextDrawable];nextTold(quiet||unseen?-1:(CACurrentMediaTime()-asked)*1000);id<MTLTexture>to=quiet?nil:unseen?screen(M.w,M.h):dr.texture;
 #else
  id<MTLTexture>to=quiet?nil:screen(M.w,M.h);
 #endif
@@ -920,7 +926,7 @@ static int32_t largeOn(){Large&l=large_;if(l.how){int q=*l.how;if(!q||q==4)retur
   // Whole or not at all, and not when it was stopped meanwhile.
   if(!how->compare_exchange_strong(was,4))unlink(t.fileSystemRepresentation);else{ok=ok&&!rename(t.fileSystemRepresentation,to.fileSystemRepresentation);if(!ok)unlink(t.fileSystemRepresentation);*how=ok?1:2;}}});return 101;}
 API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float*o,size_t m){@autoreleasepool{if(!w){if(large_.how){int was=0;large_.how->compare_exchange_strong(was,3);}large_=Large{};return 0;}if(m>10&&o[10]>1)return largeOn();if(!w||!h||w>8192||h>8192||!vbS||!active||m<9)return 0;if(m>9&&o[9]>1)return screenTo(str(p,n),(int)w,(int)h,o,o[7])||pageTo(str(p,n),(int)w,(int)h,o,o[7]);FastWait wait_;ease();{K=Set();uncutK();}DsFrame f=lf;float k=w/o[2],q=h/o[3],t[6]={k,0,-o[0]*k,0,q,-o[1]*q};memcpy(f.m,t,24);f.grid=0;f.photo_a=0;f.bg[3]=1;if(o[4]>0)f.bg[3]=f.paper=0;if(o[8]>0)f.sheet[1]=0;
- std::vector<DsLayer>v(ll);if(o[5]>=0)for(size_t i=0,base=0;i<v.size();i++){if(!v[i].clip)base=i;if(i==(size_t)o[5]){v[i].visible=1;if(v[i].clip&&base<i)v[base].visible=2;}else v[i].visible=0;}
+ std::vector<DsLayer>v(ll);if(o[5]>=0)for(size_t i=0,base=0;i<v.size();i++){if(!v[i].clip)base=i;if(i==(size_t)o[5]){v[i].visible=1;if(v[i].clip&&base<i)v[base].visible=2;}else v[i].visible=0;}if(m>11&&o[11]>0)for(auto&e:v){e.opacity=1;e.blend=0;if(o[11]<2){e.clip=0;if(e.visible==2)e.visible=0;}}/* a layer for a file with layers: that says itself how strong it is and what it stays within; 2: within the one below it here already */
  if(m>9&&o[9]>0){Set s;s.file=true;size(s,(int)w,(int)h);scene(s,f,v.data(),v.size(),ld.data(),ld.size(),true,1e12f);pngLater(str(p,n),s.ac);return 1;}
  bool steps=m>10&&o[10]>0;int band=bandOf((int)w,(int)h,v);if(steps&&band<(int)h)band=std::min(band,1024);/* what fits goes in one go: every band works out the mixing strokes in it anew */if(leftMem()&&band<(int)h){olds.clear();past.clear();aheadOff();}
  large_=Large{};large_.f=f;large_.v=std::move(v);large_.d=ld;large_.w=(int)w;large_.h=(int)h;large_.band=band;large_.tall=std::min((int)h,band+2*BAND_RIM);large_.path=str(p,n);large_.alpha=o[7]<=0;large_.dpi=o[6];large_.quality=o[7];
@@ -1137,7 +1143,7 @@ static void askName(NSString*ext,NSString*was,void(^done)(NSString*)){UIAlertCon
   if(![NSFileManager.defaultManager fileExistsAtPath:p]){done(p);return;}
   UIAlertController*r=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Replace “%@”?",p.lastPathComponent]message:nil preferredStyle:UIAlertControllerStyleAlert];[r addAction:[UIAlertAction actionWithTitle:@"Rename" style:UIAlertActionStyleCancel handler:^(UIAlertAction*y){askName(ext,s,done);}]];[r addAction:[UIAlertAction actionWithTitle:@"Replace" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*y){done(p);}]];[VC presentViewController:r animated:YES completion:nil];}]];
  [VC presentViewController:a animated:YES completion:nil];}
-API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min(k,10u);static NSString*const X[]={@"slop",@"slop",@"svg",@"png",@"svg",@"png",@"slopbrush",@"slopbrush",@"pdf",@"jpg",@"ai"};bool save=k==0||k==2||k==3||k==6||k>=8;__block NSString*r=nil;dispatch_semaphore_t s=dispatch_semaphore_create(0);void(^done)(NSString*)=^(NSString*p){r=p;dispatch_semaphore_signal(s);};static Picker*pk;
+API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min(k,13u);static NSString*const X[]={@"slop",@"slop",@"svg",@"png",@"svg",@"png",@"slopbrush",@"slopbrush",@"pdf",@"jpg",@"ai",@"psd",@"ttf",@"ase"};bool save=k==0||k==2||k==3||k==6||(k>=8&&k<12);__block NSString*r=nil;dispatch_semaphore_t s=dispatch_semaphore_create(0);void(^done)(NSString*)=^(NSString*p){r=p;dispatch_semaphore_signal(s);};static Picker*pk;
  onMain(^{if(save){askName(X[k],named(o,n),done);return;}pk=[Picker new];pk.done=done;
   void(^photos)(void)=^{PHPickerConfiguration*g=[PHPickerConfiguration new];g.filter=PHPickerFilter.imagesFilter;PHPickerViewController*v=[[PHPickerViewController alloc]initWithConfiguration:g];v.delegate=pk;v.modalInPresentation=YES;[VC presentViewController:v animated:YES completion:nil];};
   void(^files)(void)=^{NSArray*t=k==4?@[UTTypeSVG]:k==5?@[UTTypeImage]:@[UTTypeItem];UIDocumentPickerViewController*c=[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:t asCopy:k!=1];pk.stays=k==1;c.delegate=pk;if(k==1||k==7)c.directoryURL=[NSURL fileURLWithPath:docs()];[VC presentViewController:c animated:YES completion:nil];};
@@ -1149,6 +1155,7 @@ API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 1;@autoreleasepool{N
 static std::mutex om;static NSString*handed;
 static void hand(NSURL*u){if(!u.isFileURL)return;bool in=[u startAccessingSecurityScopedResource];NSString*d=[NSTemporaryDirectory() stringByAppendingPathComponent:@"opened"];NSFileManager*m=NSFileManager.defaultManager;[m removeItemAtPath:d error:nil];[m createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];NSString*to=[d stringByAppendingPathComponent:u.lastPathComponent];if([m copyItemAtURL:u toURL:[NSURL fileURLWithPath:to] error:nil]){std::lock_guard<std::mutex>g(om);handed=to;}if(in)[u stopAccessingSecurityScopedResource];DsEv e={};e.kind=8;e.x=cw;e.y=ch;e.t=nowms();post(e);}
 API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(om);NSString*s=handed;handed=nil;return s?out(s,o,n):0;}
+#include "clip.h"
 // Brush sets packed into the app are unpacked once, into a folder the user can manage in Files.
 /// Brush sets that came with the app go into Documents once. A newer version replaces a set only if it was left alone; a set that was thrown away stays away.
 static void unpack(NSString*from,NSString*to){NSFileManager*m=NSFileManager.defaultManager;NSUserDefaults*u=NSUserDefaults.standardUserDefaults;NSMutableDictionary*had=[([u dictionaryForKey:@"sets"]?:@{}) mutableCopy];
@@ -1229,6 +1236,7 @@ API int64_t ds_datadir(uint8_t*o,size_t n){@autoreleasepool{return out(@(getenv(
 API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){(void)k;return out(@(getenv("DS_DIALOG")?:""),o,n);}
 API int32_t ds_share(const uint8_t*p,size_t n){if(n)printf("share %.*s\n",(int)n,p);return getenv("DS_SHARE")!=nullptr;}
 API int64_t ds_opened(uint8_t*o,size_t n){static bool once;const char*s=getenv("DS_OPEN");if(once||!s)return 0;once=true;return out(@(s),o,n);}
+API int64_t ds_clip(uint32_t how,const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)how;(void)p;(void)n;(void)o;(void)m;return 0;}
 API void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;}
 API int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){(void)p;(void)n;(void)d;(void)m;return -1;}
 API int64_t ds_update(uint32_t what,uint8_t*o,size_t n){(void)what;(void)o;(void)n;return 0;}

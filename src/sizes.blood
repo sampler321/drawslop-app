@@ -4,7 +4,7 @@ namespace drawslop
 pub const PX_LEAST: f32 = 16.0
 pub const PX_MOST: f32 = 12000.0
 pub const UNITS: [str; 4] = ["px", "mm", "cm", "inch"]
-/// What is typed. unit: see UNITS. field: which one is being typed in, 1 width, 2 height, 3 dpi, 4 the name of a drawing. anew: the next letter replaces what is there.
+/// What is typed. unit: see UNITS. field: which one is being typed in, 1 width, 2 height, 3 dpi, 4 the name of a drawing, F_HEX the code of a colour (see paints.blood), from F_MEAS on the numbers of what is selected (see measure.blood). anew: the next letter replaces what is there.
 /// anchor: the part of the canvas that stays where it is, 0 to 8, row by row.
 @derive(std.Json)
 pub struct Form { w: str = "", h: str = "", dpi: str = "300", unit: u64 = 0, field: u64 = 0, anew: bool = false, anchor: u64 = 4, name: str = "" }
@@ -95,6 +95,8 @@ fn Form.paper_dpi(f: Form) -> f32 { if f.unit == 0 { 0.0 } else { f.dots() } }
 pub fn App.type_form(mut a: App, c: u32) -> bool {
     let k = a.form.field
     if k == 0 { return false }
+    if k == F_HEX { return a.type_hex(c) }
+    if k >= F_MEAS { return a.type_meas(c) }
     if c == 27 {
         a.form.field = 0
         a.typing = false

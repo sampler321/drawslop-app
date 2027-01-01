@@ -393,7 +393,12 @@ fn App.grad_strip(mut a: App, v: Vec<Shade>, x: f32, y: f32, w: f32, h: f32) {
 pub fn App.grad_bar(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.drag == .Grad { return }
     let g = a.grad_now()
-    if g.kind == 0 { return }
+    if g.kind == 0 || g.stops.len() == 0 { return }
+    // The colour that was picked is gone: a step back took it away, or something else is selected. The bar still asked for it, and the app ended.
+    if a.grad.at >= g.stops.len() {
+        let k = g.stops.len() - 1
+        a.grad_take(k)
+    }
     let d = a.dpi
     let t = a.theme()
     let w = fmin(600.0 * d, a.bar_most())
@@ -459,6 +464,7 @@ pub fn App.grad_bar(mut a: App) needs { Host, std.tasks.Tasks } {
     a.zone(sx - 14.0 * d, sy - 4.0 * d, sw + 28.0 * d, sh + 28.0 * d)
     let ry = y + 116.0 * d
     let q = a.grad_now()
+    if a.grad.at >= q.stops.len() { return }
     let c = q.stops[a.grad.at].c
     if a.btn(3806, ix, ry, 92.0 * d, 36.0 * d, "Colour", a.pop == .Color) { a.pop = if a.pop == .Color { .None } else { .Color } }
     let op = a.slider(3807, ix + 106.0 * d, ry - 6.0 * d, iw - 326.0 * d, "Opacity", c.a, 0.0, 1.0, 1.0, 0)

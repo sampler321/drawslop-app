@@ -48,7 +48,6 @@ pub struct Dab {
 pub const SMEAR_STEP: f32 = 0.0333
 pub const DOES: [str; 4] = ["Paint", "Smudge", "Mix", "Erase"]
 /// Layer blend modes first, then those only a stroke has.
-pub const S_BLENDS: [str; 18] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Color dodge", "Color burn", "Soft light", "Difference", "Hue & color", "Luminosity", "Hard light", "Linear burn", "Linear dodge", "Dissolve", "Behind", "Clear"]
 /// Whether its dabs differ in colour.
 pub fn Dab.dapples(d: Dab) -> bool { d.hue > 0.0 || d.sat > 0.0 || d.light > 0.0 || d.mix > 0.0 }
 pub fn Dab.stroke_blend(d: Dab) -> u64 { if d.tool == 3 { 17 } else { d.blend } }
