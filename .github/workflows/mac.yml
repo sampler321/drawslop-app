@@ -35,6 +35,12 @@ jobs:
         run: |
           case "$GITHUB_REF" in refs/tags/mac-v*) export VERSION=${GITHUB_REF#refs/tags/mac-v};; *) export VERSION=0.0.0;; esac
           tar xzf /tmp/parts.tgz -C /tmp; IR=/tmp/parts native/mac/build.sh
+      - name: The disk image has the app and its steps
+        run: |
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint /tmp/disk target/mac/Drawslop-mac.dmg
+          codesign --verify --strict /tmp/disk/Drawslop.app; diff -r target/mac/Drawslop.app /tmp/disk/Drawslop.app
+          [ "$(readlink /tmp/disk/Applications)" = /Applications ]; [ -s /tmp/disk/.DS_Store ]; [ -s /tmp/disk/Drawslop.app/Contents/Resources/background.tiff ]
+          hdiutil detach -quiet /tmp/disk
       - name: It draws and exports in its window
         run: native/mac/smoke.sh target/mac/Drawslop.app target/mac/smoke-intel
       - name: It updates itself
@@ -46,6 +52,7 @@ jobs:
         with:
           name: Drawslop-mac
           path: |
+            target/mac/Drawslop-mac.dmg
             target/mac/Drawslop-mac.zip
             target/mac/smoke-intel/*
   # A robot works at random, other things every time; what was on the screen has to be there when the drawing is opened again.
@@ -90,6 +97,6 @@ jobs:
         with: { path: in }
       - run: |
           V=${GITHUB_REF_NAME#mac-v}
-          mkdir out; find in -name Drawslop-mac.zip -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
+          mkdir out; find in \( -name Drawslop-mac.dmg -o -name Drawslop-mac.zip \) -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --draft --title "Drawslop $V for Mac (experimental)" --notes "See the page of this release."
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
