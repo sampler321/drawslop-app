@@ -1,0 +1,527 @@
+/// Live groups at work: the shapes that were made follow what was drawn, within the step that changed it. The same idea as with masks (tied.blood): what the shapes looked like is kept,
+/// and when that changed they are made anew. When something took a bite out of one that was made, the recipe goes and every shape stays as it is.
+namespace drawslop
+
+/// A group as it was when it was last right: its two kinds of shapes, and the step since which those that were made are in no earlier step, so they can be changed where they are.
+pub struct LiveNote { id: u64 = 0, by: u64 = 0, all: u64 = 0, firsts: Vec<u64> = [], copies: Vec<u64> = [], marks: u64 = 0, own: bool = false }
+/// rub: an eraser or the knife was at work. on: the bar is open, for the group `id` and part `at` of its recipe. hold: the handle in the hand, off: how far from the pen.
+/// ways: where the parts lie while they are changed; due: the shapes have yet to follow. mine and base: what was drawn, while the ring is made wider. seen and was: the colour of an outline,
+/// and the one that was in hand before.
+pub struct LiveDesk { notes: Vec<LiveNote> = [], rub: bool = false, on: bool = false, id: u64 = 0, at: u64 = 0, hold: u64 = 99, off: P = P {}, ways: Vec<Frame3> = [], due: bool = false, mine: Vec<u64> = [], base: Vec<Shape> = [], seen: Col = Col {}, was: Col = Col {}, tinting: bool = false
+    // Offset, Divide or Build was asked for a whole live group
+    bulk: bool = false
+    // How far everything was when it was last looked at, so a picture without news costs nothing, and whether something was put off until the hand lets go
+    at_made: u32 = 0, at_marks: u64 = 0, at_undo: u64 = 0, later: bool = true }
+/// More shapes than this, or points on the graphics card, only follow when the hand lets go.
+const LIVE_LIGHT: u64 = 200
+const LIVE_POINTS: u64 = 90000
+
+/// Whether a part of this recipe made the shape.
+fn made_by(s: Shape, v: Vec<Live>) -> bool {
+    for t in s.twin { for q in v { if q.key == t.key { return true } } }
+    false
+}
+/// What was drawn in this group, without what its recipe made.
+pub fn App.live_firsts(a: App, l: u64, g: u64) -> Vec<u64> {
+    let k: view Group = a.doc.layers[l].groups[g]
+    if k.live.len() == 0 { return k.items.clone() }
+    let v: Vec<u64> = []
+    for i in k.items { if !made_by(a.pool[i].sh, k.live) { v.push(i) } }
+    v
+}
+/// What its recipe made.
+pub fn App.live_copies(a: App, l: u64, g: u64) -> Vec<u64> {
+    let k: view Group = a.doc.layers[l].groups[g]
+    let v: Vec<u64> = []
+    if k.live.len() == 0 { return v }
+    for i in k.items { if made_by(a.pool[i].sh, k.live) { v.push(i) } }
+    v
+}
+/// The live group that is selected, with nothing else.
+pub fn App.live_group(a: App) -> Option<(u64, u64)> {
+    // Most drawings have none, and then nothing has to be looked through.
+    if !a.any_live() { return .None }
+    let q = a.sel_group() ?? return .None
+    if a.doc.layers[q.0].groups[q.1].live.len() > 0 { .Some(q) } else { .None }
+}
+fn App.any_live(a: App) -> bool {
+    for l in a.doc.layers { for g in l.groups { if g.live.len() > 0 { return true } } }
+    false
+}
+/// Where every part of the recipe lies now: the shapes it made carry that along. None when one of them has nothing left.
+fn App.live_ways(a: App, l: u64, g: u64) -> Option<Vec<Frame3>> {
+    let k: view Group = a.doc.layers[l].groups[g]
+    let out: Vec<Frame3> = []
+    for q in k.live {
+        let w: Option<Frame3> = .None
+        for i in k.items {
+            for t in a.pool[i].sh.twin { if t.key == q.key { w = .Some(t.way) } }
+            if w.is_some() { break }
+        }
+        out.push(w ?? return .None)
+    }
+    .Some(move out)
+}
+/// What is drawn of a live group is all there is to change: a tap on one that was made is about the first.
+pub fn App.live_first_of(a: App, id: u64) -> u64 {
+    if a.pool[id].sh.twin.len() == 0 { return id }
+    let l = a.layer_of(id) ?? return id
+    let g = a.doc.layers[l].group_with(id) ?? return id
+    if !made_by(a.pool[id].sh, a.doc.layers[l].groups[g].live) { return id }
+    let v = a.live_firsts(l, g)
+    let n = a.pool[id].sh.twin[0].of
+    if v.len() == 0 { id } else { v[if n < v.len() { n } else { 0 }] }
+}
+/// Single ones that were made are never selected by themselves.
+fn App.live_guard(mut a: App) {
+    if a.sel.len() == 0 || a.drag != .None && a.drag != .Ui { return }
+    let some = false
+    for i in a.sel { if a.pool[i].sh.twin.len() > 0 { some = true } }
+    if !some { return }
+    let on = a.ticked(a.sel)
+    for l in 0..a.doc.layers.len() { for g in 0..a.doc.layers[l].groups.len() {
+        let k: view Group = a.doc.layers[l].groups[g]
+        if k.live.len() == 0 || k.hide { continue }
+        let n: u64 = 0
+        for i in k.items { if on[i] { n += 1 } }
+        if n == 0 || n == k.items.len() { continue }
+        let out: Vec<u64> = []
+        for i in a.sel {
+            let f = if a.pool[i].sh.twin.len() > 0 && k.items.contains(i) { a.live_first_of(i) } else { i }
+            if !out.contains(f) { out.push(f) }
+        }
+        if out.len() != a.sel.len() || !same_ids(out, a.sel) {
+            a.sel = move out
+            a.nodes.clear()
+        }
+    } }
+}
+fn App.live_note(mut a: App, l: u64, g: u64, own: bool) {
+    let id = a.doc.layers[l].groups[g].id
+    let f = a.live_firsts(l, g)
+    let c = a.live_copies(l, g)
+    let n = LiveNote { id: id, by: sign_of(a, f, 11), all: sign_of(a, c, 13), marks: a.marks, own: own, firsts: move f, copies: move c }
+    a.lives.notes.retain { q => q.id != id }
+    a.lives.notes.push(move n)
+}
+/// After masks were worked out: what that changed is no news.
+fn App.live_note_all(mut a: App) {
+    for l in 0..a.doc.layers.len() { for g in 0..a.doc.layers[l].groups.len() { if a.doc.layers[l].groups[g].live.len() > 0 && !a.doc.layers[l].groups[g].hide {
+        let id = a.doc.layers[l].groups[g].id
+        let own = false
+        for q in a.lives.notes { if q.id == id { own = q.own && q.marks == a.marks && same_ids(q.copies, a.live_copies(l, g)) } }
+        a.live_note(l, g, own)
+    } } }
+}
+/// The recipe goes, the shapes stay.
+fn App.live_drop(mut a: App, l: u64, g: u64, why: str) {
+    let id = a.doc.layers[l].groups[g].id
+    a.doc.layers[l].groups[g].live.clear()
+    a.lives.notes.retain { q => q.id != id }
+    if a.lives.id == id { a.live_shut() }
+    a.changed = true
+    if !why.is_empty() { a.say(why) }
+}
+/// Makes the shapes of a group anew. ways: where the parts of its recipe lie. False when the recipe can't be followed.
+fn App.live_again(mut a: App, l: u64, g: u64, ways: Vec<Frame3>) -> bool needs { Host, std.tasks.Tasks } {
+    let firsts = a.live_firsts(l, g)
+    let old = a.live_copies(l, g)
+    let id = a.doc.layers[l].groups[g].id
+    let fs: Vec<Shape> = []
+    for i in firsts { fs.push(a.pool[i].sh.clone()) }
+    if fs.len() == 0 { return false }
+    a.live_fit(l, g, fs.len())
+    let ties = a.live_ties(firsts, old)
+    let bits = live_made(fs, a.doc.layers[l].groups[g].live, ways, mut ties) ?? return false
+    a.live_put(l, g, id, firsts, old, bits, ties)
+    true
+}
+/// Fewer of them, when something that was added makes them too many.
+fn App.live_fit(mut a: App, l: u64, g: u64, firsts: u64) {
+    while live_count(firsts, a.doc.layers[l].groups[g].live) > LIVE_MOST {
+        let most: u64 = 0
+        let at: u64 = 0
+        for k in 0..a.doc.layers[l].groups[g].live.len() {
+            let q = a.doc.layers[l].groups[g].live[k]
+            let n = if q.kind == L_MIRROR || q.kind == L_EDGE { 0 } else { if q.kind == L_BLEND { q.n } else { q.times() } }
+            if n > most {
+                most = n
+                at = k
+            }
+        }
+        if most < 3 { return }
+        let q = a.doc.layers[l].groups[g].live[at]
+        if q.kind == L_GRID && q.m > q.n { a.doc.layers[l].groups[g].live[at].m = q.m - 1 } else { a.doc.layers[l].groups[g].live[at].n = clampu(q.n, 2, 200) - 1 }
+    }
+}
+/// Numbers for the masks among the copies.
+fn App.live_ties(a: App, firsts: Vec<u64>, old: Vec<u64>) -> TieNos {
+    let t = TieNos {}
+    let any = false
+    for i in firsts { if a.pool[i].sh.gives.len() > 0 { any = true } }
+    if !any { return t }
+    let keep: Vec<u64> = []
+    for i in firsts {
+        keep.append_copy(a.pool[i].sh.gives)
+        keep.push(a.pool[i].sh.tied)
+    }
+    // What the last copies held among themselves.
+    let given: Vec<u64> = []
+    for i in old { for z in a.pool[i].sh.gives { if !keep.contains(z) && !given.contains(z) { given.push(z) } } }
+    for i in old { let z = a.pool[i].sh.tied
+        if z > 0 && given.contains(z) && !t.spare.contains(z) { t.spare.push(z) } }
+    for e in a.pool {
+        if e.sh.tied >= t.top { t.top = e.sh.tied + 1 }
+        for z in e.sh.gives { if z >= t.top { t.top = z + 1 } }
+    }
+    t
+}
+fn App.live_put(mut a: App, l: u64, g: u64, id: u64, firsts: Vec<u64>, old: Vec<u64>, bits: Vec<LiveBit>, ties: TieNos) needs { Host, std.tasks.Tasks } {
+    let v: Vec<Shape> = []
+    for e in bits { if !e.first { v.push(e.sh.clone()) } }
+    // Those that were made since the last step to undo are in no other step: they can be changed where they are.
+    let own = false
+    for q in a.lives.notes { if q.id == id { own = q.own && q.marks == a.marks && v.len() == old.len() && same_ids(q.copies, old) } }
+    let made: Vec<u64> = []
+    if own {
+        for k in 0..old.len() { a.pool[old[k]].sh = v[k].clone() }
+        a.rebuild_all(old)
+        made = old.clone()
+    } else { made = a.alloc_all(move v) }
+    // The whole group lies in one piece, where its lowest shape was.
+    let all: Vec<u64> = []
+    let n: u64 = 0
+    for e in bits { if e.first { all.push(firsts[e.of]) } else {
+        all.push(made[n])
+        n += 1
+    } }
+    let mine = a.ticked(a.doc.layers[l].groups[g].items)
+    let out: Vec<u64> = []
+    let put = false
+    for i in a.doc.layers[l].items {
+        if i >= mine.len() || !mine[i] {
+            out.push(i)
+            continue
+        }
+        if !put { out.append_copy(all) }
+        put = true
+    }
+    a.doc.layers[l].items = move out
+    // Selected as a whole it stays so.
+    let on = a.ticked(a.sel)
+    let whole = a.sel.len() > 0
+    for i in a.doc.layers[l].groups[g].items { if !on[i] { whole = false } }
+    if whole || old.len() > 0 {
+        let was = a.ticked(old)
+        a.sel.retain { i => i >= was.len() || !was[i] }
+        if whole { a.sel.append_copy(made) }
+    }
+    a.doc.layers[l].groups[g].items = move all
+    // What rubs out or smudges has to do with its own group only, or every copy would do it to what lies under them as well.
+    for i in firsts { if erases(a.pool[i].sh) || smears(a.pool[i].sh) { a.doc.layers[l].groups[g].own = true } }
+    // Masks that came along are as right as the first.
+    if ties.used.len() > 0 { a.ties.retain { t => !ties.used.contains(t.id) } }
+    a.soil(l)
+    a.nav_new = true
+    a.changed = true
+    a.live_note(l, g, true)
+}
+/// Looks whether something happened to a live group since the last picture. True when shapes were made anew.
+pub fn App.live_step(mut a: App) -> bool needs { Host, std.tasks.Tasks } {
+    if !a.any_live() {
+        a.lives.rub = false
+        if a.lives.on { a.live_shut() }
+        return false
+    }
+    if a.lift.on || a.merge.on || a.drag == .Erase || a.drag == .Trim || a.drag == .Ink { return false }
+    // Nor while one of those is still at it.
+    if a.pop == .Offset || a.build.on || a.reshape.wait.len() > 0 { return false }
+    let rub = a.lives.rub
+    a.lives.rub = false
+    let did = false
+    let news = rub || a.lives.later || a.lives.due || a.lives.notes.len() == 0 || a.made != a.lives.at_made || a.marks != a.lives.at_marks || a.undo.len() != a.lives.at_undo
+    if news {
+        a.lives.later = false
+        let ids: Vec<u64> = []
+        for l in a.doc.layers { for g in l.groups { if g.live.len() > 0 && !g.hide { ids.push(g.id) } } }
+        for id in ids { if a.live_look(id, rub) { did = true } }
+        a.lives.at_made = a.made
+        a.lives.at_marks = a.marks
+        a.lives.at_undo = a.undo.len()
+    }
+    a.lives.bulk = false
+    a.live_guard()
+    if a.lives.on {
+        // Only as long as that group is what is selected.
+        let open = false
+        if a.tool == .Select { if a.live_group() is .Some(q) { open = a.doc.layers[q.0].groups[q.1].id == a.lives.id && a.lives.at < a.doc.layers[q.0].groups[q.1].live.len() } }
+        if !open { a.live_shut() } else { a.live_tint() }
+    }
+    did
+}
+fn App.live_look(mut a: App, id: u64, rub: bool) -> bool needs { Host, std.tasks.Tasks } {
+    let (l, g) = a.group_at(id) ?? return false
+    let firsts = a.live_firsts(l, g)
+    let copies = a.live_copies(l, g)
+    let by = sign_of(a, firsts, 11)
+    let all = sign_of(a, copies, 13)
+    let note: Option<u64> = .None
+    for k in 0..a.lives.notes.len() { if a.lives.notes[k].id == id { note = .Some(k) } }
+    let gone = "Those are plain shapes now. Undo brings the live ones back"
+    let hand = a.down || a.drag != .None && a.drag != .Ui
+    // The hand let go of a handle or a slider, and they have yet to follow.
+    if a.lives.due && a.lives.id == id {
+        if hand {
+            a.lives.later = true
+            return false
+        }
+        a.lives.due = false
+        let w = a.lives.ways.clone()
+        if !a.live_again(l, g, w) { a.live_drop(l, g, gone) }
+        return true
+    }
+    let .Some(k) = note else {
+        // As it came, from a file or with a step back.
+        if firsts.len() == 0 || copies.len() == 0 { a.live_drop(l, g, "") } else { a.live_note(l, g, false) }
+        return false
+    }
+    if a.lives.notes[k].by == by && a.lives.notes[k].all == all { return false }
+    if firsts.len() == 0 || copies.len() == 0 {
+        a.live_drop(l, g, gone)
+        return false
+    }
+    // The whole of it is in the hand, or a window or a bar is at work on it: judged when that is done.
+    if a.drag != .None && a.drag != .Ui || a.bend.on || a.pop == .Tint || a.pop == .Simplify {
+        let on = a.ticked(a.sel)
+        for i in copies { if on[i] {
+            // What an eraser did meanwhile is not forgotten.
+            a.lives.later = true
+            if rub { a.lives.rub = true }
+            return false
+        } }
+    }
+    let ways = a.live_ways(l, g) ?? {
+        a.live_drop(l, g, gone)
+        return false
+    }
+    let fs: Vec<Shape> = []
+    for i in firsts { fs.push(a.pool[i].sh.clone()) }
+    let heavy = firsts.len() + copies.len() > LIVE_LIGHT || a.points_of(copies) > LIVE_POINTS
+    if hand && heavy {
+        a.lives.later = true
+        if rub { a.lives.rub = true }
+        return false
+    }
+    a.live_fit(l, g, fs.len())
+    let ties = a.live_ties(firsts, copies)
+    let .Some(bits) = live_made(fs, a.doc.layers[l].groups[g].live, ways, mut ties) else {
+        a.live_drop(l, g, gone)
+        return false
+    }
+    // Moved or coloured as a whole they are what they should be.
+    let same = bits.len() == firsts.len() + copies.len()
+    let n: u64 = 0
+    for e in bits { if same && !e.first {
+        if !looks_like(e.sh, a.pool[copies[n]].sh) { same = false }
+        n += 1
+    } }
+    if same {
+        a.live_note(l, g, false)
+        return false
+    }
+    let touched = !same_ids(a.lives.notes[k].copies, copies) || a.lives.notes[k].all != all
+    let same_firsts = a.lives.notes[k].by == by
+    // An eraser for the whole group, laid in it from outside.
+    let over = false
+    if a.within != .Some(id) { for i in firsts { if (erases(a.pool[i].sh) || a.lives.bulk) && !a.lives.notes[k].firsts.contains(i) && firsts.len() > a.lives.notes[k].firsts.len() { over = true } } }
+    if touched && (same_firsts || rub || a.lives.bulk) || over {
+        a.live_drop(l, g, gone)
+        return false
+    }
+    a.live_put(l, g, id, firsts, copies, bits, ties)
+    true
+}
+
+// ---- Making one
+fn App.live_key(a: App) -> u64 {
+    let n: u64 = 0
+    for l in a.doc.layers { for g in l.groups { for q in g.live { if q.key > n { n = q.key } } } }
+    for e in a.pool { for t in e.sh.twin { if t.key > n { n = t.key } } }
+    n + 1
+}
+/// What is selected as one group, made into one when it isn't yet. None when it can't be; why is said.
+fn App.live_home(mut a: App) -> Option<(u64, u64)> needs { Host, std.tasks.Tasks } {
+    if a.sel.len() == 0 {
+        a.say("Select something first")
+        return .None
+    }
+    if a.sel_shut() { return .None }
+    if a.sel_group() is .Some(q) { return .Some(q) }
+    for i in a.sel { if a.layer_of(i) is .Some(l) { if a.doc.layers[l].group_with(i) is .Some(g) { if a.doc.layers[l].groups[g].live.len() > 0 {
+        a.say("This is part of a group that repeats already. Leave the group first")
+        return .None
+    } } } }
+    if a.sel.len() > 1 {
+        a.group_sel()
+        return a.sel_group()
+    }
+    let id = a.sel[0]
+    let l = a.layer_of(id) ?? return .None
+    if a.doc.layers[l].group_with(id).is_some() {
+        a.say("This is in a group. Select the whole group, or ungroup it first")
+        return .None
+    }
+    a.mark()
+    let name = a.new_group_name()
+    let n = a.new_group_id()
+    a.doc.layers[l].groups.push(Group { id: n, name: move name, items: [id] })
+    a.cur = l
+    a.within = .None
+    a.nodes.clear()
+    a.sel_group()
+}
+/// Adds a part to the recipe of what is selected, and opens the bar for it.
+fn App.live_add(mut a: App, q0: Live, way: Frame3) needs { Host, std.tasks.Tasks } {
+    let before = a.undo.len()
+    let h = a.live_home() ?? return
+    if a.undo.len() == before { a.mark() }
+    let (l, g) = h
+    let ways = if a.doc.layers[l].groups[g].live.len() == 0 { [] } else { a.live_ways(l, g) ?? [] }
+    if ways.len() != a.doc.layers[l].groups[g].live.len() {
+        a.doc.layers[l].groups[g].live.clear()
+        ways.clear()
+    }
+    let q = Live { key: a.live_key(), ..q0 }
+    let was = a.doc.layers[l].groups[g].live.clone()
+    if live_count(a.live_firsts(l, g).len(), [q]) > LIVE_MOST {
+        a.live_undo(before)
+        return a.say("That is too much to repeat: $LIVE_MOST shapes is the most")
+    }
+    let id = a.doc.layers[l].groups[g].id
+    a.doc.layers[l].groups[g].live.push(q)
+    ways.push(way)
+    if !a.live_again(l, g, ways) {
+        a.doc.layers[l].groups[g].live = move was
+        a.live_undo(before)
+        return a.say("This can't be repeated")
+    }
+    a.one_step(before)
+    if a.tool != .Select { a.tool = .Select }
+    a.live_open(id, a.doc.layers[l].groups[g].live.len() - 1)
+}
+/// Takes back a step that came to nothing.
+fn App.live_undo(mut a: App, before: u64) {
+    if a.undo.len() <= before { return }
+    let sel = a.sel.clone()
+    a.do_undo()
+    if (try a.redo.pop()).ok() is .Some(_) {}
+    a.sel = move sel
+}
+/// The box that is seen of what is selected.
+fn App.live_box(a: App) -> (P, P) {
+    let b = a.sel_box()
+    if b.1.x < b.0.x { (P {}, pt(100.0, 100.0)) } else { b }
+}
+/// Where a new one goes, so that it shows what it does without anything touched.
+fn App.live_way(a: App, kind: u64, n: u64) -> Frame3 {
+    let (lo, hi) = a.live_box()
+    let c = lo.mix(hi, 0.5)
+    let w = fmax(hi.x - lo.x, 1.0)
+    let h = fmax(hi.y - lo.y, 1.0)
+    let big = fmax(w, h)
+    match kind {
+        // Right beside it, on the side where the page has most room.
+        L_MIRROR => {
+            let x = if hi.x + w > a.doc.far().x && lo.x - w >= a.doc.x { lo.x } else { hi.x }
+            let p = pt(x, c.y - big * 0.65)
+            let q = pt(x, c.y + big * 0.65)
+            Frame3 { a: p, b: q, c: p.add(q.sub(p).perp()) }
+        }
+        // So far from the middle that they stand beside each other.
+        L_RING => {
+            let r = fmax(w * 0.5 / std.f32.tan(3.1415927 / n.to_f32()) + h * 0.5, h * 0.6)
+            let m = pt(c.x, c.y + r)
+            Frame3 { a: m, b: m.add(pt(r, 0.0)), c: m.add(pt(0.0, r)) }
+        }
+        L_GRID => Frame3 { a: c, b: c.add(pt(w + big * 0.15, 0.0)), c: c.add(pt(0.0, h + big * 0.15)) }
+        _ => Frame3 {}
+    }
+}
+/// Shape, Repeat: a mirror picture at first; the bar has the other two.
+pub fn App.live_repeat(mut a: App) needs { Host, std.tasks.Tasks } {
+    let n: u64 = 0
+    if a.live_group() is .Some(q) { for z in a.doc.layers[q.0].groups[q.1].live { if z.repeats() { n += 1 } } }
+    if n > 1 { return a.say("This repeats twice over already") }
+    a.live_add(Live { kind: L_MIRROR, n: 2 }, a.live_way(L_MIRROR, 2))
+}
+/// Shape, Extra outline: a wider line under it, in white, or dark around something white.
+pub fn App.live_edge(mut a: App) needs { Host, std.tasks.Tasks } {
+    let n: u64 = 0
+    let grow: f32 = 0.0
+    let light = false
+    if a.live_group() is .Some(q) { for z in a.doc.layers[q.0].groups[q.1].live { if z.kind == L_EDGE {
+        n += 1
+        grow = z.grow
+        light = lightness(z.col) > 0.6
+    } } } else { for i in a.sel {
+        let s: view Shape = a.pool[i].sh
+        if lightness(if s.fill { s.fc } else { s.sc }) > 0.85 { light = true }
+    } }
+    if n > 7 { return a.say("Eight outlines is the most") }
+    let some = false
+    for i in a.sel { if !is_gap(a.pool[i].sh) && !erases(a.pool[i].sh) && !smears(a.pool[i].sh) && a.pool[i].sh.burn.len() == 0 { some = true } }
+    if a.sel.len() > 0 && !some { return a.say("There is nothing here to put an outline around") }
+    let (lo, hi) = a.live_box()
+    let by = if grow > 0.0 { grow } else { clampf(fmin(hi.x - lo.x, hi.y - lo.y) * 0.06, 2.0, 40.0) }
+    a.live_add(Live { kind: L_EDGE, grow: std.f32.round(by * 2.0) * 0.5, col: if light { rgb(0x1b1d24) } else { rgb(0xffffff) } }, Frame3 {})
+}
+/// Shape, Blend: steps between two shapes.
+pub fn App.live_blend(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.live_group() is .Some(q) { for z in a.doc.layers[q.0].groups[q.1].live { if z.kind == L_BLEND { return a.live_open(a.doc.layers[q.0].groups[q.1].id, 0) } } }
+    if a.sel.len() != 2 || a.live_group().is_some() { return a.say("Select two shapes, and the steps between them are made") }
+    let v = a.sel_in_order()
+    if v.len() != 2 { return }
+    let why = no_blend(a.pool[v[0]].sh, a.pool[v[1]].sh)
+    if !why.is_empty() { return a.say(why) }
+    a.live_add(Live { kind: L_BLEND, n: 5 }, Frame3 {})
+}
+/// The recipe goes: all that was made stays, as shapes like any other.
+pub fn App.live_bake(mut a: App) {
+    let .Some(q) = a.live_group() else { return }
+    a.mark()
+    a.live_drop(q.0, q.1, "Plain shapes now, in a group")
+}
+/// Takes one part of the recipe away, with what it made.
+pub fn App.live_less(mut a: App, k: u64) needs { Host, std.tasks.Tasks } {
+    let .Some(q) = a.live_group() else { return }
+    let (l, g) = q
+    if k >= a.doc.layers[l].groups[g].live.len() { return }
+    let .Some(ways) = a.live_ways(l, g) else { return }
+    a.mark()
+    a.styling = false
+    if a.doc.layers[l].groups[g].live.len() == 1 {
+        let old = a.live_copies(l, g)
+        let firsts = a.live_firsts(l, g)
+        a.swap_all(old, Vec.filled(old.len(), []))
+        a.live_drop(l, g, "")
+        a.sel = move firsts
+        // One shape by itself was no group before.
+        if a.doc.layers[l].groups[g].items.len() == 1 && a.doc.layers[l].groups[g].said.len() == 0 { let _ = a.doc.layers[l].groups.remove(g) ?? Group {} }
+        a.nav_new = true
+        return
+    }
+    let _ = a.doc.layers[l].groups[g].live.remove(k) ?? Live {}
+    let _ = ways.remove(k) ?? Frame3 {}
+    // What that part made has no part in the recipe any more, and goes as well.
+    let id = a.doc.layers[l].groups[g].id
+    let was = a.doc.layers[l].groups[g].items.clone()
+    let out: Vec<u64> = []
+    for i in was { if a.pool[i].sh.twin.len() > 0 && !made_by(a.pool[i].sh, a.doc.layers[l].groups[g].live) { out.push(i) } }
+    a.swap_all(out, Vec.filled(out.len(), []))
+    let off = a.ticked(out)
+    a.sel.retain { i => !off[i] }
+    if a.group_at(id) is .Some(z) {
+        if !a.live_again(z.0, z.1, ways) { a.live_drop(z.0, z.1, "") }
+        a.lives.at = if k > 0 { k - 1 } else { 0 }
+    }
+}

@@ -219,12 +219,14 @@ pub fn App.keep_group(mut a: App, g: u64) needs { std.sys.Fs } { if g == 5 { a.k
 pub struct Crate { path: str = "", name: str = "", why: str = "", file: Option<BrushFile> = .None, left: u64 = 0, own: bool = false, abr: Option<AbrKit> = .None }
 pub fn open_crate(path: str, data: str) -> Crate needs { std.sys.Fs, std.tasks.Tasks } {
     let c = Crate { path: path.clone(), name: file_name(path) }
-    if path.ends_with(".slopbrush") {
+    if path.lower().ends_with(".slopbrush") {
         let .Some(t) = (try std.sys.Fs.read_text(path)).ok() else { return Crate { why: "Could not read that file", ..c } }
         let .Some(f) = read_set(t) else { return Crate { why: "That is not a brush file", ..c } }
         return Crate { file: .Some(f), own: true, ..c }
     }
-    if path.ends_with(".abr") || path.ends_with(".ABR") { return Crate { abr: .Some(abr_import(path, data)), ..c } }
+    if path.lower().ends_with(".abr") { return Crate { abr: .Some(abr_import(path, data)), ..c } }
+    // Procreate's are zips, whatever they are called by now.
+    if zip_file(path) || is_procreate(path) { return Crate { abr: .Some(procreate_import(path, data)), ..c } }
     let .Some(d) = (try std.sys.Fs.read(path)).ok() else { return Crate { why: "Could not read that file", ..c } }
     let .Some(t) = ai_text(d) else { return Crate { why: "No Illustrator data in that file. Save it from Illustrator with editing kept on.", ..c } }
     if t.len() == 0 { return Crate { why: "That library is too big to bring in", ..c } }
@@ -252,35 +254,61 @@ pub fn App.unload(mut a: App, c: Crate) -> str needs { std.sys.Fs } {
     keep_set(a, g)
     if c.left > 0 { "$n brushes added as ${a.group_name(g)}, ${c.left} could not be read" } else { "$n brushes added as ${a.group_name(g)}" }
 }
-/// A Photoshop library becomes one set per folder in it.
+/// A library of Photoshop or Procreate becomes one set per folder in it.
 fn App.unload_abr(mut a: App, k: AbrKit, name: str) -> str needs { std.sys.Fs } {
     if k.sets.len() == 0 { return if k.why.is_empty() { "No brushes found in that file" } else { k.why.clone() } }
     let l = a.unstow([], k.tips, k.grains)
     let n: u64 = 0
     let first: u64 = 0
     for s in k.sets {
-        let called = set_name(if k.sets.len() == 1 || s.name.is_empty() || s.name == name { name.clone() } else { "$name - ${s.name}" })
-        let g = a.fresh_group(called)
+        // A set of Procreate has its name inside; the file is often called something else by now. Loose brushes come together in one set.
+        let inside = k.app == "Procreate"
+        let called = if inside { safe_name(if s.name.is_empty() { name.clone() } else { s.name.clone() }) } else { set_name(if k.sets.len() == 1 || s.name.is_empty() || s.name == name { name.clone() } else { "$name - ${s.name}" }) }
+        let old = if inside && s.name == IMPORTED { a.set_called(IMPORTED) } else { Option<u64>.None }
+        let g = old ?? a.fresh_group(called)
         for q in s.presets { a.presets.push(Preset { name: q.name.clone(), group: g, b: homed(leaning(q.name, a.tip_sides(l.fix(q.b)))), ink: q.ink, med: q.med }) }
         n += s.presets.len()
-        g = a.same_again(g, called)
+        if old is .Some(_) { a.no_doubles(g, s.presets.len()) } else { g = a.same_again(g, called) }
         if first == 0 { first = g }
         keep_set(a, g)
     }
     a.group = first
     a.show_set(first)
     let sets = if k.sets.len() > 1 { " in ${k.sets.len()} sets" } else { "" }
-    let out = "$n Photoshop brushes added$sets"
+    let out = "$n ${k.app} ${if n == 1 { "brush" } else { "brushes" }} added$sets"
     if k.partly > 0 { out = "$out, ${k.partly} not exactly as there" }
     if k.same > 0 { out = "$out, ${k.same} copies skipped" }
     let left = k.lost + k.other
     if left > 0 { out = "$out, $left left out" }
+    if k.app == "Procreate" { out = "$out. Check that the maker allows use in other apps" }
     // Which brushes, and what is different about them, goes in a file next to the sets.
     if !a.data.is_empty() && k.partly + left > 0 {
-        let no = "Left out: ${k.other} for tools this app does not have, ${k.lost} whose tip is missing from the file\n"
+        let no = if k.app == "Procreate" { "Left out: $left that could not be read\n" } else { "Left out: ${k.other} for tools this app does not have, ${k.lost} whose tip is missing from the file\n" }
         let _ = try std.sys.write_text("${a.data}/Brushes/${set_name(name)} - import notes.txt", "$out\n\n${if left > 0 { no } else { "" }}${k.notes}")
     }
     out
+}
+/// The set with this name, if it is there.
+fn App.set_called(a: App, name: str) -> Option<u64> {
+    for i in 0..a.sets.len() { if same_name(a.sets[i], name) { return .Some(6 + i) } }
+    .None
+}
+/// Takes those of the last `n` brushes of a group away that were in it already.
+fn App.no_doubles(mut a: App, g: u64, n: u64) {
+    let was: Map<u64, u64> = Map.new()
+    let keep: Vec<Preset> = []
+    let from = a.presets.len() - n
+    for i in 0..a.presets.len() {
+        let p = a.presets[i].clone()
+        if p.group == g {
+            let mark = mark_of(std.json.encode(Preset { group: 0, ..p.clone() }))
+            if i >= from && was.lookup(mark) is .Some(_) { continue }
+            was.insert(mark, 1)
+        }
+        keep.push(p)
+    }
+    a.presets = move keep
+    a.shelf_rev += 1
 }
 /// A name that can also be a file.
 fn set_name(s: str) -> str {

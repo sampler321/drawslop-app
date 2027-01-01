@@ -10,11 +10,11 @@ run() { HOME="$T/home" DS_DATA="$T/data" DS_SIZE=1280x800x1 DS_SCRIPT="$1" DS_DI
 mkdir -p "$T/home" "$T/data"; run "$T/draw.txt"
 # Closed: the picture the next start begins with is there, whole.
 L="$T/data/Previews/$(sed 's/.*"pic":"\([^"]*\)".*/\1/' "$T/data/Previews/last.json" 2>/dev/null)"; [ -f "$L" ] && [ -s "$L" ] || { ls -l "$T/data/Previews"; echo "no picture for the next start"; exit 1; }
-for f in "png 894 129 441" "svg 1140 129 418" "slop 1140 179 279"; do
+for f in "png 894 129 441" "psd 1064 179 441" "svg 1140 129 418" "slop 1140 179 279"; do
     set -- $f; { echo "wait 1500"; tap 1208 26; tap 1019 205; tap "$2" "$3"; tap 1017 "$4"; echo "wait 9000"; } > "$T/e.txt"; run "$T/e.txt" "$O/out.$1"
 done
 # Names in other scripts: two brush sets, whose letters the system's own fonts have to give. letters.png is to be looked at.
 mkdir -p "$T/data/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$T/data/Brushes/$n.slopbrush"; done
 { echo "wait 3000"; tap 410 26; echo "wait 1500"; tap 200 310; echo "wait 1000"; echo "snap $O/letters.png"; echo "wait 800"; } > "$T/l.txt"; run "$T/l.txt" ""
 size() { [ "$(wc -c < "$O/$1" 2>/dev/null || echo 0)" -gt "$2" ] || { ls -l "$O"; cat "$O/log.txt"; echo "$1 is missing or empty"; exit 1; }; echo "$1 $(wc -c < "$O/$1")"; }
-size drawn.png 100000; size out.png 300000; size out.svg 20000; size out.slop 3000
+size drawn.png 100000; size out.png 300000; size out.psd 300000; size out.svg 20000; size out.slop 3000

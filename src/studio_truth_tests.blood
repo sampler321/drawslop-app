@@ -1,0 +1,255 @@
+/// The Studio tells the truth: what it shows does something for the brush in hand, and looking changes nothing.
+namespace drawslop
+
+fn studio_desk(b: Brush) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.w = 1280.0
+    a.h = 2600.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.presets = presets()
+    a.brush = homed(b)
+    a.sync_dirty()
+    a.reset()
+    a.studio = true
+    a.build_ui()
+    a.build_ui()
+    a
+}
+/// Everything a stroke with this brush gives the graphics card: where its paint lies, and its rows.
+fn studio_paints(mut a: App, b: Brush) -> str {
+    let q: Vec<S> = []
+    for k in 0..60u64 {
+        let u = k.to_f32()
+        let f = 0.5 + 0.45 * std.f32.sin(u * 0.2)
+        q.push(S { p: pt(300.0 + u * 9.0, 300.0 + 80.0 * std.f32.sin(u * 0.1)), w: b.width_at(f), f: f, t: pt(0.5 * std.f32.sin(u * 0.1), 0.6), v: 0.3 })
+    }
+    let m = Mesh {}
+    stroke_mesh(mut m, q, b, false, SLOTS.to_u32() + 1, 77, a.art)
+    let h: u64 = 1469598103
+    for v in m.v { for x in [v.x, v.y, v.u, v.v, v.a, v.w, v.t, v.s.to_f32()] { h = (h * 31 + std.f32.round((x + 9000.0) * 500.0).to_u64()) % 1000000007 } }
+    a.brush_rows(SLOTS + 1, rgb(0x336699), rgb(0xcc2211), b, 0.3, new_lie(b, pt(300.0, 300.0), 0.3))
+    let s = "$h ${m.v.len()} ${b.opacity}"
+    for g in m.segs { s = "$s ${g.row} ${g.kind}" }
+    for i in 0..ROWS - 1 {
+        let g = a.table[SLOTS + 1 + i]
+        for x in [g.r0, g.g0, g.b0, g.a0, g.r1, g.g1, g.b1, g.a1, g.mat, g.scale, g.amount, g.angle, g.soft, g.rough, g.follow, g.seed] { s = "$s $x" }
+    }
+    s
+}
+/// What is worked into the line while the pen is down.
+fn studio_by_hand(id: u64) -> bool { id == 722 || id == 723 || id == 733 || id == 734 }
+/// What only works where wet paint meets other wet paint, which is not looked at here: how wet live water is, and how much live oil mixes. A new setting of that kind belongs in this list.
+fn studio_by_pool(b: Brush, id: u64) -> bool { b.mode == MODE_WATER && id == 725 || b.mode == MODE_OIL && id == 726 }
+/// What only opens, chooses a page, asks for a file or puts away.
+fn studio_no_setting(id: u64) -> bool { id == 0 || id < 100 || id == 700 || id == 701 || id >= 797 && id <= 798 || id >= 810 && id < 820 || id >= 1000 && id < 1030 || id >= T_PAGES && id < T_PAGES + 14 || id >= T_STEER && id < T_STEER + 11 }
+/// Every control on the open page, by looking what lies under the pointer.
+fn studio_controls(mut a: App) -> Vec<(u64, Zone)> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let v: Vec<(u64, Zone)> = []
+    a.hover = true
+    let right = a.w - 60.0
+    let x0 = right - a.studio_w() + 8.0
+    for c in 0..4u64 {
+        let y = a.top() + 70.0
+        while y < a.h - 20.0 {
+            a.mouse = pt(x0 + 60.0 + c.to_f32() * (right - x0) * 0.24, y)
+            a.build_ui()
+            let id = a.tell.id
+            if id > 0 {
+                let old = false
+                for e in v { if e.0 == id { old = true } }
+                if !old { v.push((id, a.tell.box)) }
+                // On to what comes below it.
+                if c == 0 { y = fmax(a.tell.box.y + a.tell.box.h, y) }
+            }
+            y += if c == 0 { 9.0 } else { 17.0 }
+        }
+    }
+    v
+}
+fn studio_press(mut a: App, at: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.mouse = at
+    a.press = true
+    a.down = true
+    a.build_ui()
+    a.press = false
+    a.down = false
+    a.rel = true
+    a.build_ui()
+    a.rel = false
+    a.hot = 0
+    a.build_ui()
+}
+/// The controls of this brush that change it, but nothing of what it paints.
+fn studio_liars(b: Brush) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let bad = ""
+    let a = studio_desk(b)
+    let home = a.brush
+    let n: u64 = 0
+    for page in studio_pages(home, false) {
+        // A list of rows that fold open is looked at with each of them open.
+        for open in 0..(if page == 5 && home.dab.ps.is_some() && home.mode == MODE_DAB { 12u64 } else { 1 }) {
+            a.page = page
+            a.steer_open = open
+            a.brush = home
+            a.build_ui()
+            a.build_ui()
+            for e in studio_controls(mut a) {
+                if studio_no_setting(e.0) || studio_by_hand(e.0) || studio_by_pool(home, e.0) { continue }
+                let moved = false
+                let told = false
+                for u in [0.15f32, 0.5, 0.85] {
+                    a.page = page
+                    a.steer_open = open
+                    a.brush = home
+                    a.pop = .None
+                    a.build_ui()
+                    let was = studio_paints(mut a, home)
+                    studio_press(mut a, pt(e.1.x + e.1.w * u, e.1.y + fmin(e.1.h * 0.7, 29.0)))
+                    if std.json.encode(a.brush) == std.json.encode(home) { continue }
+                    moved = true
+                    if studio_paints(mut a, a.brush) != was { told = true }
+                }
+                if moved { n += 1 }
+                if moved && !told { bad = "$bad ${page_name(home, page)}/${e.0}" }
+            }
+        }
+    }
+    if n < 6 { bad = "$bad only $n found" }
+    bad
+}
+/// A brush from Photoshop in which every setting is at work.
+fn busy_ps() -> Brush {
+    let c = Ctl { c: 2, jit: 0.3, min: 0.2 }
+    let o = PsTip { scat: 0.5, sc: Ctl { c: 2 }, cnt: c }
+    let p = Ps { size: c, ang: c, rnd: c, op: c, fl: c, dep: c, wet: c, mix: c, fgbg: c, hue: 0.2, sat: 0.2, bri: 0.2, fx: true, a: o, b: o }
+    Brush { mode: MODE_DAB, size: 40.0, min_size: 1.0, curve: 1.5, dab: Dab { main: Tip { tip: 2, spacing: 0.3, flow: 0.6, round: 0.5, count: 3.0, grain: 2 }, dual: 1, second: Tip { tip: 4, spacing: 0.3, round: 0.8, count: 2.0 }, ps: .Some(p) } }
+}
+fn busy_dab(tool: u64) -> Brush {
+    let t = Tip { tip: 2, spacing: 0.3, flow: 0.6, round: 0.5, count: 3.0, grain: 2, side: 0.3 }
+    Brush { mode: MODE_DAB, size: 40.0, min_size: 0.3, curve: 1.5, press_op: 0.4, dab: Dab { main: t, dual: 1, second: t, p_flow: 0.5, load: 0.6, tool: tool } }
+}
+test "a Photoshop brush has no slider that does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        assert studio_liars(busy_ps()) == ""
+    }
+}
+test "a round Photoshop brush that mixes has no slider that does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let b = busy_ps()
+        let p = b.dab.ps ?? Ps {}
+        b.dab.tool = 2
+        b.dab.load = 0.6
+        b.dab.ps = .Some(Ps { a: PsTip { hard: 0.5, ..p.a }, ..p })
+        assert studio_liars(b) == ""
+    }
+}
+test "our own textured brush has no slider that does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert studio_liars(busy_dab(0)) == "" }
+}
+test "a smudging brush has no slider that does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert studio_liars(busy_dab(1)) == "" }
+}
+test "live paint, lines and stamps have no slider that does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let b = Brush { size: 40.0, min_size: 0.3, curve: 1.5, round: 0.4, press_op: 0.4, look: Look { mat: 2, rough: 0.2 } }
+        let bad = ""
+        for m in [MODE_WATER, MODE_OIL, MODE_RIBBON, MODE_STAMP] {
+            bad = "$bad${studio_liars(Brush { mode: m, tip: if m == MODE_STAMP { 2 } else { 0 }, ..b })}"
+        }
+        assert bad == ""
+    }
+}
+test "looking at a brush in the Studio leaves it as it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let odd = busy_ps()
+        odd.dab.main.count = 2.5
+        odd.dab.main.bright = 0.1
+        odd.dab.main.contrast = -0.37
+        odd.dab.second.count = 1.3
+        odd.dab.ps = .Some(Ps { size: Ctl { c: 4, n: 7.5, min: 0.1 }, ang: Ctl { c: 5 }, pur: 0.3, ..(odd.dab.ps ?? Ps {}) })
+        let own = busy_dab(0)
+        own.dab.main.bright = 0.1
+        own.dab.main.count = 1.7
+        own.dab.v_size = 0.3
+        let list: Vec<Brush> = [odd, own, Brush { mode: MODE_PATTERN, tip: 99, count: 2.2 }, Brush { mode: MODE_STAMP, count: 2.2, spacing: 0.0 }, Brush { mode: 6 }]
+        for p in presets() { list.push(p.b) }
+        let a = studio_desk(list[0])
+        for b in list {
+            let was = std.json.encode(homed(b))
+            for page in 0..16u64 {
+                a.brush = homed(b)
+                a.page = page
+                a.steer_open = page % 12
+                a.build_ui()
+                assert std.json.encode(a.brush) == was
+            }
+        }
+    }
+}
+test "each type of brush keeps the size, and the way back loses nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_desk(Brush {})
+        let b = homed(Brush { size: 33.0, smooth: 0.8, stab: 0.4 })
+        for m in [MODE_RIBBON, MODE_STAMP, MODE_ART, MODE_PATTERN, MODE_DAB, MODE_WATER, MODE_OIL] {
+            let q = a.retyped(b, m)
+            assert q.mode == m && q.size == 33.0 && q.smooth == 0.8 && q.stab == 0.4
+            assert TYPE_NAMES[q.type_no()].len() > 0
+        }
+        assert a.retyped(b, MODE_WATER).look.mat == 5 && a.retyped(b, MODE_OIL).look.mat == 6
+        assert a.retyped(b, MODE_DAB).dab.main.tip == start_brush("Rough Inker").dab.main.tip
+        let ps = homed(busy_ps())
+        assert std.json.encode(a.retyped(a.retyped(ps, MODE_RIBBON), MODE_DAB)) == std.json.encode(ps)
+        assert a.retyped(a.retyped(ps, MODE_OIL), MODE_DAB).dab.ps.is_some()
+    }
+}
+test "a tap on a type gives that type, and the page stays open" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_desk(Brush { size: 21.0 })
+        a.page = 4
+        a.build_ui()
+        for to in [(709u64, MODE_DAB), (760, MODE_RIBBON), (T_LIVE, MODE_WATER), (T_LIVE_OIL, MODE_OIL), (763, MODE_PATTERN), (761, MODE_STAMP)] {
+            let hit = false
+            for e in studio_controls(mut a) { if e.0 == to.0 {
+                studio_press(mut a, pt(e.1.x + e.1.w * 0.5, e.1.y + e.1.h * 0.5))
+                hit = true
+            } }
+            assert hit && a.brush.mode == to.1 && a.brush.size == 21.0
+            assert page_name(a.brush, page_shown(studio_pages(a.brush, false), a.page)) == "Type"
+        }
+    }
+}
+test "strokes that are held inside something do not become water, and chosen strokes show nothing that is long done" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_desk(Brush {})
+        let id = a.add(Shape { paths: [poly_path([pt(10.0, 10.0), pt(300.0, 40.0)])], stroke: true, atop: true, brush: homed(Brush { size: 20.0 }) })
+        a.tool = .Select
+        a.sel = [id]
+        assert !a.can_pour()
+        a.page = 4
+        a.build_ui()
+        for to in [(T_LIVE, MODE_OIL), (T_LIVE_WATER, MODE_OIL)] {
+            for e in studio_controls(mut a) { if e.0 == to.0 { studio_press(mut a, pt(e.1.x + 30.0, e.1.y + 20.0)) } }
+            assert a.pool[a.sel[0]].sh.brush.mode == to.1
+        }
+        for page in [0u64, 1] {
+            a.page = page
+            a.build_ui()
+            a.build_ui()
+            for e in studio_controls(mut a) { assert !studio_by_hand(e.0) }
+        }
+    }
+}
+test "the page that is open is one the brush has" {
+    for m in 0..9u64 { for want in [0u64, 4, 5, 6, 12, 13, 99] { for fill in [false, true] {
+        let v = studio_pages(Brush { mode: m }, fill)
+        let on = page_shown(v, want)
+        let has = false
+        for i in v { if i == on { has = true } }
+        assert has
+    } } }
+    assert page_shown(studio_pages(Brush { mode: MODE_OIL }, false), 5) == 6
+    assert steer_note(1, Ctl { c: 5 }) == "Turning the pen, not here"
+    assert steer_note(0, Ctl { jit: 0.2 }) == "20% random" && steer_note(0, Ctl {}) == "Off"
+}

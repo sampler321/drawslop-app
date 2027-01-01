@@ -36,7 +36,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     /** started: a screen was made in this process. begun: native code runs. now: the newest screen. */
     static boolean started, begun;
     static Main now;
-    static final String[] EXT = {"slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai"};
+    static final String[] EXT = {"slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai", "psd", "ttf", "ase"};
     Canvas_ view;
     File docs;
 
@@ -301,7 +301,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     static volatile boolean asking, picking; // picking: in a screen of Android's, which outlives ours
     void reply(String path) { if (!asking) return; asking = picking = false; answer(path); }
     void ask(int kind, String name) { asking = true; runOnUiThread(() -> { if (!asking) return; if (now.isDestroyed()) reply(null); else now.asked(kind, name); }); }
-    void asked(int kind, String name) { if (kind == 0 || kind == 2 || kind == 3 || kind == 6 || kind >= 8) save(EXT[kind], name.isEmpty() ? "Untitled" : name); else open(kind); }
+    void asked(int kind, String name) { if (kind == 0 || kind == 2 || kind == 3 || kind == 6 || kind >= 8 && kind < 12) save(EXT[kind], name.isEmpty() ? "Untitled" : name); else open(kind); }
     void save(String ext, String was) {
         EditText f = new EditText(this); f.setText(was); f.setSingleLine(); f.setSelectAllOnFocus(true);
         FrameLayout box = new FrameLayout(this); int q = (int) (20 * getResources().getDisplayMetrics().density); box.setPadding(q, q / 2, q, 0); box.addView(f);
@@ -346,7 +346,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     void late(int kind, Uri u) {
         new Thread(() -> {
             String n = files.name(u).toLowerCase(Locale.ROOT);
-            boolean sure = kind == 1 || kind == 4 && n.endsWith(".svg") || kind == 7 && (n.endsWith(".slopbrush") || n.endsWith(".abr") || n.endsWith(".ai"));
+            boolean sure = kind == 1 || kind == 4 && n.endsWith(".svg") || kind == 7 && (n.endsWith(".slopbrush") || n.endsWith(".brush") || n.endsWith(".brushset") || n.endsWith(".brushlibrary") || n.endsWith(".abr") || n.endsWith(".ai"));
             String p = !sure ? null : kind == 1 ? files.reach(u) : files.fetch(u); if (p != null) { hand(p); return; } // a drawing is saved back to where it was picked
             runOnUiThread(() -> Toast.makeText(this, sure ? "Could not read that file" : "Android closed Drawslop while you were choosing. Your drawing is still here; please choose the file again.", Toast.LENGTH_LONG).show());
         }).start();
@@ -369,6 +369,28 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             send.setClipData(android.content.ClipData.newUri(getContentResolver(), f.getName(), u));
             runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
         } catch (Exception e) { failed(f.getName() + " could not be shared. Is the tablet full?", e); }
+    }
+    /** The clipboard. Android has no number for what is on it, but says when it was put there. Runs on the native thread. */
+    static long clipMine = -1;
+    static long clipAt(ClipboardManager m) { android.content.ClipDescription d = m.getPrimaryClipDescription(); return d == null ? 0 : d.getTimestamp(); }
+    static boolean isSvg(String s) { String t = s.substring(0, Math.min(s.length(), 4000)).trim(); return t.startsWith("<") && t.contains("<svg"); }
+    String clip(int how, String path) {
+        try {
+            ClipboardManager m = getSystemService(ClipboardManager.class);
+            if (how == 0) { clipMine = clipAt(m); return null; }
+            if (how == 2) {
+                File d = new File(docs, "Shared"); d.mkdirs(); File f = new File(d, "copied.png"); try (InputStream i = new FileInputStream(path)) { copy(i, f); }
+                Uri u = publish(f); f.delete(); m.setPrimaryClip(android.content.ClipData.newUri(getContentResolver(), "Drawslop", u)); clipMine = clipAt(m); return "yes";
+            }
+            if (!m.hasPrimaryClip() || clipAt(m) == clipMine) return null;
+            android.content.ClipData c = m.getPrimaryClip(); if (c == null || c.getItemCount() == 0) return null;
+            android.content.ClipData.Item i = c.getItemAt(0); CharSequence s = i.getText();
+            if (s != null && isSvg(s.toString())) { File f = new File(path, "pasted.svg"); try (OutputStream o = new FileOutputStream(f)) { o.write(s.toString().getBytes("UTF-8")); } return f.getPath(); }
+            Uri u = i.getUri(); if (u == null || !"content".equals(u.getScheme())) return null;
+            String k = getContentResolver().getType(u); if (k == null || !k.startsWith("image/")) return null;
+            File f = new File(path, k.startsWith("image/svg") ? "pasted.svg" : k.equals("image/png") ? "pasted.png" : "pasted.jpg");
+            try (InputStream n = getContentResolver().openInputStream(u)) { copy(n, f); } return f.getPath();
+        } catch (Exception e) { Log.w("drawslop", e); return null; }
     }
     void failed(String s, Exception e) { Log.w("drawslop", e); runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show()); }
     /** Puts a copy where other apps and the Files app find it: Download, Drawslop. The same name replaces the copy made before, unless that was renamed,

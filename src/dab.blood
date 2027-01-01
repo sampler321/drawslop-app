@@ -48,7 +48,6 @@ pub struct Dab {
 pub const SMEAR_STEP: f32 = 0.0333
 pub const DOES: [str; 4] = ["Paint", "Smudge", "Mix", "Erase"]
 /// Layer blend modes first, then those only a stroke has.
-pub const S_BLENDS: [str; 18] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Color dodge", "Color burn", "Soft light", "Difference", "Hue & color", "Luminosity", "Hard light", "Linear burn", "Linear dodge", "Dissolve", "Behind", "Clear"]
 /// Whether its dabs differ in colour.
 pub fn Dab.dapples(d: Dab) -> bool { d.hue > 0.0 || d.sat > 0.0 || d.light > 0.0 || d.mix > 0.0 }
 pub fn Dab.stroke_blend(d: Dab) -> u64 { if d.tool == 3 { 17 } else { d.blend } }
@@ -68,9 +67,9 @@ fn tip_row(t: Tip, d: Dab, slice: f32, size: f32, seed: f32, new: bool) -> GShap
         mat: t.gangle, scale: d.bleed, amount: seed, angle: t.build, soft: d.hue, rough: d.sat, follow: d.light, seed: d.mix
     }
 }
-/// Where a brush's tiles live on the graphics card: tip, dual tip, grain, dual grain (-1 none), the grain's own size, and tip_grow() of both tips.
+/// Where a brush's tiles live on the graphics card: tip, dual tip, grain, dual grain (-1 none), the grain's own size, and tip_grow() of both tips. plain: a grain that is never mixed with a turned copy of itself.
 @derive(Copy)
-pub struct Tiles { tip: f32 = 0.0, tip2: f32 = 0.0, grain: f32 = -1.0, grain2: f32 = -1.0, nw: f32 = 512.0, nh: f32 = 512.0, px: f32 = 1.0, px2: f32 = 1.0 }
+pub struct Tiles { tip: f32 = 0.0, tip2: f32 = 0.0, grain: f32 = -1.0, grain2: f32 = -1.0, nw: f32 = 512.0, nh: f32 = 512.0, px: f32 = 1.0, px2: f32 = 1.0, plain: bool = false, plain2: bool = false }
 /// The extra rows behind a dab stroke's colours.
 pub fn dab_rows(b: Brush, at: Tiles, seed: f32) -> [GShape; 4] {
     let d = b.dab
@@ -80,10 +79,12 @@ pub fn dab_rows(b: Brush, at: Tiles, seed: f32) -> [GShape; 4] {
     let least = if new { 0.0001 } else { 0.5 }
     let one = tip_row(d.main, d, at.tip, b.size, seed, new)
     one.g0 = at.grain
+    if at.plain { one.r1 = d.p_grain + 10.0 }
     if b.best_dab() { one.angle = -1.0 }
     let finish = GShape { r0: d.wet, g0: d.burnt, b0: d.gran, a0: d.relief, r1: d.dual.to_f32(), g1: d.p_dark, b1: 1.0 / fmax(d.main.gscale, if new { 0.00001 } else { 0.05 }), a1: fmax(b.size * 0.07, 0.4 * u) }
     let two = tip_row(d.second, Dab { p_grain: d.p_grain }, at.tip2, b.size, seed + 0.31, new)
     two.g0 = at.grain2
+    if at.plain2 { two.r1 = d.p_grain + 10.0 }
     // Cells across what a mixing brush carries, and how many of them one canvas unit is.
     let wide = b.size * d.main.size * (if d.ps is .Some(_) { 1.0 } else { 1.0 + d.t_size }) * 1.1
     // Powers of two, so brushes of similar size share one grid.

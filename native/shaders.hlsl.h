@@ -113,11 +113,18 @@ static const char *HLSL_BLEND = R"X(
 float lum(float3 c){return dot(c,float3(.3,.59,.11));}
 float3 clipc(float3 c){float l=lum(c),n=min(c.r,min(c.g,c.b)),x=max(c.r,max(c.g,c.b));if(n<0)c=l+(c-l)*l/(l-n);if(x>1)c=l+(c-l)*(1-l)/(x-l);return c;}
 float3 setl(float3 c,float l){return clipc(c+l-lum(c));}
+float satu(float3 c){return max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));}
+float3 sets(float3 c,float s){float n=min(c.r,min(c.g,c.b)),x=max(c.r,max(c.g,c.b));return(c-n)*(x>n?s/(x-n):0);}
 float3 blendf(float3 b,float3 s,int m){
  if(m==1)return b*s; if(m==2)return b+s-b*s; if(m==3)return lerp(2*b*s,1-2*(1-b)*(1-s),step(.5,b));
  if(m==4)return min(b,s); if(m==5)return max(b,s); if(m==6)return saturate(b/max(1-s,1e-3)); if(m==7)return 1-saturate((1-b)/max(s,1e-3));
  if(m==8)return lerp(2*b*s+b*b*(1-2*s),sqrt(b)*(2*s-1)+2*b*(1-s),step(.5,s)); if(m==9)return abs(b-s); if(m==10)return setl(s,lum(b)); if(m==11)return setl(b,lum(s));
- if(m==12)return lerp(2*b*s,1-2*(1-b)*(1-s),step(.5,s)); if(m==13)return saturate(b+s-1); if(m==14)return saturate(b+s); return s;}
+ if(m==12)return lerp(2*b*s,1-2*(1-b)*(1-s),step(.5,s)); if(m==13)return saturate(b+s-1); if(m==14)return saturate(b+s);
+ if(m==18)return lum(s)<lum(b)?s:b; if(m==19)return lum(s)>lum(b)?s:b; // the one colour or the other, whole
+ if(m==20)return lerp(1-saturate((1-b)/max(2*s,1e-3)),saturate(b/max(2-2*s,1e-3)),step(.5,s)); if(m==21)return saturate(b+2*s-1); if(m==22)return lerp(min(b,2*s),max(b,2*s-1),step(.5,s));
+ if(m==23)return step(.999,b+s); if(m==24)return b+s-2*b*s; if(m==25)return saturate(b-s); if(m==26)return saturate(b/max(s,1e-3));
+ if(m==27)return setl(sets(s,satu(b)),lum(b)); if(m==28)return setl(sets(b,satu(s)),lum(b));
+ if(m==29)return b+(2*s-1)*lerp(b*(1-b),lerp(((16*b-12)*b+4)*b,sqrt(b),step(.25,b))-b,step(.5,s)); return s;}
 )X";
 static const char *HLSL_COMP = R"X(
 cbuffer C:register(b1){float4 k;float4 k2;float4 k3;float4 k4;}; // k opacity blend clip warp (1 the layer and what clips it, 2 the layer only, 3 what clips it only); k2 k3 this view -> the view that was drawn in
@@ -369,7 +376,7 @@ float4 covv(CP i){int3 p=int3(i.sv.xy,0);uint id=(uint)(k2.x+.5);Shape S=shapes[
 float4 pscov(CP i):SV_Target{float4 c=covv(i);return float4(c.rgb*c.a,c.a);}
 // Strokes with a blend mode of their own see what lies under them.
 float4 pscovb(CP i):SV_Target{float4 c=covv(i),d=udT.Load(int3(i.sv.xy,0));int m=(int)(shapes[(uint)(k2.x+.5)+4].c1.x+.5);float A=c.a;
- if(m>31){m-=32;if(d.a<=0)return 0;if(m==16)return d;float3 q=m<15?blendf(d.rgb/d.a,c.rgb,m):c.rgb;return float4(q*A*d.a+d.rgb*(1-A),d.a);} // only where the layer has paint
+ if(m>31){m-=32;if(d.a<=0)return 0;if(m==16)return d;float3 q=m!=15?blendf(d.rgb/d.a,c.rgb,m):c.rgb;return float4(q*A*d.a+d.rgb*(1-A),d.a);} // only where the layer has paint
  if(m==17)return d*(1-A);if(m==16)return d+float4(c.rgb*A,A)*(1-d.a);float3 dc=d.a>0?d.rgb/d.a:0,r=lerp(c.rgb,blendf(dc,c.rgb,m),d.a);return float4(r*A+d.rgb*(1-A),A+d.a*(1-A));}
 // ---- Mixing and smudging. What the brush carries is worked out once along the stroke (see below) and kept as a row of small squares, one per
 // state; the dabs lay it down through the tip at whatever zoom is asked for.

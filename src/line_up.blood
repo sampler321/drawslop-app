@@ -1,0 +1,221 @@
+/// Lining up what is selected: all of it along one side or through the middle, with the same space in between, or along the page.
+/// A group is one thing, and so is a shape with what it masks. What can't be seen by itself, an eraser for one, goes along with the paint it lies on.
+namespace drawslop
+
+pub const I_LINE_L: str = "M4 3.5V20.5M7.5 6H19.5V10H7.5ZM7.5 14H14V18H7.5Z"
+pub const I_LINE_M: str = "M12 3V6M12 10V14M12 18V21M5 6H19V10H5ZM8 14H16V18H8Z"
+pub const I_LINE_R: str = "M20 3.5V20.5M4.5 6H16.5V10H4.5ZM10 14H16.5V18H10Z"
+pub const I_LINE_T: str = "M3.5 4H20.5M6 7.5H10V19.5H6ZM14 7.5H18V14H14Z"
+pub const I_LINE_C: str = "M3 12H6M10 12H14M18 12H21M6 5H10V19H6ZM14 8H18V16H14Z"
+pub const I_LINE_B: str = "M3.5 20H20.5M6 4.5H10V16.5H6ZM14 10H18V16.5H14Z"
+pub const I_SPACE_X: str = "M3.5 4V20M20.5 4V20M9.5 7H14.5V17H9.5Z"
+pub const I_SPACE_Y: str = "M4 3.5H20M4 20.5H20M7 9.5H17V14.5H7Z"
+
+/// Whether its panel is open, above which place, and whether it goes by the page.
+pub struct LineUp { ask: bool = false, mid: f32 = 0.0, page: bool = false }
+/// One thing to put somewhere: the places in the selection of what belongs to it, and the box around its paint.
+struct Thing { at: Vec<u64> = [], lo: P = P {}, hi: P = P {} }
+/// The ways, in the order of the buttons. Spacing needs three things.
+const LINE_LEFT: u64 = 0
+const LINE_RIGHT: u64 = 2
+const SPACE_ACROSS: u64 = 6
+const SPACE_DOWN: u64 = 7
+
+fn root_of(v: [u64], k: u64) -> u64 {
+    let i = k
+    while v[i] != i { i = v[i] }
+    i
+}
+fn join_up(mut v: Vec<u64>, a: u64, b: u64) {
+    let (p, q) = (root_of(v, a), root_of(v, b))
+    if p < q { v[q] = p } else { v[p] = q }
+}
+/// What is selected, thing by thing. In a group that is being worked in every line is one by itself.
+fn App.line_things(a: App) -> Vec<Thing> {
+    let n = a.sel.len()
+    let to: Vec<u64> = []
+    for k in 0..n { to.push(k) }
+    let place: Vec<u32> = Vec.filled(a.pool.len(), 0u32)
+    for k in 0..n { place[a.sel[k]] = (k + 1).to_u32() }
+    for q in a.sel_groups() {
+        let g: view Group = a.doc.layers[q.0].groups[q.1]
+        if a.within == .Some(g.id) { continue }
+        for i in g.items { if place[i] > 0 && place[g.items[0]] > 0 { join_up(mut to, place[g.items[0]].to_u64() - 1, place[i].to_u64() - 1) } }
+    }
+    // A mask and what shows inside it.
+    let first: Map<u64, u64> = Map.new()
+    for k in 0..n { for m in a.pool[a.sel[k]].sh.gives { if first.lookup(m) is .Some(j) { join_up(mut to, j, k) } else { first.insert(m, k) } } }
+    for k in 0..n { if a.pool[a.sel[k]].sh.tied > 0 { if first.lookup(a.pool[a.sel[k]].sh.tied) is .Some(j) { join_up(mut to, j, k) } } }
+    let out: Vec<Thing> = []
+    let spot: Vec<u64> = Vec.filled(n, 0)
+    for k in 0..n {
+        let r = root_of(to, k)
+        if r == k {
+            spot[k] = out.len()
+            out.push(Thing {})
+        }
+        out[spot[r]].at.push(k)
+    }
+    out
+}
+/// The same with their boxes, and with erasers and the like put to the paint under them. An eraser with no such paint stays where it is.
+fn App.line_boxes(a: App) -> Vec<Thing> {
+    let high: Vec<u64> = Vec.filled(a.pool.len(), 0)
+    let n: u64 = 0
+    for l in a.doc.layers { for i in l.items {
+        n += 1
+        high[i] = n
+    } }
+    let out: Vec<Thing> = []
+    let loose: Vec<Thing> = []
+    for t in a.line_things() {
+        let ids: Vec<u64> = []
+        let alone = false
+        for k in t.at {
+            ids.push(a.sel[k])
+            let s: view Shape = a.pool[a.sel[k]].sh
+            if !(erases(s) || smears(s) || s.burn.len() > 0 || s.atop) { alone = true }
+        }
+        let b = a.paint_box([Chosen { ids: move ids }])
+        let q = Thing { at: t.at.clone(), lo: b.0, hi: b.1 }
+        if alone && b.1.x >= b.0.x { out.push(move q) } else { loose.push(move q) }
+    }
+    let sure = out.len()
+    let homes = a.homes()
+    for t in loose {
+        let me = a.sel[t.at[0]]
+        let best: u64 = 0
+        let on: Option<u64> = .None
+        for z in 0..sure {
+            let q: view Thing = out[z]
+            if q.hi.x < t.lo.x || q.lo.x > t.hi.x || q.hi.y < t.lo.y || q.lo.y > t.hi.y { continue }
+            for k in q.at {
+                let i = a.sel[k]
+                if high[i] > best && high[i] < high[me] && homes[i] == homes[me] {
+                    best = high[i]
+                    on = .Some(z)
+                }
+            }
+        }
+        if on is .Some(z) { out[z].at.append_copy(t.at) } else { if a.pool[me].sh.atop && t.hi.x >= t.lo.x { out.push(t.clone()) } }
+    }
+    out
+}
+/// How far each has to go.
+fn line_steps(v: [Thing], how: u64, lo: P, hi: P, page: bool) -> Vec<P> {
+    let out: Vec<P> = Vec.filled(v.len(), P {})
+    if how < SPACE_ACROSS {
+        for k in 0..v.len() {
+            let (p, q) = (v[k].lo, v[k].hi)
+            out[k] = match how {
+                0 => pt(lo.x - p.x, 0.0)
+                1 => pt((lo.x + hi.x - p.x - q.x) * 0.5, 0.0)
+                2 => pt(hi.x - q.x, 0.0)
+                3 => pt(0.0, lo.y - p.y)
+                4 => pt(0.0, (lo.y + hi.y - p.y - q.y) * 0.5)
+                _ => pt(0.0, hi.y - q.y)
+            }
+        }
+        return out
+    }
+    if v.len() < 3 { return out }
+    // Along the line: where each begins and how long it is, in the order they lie in now. The outer two stay, or go to the edges of the page.
+    let across = how == SPACE_ACROSS
+    let s: Vec<(f32, f32, u64)> = []
+    let sum: f32 = 0.0
+    for k in 0..v.len() {
+        let from = if across { v[k].lo.x } else { v[k].lo.y }
+        let long = if across { v[k].hi.x - v[k].lo.x } else { v[k].hi.y - v[k].lo.y }
+        s.push((from, long, k))
+        sum += long
+    }
+    s.sort_by { p, q => if p.0 * 2.0 + p.1 < q.0 * 2.0 + q.1 { Ordering.Less } else { if p.0 * 2.0 + p.1 > q.0 * 2.0 + q.1 { Ordering.Greater } else { Ordering.Equal } } }
+    let end = s[s.len() - 1]
+    let from = if page { if across { lo.x } else { lo.y } } else { s[0].0 }
+    let to = if page { if across { hi.x } else { hi.y } } else { end.0 + end.1 }
+    let gap = (to - from - sum) / (s.len() - 1).to_f32()
+    let at = from
+    for q in s {
+        out[q.2] = if across { pt(at - q.0, 0.0) } else { pt(0.0, at - q.0) }
+        at += q.1 + gap
+    }
+    out
+}
+/// Something that is selected is in a group with a lock on it: that stays where it is.
+fn App.sel_locked(mut a: App) -> bool {
+    let on = a.ticked(a.sel)
+    let homes = a.homes()
+    for l in 0..a.doc.layers.len() { for i in a.fixed(l) { if on[i] && homes[i].to_u64() == l + 1 {
+        a.say("A group in ${a.doc.layers[l].name} is locked. Tap its lock in the list first")
+        return true
+    } } }
+    false
+}
+pub fn App.line_up(mut a: App, how: u64) needs { Host, std.tasks.Tasks } {
+    if a.sel.len() == 0 || a.sel_shut() || a.sel_locked() { return }
+    let v = a.line_boxes()
+    if v.len() < (if how >= SPACE_ACROSS { 3 } else { if a.lined.page { 1 } else { 2 } }) { return a.say(if how >= SPACE_ACROSS { "Select three things or more to space them" } else { "Select two things or more, or turn on To the page" }) }
+    let lo = a.doc.corner()
+    let hi = a.doc.far()
+    if !a.lined.page {
+        lo = v[0].lo
+        hi = v[0].hi
+        for t in v {
+            lo = pt(fmin(lo.x, t.lo.x), fmin(lo.y, t.lo.y))
+            hi = pt(fmax(hi.x, t.hi.x), fmax(hi.y, t.hi.y))
+        }
+    }
+    let by = line_steps(v, how, lo, hi, a.lined.page)
+    let far: f32 = 0.0
+    for p in by { far = fmax(far, p.len()) }
+    if far < 0.005 { return a.say(if how >= SPACE_ACROSS { "The space between them is even already" } else { "They are lined up already" }) }
+    // All in one go, each by its own step; as map_sel does it with one step for all.
+    let step: Vec<P> = Vec.filled(a.sel.len(), P {})
+    for z in 0..v.len() { for k in v[z].at { step[k] = by[z] } }
+    a.edit_sel_soon()
+    for k in 0..a.sel.len() {
+        let id = a.sel[k]
+        let m = Mat.shift(step[k].x, step[k].y)
+        a.pool[id].sh.map(m)
+        a.moved_by(id, m, true)
+    }
+    a.refresh_sel()
+    a.nav_new = true
+}
+/// The panel above the bars of the selection.
+pub fn App.line_menu(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.lined.ask { return }
+    if a.sel.len() == 0 || a.tool != .Select && a.tool != .Node && a.tool != .Cut || a.to_layer || a.same.ask || a.placing.is_some() || a.grad.on || a.lives.on {
+        a.lined.ask = false
+        return
+    }
+    if a.drag != .None && a.drag != .Ui { return }
+    let d = a.dpi
+    let t = a.theme()
+    let s = 42.0 * d
+    let w = s * 6.0 + 49.0 * d
+    let h = 189.0 * d
+    let x = clampf(a.lined.mid - w * 0.5, 74.0 * d, fmax(a.bar_end() - w - 6.0 * d, 74.0 * d))
+    let y = fmax(a.h - a.bar_new - h - 8.0 * d, a.top() + 8.0 * d)
+    a.panel(x, y, w, h)
+    let n = a.line_things().len()
+    let go: Option<u64> = .None
+    let ds: [str; 6] = [I_LINE_L, I_LINE_M, I_LINE_R, I_LINE_T, I_LINE_C, I_LINE_B]
+    for i in 0..6u64 {
+        let cx = x + 18.0 * d + s * (i.to_f32() + 0.5) + (if i > 2 { 13.0 * d } else { 0.0 })
+        // In the mirrored view left is where it is seen.
+        let how = if a.flipped && (i == LINE_LEFT || i == LINE_RIGHT) { 2 - i } else { i }
+        if a.icon_btn(3840 + i, ds[i], cx, y + 29.0 * d, 38.0 * d, false, n > 1 || a.lined.page) { go = .Some(how) }
+    }
+    a.box(x + 18.0 * d + s * 3.0 + 6.0 * d, y + 16.0 * d, 1.0 * d, 26.0 * d, 0.0, t.line)
+    a.text(0, x + 18.0 * d, y + 75.0 * d, "Even spacing", if n > 2 { t.ink } else { t.ink.fade(0.28) })
+    if a.icon_btn(3846, I_SPACE_X, x + w - 18.0 * d - s * 1.5, y + 75.0 * d, 38.0 * d, false, n > 2) { go = .Some(SPACE_ACROSS) }
+    if a.icon_btn(3847, I_SPACE_Y, x + w - 18.0 * d - s * 0.5, y + 75.0 * d, 38.0 * d, false, n > 2) { go = .Some(SPACE_DOWN) }
+    if a.switch(3848, x + 18.0 * d, y + 103.0 * d, w - 36.0 * d, "To the page", a.lined.page) { a.lined.page = !a.lined.page }
+    if a.btn(3866, x + 18.0 * d, y + 143.0 * d, w - 36.0 * d, 36.0 * d, "Type the numbers...", a.pop == .Measure) {
+        a.pop = .Measure
+        a.lined.ask = false
+        return
+    }
+    if go is .Some(k) { a.line_up(k) }
+}

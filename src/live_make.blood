@@ -1,0 +1,369 @@
+/// The shapes that belong to a live group besides what was drawn: a mirror picture, a ring, a grid, extra outlines, the steps between two shapes. The recipe is kept with the group,
+/// and each of these shapes carries a mark that tells which part of the recipe made it. Everything else in the group is what was drawn. So every version of the app, and every other
+/// program, sees plain shapes, and here they follow what they were made from; see live_group.blood.
+namespace drawslop
+
+/// kind: see below. key: its own number, which the shapes it made carry. n: how many across, round or in between; m: how many down. upright: in a ring they don't turn along.
+/// grow, col: how wide an outline is and its colour. ease: less than 0 the steps lie closer to the last shape, more than 0 closer to the first.
+@derive(Copy, std.Json)
+pub struct Live { kind: u64 = 0, key: u64 = 0, n: u64 = 1, m: u64 = 1, upright: bool = false, grow: f32 = 0.0, col: Col = Col { r: 1.0, g: 1.0, b: 1.0 }, ease: f32 = 0.0 }
+/// Where a part of the recipe lies on the page: three places that go along with whatever happens to the group. Of a mirror a and b are two places on the line; of a ring a is the middle;
+/// of a grid b is as far from a as the next one across, c as the next one down. The third shows how the whole was stretched.
+@derive(Copy, std.Json)
+pub struct Frame3 { a: P = P {}, b: P = P { x: 1.0 }, c: P = P { y: 1.0 } }
+/// What a shape that was made carries: the part that made it, the number of the one it is made from among those that were drawn, and where that part lies.
+@derive(Copy, std.Json)
+pub struct Twin { key: u64 = 0, of: u64 = 0, way: Frame3 = Frame3 {} }
+
+pub const L_MIRROR: u64 = 1
+pub const L_RING: u64 = 2
+pub const L_GRID: u64 = 3
+pub const L_EDGE: u64 = 4
+pub const L_BLEND: u64 = 5
+/// The most shapes in one such group.
+pub const LIVE_MOST: u64 = 2000
+
+pub fn Live.repeats(q: Live) -> bool { q.kind >= L_MIRROR && q.kind <= L_GRID }
+/// How many shapes there are after this part for every one before it.
+pub fn Live.times(q: Live) -> u64 {
+    match q.kind {
+        L_MIRROR => 2
+        L_RING => clampu(q.n, 2, 200)
+        L_GRID => clampu(q.n, 1, 100) * clampu(q.m, 1, 100)
+        _ => 1
+    }
+}
+fn clampu(v: u64, lo: u64, hi: u64) -> u64 { if v < lo { lo } else { if v > hi { hi } else { v } } }
+
+pub fn Frame3.map(mut w: Frame3, m: Mat) {
+    w.a = m.apply(w.a)
+    w.b = m.apply(w.b)
+    w.c = m.apply(w.c)
+}
+/// How much larger things are than when it was made, taken over all directions; 0 when it was pressed flat.
+pub fn Frame3.scale(w: Frame3) -> f32 {
+    let k = std.f32.abs(w.b.sub(w.a).cross(w.c.sub(w.a)))
+    if k > 1.0e-9 && k < 1.0e18 { std.f32.sqrt(k) } else { 0.0 }
+}
+/// What `x`, `y`, `z`, `w` do to the two sides of it, as a move of the page that leaves its first place where it is.
+fn Frame3.turned(f: Frame3, x: f32, y: f32, z: f32, w: f32) -> Mat {
+    let u = f.b.sub(f.a)
+    let v = f.c.sub(f.a)
+    let det = u.cross(v)
+    let p = u.mul(x).add(v.mul(y))
+    let q = u.mul(z).add(v.mul(w))
+    let m = Mat { a: (p.x * v.y - q.x * u.y) / det, c: (q.x * u.x - p.x * v.x) / det, b: (p.y * v.y - q.y * u.y) / det, d: (q.y * u.x - p.y * v.x) / det }
+    let o = m.apply(f.a)
+    Mat { e: f.a.x - o.x, f: f.a.y - o.y, ..m }
+}
+/// Where a place lies, counted in its two sides.
+fn Frame3.inner(f: Frame3, p: P) -> P {
+    let u = f.b.sub(f.a)
+    let v = f.c.sub(f.a)
+    let d = p.sub(f.a)
+    let det = u.cross(v)
+    pt(d.cross(v) / det, u.cross(d) / det)
+}
+fn Frame3.outer(f: Frame3, p: P) -> P { f.a.add(f.b.sub(f.a).mul(p.x)).add(f.c.sub(f.a).mul(p.y)) }
+
+/// A shape of the group: what was drawn, `of` its number, or one that was made.
+pub struct LiveBit { sh: Shape = Shape {}, of: u64 = 0, first: bool = false }
+/// Numbers for masks in the copies: those the last copies had first, so that they don't run up while something is dragged.
+pub struct TieNos { spare: Vec<u64> = [], at: u64 = 0, top: u64 = 1, used: Vec<u64> = [] }
+fn TieNos.next(mut t: TieNos) -> u64 {
+    let n = t.top
+    if t.at < t.spare.len() {
+        n = t.spare[t.at]
+        t.at += 1
+    } else { t.top += 1 }
+    t.used.push(n)
+    n
+}
+/// A mask whose both ends are in here gets a number of its own; one that comes from outside, or is for something outside, stays what it is.
+fn TieNos.anew(mut t: TieNos, mut v: Vec<LiveBit>) {
+    let gives: Vec<u64> = []
+    let held: Vec<u64> = []
+    for e in v {
+        for g in e.sh.gives { if !gives.contains(g) { gives.push(g) } }
+        if e.sh.tied > 0 && !held.contains(e.sh.tied) { held.push(e.sh.tied) }
+    }
+    gives.retain { g => held.contains(g) }
+    if gives.len() == 0 { return }
+    let new: Vec<u64> = []
+    for _ in gives { new.push(t.next()) }
+    for e in mut v { for k in 0..gives.len() {
+        if e.sh.tied == gives[k] {
+            e.sh.tied = new[k]
+            break
+        } }
+        let g: Vec<u64> = []
+        for z in e.sh.gives {
+            let n = z
+            for k in 0..gives.len() { if gives[k] == z { n = new[k] } }
+            g.push(n)
+        }
+        e.sh.gives = move g
+    }
+}
+/// The middle of these shapes, as the recipe sees them: it stays the middle whatever is done to the whole.
+fn middle_in(v: Vec<LiveBit>, f: Frame3) -> P {
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    for e in v {
+        let ps: Vec<P> = []
+        for q in e.sh.paths {
+            for k in 0..q.a.len() { ps.push(q.a[k].p) }
+            for k in 0..q.segs() {
+                let u = q.a[k]
+                let w = q.a[(k + 1) % q.a.len()]
+                for z in 1..4u64 { ps.push(cubic(u.p, u.o, w.i, w.p, z.to_f32() * 0.25)) }
+            }
+        }
+        if !e.sh.tex.is_empty() {
+            ps.push(e.sh.t1)
+            ps.push(e.sh.t2)
+        }
+        for p in ps {
+            let q = f.inner(p)
+            lo = pt(fmin(lo.x, q.x), fmin(lo.y, q.y))
+            hi = pt(fmax(hi.x, q.x), fmax(hi.y, q.y))
+        }
+    }
+    if hi.x < lo.x { P {} } else { lo.mix(hi, 0.5) }
+}
+/// Where the copies go: what is done to the first for each of them.
+fn Live.places(q: Live, f: Frame3, v: Vec<LiveBit>) -> Vec<Mat> {
+    let o: Vec<Mat> = []
+    match q.kind {
+        L_MIRROR => o.push(f.turned(1.0, 0.0, 0.0, -1.0))
+        L_RING => {
+            let n = q.times()
+            let c = if q.upright { f.outer(middle_in(v, f)) } else { P {} }
+            for k in 1..n {
+                let g = k.to_f32() / n.to_f32() * 6.2831853
+                let (x, y) = (std.f32.cos(g), std.f32.sin(g))
+                let m = f.turned(x, y, 0.0 - y, x)
+                let to = m.apply(c).sub(c)
+                o.push(if q.upright { Mat.shift(to.x, to.y) } else { m })
+            }
+        }
+        L_GRID => for j in 0..clampu(q.m, 1, 100) { for i in 0..clampu(q.n, 1, 100) { if i + j > 0 {
+            let d = f.b.sub(f.a).mul(i.to_f32()).add(f.c.sub(f.a).mul(j.to_f32()))
+            o.push(Mat.shift(d.x, d.y))
+        } } }
+        _ => {}
+    }
+    o
+}
+/// Paint that hides all that lies under it.
+fn hides(s: Shape) -> bool {
+    if !s.fill || s.wipe || s.atop || s.burn.len() > 0 || !s.tex.is_empty() || s.fc.a < 0.995 || s.flook.mat != 0 { return false }
+    for e in s.grad.stops { if e.c.a < 0.995 { return false } }
+    true
+}
+/// Two halves that meet on the line of a mirror would show a pale line there: each covers only a part of the dots along it. So the copy, which lies under the first, goes on a little way
+/// under that wherever a side of it lies on the line. What is seen of it stays the same.
+fn tucked(mut s: Shape, f: Frame3) {
+    if !hides(s) || s.stroke { return }
+    let u = f.b.sub(f.a).unit()
+    for q in mut s.paths {
+        let n = q.a.len()
+        if n < 3 || q.ws.len() > 0 { continue }
+        // Counted along the line and away from it, so that it comes out the same however the whole was stretched.
+        let v: Vec<P> = []
+        let on: Vec<bool> = []
+        let side: f32 = 0.0
+        for e in q.a {
+            let p = f.inner(e.p)
+            if std.f32.abs(p.y) > std.f32.abs(side) { side = p.y }
+            v.push(p)
+            on.push(std.f32.abs(u.cross(e.p.sub(f.a))) < 0.06)
+        }
+        let away: f32 = if side > 0.0 { -1.0 } else { 1.0 }
+        let out: Vec<Anchor> = []
+        for k in 0..n {
+            let z = (k + 1) % n
+            let a = q.a[k]
+            let b = q.a[z]
+            out.push(a)
+            if !on[k] || !on[z] || a.p.dist(b.p) < 0.5 || a.o.dist(a.p) > 0.01 || b.i.dist(b.p) > 0.01 { continue }
+            let l = v[z].x - v[k].x
+            let d = fmin(fmin(0.02, std.f32.abs(side) * 0.4), std.f32.abs(l) * 0.25)
+            let way: f32 = if l > 0.0 { 1.0 } else { -1.0 }
+            // Where the shape is narrow, at a sharp corner, it stays well within that.
+            let ins = f.inner(if a.i.dist(a.p) > 0.01 { a.i } else { q.a[(k + n - 1) % n].p })
+            let outs = f.inner(if b.o.dist(b.p) > 0.01 { b.o } else { q.a[(z + 1) % n].p })
+            let h0 = d * steep((ins.x - v[k].x) * way, std.f32.abs(ins.y - v[k].y))
+            let h1 = d * steep((v[z].x - outs.x) * way, std.f32.abs(outs.y - v[z].y))
+            for p in [pt(v[k].x + d * way, v[k].y + h0 * away), pt(v[z].x - d * way, v[z].y + h1 * away)] { out.push(Anchor { w: a.w, ..corner_at(f.outer(p)) }) }
+        }
+        if out.len() > n { q.a = move out }
+    }
+}
+/// How steeply it may go in beside a corner whose other side goes `x` along and `y` away.
+fn steep(x: f32, y: f32) -> f32 { if x <= 0.0 { 1.0 } else { fmin(1.0, y / x * 0.7) } }
+/// A plain, full line of one width.
+fn plain_ink(size: f32) -> Brush { Brush { size: size, min_size: 1.0, smooth: 0.0 } }
+/// Whether its line is as wide as its brush everywhere, and goes all the way round.
+fn one_wide(s: Shape) -> bool {
+    for q in s.paths {
+        if !q.closed || q.ws.len() > 0 { return false }
+        for e in q.a { if std.f32.abs(e.w - 1.0) > 0.001 { return false } }
+    }
+    true
+}
+/// A shape with `by` more on every side, in one colour.
+pub fn edged(s: Shape, by: f32, c: Col) -> Vec<Shape> {
+    if is_gap(s) || erases(s) || smears(s) || s.burn.len() > 0 || by <= 0.0 { return [] }
+    let like = Shape { fill: true, fc: c, stroke: true, sc: c, brush: plain_ink(by * 2.0), seed: s.seed, atop: s.atop, gives: s.gives.clone() }
+    let o: Vec<Shape> = []
+    let b = s.brush
+    // A line of its own width, from node to node, just gets wider.
+    let even = s.stroke && b.mode == MODE_RIBBON && b.taper_in + b.taper_out == 0.0 && b.wobble == 0.0 && b.round > 0.994 && b.lead <= 0.0 && b.press_op == 0.0
+    let held = s.area.len() > 0
+    if !s.tex.is_empty() {
+        let v: Vec<Path> = []
+        for r in stamp_rings(s) { if r.len() > 2 { v.push(poly_path(r)) } }
+        o.push(Shape { paths: within_area(s, move v), ..like.clone() })
+        return o
+    }
+    // A fill with such a line around it is one shape.
+    let both = s.fill && even && !held
+    if s.fill {
+        let v: Vec<Path> = []
+        for q in s.paths { if q.a.len() > 1 {
+            let z = Path { a: q.a.clone(), closed: true }
+            for e in mut z.a { e.w = 1.0 }
+            v.push(move z)
+        } }
+        if held { v = within_area(s, move v) }
+        o.push(Shape { paths: move v, brush: plain_ink((if both && one_wide(s) { b.size } else { 0.0 }) + by * 2.0), ..like.clone() })
+    }
+    if s.stroke && !(both && one_wide(s)) {
+        if even && !held {
+            let size = b.size + by * 2.0
+            let v: Vec<Path> = []
+            for q in s.paths {
+                let z = Path { a: q.a.clone(), closed: q.closed, ws: q.ws.clone() }
+                for e in mut z.a { e.w = (e.w * b.size + by * 2.0) / size }
+                for e in mut z.ws { e.w = (e.w * b.size + by * 2.0) / size }
+                v.push(move z)
+            }
+            o.push(Shape { paths: move v, fill: false, brush: plain_ink(size), ..like.clone() })
+        } else {
+            let v = within_area(s, solid_paths(s))
+            for q in mut v { for e in mut q.a { e.w = 1.0 } }
+            o.push(Shape { paths: move v, ..like.clone() })
+        }
+    }
+    o.retain { q => q.paths.len() > 0 }
+    o
+}
+/// How many shapes there will be.
+pub fn live_count(first: u64, v: Vec<Live>) -> u64 {
+    let n = first
+    let base = first
+    for k in 0..v.len() {
+        match v[k].kind {
+            L_BLEND => n += clampu(v[k].n, 1, 200)
+            L_EDGE => n += base
+            _ => n = n * v[k].times()
+        }
+        if v[k].kind != L_EDGE { base = n }
+        if n > 1000000 { return n }
+    }
+    n
+}
+/// Everything in the group as the recipe has it, back to front. None when that can't be done any more.
+pub fn live_made(firsts: Vec<Shape>, v: Vec<Live>, ways: Vec<Frame3>, mut ties: TieNos) -> Option<Vec<LiveBit>> {
+    let set: Vec<LiveBit> = []
+    for k in 0..firsts.len() { set.push(LiveBit { sh: firsts[k].clone(), of: k, first: true }) }
+    if ways.len() != v.len() || live_count(firsts.len(), v) > LIVE_MOST * 2 { return .None }
+    // What the next outline goes around, and how wide those before it are together.
+    let base: u64 = 0
+    let wide: f32 = 0.0
+    for z in 0..v.len() {
+        let q = v[z]
+        let f = ways[z]
+        let k = f.scale()
+        if !(k > 0.0) { return .None }
+        if q.kind != L_EDGE || z == 0 || v[z - 1].kind != L_EDGE {
+            base = 0
+            wide = 0.0
+        }
+        let out: Vec<LiveBit> = []
+        if q.repeats() {
+            let at = q.places(f, set)
+            for i in 0..at.len() {
+                let m = at[at.len() - 1 - i]
+                let c: Vec<LiveBit> = []
+                for e in set {
+                    let n = LiveBit { sh: e.sh.clone(), of: e.of }
+                    n.sh.map(m)
+                    if q.kind == L_MIRROR { tucked(mut n.sh, f) }
+                    n.sh.twin = [Twin { key: q.key, of: e.of, way: f }]
+                    c.push(move n)
+                }
+                ties.anew(mut c)
+                for e in c { out.push(LiveBit { sh: e.sh.clone(), of: e.of }) }
+            }
+            for e in set { out.push(LiveBit { sh: e.sh.clone(), of: e.of, first: e.first }) }
+        } else { if q.kind == L_EDGE {
+            wide += fmax(q.grow, 0.0) * k
+            let held: Vec<u64> = []
+            for i in base..set.len() { for g in set[i].sh.gives { held.push(g) } }
+            for i in base..set.len() { for s in edged(unheld(set[i].sh, held), wide, q.col) {
+                let n = s.clone()
+                // What makes a mask does that by itself: its outline is only to be seen.
+                n.gives.clear()
+                if set[i].sh.tied > 0 && !held.contains(set[i].sh.tied) {
+                    n.tied = set[i].sh.tied
+                    n.area = set[i].sh.area.clone()
+                }
+                n.twin = [Twin { key: q.key, of: set[i].of, way: f }]
+                out.push(LiveBit { sh: move n, of: set[i].of })
+            } }
+            base += out.len()
+            for e in set { out.push(LiveBit { sh: e.sh.clone(), of: e.of, first: e.first }) }
+        } else {
+            if q.kind != L_BLEND || set.len() != 2 || !no_blend(set[0].sh, set[1].sh).is_empty() { return .None }
+            out.push(LiveBit { sh: set[0].sh.clone(), of: set[0].of, first: set[0].first })
+            for s in blend_steps(set[0].sh, set[1].sh, clampu(q.n, 1, 200), q.ease) {
+                let n = s.clone()
+                n.twin = [Twin { key: q.key, way: f }]
+                out.push(LiveBit { sh: move n })
+            }
+            out.push(LiveBit { sh: set[1].sh.clone(), of: set[1].of, first: set[1].first })
+        } }
+        set = move out
+    }
+    .Some(move set)
+}
+/// Without the mask it is held by, when that is put on from outside the group: that one holds the outline by itself.
+fn unheld(s: Shape, inner: Vec<u64>) -> Shape {
+    if s.tied == 0 || inner.contains(s.tied) { return s.clone() }
+    Shape { area: s.own.clone(), grow: 0.0, ..s.clone() }
+}
+@inline fn same_spot(u: P, w: P) -> bool { u.dist(w) < 0.005 + (std.f32.abs(u.x) + std.f32.abs(u.y)) * 0.000004 }
+/// Whether two shapes look the same, but for what gets lost in counting.
+pub fn looks_like(p: Shape, q: Shape) -> bool {
+    if p.fill != q.fill || p.stroke != q.stroke || p.wipe != q.wipe || p.atop != q.atop || p.paths.len() != q.paths.len() || p.tex != q.tex || p.burn.len() != q.burn.len() { return false }
+    if p.fc.pack() != q.fc.pack() || p.fc2.pack() != q.fc2.pack() || p.sc.pack() != q.sc.pack() || p.sc2.pack() != q.sc2.pack() { return false }
+    if p.grad.kind != q.grad.kind || p.grad.stops.len() != q.grad.stops.len() || (p.area.len() == 0) != (q.area.len() == 0) || p.gives.len() != q.gives.len() || (p.tied > 0) != (q.tied > 0) { return false }
+    for k in 0..p.grad.stops.len() { if p.grad.stops[k].c.pack() != q.grad.stops[k].c.pack() || std.f32.abs(p.grad.stops[k].at - q.grad.stops[k].at) > 0.001 { return false } }
+    for j in 0..p.paths.len() {
+        let u: view Path = p.paths[j]
+        let w: view Path = q.paths[j]
+        if u.closed != w.closed || u.a.len() != w.a.len() || u.ws.len() != w.ws.len() { return false }
+        for k in 0..u.a.len() { if !same_spot(u.a[k].p, w.a[k].p) || !same_spot(u.a[k].i, w.a[k].i) || !same_spot(u.a[k].o, w.a[k].o) || std.f32.abs(u.a[k].w - w.a[k].w) > 0.001 { return false } }
+        for k in 0..u.ws.len() { if std.f32.abs(u.ws[k].w - w.ws[k].w) > 0.001 || std.f32.abs(u.ws[k].at - w.ws[k].at) > 0.001 { return false } }
+    }
+    if p.grad.kind > 0 { for e in [(p.grad.a, q.grad.a), (p.grad.b, q.grad.b), (p.grad.c, q.grad.c)] { if e.0.dist(e.1) > 0.05 { return false } } }
+    if !p.tex.is_empty() && (!same_spot(p.t0, q.t0) || !same_spot(p.t1, q.t1) || !same_spot(p.t2, q.t2)) { return false }
+    if p.fill && std.json.encode(p.flook) != std.json.encode(q.flook) { return false }
+    // An area that comes from outside is worked out by the mask itself.
+    if p.tied == 0 && p.area.len() > 0 { if p.area.len() != q.area.len() || p.area[0].len() != q.area[0].len() || p.area[0].len() > 0 && p.area[0][0].dist(q.area[0][0]) > 0.05 { return false } }
+    if !p.stroke { return true }
+    if std.f32.abs(p.brush.size - q.brush.size) > 0.0005 * p.brush.size + 0.0001 { return false }
+    std.json.encode(Brush { size: 1.0, ..p.brush }) == std.json.encode(Brush { size: 1.0, ..q.brush })
+}

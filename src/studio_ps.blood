@@ -1,0 +1,256 @@
+/// Brush Studio for brushes that follow Photoshop's model. What the pen does to them is a short list on the page Pen: tap a row for what steers it, how
+/// low it goes and how much chance there is in it. The other pages show only what this model knows.
+namespace drawslop
+
+pub const T_STEER: u64 = 607010
+pub const T_STEER_BY: u64 = 607030
+pub const T_STEER_MIN: u64 = 607040
+pub const T_STEER_JIT: u64 = 607041
+pub const T_STEER_FADE: u64 = 607042
+pub const T_STEER_TALL: u64 = 607043
+pub const T_HARD: u64 = 607050
+pub const T_HARD_TWO: u64 = 607051
+pub const T_BOTH: u64 = 607052
+pub const T_EACH: u64 = 607053
+pub const T_PURE: u64 = 607054
+pub const T_RIM: u64 = 607055
+pub const T_NOISE: u64 = 607056
+
+/// What can be steered, in the order of the list.
+const S_SIZE: u64 = 0
+const S_ANGLE: u64 = 1
+const S_ROUND: u64 = 2
+const S_OPACITY: u64 = 3
+const S_FLOW: u64 = 4
+const S_GRAIN: u64 = 5
+const S_SCATTER: u64 = 6
+const S_COUNT: u64 = 7
+const S_SECOND: u64 = 8
+const S_WET: u64 = 9
+const S_MIX: u64 = 10
+pub const STEERED: [str; 11] = ["Size", "Angle", "Roundness", "Opacity", "Flow", "Grain", "Scatter", "Marks per step", "Second colour", "Wet", "Mix"]
+
+pub fn Ps.steering(p: Ps, k: u64) -> Ctl {
+    match k {
+        S_SIZE => p.size
+        S_ANGLE => p.ang
+        S_ROUND => p.rnd
+        S_OPACITY => p.op
+        S_FLOW => p.fl
+        S_GRAIN => p.dep
+        S_SCATTER => p.a.sc
+        S_COUNT => p.a.cnt
+        S_SECOND => p.fgbg
+        S_WET => p.wet
+        _ => p.mix
+    }
+}
+pub fn Ps.steer_by(mut p: Ps, k: u64, c: Ctl) {
+    match k {
+        S_SIZE => p.size = c
+        S_ANGLE => p.ang = c
+        S_ROUND => p.rnd = c
+        S_OPACITY => p.op = c
+        S_FLOW => p.fl = c
+        S_GRAIN => p.dep = c
+        S_SCATTER => p.a.sc = c
+        S_COUNT => p.a.cnt = c
+        S_SECOND => p.fgbg = c
+        S_WET => p.wet = c
+        _ => p.mix = c
+    }
+}
+/// The rows that do something for this brush.
+pub fn steered_rows(k: Dab) -> Vec<u64> {
+    let .Some(p) = k.ps else { return [] }
+    let drags = k.tool == 1 || k.tool == 2
+    let v: Vec<u64> = [S_SIZE, S_ANGLE, S_ROUND]
+    // What drags paint along has no opacity and one colour; an eraser has no colour at all.
+    if !drags { v.push(S_OPACITY) }
+    v.push(S_FLOW)
+    if k.main.grain > 0 { v.push(S_GRAIN) }
+    if p.a.scat > 0.0 { v.push(S_SCATTER) }
+    v.push(S_COUNT)
+    if k.tool == 0 { v.push(S_SECOND) }
+    if k.tool == 2 { v.append_copy([S_WET, S_MIX]) }
+    v
+}
+/// What may steer a row, as numbers of CONTROLS. A way of steering that no pen here can do is not offered.
+pub fn steerers(k: u64) -> Vec<u64> { if k == S_ANGLE { [0, 1, 2, 3, 6, 7] } else { [0, 1, 2, 3] } }
+fn steers(k: u64, c: u64) -> bool {
+    for i in steerers(k) { if i == c { return true } }
+    false
+}
+/// Whether the setting has a lowest value that counts.
+fn has_least(k: u64, c: Ctl) -> bool {
+    match k {
+        S_ANGLE | S_SCATTER | S_COUNT | S_SECOND => false
+        S_SIZE | S_ROUND => c.c > 0 || c.jit > 0.001
+        _ => c.c > 0
+    }
+}
+/// A row in a few words: what steers it, and how much chance there is.
+pub fn steer_note(k: u64, c: Ctl) -> str {
+    let by = if c.c == 0 { "" } else { if steers(k, c.c) { CONTROLS[c.c].clone() } else { "${CONTROLS[c.c]}, not here" } }
+    if k == S_SCATTER || c.jit <= 0.0 { return if by.is_empty() { "Off" } else { by } }
+    let r = "${std.f32.round(c.jit * 100.0).to_i64()}% random"
+    if by.is_empty() { r } else { "$by, $r" }
+}
+fn App.steer_list(mut a: App, k: Dab, from: Ps, mut p: Rows) -> Ps {
+    let d = a.dpi
+    let t = a.theme()
+    let o = from
+    let list = steered_rows(k)
+    a.small_words(mut p, "What the pen changes. Tap one to choose what steers it.")
+    for i in list {
+        let open = a.steer_open == i + 1
+        let y = p.next(44.0)
+        let c = o.steering(i)
+        if open || a.over(p.x, y, p.w, 40.0 * d) { a.box(p.x, y, p.w, 40.0 * d, 8.0 * d, t.field) }
+        a.text(0, p.x + 10.0 * d, y + 20.0 * d, STEERED[i], t.ink)
+        let s = steer_note(i, c)
+        a.text(0, p.x + p.w - 30.0 * d - a.text_w(0, s), y + 20.0 * d, s, if c.c == 0 && c.jit <= 0.0 { t.dim } else { t.ink })
+        a.icon(if open { I_UP } else { I_DOWN }, p.x + p.w - 15.0 * d, y + 20.0 * d, 14.0 * d, t.dim)
+        if a.tap(T_STEER + i, p.x, y, p.w, 40.0 * d) { a.steer_open = if open { 0 } else { i + 1 } }
+        a.reads(T_STEER + i, STEERED[i])
+        if !open { continue }
+        let can = steerers(i)
+        let cols: u64 = if can.len() > 4 { 3 } else { 4 }
+        let cw = (p.w + 6.0 * d) / cols.to_f32()
+        for j in 0..can.len() { if a.btn(T_STEER_BY + can[j], p.x + (j % cols).to_f32() * cw, p.y + 4.0 * d + (j / cols).to_f32() * 40.0 * d, cw - 6.0 * d, 34.0 * d, CONTROLS[can[j]], c.c == can[j]) { c.c = can[j] } }
+        p.y += (((can.len() + cols - 1) / cols).to_f32() * 40.0 + 8.0) * d
+        if c.c > 0 && !steers(i, c.c) { a.small_words(mut p, "In Photoshop this goes by: ${CONTROLS[c.c]}. Here it stays as it is, until you choose another one.") }
+        if c.c == 1 { c.n = a.count_slider(T_STEER_FADE, p.x, p.next(ROW), p.w, "Marks until it has faded", c.n, 2000.0, 3.0) }
+        if i == S_SIZE && c.c == 3 {
+            a.small_words(mut p, "The size still follows how hard you press. Leaning makes the tip longer.")
+            o.tscale = a.slider(T_STEER_TALL, p.x, p.next(ROW), p.w, "Length when the pen lies flat", o.tscale, 0.05, 2.0, 1.0, 0)
+        }
+        if has_least(i, c) { c.min = a.slider(T_STEER_MIN, p.x, p.next(ROW), p.w, "Smallest", c.min, 0.0, 1.0, 1.0, 0) }
+        if i != S_SCATTER { c.jit = a.slider(T_STEER_JIT, p.x, p.next(ROW), p.w, "Random", c.jit, 0.0, 1.0, 1.0, 0) }
+        o.steer_by(i, c)
+        p.y += 6.0 * d
+    }
+    o
+}
+/// A tip that was chosen is a picture, no longer the round one that is worked out, and as wide as it is high.
+pub fn picked_tip(o: PsTip) -> PsTip { PsTip { hard: -1.0, wide: 0.0, ..o } }
+/// The pages that differ from those of our own textured brushes.
+pub fn App.ps_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32, c: Col, sel: bool) -> (Brush, f32) {
+    let d = a.dpi
+    let b = from
+    let k = b.dab
+    let m = k.main
+    let g = k.second
+    let o = k.ps ?? Ps {}
+    let drags = k.tool == 1 || k.tool == 2
+    let p = rows_from(x, q, w, d)
+    match page {
+        1 => {
+            b.size = a.slider(720, x, p.next(ROW), w, "Size", b.size, 0.5, SIZE_MAX, SIZE_CURVE, 1)
+            if !drags { b.opacity = a.slider(721, x, p.next(ROW), w, "Opacity", b.opacity, 0.02, 1.0, 1.0, 0) }
+            if b.can_mix() { a.mix_row(b, x, p.next(44.0), w) }
+            m.flow = a.slider(1030, x, p.next(ROW), w, if drags { "Strength" } else { "Flow" }, m.flow, 0.01, 1.0, 2.0, 0)
+            b = a.steady_rows(b, mut p, sel)
+        }
+        2 => {
+            // A round tip is worked out from its hardness: then none of the pictures is it.
+            let e = tip_grid(mut a, 1100, x, q, w, if o.a.hard >= 0.0 { std.u64.MAX } else { m.tip }, c)
+            if e.0 != std.u64.MAX && (e.0 != m.tip || o.a.hard >= 0.0) {
+                m.tip = e.0
+                o.a = picked_tip(o.a)
+            }
+            p.y += e.1 + 12.0 * d
+            if o.a.hard >= 0.0 { o.a.hard = a.slider(T_HARD, x, p.next(ROW), w, "Hardness", o.a.hard, 0.0, 1.0, 1.0, 0) }
+            m.round = a.slider(1040, x, p.next(ROW), w, "Roundness", m.round, 0.05, 1.0, 1.0, 0)
+            m.angle = a.slider(1041, x, p.next(ROW), w, "Angle", m.angle, 0.0, 6.2831853, 1.0, 2)
+            if a.switch(1046, x, p.next(ROW_ON), w, "Random mirror", o.fx || o.fy) {
+                let on = o.fx || o.fy
+                o.fx = !on
+                o.fy = !on
+            }
+        }
+        3 => {
+            // A finger moves in steps of its own.
+            if k.tool != 1 { m.spacing = a.slider(1050, x, p.next(ROW), w, "Spacing", m.spacing, 0.015, 4.0, 3.0, 0) }
+            o.a.scat = a.slider(1051, x, p.next(ROW), w, if o.a.both { "Scatter" } else { "Scatter sideways" }, o.a.scat, 0.0, 10.0, 2.0, 0)
+            if o.a.scat > 0.0 && a.switch(T_BOTH, x, p.next(ROW_ON), w, "Scatter all ways", o.a.both) { o.a.both = !o.a.both }
+            m.count = a.count_slider(1053, x, p.next(ROW), w, "Marks per step", m.count, 16.0, 1.5)
+        }
+        4 => {
+            let e = grain_grid(mut a, 1200, x, q, w, m.grain, c)
+            if e.0 != m.grain && m.grain == 0 { m.depth = fmax(m.depth, 0.55) }
+            m.grain = e.0
+            p.y += e.1 + 8.0 * d
+            if m.grain > 0 {
+                m.gscale = a.slider(1060, x, p.next(ROW), w, "Grain size", m.gscale, 0.1, 6.0, 2.5, 0)
+                m.depth = a.slider(1061, x, p.next(ROW), w, "Depth", m.depth, 0.0, 1.0, 1.0, 0)
+                m.contrast = a.middle_slider(1062, x, p.next(ROW), w, "Contrast", m.contrast, 1.0)
+                m.bright = a.middle_slider(1063, x, p.next(ROW), w, "Lighter or darker", m.bright, 0.6)
+                b = a.grain_rows(b, x, p.next(GRAIN_ROWS), w)
+            }
+        }
+        5 => o = a.steer_list(k, o, mut p)
+        6 => {
+            if !drags {
+                o.hue = a.slider(1080, x, p.next(ROW), w, "Hue", o.hue, 0.0, 1.0, 2.0, 0)
+                o.sat = a.slider(1081, x, p.next(ROW), w, "Strength of colour", o.sat, 0.0, 1.0, 1.0, 0)
+                o.bri = a.slider(1082, x, p.next(ROW), w, "Lightness", o.bri, 0.0, 1.0, 1.0, 0)
+                if o.hue + o.sat + o.bri > 0.0 && a.switch(T_EACH, x, p.next(ROW_ON), w, "Anew for each mark", o.ceach) { o.ceach = !o.ceach }
+            }
+            o.pur = a.middle_slider(T_PURE, x, p.next(ROW), w, "Greyer or brighter", o.pur, 1.0)
+            k.s_hue = a.slider(1084, x, p.next(ROW), w, "Hue, each stroke", k.s_hue, 0.0, 0.5, 1.0, 0)
+            k.s_light = a.slider(1085, x, p.next(ROW), w, "Lightness, each stroke", k.s_light, 0.0, 1.0, 1.0, 0)
+        }
+        7 => {
+            if a.switch(T_RIM, x, p.next(ROW_ON), w, "Wet edge", o.wetedge) { o.wetedge = !o.wetedge }
+            if a.switch(T_NOISE, x, p.next(ROW_ON), w, "Noise", o.noise) { o.noise = !o.noise }
+        }
+        _ => {
+            a.small_words(mut p, "A second tip breaks up the first")
+            let cw = (w + 6.0 * d) / 3.0
+            for i in 0..DUALS.len() { if a.btn(if i < 7 { 1300 + i } else { 607060 + i }, x + (i % 3).to_f32() * cw, p.y + (i / 3).to_f32() * 40.0 * d, cw - 6.0 * d, 34.0 * d, DUALS[i], k.dual == i) { k.dual = i } }
+            p.y += 166.0 * d
+            if k.dual > 0 {
+                let e = tip_grid(mut a, 1400, x, p.y, w, if o.b.hard >= 0.0 { std.u64.MAX } else { g.tip }, c)
+                if e.0 != std.u64.MAX && (e.0 != g.tip || o.b.hard >= 0.0) {
+                    g.tip = e.0
+                    o.b = picked_tip(o.b)
+                }
+                p.y += e.1 + 12.0 * d
+                if o.b.hard >= 0.0 { o.b.hard = a.slider(T_HARD_TWO, x, p.next(ROW), w, "Hardness", o.b.hard, 0.0, 1.0, 1.0, 0) }
+                g.size = a.slider(1310, x, p.next(ROW), w, "Size against the first", g.size, 0.1, 3.0, 1.0, 0)
+                g.spacing = a.slider(1311, x, p.next(ROW), w, "Spacing", g.spacing, 0.03, 4.0, 3.0, 0)
+                o.b.scat = a.slider(1312, x, p.next(ROW), w, "Scatter", o.b.scat, 0.0, 10.0, 2.0, 0)
+                g.count = a.count_slider(1313, x, p.next(ROW), w, "Marks per step", g.count, 16.0, 1.5)
+            }
+        }
+    }
+    k.main = m
+    k.second = g
+    k.ps = .Some(o)
+    b.dab = k
+    (b, p.used())
+}
+pub fn steer_words(id: u64) -> (str, str) {
+    if id >= T_STEER && id < T_STEER + STEERED.len() { return said("", "Shows what steers this: the pen, the direction of the line, or chance.") }
+    if id >= 607060 && id < 607060 + DUALS.len() { return said("", "A way for the second tip to break up the first. Try them, the test area shows the difference.") }
+    match id {
+        T_STEER_BY => said("Off", "The pen does not change this.")
+        607031 => said("Fade", "It gets less along the line, mark by mark.")
+        607032 => said("Press", "Press harder for more.")
+        607033 => said("Lean", "It goes by how far the pen leans. For the angle: by which way it leans.")
+        607036 => said("Start", "The tip turns the way the line sets off, and stays so.")
+        607037 => said("Along", "The tip turns along with the line.")
+        T_STEER_MIN => said("", "How low it may go, when you hardly press or the line has faded.")
+        T_STEER_JIT => said("", "How much it differs from mark to mark by chance.")
+        T_STEER_FADE => said("", "After how many marks it has gone as low as it goes.")
+        T_STEER_TALL => said("", "How long the tip gets when the pen lies flat. At 100% it stays as it is.")
+        T_HARD | T_HARD_TWO => said("", "How sharp the edge of the round tip is.")
+        T_BOTH => said("", "Throws the marks forward and back as well, not only to the sides.")
+        T_EACH => said("", "Every mark gets a colour of its own. Off, a whole stroke gets one.")
+        T_PURE => said("", "To the left your colour gets greyer, to the right brighter. The middle does nothing.")
+        T_RIM => said("", "Paint gathers along the edge, as with watercolour.")
+        T_NOISE => said("", "Breaks up the soft parts of the stroke with fine specks.")
+        _ => said("", "")
+    }
+}

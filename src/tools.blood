@@ -190,7 +190,7 @@ priv fn carves(a: App, id: u64) -> bool {
     a.pool[id].sh.stroke && b.mode == MODE_RIBBON && b.look.mat == 0 && b.press_op == 0.0 && a.eraser < b.size * 0.7
 }
 /// Drags that go by where the pen is, not by the way it came.
-pub fn App.only_last(a: App) -> bool { a.drag == .Move || a.drag == .Scale || a.drag == .Turn || a.drag == .Bend || a.drag == .Node || a.drag == .Round || a.drag == .HandleIn || a.drag == .HandleOut || a.drag == .Shape || a.drag == .Grad }
+pub fn App.only_last(a: App) -> bool { a.drag == .Move || a.drag == .Scale || a.drag == .Turn || a.drag == .Bend || a.drag == .Node || a.drag == .Segment || a.drag == .Round || a.drag == .HandleIn || a.drag == .HandleOut || a.drag == .Shape || a.drag == .Grad }
 /// Erases along the part of the way that is new. Once per picture: a line that is cut is worked out once then, however fast the pen reports.
 /// A cut waits until the one before it can be seen: in a heavy painting every new one made the painter start over, and nothing changed on the
 /// screen until the pen lifted. The way itself is kept, so nothing is skipped.
@@ -376,6 +376,7 @@ pub fn App.take_back(mut a: App) {
 }
 /// The stroke under the pen has its path: it goes into the drawing, or takes away from it.
 pub fn App.stroke_done(mut a: App, q: Path) needs { Host, std.tasks.Tasks } {
+    let from = a.pool.len()
     let made = a.new_shape([q.clone()])
     made.atop = a.inside_now()
     if a.area_now() { a.keep_within(mut made) }
@@ -406,6 +407,7 @@ pub fn App.stroke_done(mut a: App, q: Path) needs { Host, std.tasks.Tasks } {
     }
     // Rubbing where there is no paint takes nothing away, so there is nothing to undo either.
     if !a.lent || a.rubs_any(made) { commit(mut a, made) }
+    if !a.lent { a.mix_look(from) }
     a.take_back()
 }
 /// Mirror image `i` of a stroke, with the colours its bristles met.
@@ -440,8 +442,16 @@ priv fn commit(mut a: App, s: Shape) needs { Host } {
     a.sel.clear()
 }
 priv fn raw_of(a: App, e: Ev) -> Raw { Raw { p: a.world(pt(e.x, e.y)), w: e.p, t: e.t.to_f32(), lean: a.on_page(tilt_of(e)) } }
-/// A direction on the screen as it lies on a page that has been turned.
-pub fn App.on_page(a: App, t: P) -> P { Mat.turn_at(pt(0.0, 0.0), 0.0 - a.rot).apply(t) }
+/// The same on the guide the stroke follows.
+priv fn ruled_raw(mut a: App, e: Ev) -> Raw {
+    let r = raw_of(a, e)
+    Raw { p: a.ruled(r.p), ..r }
+}
+/// A direction on the screen as it lies on a page that has been turned, or is seen in a mirror.
+pub fn App.on_page(a: App, t: P) -> P {
+    let q = Mat.turn_at(pt(0.0, 0.0), 0.0 - a.rot).apply(t)
+    pt(if a.flipped { 0.0 - q.x } else { q.x }, q.y)
+}
 /// Which way the pen leans and how far: 0 upright .. 1 at 75 degrees. The two tilts are the pen's shadow on two upright walls, so
 /// the lean between them is found by their slopes: 40 and 40 degrees are 50 degrees askew, not 57.
 pub fn tilt_of(e: Ev) -> P {
@@ -487,57 +497,6 @@ pub fn loop_meets(t: [P], f: [S]) -> bool {
         }
     }
     false
-}
-/// Corners that show a grip for rounding: the picked ones, or all of a simple shape when none is picked.
-pub fn App.corner_grips(a: App) -> Vec<(NodeId, P)> {
-    let out: Vec<(NodeId, P)> = []
-    if a.tool != .Node || a.sel.len() == 0 { return out }
-    let ps = a.pool[a.sel[0]].sh.paths.clone()
-    let count: u64 = 0
-    for q in ps { count += q.a.len() }
-    if a.nodes.len() == 0 && count > 40 { return out }
-    for j in 0..ps.len() { for k in 0..ps[j].a.len() {
-        let on = a.nodes.len() == 0
-        for z in a.nodes { if z.path == j && z.at == k { on = true } }
-        if !on || ps[j].a[k].smooth { continue }
-        if corner_open(ps[j], k) is .Some(c) { out.push((NodeId { path: j, at: k }, ps[j].a[k].p.add(c.0.mul(30.0 * a.px() * a.dpi)))) }
-    } }
-    out
-}
-priv fn corner_grip(a: App, p: P) -> Option<NodeId> {
-    let best = 12.0 * a.px() * a.dpi
-    let at: Option<NodeId> = .None
-    for g in a.corner_grips() { if g.1.dist(p) < best {
-        best = g.1.dist(p)
-        at = .Some(g.0)
-    } }
-    at
-}
-priv fn node_near(a: App, p: P, r: f32) -> Option<NodeId> {
-    let best = r
-    let at: Option<NodeId> = .None
-    let ps = a.pool[a.sel[0]].sh.paths.clone()
-    for j in 0..ps.len() {
-        for k in 0..ps[j].a.len() {
-            let d = ps[j].a[k].p.dist(p)
-            if d < best {
-                best = d
-                at = .Some(NodeId { path: j, at: k })
-            }
-        }
-    }
-    at
-}
-/// Adds a node on the nearest curve without changing its shape.
-priv fn insert_node(mut a: App, p: P, r: f32) -> Option<NodeId> {
-    let id = a.sel[0]
-    let at = nearest_on(a.pool[id].sh.paths, p)
-    if at.2 > r { return .None }
-    let j = at.0
-    let k = at.1.to_u64()
-    let t = (at.1 - k.to_f64()).to_f32()
-    a.pool[id].sh.paths[j] = with_node(a.pool[id].sh.paths[j], k, t)
-    .Some(NodeId { path: j, at: k + 1 })
 }
 /// The same path with one more node, at part `t` of segment `k`.
 pub fn with_node(q: Path, k: u64, t: f32) -> Path {
@@ -652,29 +611,6 @@ pub fn span_curve(f: [P], u: P, v: P, rounds: u64) -> (P, P, f32) {
     }
     (a.add(u.mul(x)), b.add(v.mul(y)), worst)
 }
-pub fn App.delete_nodes(mut a: App) needs { Host, std.tasks.Tasks } {
-    if a.sel.len() == 0 { return }
-    if a.nodes.len() == 0 { return a.delete_sel() }
-    a.edit_sel()
-    let id = a.sel[0]
-    for j in 0..a.pool[id].sh.paths.len() {
-        let gone: Vec<bool> = Vec.filled(a.pool[id].sh.paths[j].a.len(), false)
-        let some = false
-        for q in a.nodes { if q.path == j && q.at < gone.len() {
-            gone[q.at] = true
-            some = true
-        } }
-        if some { a.pool[id].sh.paths[j] = without_nodes(a.pool[id].sh.paths[j], gone) }
-    }
-    a.pool[id].sh.paths.retain { q => q.a.len() > 1 }
-    a.nodes.clear()
-    if a.pool[id].sh.paths.len() == 0 {
-        a.swap_in(id, [])
-        a.sel.clear()
-        return
-    }
-    a.refresh_sel()
-}
 /// The three things a node can be. Smooth: the line runs through without a kink. Corner: no handles, straight away from it.
 /// Broken: a kink, but both sides keep their curve.
 @derive(Copy, Eq)
@@ -699,36 +635,6 @@ pub fn turn_node(q: Path, k: u64, to: NodeKind) -> Anchor {
     let d = if i > 0.005 && o > 0.005 { e.o.sub(e.p).unit().sub(e.i.sub(e.p).unit()).unit() } else { v.sub(u).unit() }
     if d.len() < 0.5 { d = v.sub(u).unit() }
     Anchor { i: e.p.sub(d.mul(if i > 0.005 { i } else { e.p.dist(u) / 3.0 })), o: e.p.add(d.mul(if o > 0.005 { o } else { e.p.dist(v) / 3.0 })), smooth: true, ..e }
-}
-/// Turns every chosen node into the same kind.
-pub fn App.set_nodes(mut a: App, to: NodeKind) needs { Host, std.tasks.Tasks } {
-    if a.sel.len() == 0 || a.nodes.len() == 0 { return }
-    a.edit_sel()
-    let id = a.sel[0]
-    for q in a.nodes.clone() { a.pool[id].sh.paths[q.path].a[q.at] = turn_node(a.pool[id].sh.paths[q.path], q.at, to) }
-    a.refresh_sel()
-}
-/// Switches nodes between smooth and corner.
-pub fn App.toggle_nodes(mut a: App) needs { Host, std.tasks.Tasks } {
-    if a.sel.len() == 0 || a.nodes.len() == 0 { return }
-    a.edit_sel()
-    let id = a.sel[0]
-    for q in a.nodes.clone() {
-        let was = node_kind(a.pool[id].sh.paths[q.path].a[q.at])
-        a.pool[id].sh.paths[q.path].a[q.at] = turn_node(a.pool[id].sh.paths[q.path], q.at, if was == .Corner { .Smooth } else { .Corner })
-    }
-    a.refresh_sel()
-}
-/// What all chosen nodes are, if they are all the same.
-pub fn App.nodes_kind(a: App) -> Option<NodeKind> {
-    let out: Option<NodeKind> = .None
-    for q in a.nodes {
-        if q.path >= a.pool[a.sel[0]].sh.paths.len() || q.at >= a.pool[a.sel[0]].sh.paths[q.path].a.len() { return .None }
-        let k = node_kind(a.pool[a.sel[0]].sh.paths[q.path].a[q.at])
-        if out is .Some(o) { if o != k { return .None } }
-        out = .Some(k)
-    }
-    out
 }
 pub fn shape_path(kind: u64, u: P, v: P, sides: f32, even: bool) -> Path {
     let a = u
@@ -816,9 +722,8 @@ pub fn App.save_leaving(mut a: App) needs { Host, std.sys.Fs } {
     a.pen_on = on
     a.pen_live = true
 }
-/// An arrow moves what is selected one step of the drawing, as it goes on the screen, also when the page is turned; with Shift ten. Held down it is one undo.
+/// An arrow moves what is selected, or the picked nodes, one step of the drawing, as it goes on the screen, also when the page is turned or mirrored; with Shift ten. Held down it is one undo.
 fn App.arrow_key(mut a: App, k: u32, held: bool) needs { Host, std.tasks.Tasks } {
-    if a.sel_shut() { return }
     let far = if a.shift { 10.0 } else { 1.0 }
     let d = match k {
         37 => pt(0.0 - far, 0.0)
@@ -826,9 +731,9 @@ fn App.arrow_key(mut a: App, k: u32, held: bool) needs { Host, std.tasks.Tasks }
         39 => pt(far, 0.0)
         _ => pt(0.0, far)
     }
-    let c = std.f32.cos(a.rot)
-    let s = std.f32.sin(a.rot)
-    a.nudge_picked(pt(d.x * c + d.y * s, d.y * c - d.x * s), held && a.undo.len() > 0)
+    if a.tool == .Node { return a.push_nodes(a.on_page(d), held) }
+    if a.sel_shut() { return }
+    a.nudge_picked(a.on_page(d), held && a.undo.len() > 0)
 }
 /// Takes back the last point of the path being drawn.
 pub fn App.pen_back(mut a: App) {
@@ -869,9 +774,8 @@ priv fn squared(a: App, from: P, p: P) -> P {
     let u = pt(std.f32.cos(g), std.f32.sin(g))
     from.add(u.mul(d.dot(u)))
 }
-priv fn snapped(a: App, p: P) -> P {
-    if !a.snap { return p }
-    pt(std.f32.round(p.x / 50.0) * 50.0, std.f32.round(p.y / 50.0) * 50.0)
+fn snapped(a: App, p: P) -> P {
+    if a.snap { a.doc.guide.near(p) } else { p }
 }
 pub fn sample_color(a: App, p: P) -> Option<Col> {
     if a.pick_exact(p) is .Some(id) {
@@ -905,9 +809,12 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
     a.from = p
     a.last = p
     a.moved = false
+    if a.vanish_press(sp) { return }
     if a.pop != .None && a.pop != .Layers { a.pop = .None }
     // Picking in the drawing begins anew.
     if a.tool == .Select { a.book.many.clear() }
+    // Another tool may select something else: the picked nodes were of what is selected now.
+    if a.tool != .Node { a.nodes.clear() }
     if (e.flags & 6) != 0 && !real || a.space {
         a.drag = .Pan
         a.last = sp
@@ -920,6 +827,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
         .Brush => {
             if !a.can_draw() { return }
             a.let_go()
+            a.rule_from(p)
             a.ink.begin(raw_of(a, e), a.brush, real)
             a.drag = .Ink
             a.ask_area(p)
@@ -940,6 +848,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
                 a.own_brush = a.brush
                 a.lent = true
                 a.brush = if a.own_eraser() { biting(a.own_brush) } else { Brush { opacity: a.erase_op, ..rubber(a.eraser) } }
+                a.rule_from(p)
                 a.ink.begin(raw_of(a, e), a.brush, real)
                 a.drag = .Ink
                 return
@@ -958,9 +867,10 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
             a.drag = .Pick
         }
         .Select => {
+            if a.build.on { return a.build_press(p) }
             if a.tying && a.sel.len() > 0 { return a.tie_at(p) }
             if a.book.space > 0 && a.sel.len() > 0 { return a.space_tap(p) }
-            if a.grad.on && a.grad_press(p) { return }
+            if a.grad.on && a.grad_press(p) || a.lives.on && a.live_press(p) { return }
             if a.grab_bend(p, grab * 1.3) {
                 a.drag = .Bend
                 return
@@ -1018,65 +928,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
                 }
             }
         }
-        .Node => {
-            if a.sel.len() > 0 {
-                a.sel.truncate(1)
-                let id = a.sel[0]
-                for q in a.nodes.clone() {
-                    if q.path >= a.pool[id].sh.paths.len() || q.at >= a.pool[id].sh.paths[q.path].a.len() { continue }
-                    let n = a.pool[id].sh.paths[q.path].a[q.at]
-                    let i = n.i.dist(p) < grab && n.i.dist(n.p) > 0.01
-                    if i || (n.o.dist(p) < grab && n.o.dist(n.p) > 0.01) {
-                        a.edit_sel()
-                        a.node = q
-                        a.drag = if i { .HandleIn } else { .HandleOut }
-                        return
-                    }
-                }
-                if node_near(a, p, grab) is .Some(q) {
-                    let twice = a.now - a.tap_t < 350.0 && sp.dist(a.tap_p) < 12.0 * a.dpi
-                    a.tap_t = a.now
-                    a.tap_p = sp
-                    let has = false
-                    for z in a.nodes { if z.path == q.path && z.at == q.at { has = true } }
-                    if !has { if a.shift || a.circle { a.nodes.push(q) } else { a.nodes = [q] } }
-                    if twice { return a.toggle_nodes() }
-                    a.node = q
-                    a.grab = a.pool[id].sh.paths[q.path].a[q.at].p.sub(p)
-                    a.drag = .Node
-                    return
-                }
-                if corner_grip(a, p) is .Some(q) {
-                    a.node = q
-                    a.base = [a.pool[id].sh.clone()]
-                    a.drag = .Round
-                    return
-                }
-                let reach = grab * 0.7 + (if a.pool[id].sh.stroke { a.pool[id].sh.brush.size * 0.5 } else { 0.0 })
-                if on_line(a, id, p, grab * 0.6) && nearest_on(a.pool[id].sh.paths, p).2 < reach {
-                    a.edit_sel()
-                    if insert_node(mut a, p, reach) is .Some(q) {
-                        a.nodes = [q]
-                        a.node = q
-                        a.grab = pt(0.0, 0.0)
-                        a.refresh_sel()
-                        a.drag = .Node
-                        a.moved = true
-                    }
-                    return
-                }
-            }
-            let on = a.pick_shape(p)
-            if on is .Some(id) { if !a.sel.contains(id) {
-                a.sel = [id]
-                a.nodes.clear()
-                return
-            } }
-            if a.sel.len() == 0 { return }
-            // A drag beside the line picks nodes; a tap lets go.
-            a.trail = [p]
-            a.drag = .Lasso
-        }
+        .Node => a.press_node(p, sp, grab)
         .Width => a.press_width(p, e.dev)
         .Fill => if a.fill_off { a.remove_fill(p) } else { a.pour_tap(p) }
         .Cut => {
@@ -1166,7 +1018,21 @@ priv fn apply_base(mut a: App, m: Mat, k: f32) needs { Host, std.tasks.Tasks } {
     // Many take a while to work out: then steps are left out, never the last.
     if a.points_of(a.sel) > 3000 { a.refresh_soon() } else { a.refresh_sel() }
 }
+/// Whether what the hand holds is still there. A key in the middle of it, undo, Esc or Delete, may have taken it away: then there is nothing left to drag, and the app ended.
+fn App.still_held(a: App) -> bool {
+    match a.drag {
+        .PenPt => a.pen.a.len() > 0
+        .Node | .Round | .HandleIn | .HandleOut | .Segment => a.nodes_held()
+        .Width => a.sel.len() > 0
+        .Move | .Scale | .Turn => a.sel.len() > 0 && (!a.moved || a.lift.on || a.base.len() == a.sel.len())
+        _ => true
+    }
+}
 pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Tasks } {
+    if !a.still_held() {
+        a.drag = .None
+        return
+    }
     let sp = pt(e.x, e.y)
     let p = a.world(sp)
     let far = a.screen(a.from).dist(sp) > 4.0 * a.dpi
@@ -1179,10 +1045,11 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
         }
         .Ink => {
             if a.ink.snapped {
-                a.pull_snap(p)
+                let q = a.ruled(p)
+                a.pull_snap(q)
                 return
             }
-            a.ink.add(raw_of(a, e), a.brush, real, if real { lean(e) } else { 0.0 }, a.px())
+            a.ink.add(ruled_raw(mut a, e), a.brush, real, if real { lean(e) } else { 0.0 }, a.px())
         }
         .Erase => {
             if p.dist(a.last) < a.eraser * 0.08 { return }
@@ -1207,6 +1074,9 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
             apply_base(mut a, Mat.shift(by.x, by.y), 1.0)
         }
         .Bend => if a.moved || far { a.drag_bend(p) }
+        .Vanish => a.vanish_move(p)
+        .Live => a.live_move(p)
+        .Build => a.build_move(p)
         .Scale => {
             let c = a.box_lo.mix(a.box_hi, 0.5)
             let o = pt(c.x * 2.0 - a.grab.x, c.y * 2.0 - a.grab.y)
@@ -1224,57 +1094,12 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
         }
         .Turn => {
             let c = a.box_lo.mix(a.box_hi, 0.5)
-            let g = std.f32.atan2(p.y - c.y, p.x - c.x) + 1.5707963 + a.rot
+            // The dot stands above it on the page, however that is turned or mirrored: taken there it has turned nothing yet.
+            let g = std.f32.atan2(p.y - c.y, p.x - c.x) + 1.5707963
             if a.shift || a.circle { g = std.f32.round(g / 0.2617994) * 0.2617994 }
             apply_base(mut a, Mat.turn_at(c, g), 1.0)
         }
-        .Node => {
-            if !a.moved && !far { return }
-            if !a.moved {
-                a.edit_sel()
-                a.moved = true
-            }
-            let id = a.sel[0]
-            let g = a.grab
-            let q = snapped(a, p.add(g))
-            let d = q.sub(a.pool[id].sh.paths[a.node.path].a[a.node.at].p)
-            for z in a.nodes.clone() {
-                let n = a.pool[id].sh.paths[z.path].a[z.at]
-                a.pool[id].sh.paths[z.path].a[z.at] = Anchor { p: n.p.add(d), i: n.i.add(d), o: n.o.add(d), ..n }
-            }
-            a.refresh_sel()
-        }
-        .Round => {
-            if !a.moved && !far { return }
-            if !a.moved {
-                a.edit_sel()
-                a.moved = true
-            }
-            let id = a.sel[0]
-            let q = a.base[0].paths[a.node.path].clone()
-            if corner_open(q, a.node.at) is .Some(c) {
-                let r = fmax(p.sub(a.from).dot(c.0) * c.1, 0.0)
-                for j in 0..a.base[0].paths.len() {
-                    let pick: Vec<bool> = Vec.filled(a.base[0].paths[j].a.len(), a.nodes.len() == 0)
-                    for z in a.nodes { if z.path == j { pick[z.at] = true } }
-                    a.pool[id].sh.paths[j] = round_corners(a.base[0].paths[j], pick, r)
-                }
-                a.refresh_sel()
-                a.say("Corner radius ${std.f32.round(r).to_u64()}")
-            }
-        }
-        .HandleIn | .HandleOut => {
-            let id = a.sel[0]
-            let n = a.pool[id].sh.paths[a.node.path].a[a.node.at]
-            let out = a.drag == .HandleOut
-            let keep = if out { n.i.dist(n.p) } else { n.o.dist(n.p) }
-            let far_side = n.p.sub(p.sub(n.p).unit().mul(keep))
-            let tied = n.smooth && !a.alt && !a.circle
-            let i = if out { if tied { far_side } else { n.i } } else { p }
-            let o = if out { p } else { if tied { far_side } else { n.o } }
-            a.pool[id].sh.paths[a.node.path].a[a.node.at] = Anchor { i: i, o: o, smooth: tied, ..n }
-            a.refresh_sel()
-        }
+        .Node | .Round | .HandleIn | .HandleOut | .Segment => a.drag_nodes(p, far)
         .Width => a.drag_width(p)
         .Grad => a.grad_move(p)
         .Shape => a.last = snapped(a, p)
@@ -1290,10 +1115,14 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
 pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Tasks } {
     a.put_down()
     a.drop_bend()
+    if !a.still_held() { a.drag = .None }
     let d = a.drag
     a.drag = .None
+    // What took a bite out of a live group is told apart from what changed all of it.
+    if d == .Erase || d == .Trim { a.lives.rub = true }
     let p = a.world(pt(e.x, e.y))
     match d {
+        .Live => a.live_let_go()
         .Pick => {
             if a.color_under(p) is .Some(c) { a.set_col(c) }
             a.pick_ok = false
@@ -1305,7 +1134,7 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
                 a.ink.on = false
                 return
             }
-            a.ink.lift(raw_of(a, e), a.brush, px)
+            a.ink.lift(ruled_raw(mut a, e), a.brush, px)
             a.pour()
             a.oil_on(true)
             // Dabs that follow the pressure add up along the stroke: a loose fit would move the last ones when the pen lifts.
@@ -1343,6 +1172,8 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
             a.trail.clear()
         }
         .Round => if a.moved { a.nodes.clear() }
+        .Node => if !a.moved { a.tap_node() }
+        .Segment => if !a.moved { a.tap_line() }
         .Trim => {
             let far = 0.0f32
             for t in a.trail { far = fmax(far, t.dist(a.from)) }
@@ -1356,28 +1187,13 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
             a.trail.clear()
         }
         .Width => a.lift_width()
+        .Build => a.build_up()
         .Grad => {
             a.grad.hold = 99
             a.styling = false
         }
         .Lasso => {
-            if a.tool == .Node && a.sel.len() > 0 {
-                if a.trail.len() > 4 {
-                    let t = a.lasso()
-                    if !a.shift && !a.circle { a.nodes.clear() }
-                    let ps = a.pool[a.sel[0]].sh.paths.clone()
-                    for j in 0..ps.len() { for k in 0..ps[j].a.len() {
-                        let has = false
-                        for z in a.nodes { if z.path == j && z.at == k { has = true } }
-                        if !has && inside(t, ps[j].a[k].p) { a.nodes.push(NodeId { path: j, at: k }) }
-                    } }
-                } else {
-                    a.nodes.clear()
-                    if !hits(a, a.sel[0], p, 0.0) { a.sel.clear() }
-                }
-                a.trail.clear()
-                return
-            }
+            if a.tool == .Node { return a.lasso_nodes(p) }
             if a.trail.len() > 4 {
                 let t = a.lasso()
                 let (lo, hi) = bounds([t.clone()])
@@ -1520,7 +1336,7 @@ priv fn cancel(mut a: App) {
         a.rub_hard = false
         a.trail.clear()
     }
-    if a.drag == .Ink || a.drag == .Lasso || a.drag == .Trim || a.drag == .Pan || a.drag == .Shape || a.drag == .Pick {
+    if a.drag == .Ink || a.drag == .Lasso || a.drag == .Trim || a.drag == .Pan || a.drag == .Shape || a.drag == .Pick || a.drag == .Build {
         a.drag = .None
         a.ink.on = false
         a.trail.clear()
@@ -1568,7 +1384,9 @@ pub fn App.sync_circle(mut a: App) {
 }
 /// The circle keeps its own pointer, apart from the one that draws, so either can lift first.
 priv fn circle_event(mut a: App, e: Ev) -> bool {
-    let mine = a.circ_on && e.id == a.circ_id && (e.dev == a.circ_dev || e.kind == 11)
+    // One that is taken away may not say what it was; but what holds the canvas by that number is meant itself.
+    let other = a.drag != .None && e.dev == a.own_dev && e.id == a.own_id && e.dev != a.circ_dev
+    let mine = a.circ_on && e.id == a.circ_id && (e.dev == a.circ_dev || e.kind == 11 && !other)
     match e.kind {
         1 => {
             if a.zen || circle_word(a.tool).len() == 0 || pt(e.x, e.y).dist(a.circle_at()) > 30.0 * a.dpi || a.covered(pt(e.x, e.y)) { return false }
@@ -1614,14 +1432,30 @@ priv fn circle_event(mut a: App, e: Ev) -> bool {
     a.sync_circle()
     true
 }
+/// The pressure as this hand means it, the same for every brush: below 0 a light touch does more, above 0 one has to press harder. Nothing and everything stay what they are.
+pub fn felt(p: f32, feel: f32) -> f32 {
+    if feel == 0.0 || p <= 0.0 || p >= 1.0 { return p }
+    std.f32.pow(p, std.f32.pow(2.5, feel))
+}
+/// Its slider, in the menu. It is about the pen in this hand, so it stays on this device and is in no drawing.
+pub fn App.pen_slider(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let v = a.slider(614, x, y, w, "Pen: softer - firmer", a.pen_feel, -1.0, 1.0, 1.0, 5)
+    // The middle holds on, so that it can be found again.
+    a.pen_feel = if std.f32.abs(v) < 0.08 { 0.0 } else { v }
+    a.box(x + w * 0.5 - 0.75 * d, y + 36.0 * d, 1.5 * d, 5.0 * d, 0.0, a.theme().dim)
+}
 /// Handles one event. Returns true when the interface must run before the next one.
 pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    // Here, before anything is made of it: what is drawn already stays as it is.
+    let e = if e.dev == 1 && e.kind >= 1 && e.kind <= 3 { Ev { p: felt(e.p, a.pen_feel), ..e } } else { e }
     if a.late.on && e.kind != 10 && e.kind != 14 { a.late_step(-1.0) }
     if e.kind == 5 && e.key == K_BACK {
         a.back(e)
         return true
     }
     if a.merge_event(e) || a.svg_event(e) || a.pour_event(e) { return false }
+    if a.version_event(e) { return true }
     if a.home.on { return a.home_event(e) }
     a.shift = (e.flags & 16) != 0
     a.ctrl = (e.flags & 8) != 0
@@ -1630,7 +1464,8 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
     let pen = e.dev == 1
     if a.early is .Some(q) { if e.dev == 2 && e.id == q.id && (e.kind == 3 || e.kind == 11) { a.early = .None } }
     a.sync_circle()
-    if !a.help && a.naming.what == 0 && circle_event(mut a, e) { return e.kind != 2 }
+    // One that was held when help opened is still let go of: else it took the next pen that lifted for itself, and that one's line never ended.
+    if (a.circ_on || !a.help && a.naming.what == 0) && circle_event(mut a, e) { return e.kind != 2 }
     let owner = e.dev == a.own_dev && e.id == a.own_id
     // A palm that lands while the pen is busy must not take over or cancel its stroke.
     if e.kind == 1 && e.dev == 2 && a.drag != .None && a.own_dev == 1 { return false }
@@ -1645,7 +1480,7 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 a.pen_seen = true
                 a.finger = false
             }
-        } else { if e.dev == 2 && a.touches.len() == 0 && (a.now - a.pen_down_t < 450.0 || a.now - a.pen_t < 450.0 && !(e.kind == 1 && (a.naming.what > 0 || over_ui(a, p)))) {
+        } else { if e.dev == 2 && a.touches.len() == 0 && !(owner && a.drag != .None && e.kind == 3) && (a.now - a.pen_down_t < 450.0 || a.now - a.pen_t < 450.0 && !(e.kind == 1 && (a.naming.what > 0 || over_ui(a, p)))) {
             if e.kind == 1 { a.early = .Some(Touch { id: e.id, from: p, at: p, first: p, t: e.t, seen: a.now }) }
             return false
         } }
@@ -1677,7 +1512,11 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 }
                 if n > a.gest { a.gest = n }
                 a.leave_hand(e)
-                if n == 2 && a.drag != .Ui { cancel(mut a) }
+                if n == 2 && a.drag != .Ui {
+                    cancel(mut a)
+                    // What is not taken back, such as the eraser or something that is moved, ends where it is. It stayed in the hand after both had lifted, and then no finger did anything any more.
+                    if a.drag != .None && a.own_dev == 2 { a.release_canvas(Ev { x: a.screen(a.last).x, y: a.screen(a.last).y, ..e }, false) }
+                }
                 if n >= 2 { return false }
             }
             if a.drag != .None && !owner {
@@ -1753,6 +1592,13 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
             if e.dev == 2 {
                 a.touches.retain { t => t.id != e.id }
                 if a.gest > 1 {
+                    // The first of them held a button, a list or a slider. That is let go of, or nothing would answer to a tap any more.
+                    if (owner || a.touches.len() == 0) && a.own_dev == 2 && a.drag == .Ui && !a.pad_on {
+                        a.drag = .None
+                        a.down = false
+                        a.hot = 0
+                        a.scrolling = false
+                    }
                     if a.touches.len() == 0 {
                         if a.pad_on { pad_done(mut a) }
                         if !a.gest_moved && since(a.gest_at, a.gest_t, e, a.now) < 380.0 {
@@ -1909,9 +1755,12 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
         return
     }
     if a.typing {
+        if a.text_key(k) { return }
         if k == 27 {
             a.typing = false
             a.form.field = 0
+            a.measure.field = 0
+            a.measure.text = ""
         }
         return
     }
@@ -1928,15 +1777,12 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
             65 => if a.can_draw() {
                 a.within = .None
                 a.sel = a.free_items(a.cur)
+                a.nodes.clear()
                 a.tool = .Select
             }
-            67 => {
-                a.copy_sel()
-                a.was_cut = false
-                a.clip_layer = if a.sel.len() > 0 { a.layer_of(a.sel[0]) ?? a.cur } else { a.cur }
-            }
-            88 => a.cut_sel()
-            86 => if !held { a.paste_sel() }
+            67 => if a.shift { if !held { a.copy_picture() } } else { a.copy_here() }
+            88 => a.cut_here()
+            86 => if !held { a.paste_any() }
             48 => a.fit_view()
             75 => a.pop = if a.pop == .Keys { .None } else { .Keys }
             219 => if a.sel.len() > 0 { a.order_sel(false) }
@@ -1945,7 +1791,7 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
         }
         return
     }
-    if k >= 37 && k <= 40 && a.tool == .Select && a.sel.len() > 0 { return a.arrow_key(k, held) }
+    if k >= 37 && k <= 40 && (a.tool == .Select || a.tool == .Node && a.nodes.len() > 0) && a.sel.len() > 0 { return a.arrow_key(k, held) }
     if held && k != 219 && k != 221 { return }
     match k {
         32 => a.space = true
@@ -1963,6 +1809,8 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
         67 => a.tool = .Cut
         84 => a.trim_key()
         73 => a.tool = .Pick
+        77 => a.mirror_view()
+        72 => if a.pop == .History { a.pop = .None } else { a.show_history() }
         88 => {
             a.swap_colours()
         }

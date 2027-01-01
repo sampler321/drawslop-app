@@ -254,6 +254,14 @@ priv fn show_val(v: f32, kind: u64) -> str {
         }
         2 => "${std.f32.round(v * 57.29578).to_i64()} deg"
         4 => "${std.f32.round(std.f32.pow(2.0, v) * 100.0).to_i64()}%"
+        // A part of the colour wheel
+        6 => "${std.f32.round(v * 360.0).to_i64()} deg"
+        // Which of two it is nearer to
+        99 => if v == 0.0 { "Even" } else { "${if v < 0.0 { "The last" } else { "The first" }}, ${std.f32.round(std.f32.abs(v) * 100.0).to_i64()}%" }
+        // Its name says it
+        7 => ""
+        // To both sides of a middle
+        5 => if v == 0.0 { "Normal" } else { "${std.f32.round(std.f32.abs(v) * 100.0).to_i64()}% ${if v < 0.0 { "softer" } else { "firmer" }}" }
         _ => "${std.f32.round(v).to_i64()}"
     }
 }

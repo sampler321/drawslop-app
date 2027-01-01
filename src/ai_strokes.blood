@@ -1324,15 +1324,6 @@ fn AiFile.put_pen(mut w: AiFile, p: AiPen, ks: Vec<AiKind>, seen: Vec<(Vec<Path>
     w.o.push_str("${pre}1 ($me) XW\n")
     w.turn(AI_CHUNK)
 }
-/// Blend modes of strokes that layers do not have, as the nearest of those.
-fn near_blend(b: u64) -> u64 {
-    match b {
-        // Adding and taking away light straight: these two are never more than a quarter off, dodge and burn can miss altogether on black and white.
-        13 => 1
-        14 => 2
-        _ => if b < 13 { b } else { 0 }
-    }
-}
 /// The colour of a stroke as one: gradients give their middle, oil what it became on its way.
 fn App.one_colour(a: App, j: StrokeJob, id: u64) -> Col {
     let s = a.pool[id].sh.clone()
@@ -1747,10 +1738,10 @@ fn fewer_points(v: Vec<Path>, near: f32) -> Vec<Path> {
     out
 }
 /// A stroke as wide as it is, without its texture.
-fn band_of(r: Vec<R>, closed: bool) -> Vec<Path> { solid_paths(band_line(r, closed)) }
+fn band_of(r: Vec<R>, closed: bool) -> Vec<Path> { solid_paths(plain_line(r, closed)) }
 /// The same for the page other apps show: there a tenth of a pixel is close enough, and a long scribble takes a fraction of the time.
 fn page_band(r: Vec<R>, closed: bool) -> Vec<Path> {
-    let s = band_line(r, closed)
+    let s = plain_line(r, closed)
     let out: Vec<Path> = []
     for e in solid_within(s, clampf(s.brush.size * 0.004, 0.005, 0.1), 2) {
         let q = ring_path(e, clampf(s.brush.size * 0.004, 0.02, 0.25))
@@ -1758,12 +1749,36 @@ fn page_band(r: Vec<R>, closed: bool) -> Vec<Path> {
     }
     out
 }
-fn band_line(r: Vec<R>, closed: bool) -> Shape {
-    let v: Vec<S> = []
+/// The line as it goes, less the points that lie where the line between others goes anyway. A curve through them cut the inside of sharp corners off: a wide line was half as wide there.
+fn plain_line(r: Vec<R>, closed: bool) -> Shape {
     let big: f32 = 0.0
     for e in r { big = fmax(big, e.h) }
-    for e in r { v.push(S { p: e.p, w: e.h / fmax(big, 0.001) }) }
-    let q = fit(v, closed, fmax(big * 0.01, 0.02), 0.02)
+    let near = clampf(big * 0.006, 0.02, 0.12)
+    let q = Path { closed: closed }
+    let put = 0u64
+    let n = r.len()
+    while put < n {
+        q.a.push(Anchor { w: r[put].h / fmax(big, 0.001), ..corner_at(r[put].p) })
+        if put == n - 1 { break }
+        // As far as everything in between is close to the straight line, in place and in width.
+        let to = put + 1
+        while to + 1 < n && to - put < 64 {
+            let (a, b) = (r[put], r[to + 1])
+            let u = b.p.sub(a.p)
+            let l2 = fmax(u.dot(u), 1.0e-9)
+            let good = true
+            for k in put + 1..=to {
+                let t = clampf(r[k].p.sub(a.p).dot(u) / l2, 0.0, 1.0)
+                if r[k].p.dist(a.p.mix(b.p, t)) > near || std.f32.abs(r[k].h - mixf(a.h, b.h, t)) > near {
+                    good = false
+                    break
+                }
+            }
+            if !good { break }
+            to += 1
+        }
+        put = to
+    }
     Shape { paths: [move q], brush: Brush { size: big * 2.0, min_size: 1.0 } }
 }
 const MASK_OPEN: str = "U\n%_/ArtDictionary :\n%_/Mask :\n%_0 /Bool (Inverted) ,\n"
@@ -1846,8 +1861,25 @@ fn App.paper_shade(a: App) -> Col {
     let k = 1.0 - a.doc.paper * 0.024
     Col { r: a.doc.bg.r * k, g: a.doc.bg.g * k, b: a.doc.bg.b * k }
 }
+/// So many strokes times erasers are worked out for the plain page.
+const PAGE_CUTS: u64 = 40000
+/// One thing on it: a shape, or a stroke along `r`; f: what it is cut by. done: its words, when they are there already.
+struct PagePart { s: Shape = Shape {}, r: Vec<R> = [], closed: bool = false, f: Option<Flat> = .None, done: Vec<u8> = [] }
+fn PagePart.words(e: PagePart, holes: Vec<Vec<Path>>) -> Vec<u8> {
+    if e.done.len() > 0 { return e.done.clone() }
+    let s = e.s.clone()
+    if e.r.len() > 0 { s.paths = page_band(e.r, e.closed) }
+    if e.f is .Some(f) {
+        let v = f.seen(s.paths, holes)
+        if v.len() == 0 { return [] }
+        s.paths = move v
+    }
+    let o = std.bytes.Bytes.new()
+    put_shape(mut o, s)
+    std.bytes.Bytes.into_vec(move o)
+}
 /// The same drawing for apps that only read the PDF around it: smooth outlines without texture, as small as can be.
-pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> {
+pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> needs { std.tasks.Tasks } {
     let o = std.bytes.Bytes.new()
     let w = whole_or(z.w)
     let h = whole_or(z.h)
@@ -1862,21 +1894,38 @@ pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> 
         o.push_str("<g id=\"Layer-${l + 1}\" opacity=\"")
         put_float(mut o, a.doc.layers[l].opacity)
         let b = a.doc.layers[l].blend
-        o.push_str("\" style=\"isolation:isolate${if b > 0 && b < 13 { ";mix-blend-mode:${CSS_BLENDS[b]}" } else { "" }}\">\n")
-        for i in a.doc.layers[l].items {
-            let s = a.pool[i].sh.clone()
-            if s.burn.len() > 0 || rubs_out(s) { continue }
-            if s.fill || !s.tex.is_empty() { put_shape(mut o, Shape { stroke: false, ..s.clone() }) }
+        o.push_str("\" style=\"isolation:isolate${if near_blend(b) > 0 { ";mix-blend-mode:${css_blend(b)}" } else { "" }}\">\n")
+        let items: view Vec<u64> = a.doc.layers[l].items
+        // What was rubbed out, masked or clipped is not there. In a drawing with very much of that it would take too long for a page that is only looked at.
+        let (hole_at, holes) = a.rubbed_out(l)
+        let much = items.len() * hole_at.len() > PAGE_CUTS
+        let ons = if items.len() > 4000 { Map.new() } else { a.paint_under(l) }
+        let base: Option<Vec<Path>> = if a.doc.layers[l].clip && !set.one { if a.clip_base(l) is .Some(b) { if a.doc.layers[b].items.len() > 1500 { .None } else { .Some(a.layer_shown(b)) } } else { .None } } else { .None }
+        let v: Vec<PagePart> = []
+        for k in 0..items.len() {
+            let s = a.pool[items[k]].sh.clone()
+            if is_gap(s) || s.burn.len() > 0 || rubs_out(s) { continue }
+            let f = Flat { s: Shape { area: s.area.clone(), grow: s.grow }, on: if ons.lookup(k) is .Some(q) { .Some(q.clone()) } else { .None } }
+            if base is .Some(b) { f.on = .Some(if f.on is .Some(q) { combine_paths(q, b, .Intersect, true) } else { b.clone() }) }
+            let w = hull(s.paths)
+            let r = if s.stroke { s.brush.size } else { 0.0 }
+            if !much { for h in 0..hole_at.len() {
+                let q = hole_at[h]
+                if q.0 > k && q.1.x < w.1.x + r && q.2.x > w.0.x - r && q.1.y < w.1.y + r && q.2.y > w.0.y - r { f.by.push(h) }
+            } }
+            let whole = !s.tex.is_empty() || f.by.len() == 0 && f.s.area.len() == 0 && f.on.is_none()
+            if s.fill || !s.tex.is_empty() { v.push(PagePart { s: Shape { stroke: false, ..s.clone() }, f: if whole { .None } else { .Some(f.clone()) } }) }
             if !s.stroke || !s.tex.is_empty() { continue }
             for n in 0..s.paths.len() {
-                if j.plain.lookup(way_key(i, n)) is .Some(v) {
-                    o.push_bytes(v)
+                if whole { if j.plain.lookup(way_key(items[k], n)) is .Some(q) {
+                    v.push(PagePart { done: q.clone() })
                     continue
-                }
+                } }
                 let r = paint_run(s.paths[n], s.brush)
-                if r.len() > 1 { put_shape(mut o, Shape { paths: page_band(r, s.paths[n].closed), fill: true, stroke: false, fc: a.one_colour(j, i).fade(s.brush.opacity) }) }
+                if r.len() > 1 { v.push(PagePart { r: r.clone(), closed: s.paths[n].closed, s: Shape { fill: true, stroke: false, fc: a.one_colour(j, items[k]).fade(s.brush.opacity) }, f: if whole { .None } else { .Some(f.clone()) } }) }
             }
         }
+        for q in std.tasks.par_map_dynamic(v, 1, { e => e.words(holes) }) { o.push_bytes(q) }
         o.push_str("</g>\n")
     }
     o.push_str("</svg>\n")

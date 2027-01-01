@@ -1,0 +1,24 @@
+/// Heads of live brushes: brushes without one stay as they were, and a head comes back from a file and turns over in a mirror.
+namespace drawslop
+
+fn read_brush(s: str) -> Brush { if (try std.json.decode<Brush>(s)).ok() is .Some(b) { b } else { Brush {} } }
+test "a brush without a head says nothing about it, and one with a head keeps it" {
+    let b = Brush { mode: MODE_OIL, size: 30.0 }
+    assert !std.json.encode(b).contains("head")
+    assert b.head_kind() == 0 && b.in_mirror(Mat { a: -1.0 }).head.is_none()
+    let h = Brush { head: .Some(Head { kind: HEAD_ANGLED, slant: 0.7, split: 0.25, hairs: 9.0 }), ..b }
+    let z = read_brush(std.json.encode(h))
+    assert std.json.encode(z) == std.json.encode(h) && z.head_kind() == HEAD_ANGLED
+    // Something a later version wrote is passed over, as an older one passes over the head.
+    let later = read_brush(std.json.encode(h).replace("\"slant\"", "\"soon\""))
+    assert later.head_kind() == HEAD_ANGLED && later.size == 30.0
+}
+test "a mirror image holds its head the other way round, a turned one turns it along" {
+    let b = Brush { mode: MODE_OIL, angle: 0.4, head: .Some(Head { kind: HEAD_ANGLED, slant: 0.7 }) }
+    let m = b.in_mirror(Mat { a: -1.0 })
+    assert (m.head ?? Head {}).slant == 0.0 - 0.7 && std.f32.abs(m.angle - (3.1415927 - 0.4)) < 0.001
+    let t = b.in_mirror(Mat.turn_at(pt(5.0, 9.0), 1.0))
+    assert (t.head ?? Head {}).slant == 0.7 && std.f32.abs(t.angle - 1.4) < 0.001
+    assert b.in_mirror(Mat {}).angle == 0.4
+    assert Brush { angle: 0.4 }.in_mirror(Mat { a: -1.0 }).angle == 0.4
+}

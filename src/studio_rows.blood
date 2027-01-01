@@ -1,0 +1,198 @@
+/// What Brush Studio shows for which brush. A page, a button or a slider that would do nothing for the brush in hand stays away, and the rows below
+/// it move up. Which pages there are is in studio_pages(), what a material listens to in uses_of(), and the pages of lines, stamps and wet paint
+/// are in line_page(). Textured brushes have theirs in studio.blood.
+namespace drawslop
+
+/// A page from top to bottom: each row takes the place under the one before.
+pub struct Rows { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, d: f32 = 1.0, top: f32 = 0.0 }
+pub fn rows_from(x: f32, y: f32, w: f32, d: f32) -> Rows { Rows { x: x, y: y, w: w, d: d, top: y } }
+/// The place of a row this high, in units.
+pub fn Rows.next(mut r: Rows, h: f32) -> f32 {
+    let y = r.y
+    r.y += h * r.d
+    y
+}
+pub fn Rows.used(r: Rows) -> f32 { r.y - r.top }
+/// How high the rows are.
+pub const ROW: f32 = 50.0
+pub const ROW_ON: f32 = 42.0
+
+/// The names of the pages, by their number: that stays what it is, others open a page by it.
+const LINE_PAGES: [str; 8] = ["Stroke", "Pressure", "Taper", "Tip", "Type", "Material", "Texture", "More"]
+/// The pages of this brush in the order of their buttons. Textured brushes number theirs as in DAB_PAGES.
+pub fn studio_pages(b: Brush, on_fill: bool) -> Vec<u64> {
+    if on_fill { return if uses_of(b, true).any() || b.look.prints() { [5, 6] } else { [5] } }
+    if b.mode == MODE_DAB {
+        let v: Vec<u64> = []
+        for i in [0u64, 1, 2, 3, 4, 5, 6, 7, 8, 12, 9, 10, 13, 11] { if dab_has(b.dab, i) { v.push(i) } }
+        return v
+    }
+    match b.mode {
+        MODE_WATER => [0, 1, 2, 3, 4, 7]
+        MODE_OIL => [0, 1, 2, 3, 4, 6, 7]
+        _ => {
+            let v: Vec<u64> = [0, 1, 2]
+            // A drawing that is bent along the line has no nib.
+            if b.mode != MODE_ART && b.mode != MODE_PATTERN { v.push(3) }
+            v.append_copy([4, 5])
+            if b.look.prints() || uses_of(b, false).any() { v.push(6) }
+            v.push(7)
+            v
+        }
+    }
+}
+/// A finger that smudges lays no colour of its own, and an eraser none at all.
+fn dab_has(k: Dab, page: u64) -> bool {
+    let drags = k.tool == 1 || k.tool == 2
+    match page {
+        6 => k.tool == 0 || k.tool == 2
+        7 | 8 => !drags
+        _ => true
+    }
+}
+pub fn page_name(b: Brush, page: u64) -> str { if b.mode == MODE_DAB { DAB_PAGES[page].clone() } else { if b.mode == MODE_OIL && page == 6 { "Bristles" } else { LINE_PAGES[page].clone() } } }
+/// The page that is open: the one asked for, or the nearest this brush has.
+pub fn page_shown(pages: [u64], want: u64) -> u64 {
+    for p in pages { if p == want { return p } }
+    if want == 5 { for p in pages { if p == 6 { return p } } }
+    pages[0]
+}
+
+/// What the look of a brush or fill listens to.
+@derive(Copy)
+pub struct Uses { scale: bool = false, amount: bool = false, angle: bool = false, soft: bool = false, rough: bool = false, follow: bool = false, grows: bool = false, lie: bool = false }
+pub fn Uses.any(u: Uses) -> bool { u.scale || u.amount || u.angle || u.soft || u.rough || u.follow || u.grows || u.lie }
+pub fn uses_of(b: Brush, on_fill: bool) -> Uses {
+    if !on_fill && b.mode == MODE_WATER { return Uses {} }
+    if !on_fill && b.mode == MODE_OIL { return Uses { scale: true, soft: true, rough: true } }
+    let m = b.look.mat
+    let line = !on_fill && b.mode == MODE_RIBBON
+    let own = m == 15
+    // Plain colour, the two gradients and neon have no grain.
+    let bare = m == 0 || m == 7 || m == 8 || m == 11
+    // Bristles run along the line, whatever its texture is told.
+    let hairs = m == 4 || m == 6
+    Uses {
+        scale: !bare || line && b.look.rough > 0.001
+        amount: m != 0 && m != 7 && m != 8
+        // Turned, an even grain looks as it did.
+        angle: m == 9 || m == 10 || m == 12 || m == 13 || m == 14 || own
+        // Only a line has an edge that can be torn; of the stamps the round one can be soft.
+        soft: line || !on_fill && b.mode == MODE_STAMP && b.tip == 0
+        rough: line
+        follow: (line || b.look.follow > 0.5) && !bare && !hairs
+        grows: !on_fill && !bare
+        lie: !on_fill && !bare && !hairs && m != 9 && m != 10 && !own
+    }
+}
+/// A whole number. One that came with a brush from elsewhere and is not whole stays as it is until it is changed.
+pub fn App.count_slider(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, v: f32, hi: f32, bend: f32) -> f32 {
+    let n = a.slider(id, x, y, w, s, v, 1.0, hi, bend, 3)
+    if n == v { v } else { std.f32.round(n) }
+}
+/// A setting to both sides of nothing, from -far to far, shown with its middle at 50%. Left alone it keeps its number to the last digit.
+pub fn App.middle_slider(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, v: f32, far: f32) -> f32 {
+    let q = v / far * 0.5 + 0.5
+    let n = a.slider(id, x, y, w, s, q, 0.0, 1.0, 1.0, 0)
+    if n == q { v } else { (n - 0.5) * 2.0 * far }
+}
+/// Small grey words over as many lines as they need.
+pub fn App.small_words(mut a: App, mut p: Rows, s: str) {
+    let c = a.theme().dim
+    for l in a.lines_of(3, s, p.w) { a.text(3, p.x, p.next(17.0) + 8.0 * p.d, l, c) }
+    p.y += 9.0 * p.d
+}
+
+/// One of the pages that lines, stamps, drawings and wet paint share, and the height it took. sel: this is about strokes that are there already.
+pub fn App.line_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32, sel: bool, on_fill: bool) -> (Brush, f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let b = from
+    let p = rows_from(x, q, w, d)
+    let wet = b.mode == MODE_WATER || b.mode == MODE_OIL
+    let dab = b.mode == MODE_DAB
+    match page {
+        0 => {
+            b.size = a.slider(720, x, p.next(ROW), w, "Size", b.size, 0.5, SIZE_MAX, SIZE_CURVE, 1)
+            b.opacity = a.slider(721, x, p.next(ROW), w, if b.mode == MODE_WATER { "Paint" } else { "Opacity" }, b.opacity, 0.02, 1.0, 1.0, 0)
+            if b.can_mix() { a.mix_row(b, x, p.next(44.0), w) }
+            if b.mode == MODE_WATER { b.wet = a.slider(725, x, p.next(ROW), w, "Water", b.wet, 0.0, 1.0, 1.0, 0) }
+            if b.mode == MODE_OIL {
+                b.wet = a.slider(726, x, p.next(ROW), w, "Mixing", b.wet, 0.0, 1.0, 1.0, 0)
+                b.load = a.slider(727, x, p.next(ROW), w, "Paint on the brush", b.load, 0.02, 1.0, 1.0, 0)
+                b.look.amount = a.slider(728, x, p.next(ROW), w, "Thickness", b.look.amount, 0.0, 1.0, 1.0, 0)
+            }
+            b = a.steady_rows(b, mut p, sel)
+            b.wobble = a.slider(724, x, p.next(ROW), w, "Hand wobble", b.wobble, 0.0, 1.0, 1.0, 0)
+            if b.mode == MODE_RIBBON && a.switch(726, x, p.next(ROW_ON), w, "Crossing itself, new paint goes on top", !b.under) { b.under = !b.under }
+        }
+        1 => {
+            // For a brush from Photoshop the size is one of the rows on its page Pen; the curve goes ahead of all of those.
+            let ps = dab && b.dab.ps.is_some()
+            if !ps || b.min_size < 1.0 { b.min_size = a.slider(730, x, p.next(ROW), w, "Smallest width", b.min_size, 0.0, 1.0, 1.0, 0) }
+            b.curve = a.slider(731, x, p.next(ROW), w, "Pressure curve", b.curve, 0.25, 4.0, 2.0, 1)
+            // The curve itself, so the setting can be read at a glance.
+            let gy = p.next(106.0)
+            a.box(x, gy, w, 92.0 * d, 10.0 * d, t.field)
+            // Where the width does not follow it, what is drawn is how much counts of the pressure.
+            let low = if ps && b.min_size >= 1.0 { Brush { min_size: 0.0, ..b } } else { b }
+            let pr = pt(x + 8.0 * d, gy + 84.0 * d - low.width_at(0.0) * 76.0 * d)
+            for k in 1..=30u64 {
+                let u = k.to_f32() / 30.0
+                let e = pt(x + 8.0 * d + u * (w - 16.0 * d), gy + 84.0 * d - low.width_at(u) * 76.0 * d)
+                a.line(pr, e, 2.4 * d, t.on)
+                pr = e
+            }
+            // Wet paint always covers as much as there is on the brush, and a smudge has no strength of its own.
+            if !wet && !ps && !(dab && (b.dab.tool == 1 || b.dab.tool == 2)) { b.press_op = a.slider(732, x, p.next(ROW), w, "Pressure to opacity", b.press_op, 0.0, 1.0, 1.0, 0) }
+            // Both are worked into a line as it is drawn.
+            if !sel {
+                b.speed = a.slider(733, x, p.next(ROW), w, "Thinner with speed", b.speed, 0.0, 1.0, 1.0, 0)
+                b.tilt = a.slider(734, x, p.next(ROW), w, "Wider with tilt", b.tilt, 0.0, 1.0, 1.0, 0)
+            }
+            // Textured brushes have it on their page Pen.
+            if b.mode == MODE_RIBBON || ps && b.dab.tool != 1 && b.dab.tool != 2 { b.lead = a.lead_slider(735, x, p.next(ROW), w, b.lead) }
+        }
+        2 => {
+            b.taper_in = a.slider(740, x, p.next(ROW), w, "Start taper", b.taper_in, 0.0, 8.0, 2.0, 1)
+            b.taper_out = a.slider(741, x, p.next(ROW), w, "End taper", b.taper_out, 0.0, 8.0, 2.0, 1)
+            a.small_words(mut p, "Tapers stay live: select a stroke to retune it.")
+        }
+        3 => {
+            b.round = a.slider(750, x, p.next(ROW), w, "Roundness", b.round, 0.04, 1.0, 1.0, 0)
+            b.angle = a.slider(751, x, p.next(ROW), w, "Angle", b.angle, 0.0, 3.1415927, 1.0, 2)
+            a.small_words(mut p, if b.mode == MODE_STAMP { "Lower roundness squashes the stamp." } else { "Low roundness gives a broad-nib pen." })
+        }
+        4 => b = a.type_page(b, mut p, sel)
+        _ => b = a.texture_rows(b, mut p, on_fill)
+    }
+    (b, p.used())
+}
+/// What steadies the hand. It is worked into a line as it is drawn, so for one that is there already it does nothing any more.
+pub fn App.steady_rows(mut a: App, from: Brush, mut p: Rows, sel: bool) -> Brush {
+    let b = from
+    if sel { return b }
+    b.smooth = a.slider(722, p.x, p.next(ROW), p.w, "Smoothing", b.smooth, 0.0, 1.0, 1.0, 0)
+    b.stab = a.slider(723, p.x, p.next(ROW), p.w, "Stabiliser rope", b.stab, 0.0, 1.0, 1.0, 0)
+    b
+}
+/// Texture, or for live oil its bristles.
+fn App.texture_rows(mut a: App, from: Brush, mut p: Rows, on_fill: bool) -> Brush {
+    let b = from
+    let x = p.x
+    let w = p.w
+    let u = uses_of(b, on_fill)
+    let oil = b.mode == MODE_OIL && !on_fill
+    // Without grain it is the ragged edge that has a size: then it comes after that.
+    let first = oil || u.amount
+    if u.scale && first { b.look.scale = a.slider(800, x, p.next(ROW), w, if oil { "Bristle fineness" } else { "Texture scale" }, b.look.scale, 0.05, 8.0, 2.5, 0) }
+    if u.amount { b.look.amount = a.slider(801, x, p.next(ROW), w, "Strength", b.look.amount, 0.0, 1.0, 1.0, 0) }
+    if u.angle { b.look.angle = a.slider(802, x, p.next(ROW), w, "Texture angle", b.look.angle, 0.0, 3.1415927, 1.0, 2) }
+    if u.soft { b.look.soft = a.slider(803, x, p.next(ROW), w, if oil { "Round ends" } else { "Edge softness" }, b.look.soft, 0.0, 1.0, 1.0, 0) }
+    if u.rough { b.look.rough = a.slider(804, x, p.next(ROW), w, if oil { "Ragged edge" } else { "Edge roughness" }, b.look.rough, 0.0, 1.0, 1.0, 0) }
+    if u.scale && !first { b.look.scale = a.slider(800, x, p.next(ROW), w, "Fineness of the rough edge", b.look.scale, 0.05, 8.0, 2.5, 0) }
+    if u.follow && a.switch(805, x, p.next(ROW_ON), w, "Grain follows the stroke", b.look.follow > 0.5) { b.look.follow = if b.look.follow > 0.5 { 0.0 } else { 1.0 } }
+    if u.grows && a.switch(1066, x, p.next(44.0), w, "Grain grows with the brush", b.grows()) { b = other_growth(b) }
+    if u.lie && a.switch(1067, x, p.next(44.0), w, "New grain with every stroke", !b.one_grain) { b.one_grain = !b.one_grain }
+    b
+}

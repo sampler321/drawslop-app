@@ -1,0 +1,188 @@
+namespace drawslop
+
+/// One pass of the pen over the interface and the page.
+fn live_pen(mut a: App, kind: u32, p: P) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    a.now += 400.0
+    let _ = a.event(Ev { kind: kind, dev: 1, id: 7, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+    live_settle(mut a)
+    a.build_ui()
+    a.press = false
+    a.rel = false
+    if kind == 3 {
+        a.hot = 0
+        live_settle(mut a)
+        a.build_ui()
+    }
+}
+fn live_drag(mut a: App, from: P, to: P) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    live_pen(mut a, 1, from)
+    for k in 1..6u64 { live_pen(mut a, 2, from.mix(to, k.to_f32() / 5.0)) }
+    live_pen(mut a, 3, to)
+}
+/// Where the bar stands.
+fn bar_zone(a: App) -> Zone {
+    let w = fmin(560.0 * a.dpi, a.bar_most())
+    let (l, g) = a.live_here() ?? return Zone {}
+    let h = (154.0 + (if a.doc.layers[l].groups[g].live.len() > 1 { 44.0 } else { 0.0 })) * a.dpi
+    Zone { x: a.bar_x(w), y: a.h - h - 14.0 * a.dpi, w: w, h: h }
+}
+test "the line of a mirror goes where it is dragged, as one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0)])
+        a.live_repeat()
+        live_settle(mut a)
+        a.build_ui()
+        let g = a.live_grips()
+        assert g.len() == 3
+        let undo = a.undo.len()
+        let p = a.screen(g[2].1)
+        live_drag(mut a, p, p.add(pt(50.0 * a.zoom, 0.0)))
+        assert a.undo.len() == undo + 1 && a.lives.on && a.lives.hold == 99 && live_true(a) && a.sel.len() == 2
+        // 50 further to the right: the copy twice that.
+        let c = a.live_copies(0, 0)[0]
+        assert a.pool[c].sh.paths[0].a[0].p.dist(pt(380.0, 200.0)) < 0.5
+        // An end of it turns the line, and nearly level is level.
+        let e = a.live_grips()
+        let q = a.screen(e[0].1.add(pt(e[1].1.y - e[0].1.y, e[1].1.y - e[0].1.y + 1.0)))
+        live_drag(mut a, a.screen(e[1].1), a.screen(e[0].1.add(pt(150.0, 1.0))))
+        let w = (a.live_ways(0, 0) ?? [])[0]
+        assert std.f32.abs(w.a.y - w.b.y) < 0.01 && live_true(a) && a.undo.len() == undo + 2 && q.x > 0.0
+        a.do_undo()
+        a.do_undo()
+        live_settle(mut a)
+        assert a.pool[a.live_copies(0, 0)[0]].sh.paths[0].a[0].p.dist(pt(280.0, 200.0)) < 0.01
+    }
+}
+test "pulled from the middle of its ring every copy goes along" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(400.0, 200.0)])
+        a.live_repeat()
+        a.live_kind(L_RING)
+        live_settle(mut a)
+        a.build_ui()
+        let g = a.live_grips()
+        let undo = a.undo.len()
+        let was = g[0].1.dist(a.pool[a.live_firsts(0, 0)[0]].sh.paths[0].a[0].p)
+        let p = a.screen(g[1].1)
+        live_drag(mut a, p, p.add(pt(0.0, -40.0 * a.zoom)))
+        assert a.undo.len() == undo + 1 && live_true(a) && a.sel.len() == 6 && a.live_firsts(0, 0).len() == 1
+        let now = g[0].1.dist(a.pool[a.live_firsts(0, 0)[0]].sh.paths[0].a[0].p)
+        assert now > was + 30.0
+        for i in a.live_copies(0, 0) { assert std.f32.abs(g[0].1.dist(a.pool[i].sh.paths[0].a[0].p) - now) < 0.1 }
+        // A step back with the handle in the hand.
+        live_pen(mut a, 1, a.screen(a.live_grips()[1].1))
+        live_pen(mut a, 2, pt(500.0, 300.0))
+        live_pen(mut a, 2, pt(510.0, 310.0))
+        a.do_undo()
+        live_pen(mut a, 2, pt(520.0, 320.0))
+        live_pen(mut a, 3, pt(520.0, 320.0))
+        assert live_true(a)
+    }
+}
+test "the bar: kinds, a number on a slider in one step, remove, and turn into shapes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for size in [pt(1200.0, 800.0), pt(700.0, 420.0), pt(390.0, 700.0)] {
+            let a = live_desk([pennant(400.0, 200.0)])
+            a.w = size.x
+            a.h = size.y
+            a.fit_view()
+            a.live_repeat()
+            live_settle(mut a)
+            a.build_ui()
+            let z = bar_zone(a)
+            // All of it is in the window.
+            assert z.x >= 0.0 && z.y >= 0.0 && z.x + z.w <= a.w && z.y + z.h <= a.h
+            let bw = fmin((z.w - 82.0) / 3.0, 110.0)
+            live_drag(mut a, pt(z.x + 16.0 + bw * 1.5, z.y + 30.0), pt(z.x + 16.0 + bw * 1.5, z.y + 30.0))
+            assert a.doc.layers[0].groups[0].live[0].kind == L_RING && a.doc.layers[0].items.len() == 6
+            let undo = a.undo.len()
+            let half = (z.w - 56.0) * 0.5
+            live_drag(mut a, pt(z.x + 20.0, z.y + 82.0), pt(z.x + 16.0 + half, z.y + 82.0))
+            assert a.doc.layers[0].groups[0].live[0].n == 60 && a.doc.layers[0].items.len() == 60 && a.undo.len() == undo + 1 && live_true(a)
+            // Keep upright.
+            live_drag(mut a, pt(z.x + z.w - 30.0, z.y + 75.0), pt(z.x + z.w - 30.0, z.y + 75.0))
+            assert a.doc.layers[0].groups[0].live[0].upright && live_true(a) && a.undo.len() == undo + 2
+            let low = z.y + z.h - 29.0
+            live_drag(mut a, pt(z.x + 180.0, low), pt(z.x + 180.0, low))
+            assert a.doc.layers[0].groups[0].live.len() == 0 && a.doc.layers[0].items.len() == 60 && !a.lives.on
+            a.do_undo()
+            a.sel = a.doc.layers[0].items.clone()
+            live_settle(mut a)
+            let w = a.group_words()
+            assert w[0].0 == 623000 && w[0].1 == "Ring"
+            a.group_do(623000)
+            a.build_ui()
+            live_drag(mut a, pt(z.x + 50.0, low), pt(z.x + 50.0, low))
+            assert a.doc.layers[0].items.len() == 1 && a.doc.layers[0].groups.len() == 0 && a.sel.len() == 1
+        }
+    }
+}
+test "very many follow when the hand lets go" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let v: Vec<Shape> = []
+        for i in 0..40u64 { v.push(pennant(20.0 + i.to_f32() * 5.0, 50.0)) }
+        let a = live_desk(v)
+        a.live_repeat()
+        a.live_kind(L_RING)
+        live_settle(mut a)
+        a.build_ui()
+        assert a.doc.layers[0].items.len() == 240
+        let p = a.screen(a.live_grips()[0].1)
+        let made = a.made
+        live_pen(mut a, 1, p)
+        for k in 1..6u64 { live_pen(mut a, 2, p.add(pt(k.to_f32() * 8.0, 0.0))) }
+        assert a.made == made && a.lives.due
+        live_pen(mut a, 3, p.add(pt(40.0, 0.0)))
+        assert a.made > made && !a.lives.due && live_true(a) && a.undo.len() == 3
+        // Never more than there may be.
+        let q = a.doc.layers[0].groups[0].live[0]
+        a.live_set(Live { n: 200, ..q }, .None)
+        a.styling = false
+        live_settle(mut a)
+        assert a.doc.layers[0].items.len() <= LIVE_MOST && live_true(a)
+    }
+}
+test "the bar closes when something else is selected" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0), pennant(600.0, 600.0)])
+        let other = a.doc.layers[0].items[1]
+        a.sel = [a.doc.layers[0].items[0]]
+        a.live_repeat()
+        live_settle(mut a)
+        assert a.lives.on
+        a.sel = [other]
+        live_settle(mut a)
+        a.build_ui()
+        assert !a.lives.on && a.live_group().is_none()
+        // A single copy is never what is selected.
+        a.sel = a.live_copies(0, 0)
+        live_settle(mut a)
+        assert a.sel == a.live_firsts(0, 0)
+    }
+}
+test "every control of a live group has an explanation" {
+    for r in [(623000u64, 623001u64), (623010, 623019), (623020, 623022), (623030, 623040), (623050, 623052)] { for i in r.0..=r.1 { assert !explain(i, "", .Select).1.is_empty() } }
+}
+test "Repeat is in the list under Shape, and Offset for all of it leaves plain shapes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0)])
+        let had: u64 = 0
+        for q in a.shape_rows() { if q.0 >= 623050 && q.0 <= 623052 { had += 1 } }
+        assert had == 3
+        a.shape_row_do(623050)
+        live_settle(mut a)
+        assert a.lives.on && a.doc.layers[0].groups[0].live.len() == 1
+        a.live_shut()
+        a.shape_row_do(R_OFFSET)
+        live_settle(mut a)
+        a.mark()
+        // What Offset does: a new shape under each.
+        for i in a.doc.layers[0].items.clone() {
+            let n = a.alloc(edged(a.pool[i].sh, 5.0, Col {})[0].clone())
+            a.swap_in(i, [n, i])
+        }
+        a.pop = .None
+        live_settle(mut a)
+        assert a.doc.layers[0].items.len() == 4 && a.doc.layers[0].groups[0].live.len() == 0
+    }
+}

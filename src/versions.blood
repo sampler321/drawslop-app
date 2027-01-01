@@ -1,0 +1,224 @@
+/// Versions of a drawing that somebody kept or gave a name, and going back to one. Nothing is ever lost by that: what there is now becomes a version with a name first.
+/// A name is a small file beside the version, "<moment>.name": so it goes along when the drawing gets another name, and a version without one is as it always was.
+namespace drawslop
+
+/// The window for names, see naming.blood: this one is for a version.
+pub const VERSION_NAME: u64 = 601
+/// What is called so was on the canvas when somebody went back.
+pub const BEFORE_BACK: str = "Before going back"
+
+/// What a version is called; one whose name can't be read has one all the same, or it would be cleared away.
+pub fn early_name(dir: str, at: i64) -> str needs { std.sys.Fs } {
+    if !there("$dir/$at.name") { return "" }
+    let s = (try std.sys.Fs.read_text("$dir/$at.name")).ok() ?? ""
+    let n = s.replace("\n", " ").trim().clone()
+    if n.is_empty() { "Kept" } else { n }
+}
+/// A moment no other version in this folder has.
+fn early_free(dir: str, now: i64) -> i64 needs { std.sys.Fs } {
+    let at = if now > 0 { now } else { 1 }
+    while there("$dir/$at.slop") { at += 1 }
+    at
+}
+/// Writes a version with a name. The name goes first: there is no moment at which it could be cleared away. False when it failed; then nothing of it is left.
+pub fn put_version(dir: str, at: i64, name: str, t: [u8]) -> bool needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    if keep_file("$dir/$at.name", name) {
+        if keep_file("$dir/$at.slop", t) { return true }
+    }
+    let _ = try std.sys.Fs.remove("$dir/$at.name")
+    false
+}
+/// Whether something else has to be finished first.
+fn App.version_busy(a: App) -> bool { a.data.is_empty() || a.arrive.on || a.arrive.keeping || a.hist.keeping || a.job.on || a.merge.on }
+/// What is still in the hand goes on the page.
+fn App.hands_empty(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.pen_live { a.finish_pen(false) }
+    a.settle_stamp()
+    a.put_down()
+}
+/// "Version 3": the next one nobody has yet.
+fn App.version_next(a: App) -> str needs { std.sys.Fs } {
+    let top: u64 = 0
+    for q in early_in(a.early_dir(a.kept_as, false)) { if q.name.starts_with("Version ") && number_of(q.name) > top { top = number_of(q.name) } }
+    "Version ${top + 1}"
+}
+/// Keeps the drawing as it is now as a version with a name. The text of it is made on the other thread: drawing goes on.
+pub fn App.keep_version(mut a: App, want: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.version_busy() { return }
+    a.hands_empty()
+    if a.is_empty() { return a.say("There is nothing on the canvas yet") }
+    // A drawing with no name yet gets one: the folder of those without is emptied when a canvas is cleared and left.
+    if a.kept_as.is_empty() && !a.set_aside() { return }
+    let dir = a.early_dir(a.kept_as, false)
+    let name = if want.is_empty() { a.version_next() } else { want.clone() }
+    let at = early_free(dir, if a.wall > 0 { a.wall } else { written(a.file_of(a.kept_as, false)) })
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    if a.drawn { a.shot_to("$dir/$at.png") }
+    let q = a.save_begin(true)
+    while a.save_next(mut q) {}
+    a.save_end(mut q)
+    a.hist.keeping = true
+    if a.scribe.there { return a.arrive.jobs.push(.Version { q: move q, dir: dir, at: at, name: name }) }
+    let ok = put_version(dir, at, name, q.text())
+    a.version_kept(ok, dir, at, name)
+}
+/// It has been written, or not.
+pub fn App.version_kept(mut a: App, ok: bool, dir: str, at: i64, name: str) needs { std.sys.Fs } {
+    a.hist.keeping = false
+    a.hist.rev += 1
+    a.frames = 3
+    if ok { return a.say("Kept as $name") }
+    let _ = try std.sys.Fs.remove("$dir/$at.png")
+    a.say("Could not keep this version. There may be no space left")
+    a.toast_t += 3000.0
+}
+/// Gives a version a name, another one, or none any more.
+pub fn App.name_version(mut a: App, of: str, at: i64, name: str) needs { std.sys.Fs } {
+    let dir = a.early_dir(of, false)
+    let was = early_name(dir, at)
+    a.hist.rev += 1
+    if name == was { return }
+    if name.is_empty() {
+        if !(try std.sys.Fs.remove("$dir/$at.name")).is_ok() { a.say("Could not take its name away") } else { a.say("It has no name any more, and goes by itself in time") }
+    } else {
+        if !there("$dir/$at.slop") { return a.say("That version is not there any more") }
+        if !keep_file("$dir/$at.name", name) { a.say("Could not keep that name. There may be no space left") }
+    }
+    if a.home.on { a.list_cards() }
+}
+/// Makes a version with a name of the file a drawing has now. False when that failed: then it may not be written over.
+fn App.keep_present(mut a: App, name: str) -> bool needs { Host, std.sys.Fs } {
+    let file = a.file_of(name, false)
+    if !there(file) { return true }
+    let .Some(b) = (try std.sys.Fs.read(file)).ok() else { return false }
+    let dir = a.early_dir(name, false)
+    for q in early_in(dir) { if q.len == b.len() && ((try std.sys.Fs.read("$dir/${q.file}")).ok() ?? []) == b {
+        // Going to and fro leaves one of each, not one more every time.
+        return !q.name.is_empty() || keep_file("$dir/${q.at}.name", BEFORE_BACK)
+    } }
+    let at = early_free(dir, if a.wall > 0 { a.wall } else { written(file) })
+    if !put_version(dir, at, BEFORE_BACK, b) { return false }
+    let seen = a.preview_of(name, false)
+    if written(seen) >= written(file) {
+        if (try std.sys.Fs.read(seen)).ok() is .Some(p) { let _ = try std.sys.Fs.write_atomic("$dir/$at.png", p) }
+    } else { if name == a.kept_as && a.drawn { a.shot_to("$dir/$at.png") } }
+    true
+}
+/// The drawing becomes what it was then. What it is now is kept as a version first; when that fails nothing changes at all.
+pub fn App.back_to(mut a: App, of: str, at: i64) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.version_busy() { return false }
+    a.hands_empty()
+    let dir = a.early_dir(of, false)
+    let .Some(b) = (try std.sys.Fs.read("$dir/$at.slop")).ok() else {
+        a.say("Could not read that version")
+        return false
+    }
+    let called = early_name(dir, at)
+    let what = if called.is_empty() { when_words(at, a.wall, a.zone) } else { called.clone() }
+    let name = of.clone()
+    if of.is_empty() && a.is_empty() {
+        // Everything was wiped off a drawing with no name yet: this version is the drawing now, and the others go with it.
+        name = a.next_name()
+        let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+        if !keep_file(a.file_of(name, false), b) {
+            a.say("Could not go back. There may be no space left")
+            return false
+        }
+    } else {
+        if !a.set_aside() { return false }
+        if of.is_empty() { name = a.kept_as.clone() }
+        if !a.keep_present(name) {
+            a.say("Could not keep what you have now, so nothing was changed")
+            a.toast_t += 3000.0
+            return false
+        }
+    }
+    if of.is_empty() { move_early(dir, a.early_dir(name, false)) }
+    // Keeping the one there is now may have cleared away this very version.
+    let from = a.early_dir(name, false)
+    if !there("$from/$at.slop") {
+        let _ = try std.sys.Fs.make_dir_all(from)
+        if !keep_file("$from/$at.slop", b) {
+            a.say("Could not go back. There may be no space left")
+            return false
+        }
+        if !called.is_empty() { let _ = keep_file("$from/$at.name", called) }
+    }
+    a.hist.land = name.clone()
+    a.hist.plain = false
+    if !a.load_past(name, "$from/$at.slop", "$from/$at.png") {
+        a.hist.land = ""
+        return false
+    }
+    a.hist.rev += 1
+    a.leave_home()
+    a.say("Back to $what. What you had is kept")
+    a.toast_t += 2000.0
+    true
+}
+/// Opens a version as a drawing of its own: the one it is from stays as it is.
+pub fn App.open_copy(mut a: App, of: str, at: i64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.version_busy() { return }
+    a.hands_empty()
+    let dir = a.early_dir(of, false)
+    let .Some(b) = (try std.sys.Fs.read("$dir/$at.slop")).ok() else { return a.say("Could not read that drawing") }
+    let to = a.free_name("${if of.is_empty() { "Drawing" } else { of }} earlier")
+    let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+    if !keep_file(a.file_of(to, false), b) { return a.say("Could not make a copy") }
+    let _ = try std.sys.Fs.make_dir_all("${a.data}/Previews")
+    if (try std.sys.Fs.read("$dir/$at.png")).ok() is .Some(p) { let _ = try std.sys.Fs.write_atomic(a.preview_of(to, false), p) }
+    // Of a drawing with no name that was wiped off: its other versions would go with the empty canvas.
+    if of.is_empty() && a.is_empty() { move_early(dir, a.early_dir(to, false)) }
+    a.hist.land = to.clone()
+    a.hist.plain = true
+    if !a.load_past(to, a.file_of(to, false), a.preview_of(to, false)) {
+        a.hist.land = ""
+        return
+    }
+    a.leave_home()
+    a.say("Opened as $to")
+}
+/// A version is on the canvas. One of every ten minutes only names its pictures; the file of a drawing has to hold them, so it is written again as a whole.
+pub fn App.landed(mut a: App) needs { Host, std.sys.Fs } {
+    a.aside_soon()
+    a.hist.plain = false
+    a.hist.rev += 1
+}
+/// It could not be read after all: the drawing comes back as it was.
+pub fn App.not_landed(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let name = std.mem.replace(mut a.hist.land, "")
+    let plain = a.hist.plain
+    a.hist.plain = false
+    a.arrive.past = ""
+    a.doc = Doc { layers: a.doc.layers.clone() }
+    a.no_home()
+    if plain { a.go_home() } else { a.open_past(name) }
+    a.say(if plain { "Could not read that version" } else { "Could not read that version. Your drawing is as it was" })
+    a.toast_t += 2000.0
+}
+/// Where the version of what was there goes when a drawing is written: nowhere for a copy that was only just made.
+pub fn App.early_to(a: App) -> str { if a.hist.plain { "" } else { a.early_dir(a.kept_as, false) } }
+/// On the home page, and while the list of versions is open, one that is being written comes first: whatever is tapped there may be about it.
+pub fn App.version_waits(a: App) -> bool { a.hist.keeping && (a.home.on || a.pop == .History) }
+
+// ---- Pictures
+/// The autosave leaves a version here: a picture of it is due.
+pub fn App.shot_due(mut a: App, also: str) {
+    if also.is_empty() { return }
+    a.hist.shot = cut_text(also, 0, also.len() - 5)
+    a.hist.shot_mark = a.look.mark.clone()
+}
+/// Takes it as soon as the screen is finished, unless the drawing went on by then: then the home page makes one.
+pub fn App.early_shot(mut a: App, busy: bool) needs { Host, std.sys.Fs } {
+    if a.hist.shot.is_empty() || busy || a.frames > 0 || a.drag != .None || a.down || a.lift.on || a.arrive.on || a.opening || a.look.on { return }
+    let to = a.hist.shot.clone()
+    if a.hist.shot_mark != a.look_mark() || a.home.on || a.doc.clear || !a.drawn {
+        a.hist.shot = ""
+        return
+    }
+    if !there("$to.slop") { return }
+    a.hist.shot = ""
+    let _ = Host.export_as("$to.png", 1600, 1600, [a.doc.x, a.doc.y, a.doc.w, a.doc.h, 0.0, -1.0, 0.0, 0.9, 0.0, 2.0])
+    a.hist.rev += 1
+}

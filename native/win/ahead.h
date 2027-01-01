@@ -62,7 +62,8 @@ static float costHere(const DsDraw*d,size_t i,const float*m); // see win/within.
 #ifndef _WIN32
 static float settleCost(){return msT&&msT->soft?tw*(float)th*.7f:0;}
 #else
-static float settleCost(){return 0;}
+// Left out until 1 Jan: of a full drawing at 2880 x 1800 they took 60 ms a picture on a laptop (48 of them, 1.2 ms each), and it was taken for 4: so every picture of a page that is zoomed was painted whole.
+static float settleCost(){return ms>1?tw*(float)th*.2f:0;}
 #endif
 /// How often that happens between a and b. how: what kind of lines are loose before them, and after.
 static UINT settles(const DsDraw*d,size_t a,size_t b,size_t end,int&how){UINT n=0;for(size_t i=a;i<b;i++){const DsDraw&x=d[i];if(!x.count||x.kind==8||x.kind==5)continue;const int h=howOf(d,i,end);n+=how&&h!=how;how=h;}return n;}

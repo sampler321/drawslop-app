@@ -32,6 +32,8 @@ pub struct Shape {
     lie: Vec<f32> = []
     // Its strokes were flipped, see mirror.blood
     mir: u64 = 0
+    // Made by the recipe of its group, see live_make.blood
+    @std.Json(omit_empty) twin: Vec<Twin> = []
 }
 /// A run of vertices drawn one way. `sub` picks the fill (0) or stroke (1) look.
 @derive(Copy)

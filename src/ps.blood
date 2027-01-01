@@ -29,7 +29,7 @@ pub struct Ps {
     own: bool = false
 }
 pub const TEXMODES: [str; 10] = ["Multiply", "Subtract", "Darken", "Overlay", "Colour dodge", "Colour burn", "Linear burn", "Hard mix", "Linear height", "Height"]
-pub const CONTROLS: [str; 8] = ["Off", "Fade", "Pen pressure", "Pen tilt", "Stylus wheel", "Rotation", "Initial direction", "Direction"]
+pub const CONTROLS: [str; 8] = ["Off", "Fade", "Press", "Lean", "Pen wheel", "Turning the pen", "Start", "Along"]
 
 /// How far the steering input is open, 0..1. A pen without tilt counts as fully tilted, as in Photoshop.
 fn steer(c: Ctl, e: R, i: f32) -> f32 {

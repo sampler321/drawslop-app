@@ -248,7 +248,7 @@ test "the title of the home page never runs under the buttons" {
 }
 test "a set renamed only in capitals leaves no second file where the disk tells them apart" {
     // This disk does, as on tablets; that of a Mac or a PC does not.
-    provide { Host, std.sys.MemFs } {
+    provide { Host, std.sys.MemFs, std.tasks.PoolTasks } {
         let a = desk_of("capitals")
         a.sets = ["ink"]
         a.presets.push(Preset { name: "Pen", group: 6 })

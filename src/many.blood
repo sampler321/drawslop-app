@@ -114,7 +114,7 @@ pub fn App.many_count(a: App) -> u64 {
     while k < a.book.rows.len() {
         let r = a.book.rows[k]
         k += 1
-        if r.kind == 0 || a.has_picked(r.l) { continue }
+        if r.kind == 0 || r.kind == FOLDER || a.has_picked(r.l) { continue }
         let c = a.line_lit(r)
         let next = k < a.book.rows.len() && a.book.rows[k].l == r.l && a.book.rows[k].kind > r.kind && a.book.rows[k].from >= r.from && a.book.rows[k].to <= r.to
         if c == 0 || c < r.to - r.from && next { continue }
@@ -267,6 +267,12 @@ pub fn App.step_many(mut a: App, up: bool) needs { Host, std.tasks.Tasks } {
     let n = a.doc.layers.len()
     let t = a.doc.layers[a.cur].tex
     let moved = false
+    let one = a.one_folder()
+    if one > 0 {
+        moved = a.step_folder(one, up)
+        if !moved { a.say(if up { "It is at the top already" } else { "It is at the bottom already" }) }
+        return
+    }
     for k in 0..n {
         let l = if up { n - 1 - k } else { k }
         if !a.has_picked(l) || (if up { l + 1 >= n } else { l == 0 }) { continue }
@@ -274,9 +280,18 @@ pub fn App.step_many(mut a: App, up: bool) needs { Host, std.tasks.Tasks } {
         if a.has_picked(to) { continue }
         if !moved { a.mark() }
         moved = true
+        // At the edge of a folder it goes in or out first.
+        let (own, next) = (a.doc.layers[l].folder, a.doc.layers[to].folder)
+        if own != next {
+            a.doc.layers[l].folder = if own > 0 { 0 } else { next }
+            continue
+        }
         a.doc.layers.swap(l, to)
     }
-    if moved { a.touch() }
+    if moved {
+        a.doc.tidy_folders()
+        a.touch()
+    }
     for l in 0..n { if a.doc.layers[l].tex == t { a.cur = l } }
     // What is picked inside other layers goes one place in its own.
     if a.sel.len() > 0 {
@@ -309,15 +324,20 @@ pub fn App.copy_many(mut a: App) needs { Host, std.tasks.Tasks } {
         for l in ls { from.push(a.doc.layers[l].clone()) }
         let inner = a.sel.clone()
         a.cur = ls[ls.len() - 1]
+        // A whole folder comes with a folder of its own.
+        let whole = a.one_folder()
+        let fid = a.new_folder_id()
         let new: Vec<u64> = []
         for k in from {
             a.new_layer("${k.name} copy")
             let c = a.cur
             let t = a.doc.layers[c].tex
-            a.doc.layers[c] = Layer { name: "${k.name} copy", tex: t, groups: [], ..k.clone() }
+            a.doc.layers[c] = Layer { name: "${k.name} copy", tex: t, groups: [], folder: if whole > 0 { fid } else { a.doc.layers[c].folder }, ..k.clone() }
             a.groups_again(c, k.groups)
             new.push(t)
         }
+        if a.folder_at(whole) is .Some(q) { a.doc.folders.push(Folder { id: fid, name: "${a.doc.folders[q].name} copy" }) }
+        a.doc.tidy_folders()
         a.book.many = move new
         a.sel = move inner
     }
@@ -340,6 +360,7 @@ pub fn App.put_many_by(mut a: App, hide: bool) needs { Host } {
         for l in ls { if (if hide { a.doc.layers[l].visible && !a.doc.layers[l].ghost } else { !a.doc.layers[l].locked }) { all = false } }
         for l in ls { if hide {
             a.doc.layers[l].visible = all
+            a.doc.layers[l].hid = false
             if all { a.doc.layers[l].ghost = false }
         } else { a.doc.layers[l].locked = !all } }
         a.touch()
@@ -368,6 +389,7 @@ pub fn App.bin_many(mut a: App) needs { Host, std.tasks.Tasks } {
     if ls.len() > 0 {
         a.mark()
         for k in 0..ls.len() { let _ = a.doc.layers.remove(ls[ls.len() - 1 - k]) ?? Layer {} }
+        a.doc.tidy_folders()
         a.touch()
     }
     a.one_step(before)
@@ -515,6 +537,7 @@ fn App.merge_layers(mut a: App, ls: Vec<u64>, apart: bool) -> bool needs { Host,
     a.doc.layers[to].groups = move gs
     if apart { a.doc.layers[to].visible = true }
     for z in 1..ls.len() { let _ = a.doc.layers.remove(ls[ls.len() - z]) ?? Layer {} }
+    a.doc.tidy_folders()
     a.cur = to
     a.sel.clear()
     a.keep_inside_of(was, held, sets)

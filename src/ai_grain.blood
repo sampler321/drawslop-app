@@ -207,7 +207,8 @@ fn App.paper_shot(mut a: App, k: AiKind, b: Brush, px: f32) -> Option<(Vec<u8>, 
             let p = a.grains[g - USER_GRAIN].clone()
             size = p.size()
             v = pic_px(p, a.data)
-            if p.nw > 0 { unit = unit * p.nw.to_f32() / size.0.to_f32() }
+            // Our own brushes lay any grain as large as their own, whatever its size was.
+            if b.dab.ps is .None { unit = unit * TILE.to_f32() / size.0.to_f32() } else { if p.nw > 0 { unit = unit * p.nw.to_f32() / size.0.to_f32() } }
             if b.dab.ps is .Some(e) { high = !(e.tmode == 1 || e.tmode == 8 || e.tmode == 9) != e.inv }
         } else { v = grain_draw(g) }
         if v.len() < size.0 * size.1 || v.len() == 0 { return .None }

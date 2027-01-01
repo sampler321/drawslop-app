@@ -156,8 +156,8 @@ pub fn App.lines_of(a: App, f: u64, s: str, w: f32) -> Vec<str> {
 /// Whether using a control only opens something, so that the card may offer it.
 fn opens(id: u64) -> bool {
     match id {
-        1 | 10 | 11 | 16 | 17 | 30 | 31 | 40 | 41 | 42 | 47 | 48 | 100 | 402 | 409 | 590 | 645 | 912 | 973 | 4890 | 4891 => true
-        _ => id >= 5000 && id < 6000 || id >= T_PAGES && id < T_PAGES + 13
+        1 | 10 | 11 | 16 | 17 | 30 | 31 | 40 | 41 | 42 | 47 | 48 | 100 | 402 | 409 | 590 | 645 | 912 | 916 | 973 | 4888 | 4890 | 4891 => true
+        _ => id >= 5000 && id < 6000 || id >= T_PAGES && id < T_PAGES + DAB_PAGES.len()
     }
 }
 fn App.help_card(mut a: App) {

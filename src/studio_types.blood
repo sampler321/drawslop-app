@@ -1,0 +1,163 @@
+/// The six types of brush, on the page Type of Brush Studio: what a stroke is made of. Under the choice stands what belongs to the type in hand.
+namespace drawslop
+
+pub const T_LIVE: u64 = 607000
+pub const T_LIVE_WATER: u64 = 607001
+pub const T_LIVE_OIL: u64 = 607002
+pub const T_MIRRORED: u64 = 607003
+
+/// Buttons, names, a word or two under the name, and a line for the one that is chosen.
+const TYPE_IDS: [u64; 6] = [760, 761, 762, 763, 709, T_LIVE]
+pub const TYPE_NAMES: [str; 6] = ["Line", "Stamps", "Stretched", "Repeated", "Textured", "Live"]
+const TYPE_NOTES: [str; 6] = ["One smooth line", "Shapes in a row", "One drawing", "Again and again", "Tip and grain", "Stays wet"]
+pub const TYPE_LONG: [str; 6] = [
+    "One smooth line, from a hairline to a broad nib."
+    "A small shape, set down again and again along the line."
+    "One drawing over the whole line. Best for one sweep. For long lines take Repeated."
+    "One drawing again and again along the line, bent to fit it."
+    "A tip with a grain, like a pencil, chalk or a bristle brush. It has pages of its own."
+    "Wet paint that runs into, or mixes with, what you painted before."
+]
+/// Which of the six a brush is.
+pub fn Brush.type_no(b: Brush) -> u64 {
+    match b.mode {
+        MODE_STAMP => 1
+        MODE_ART => 2
+        MODE_PATTERN => 3
+        MODE_DAB => 4
+        MODE_WATER | MODE_OIL => 5
+        _ => 0
+    }
+}
+/// The brush as another type. Size and a steady hand stay, and so does all that the other type does not look at, for the way back.
+pub fn App.retyped(a: App, b: Brush, mode: u64) -> Brush {
+    if mode == b.mode { return b }
+    if mode == MODE_DAB {
+        // Never textured before: then it starts as the plainest of them.
+        let new = std.json.encode(b.dab) == std.json.encode(Dab {})
+        return Brush { mode: mode, dab: if new { start_brush("Rough Inker").dab } else { b.dab }, ..b }
+    }
+    if mode == MODE_WATER || mode == MODE_OIL {
+        let p = a.live_start(mode)
+        return Brush { size: b.size, smooth: b.smooth, stab: b.stab, cut: b.cut, dab: b.dab, tip: b.tip, own: b.own, mine: b.mine, ..p }
+    }
+    // A drawing is needed: the one it has, or else the newest there is.
+    let drawn = b.tip >= TIP_NAMES.len() && b.tip - TIP_NAMES.len() < a.art.len()
+    let tip = if (mode == MODE_ART || mode == MODE_PATTERN) && !drawn && a.art.len() > 0 { TIP_NAMES.len() + a.art.len() - 1 } else { b.tip }
+    Brush { mode: mode, tip: tip, ..b }
+}
+/// The brush that live paint starts from.
+fn App.live_start(a: App, mode: u64) -> Brush {
+    let name = if mode == MODE_WATER { "Live Watercolor" } else { "Live Oil Round" }
+    for p in a.presets { if p.b.mode == mode && p.name == name { return p.b } }
+    for p in presets() { if p.name == name { return p.b } }
+    Brush { mode: mode }
+}
+/// Water runs through a pool that knows no edges but its own: a stroke that is held inside something can't become it.
+fn App.can_pour(a: App) -> bool {
+    for i in a.sel { if a.pool[i].sh.stroke && (a.pool[i].sh.area.len() > 0 || a.pool[i].sh.atop || a.pool[i].sh.tied > 0) { return false } }
+    true
+}
+pub fn App.type_page(mut a: App, from: Brush, mut p: Rows, sel: bool) -> Brush {
+    let d = a.dpi
+    let t = a.theme()
+    let x = p.x
+    let w = p.w
+    let b = from
+    let now = b.type_no()
+    let cw = (w + 6.0 * d) / 3.0
+    for i in 0..6u64 {
+        let bx = x + (i % 3).to_f32() * cw
+        if i == 3 { p.y += 58.0 * d }
+        let by = p.y
+        let on = i == now
+        let hit = a.tap(TYPE_IDS[i], bx, by, cw - 6.0 * d, 52.0 * d)
+        a.reads(TYPE_IDS[i], TYPE_NAMES[i])
+        a.box(bx, by, cw - 6.0 * d, 52.0 * d, 9.0 * d, if on { t.on } else { if a.over(bx, by, cw - 6.0 * d, 52.0 * d) { t.field.mix(t.ink, 0.12) } else { t.field } })
+        a.text_mid(1, bx + cw * 0.5 - 3.0 * d, by + 18.0 * d, TYPE_NAMES[i], if on { rgb(0xffffff) } else { t.ink })
+        a.text_mid(3, bx + cw * 0.5 - 3.0 * d, by + 37.0 * d, a.fitted(3, TYPE_NOTES[i], cw - 10.0 * d), if on { rgb(0xffffff).fade(0.8) } else { t.dim })
+        if hit && !on {
+            let to: [u64; 6] = [MODE_RIBBON, MODE_STAMP, MODE_ART, MODE_PATTERN, MODE_DAB, if sel && !a.can_pour() { MODE_OIL } else { MODE_WATER }]
+            // The page stays open: textured brushes have another number for it.
+            a.page = if i == 4 { 13 } else { 4 }
+            return a.retyped(b, to[i])
+        }
+    }
+    p.y += 62.0 * d
+    a.small_words(mut p, TYPE_LONG[now])
+    match now {
+        1 => b = a.stamp_rows(b, mut p)
+        2 | 3 => b = a.drawing_rows(b, mut p)
+        5 => b = a.live_rows(b, mut p, sel)
+        _ => {}
+    }
+    b
+}
+/// Stamps: which shape, and how they are strewn.
+fn App.stamp_rows(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let d = a.dpi
+    let x = p.x
+    let w = p.w
+    let b = from
+    let cw = (w + 6.0 * d) / 3.0
+    for i in 0..6u64 { if a.btn(764 + i, x + (i % 3).to_f32() * cw, p.y + (i / 3).to_f32() * 40.0 * d, cw - 6.0 * d, 34.0 * d, TIP_NAMES[i], b.tip == i) { b.tip = i } }
+    p.y += 88.0 * d
+    b.spacing = a.slider(770, x, p.next(ROW), w, "Spacing", b.spacing, 0.03, 4.0, 2.0, 0)
+    b.scatter = a.slider(771, x, p.next(ROW), w, "Scatter", b.scatter, 0.0, 5.0, 2.0, 0)
+    b.count = a.count_slider(772, x, p.next(ROW), w, "Count", b.count, 12.0, 1.0)
+    b.turn = a.slider(773, x, p.next(ROW), w, "Random rotation", b.turn, 0.0, 1.0, 1.0, 0)
+    b.size_jit = a.slider(774, x, p.next(ROW), w, "Random size", b.size_jit, 0.0, 1.0, 1.0, 0)
+    // In the colours of its artwork there is no second colour.
+    if !has_own(b, a.art) { b.col_jit = a.slider(775, x, p.next(ROW), w, "Mix in second colour", b.col_jit, 0.0, 1.0, 1.0, 0) }
+    b.flow_jit = a.slider(776, x, p.next(ROW), w, "Random opacity", b.flow_jit, 0.0, 1.0, 1.0, 0)
+    if a.switch(777, x, p.next(ROW_ON), w, "Turn with the stroke", b.along > 0.5) { b.along = if b.along > 0.5 { 0.0 } else { 1.0 } }
+    a.own_row(b, mut p)
+}
+/// A drawing that is stretched or repeated.
+fn App.drawing_rows(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let b = from
+    let k = b.tip - fmin_u(b.tip, TIP_NAMES.len())
+    if b.tip < TIP_NAMES.len() || k >= a.art.len() {
+        a.small_words(mut p, "This brush has no drawing yet, so it makes a plain line. Draw something, select it and tap Make brush.")
+        return b
+    }
+    let own = has_own(b, a.art)
+    if b.mode == MODE_PATTERN {
+        b.spacing = a.slider(770, p.x, p.next(ROW), p.w, "Spacing", b.spacing, 0.0, 4.0, 2.0, 0)
+        if own { b.ends = a.slider(779, p.x, p.next(ROW), p.w, "End pieces", b.ends, 0.0, 0.45, 1.0, 0) }
+    }
+    if !own && a.art[k].parts.len() > 0 && a.switch(T_MIRRORED, p.x, p.next(ROW_ON), p.w, "Mirror some strokes", b.turn > 0.0) { b.turn = if b.turn > 0.0 { 0.0 } else { 1.0 } }
+    a.own_row(b, mut p)
+}
+fn fmin_u(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+fn App.own_row(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let b = from
+    if b.tip >= TIP_NAMES.len() && b.tip - TIP_NAMES.len() < a.art.len() && a.art[b.tip - TIP_NAMES.len()].cols.len() > 0 && a.switch(778, p.x, p.next(ROW_ON), p.w, "Colours of the artwork", b.own) {
+        b.own = !b.own
+        b.mine = false
+    }
+    b
+}
+/// Live paint: watercolour or oil.
+fn App.live_rows(mut a: App, from: Brush, mut p: Rows, sel: bool) -> Brush {
+    let d = a.dpi
+    let w = p.w * 0.5
+    let y = p.next(50.0)
+    let pours = !sel || a.can_pour()
+    if a.btn(T_LIVE_WATER, p.x, y, w - 3.0 * d, 40.0 * d, "Watercolour", from.mode == MODE_WATER) {
+        if !pours { a.say("Live watercolour cannot stay inside other paint, and some of these strokes do") } else { return a.retyped(from, MODE_WATER) }
+    }
+    if a.btn(T_LIVE_OIL, p.x + w + 3.0 * d, y, w - 3.0 * d, 40.0 * d, "Oil", from.mode == MODE_OIL) { return a.retyped(from, MODE_OIL) }
+    a.small_words(mut p, if from.mode == MODE_WATER { "Runs into paint that is still wet. How wet it is, is on the page Stroke." } else { "Mixes with wet oil it meets. How much, is on the page Stroke." })
+    from
+}
+/// Names and help for what is new in the Studio, see words.blood.
+pub fn honest_words(id: u64) -> (str, str) {
+    match id {
+        T_LIVE => said("Live", "Wet paint: watercolour that runs, or oil that mixes with the oil it meets.")
+        T_LIVE_WATER => said("Watercolour", "Paint that runs into what is still wet.")
+        T_LIVE_OIL => said("Oil", "Thick paint that mixes with the wet oil it meets.")
+        T_MIRRORED => said("", "Turns the drawing over in about half of the strokes, so they look less alike.")
+        _ => steer_words(id)
+    }
+}

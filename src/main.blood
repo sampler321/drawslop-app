@@ -70,6 +70,11 @@ fn draw(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.come_to_rest()
     a.grad_step()
     a.tie_step()
+    // What live groups make follows; a mask over those is worked out once more.
+    if a.live_step() {
+        a.tie_step()
+        a.live_note_all()
+    }
     a.redo_step()
     a.sweep()
     a.fill_bare()
@@ -138,7 +143,7 @@ fn show(mut a: App) needs { Host } {
         } }
         if a.doc.layers[k].grain > 0 { a.inks = true }
         ls.push(a.grainy(k, GLayer {
-            first: first.to_u32(), count: (ds.len() - first).to_u32(), opacity: a.doc.layers[k].opacity, blend: a.doc.layers[k].blend.to_u32()
+            first: first.to_u32(), count: (ds.len() - first).to_u32(), opacity: a.doc.layers[k].opacity, blend: a.blend_shown(k).to_u32()
             clip: if a.doc.layers[k].clip && k > 0 { 1 } else { 0 }, dirty: if need { 1 } else { 0 }, visible: a.seen_as(k, peek), tex: (a.doc.layers[k].tex % 64).to_u32()
         }))
     }
@@ -152,7 +157,7 @@ fn show(mut a: App) needs { Host } {
     let f = GFrame {
         m0: m.a, m1: m.c, m2: m.e, m3: m.b, m4: m.d, m5: m.f, w: a.w, h: a.h, ax: a.doc.x, ay: a.doc.y, aw: a.doc.w, ah: a.doc.h
         br: a.doc.bg.r, bg: a.doc.bg.g, bb: a.doc.bg.b, ba: if a.doc.clear { 2.0 } else { 1.0 }, dr: t.desk.r, dg: t.desk.g, db: t.desk.b, da: 1.0
-        paper: a.doc.paper, time: a.now * 0.001, grid: if a.grid { 50.0 } else { 0.0 }
+        paper: a.doc.paper, time: a.now * 0.001, grid: if a.doc.guide.kind == G_SQUARE { fmax(a.doc.guide.step, 1.0) } else { 0.0 }
         nav: if nav { a.nav_w } else { 0.0 }
         px: ph.x - ph.w * ph.k * 0.5, py: ph.y - ph.h * ph.k * 0.5, pw: ph.w * ph.k, ph: ph.h * ph.k, pa: if ph.how == 2 && a.photo_ok { ph.op } else { 0.0 }
         sw: SHEET_WIDE * a.doc.sheet.size, sa: if a.doc.sheet.kind > 0 { a.doc.sheet.op } else { 0.0 }, sg: if a.doc.sheet.grey { 1.0 } else { 0.0 }
@@ -509,7 +514,7 @@ priv fn hold(mut a: App) {
     if a.now - a.ink.still < 520.0 || a.ink.pts.len() < 8 { return }
     if quick_shape(a.held_line(), a.px() * a.dpi) is .Some(q) { a.snap_to(q) }
 }
-priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     if Host.open() == 0 { return }
     let a = App {}
     a.presets = presets()
@@ -555,6 +560,7 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     if (try std.sys.Fs.exists("${a.data}/autosave.slop")).ok() ?? false { a.send_for("${a.data}/autosave.slop") }
     a.mishap_read()
     a.errand_read()
+    a.text_.dirs = font_dirs(a.data)
     a.scribe.there = true
     let out: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let slow: std.sync.Channel<Job> = std.sync.Channel.new(0)
@@ -611,7 +617,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
     let built = false
     while !a.quit {
         a.fetch_letters()
-        let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.opening
+        let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.mix_told() || a.opening
         let got = Host.pump(mut evs, if live_now || a.saving.on { 0 } else { 200 })
         if got < 0 { break }
         Host.info(mut info)
@@ -632,9 +638,9 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         moves_first(mut evs, count)
         let hurry = false
         for k in 0..count { if !can_wait(evs[k]) { hurry = true } }
-        while hurry && (a.arrive.on || a.arrive.keeping) {
+        while hurry && (a.arrive.on || a.arrive.keeping || a.version_waits()) {
             send_off(mut a, out, slow)
-            if a.arrive.keeping || !a.arrive.shaped { if (try done.recv()).ok() is .Some(r) { a.took(move r) } else { break } }
+            if a.arrive.keeping || a.version_waits() || !a.arrive.shaped { if (try done.recv()).ok() is .Some(r) { a.took(move r) } else { break } }
             a.arrive_step(1.0e9)
         }
         // The pen moving is all that goes on while the water is away; anything else waits until it is back, a few milliseconds.
@@ -696,11 +702,12 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         // 2: the screen itself is not finished; 1: only pictures for later are still being made.
         a.loader_step(info.tick > 1.0, Host.painted())
         a.look_rest(info.tick > 0.0, info.tick > 1.0)
+        a.early_shot(info.tick > 0.0)
         a.errand_step()
         a.merge_step()
         if a.typing != a.typed {
             a.typed = a.typing
-            Host.typing(if a.typing { if a.naming.what > 0 { 2 } else { 1 } } else { 0 })
+            Host.typing(if a.typing { if a.naming.what > 0 || a.form.field >= F_HEX { 2 } else { 1 } } else { 0 })
         }
         a.open_sent()
         a.newer_step()
@@ -731,7 +738,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         if a.busy_at > a.kit_at && a.now - a.busy_at > 1500.0 { a.keep_kit() }
     }
     // Closed while the drawing was still being written to its file: that first.
-    while a.arrive.keeping {
+    while a.arrive.keeping || a.hist.keeping {
         send_off(mut a, out, slow)
         if (try done.recv()).ok() is .Some(r) { a.took(move r) } else { break }
     }

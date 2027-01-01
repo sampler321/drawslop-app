@@ -79,6 +79,8 @@ pub struct Brush {
     one_grain: bool = false
     // Only while drawing: which part of a longer line this is, see pieces.blood
     @std.Json(omit_empty) cut: Option<Window> = .None
+    // Live water and oil: the shape of the brush where it touches, see head.blood. None: as they always were
+    @std.Json(omit_empty) head: Option<Head> = .None
 }
 @derive(std.Json)
 /// ink is the colour the brush brings along, if it has one of its own.
@@ -145,13 +147,19 @@ pub fn presets() -> Vec<Preset> {
 }
 /// What a brush does besides covering, in a word or two for the list; empty for plain paint.
 pub fn Brush.does(b: Brush) -> str {
-    if b.mode == MODE_WATER { return "Flows and mixes" }
+    match b.mode {
+        MODE_WATER => return "Runs into wet paint"
+        MODE_OIL => return "Mixes with wet oil"
+        MODE_ART => return "Stretches"
+        MODE_PATTERN => return "Repeats"
+        _ => {}
+    }
     if b.mode != MODE_DAB { return "" }
     match b.dab.tool {
         1 => "Blends, adds no colour"
         2 => "Mixes"
         3 => "Erases"
-        _ => ""
+        _ => if b.mode_now() > 0 { blend_name(b.mode_now()) } else { "" }
     }
 }
 /// Pen pressure through the brush curve, as a width factor.

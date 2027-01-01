@@ -1,0 +1,244 @@
+/// Procreate's brushes: small files made here, never a real one. Every setting on its own, sets and libraries, pictures, and files that are broken on purpose.
+namespace drawslop
+
+/// The settings archive of a brush, as a program of Apple's writes its objects down: numbers in place, words and curves as objects of their own.
+fn pro_archive(name: str, keys: Vec<(str, Pv)>) -> Vec<u8> {
+    let all: Vec<Pv> = [.Text { s: "$$null" }]
+    let d: Vec<(str, Pv)> = []
+    let rest: Vec<Pv> = []
+    let v: Vec<(str, Pv)> = [("name", .Text { s: name.clone() })]
+    for q in keys { v.push(q.clone()) }
+    for q in v {
+        let apart = match q.1 { .Text { .. } | .Dict { .. } => true, _ => false }
+        if apart {
+            d.push((q.0.clone(), .Uid { n: 2 + rest.len() }))
+            rest.push(q.1.clone())
+        } else { d.push(q.clone()) }
+    }
+    all.push(.Dict { v: move d })
+    for q in rest { all.push(q.clone()) }
+    binary_plist(.Dict { v: [("$$version", .Int { n: 100000 }), ("$$archiver", .Text { s: "NSKeyedArchiver" }), ("$$top", .Dict { v: [("root", .Uid { n: 1 })] }), ("$$objects", .List { v: move all })] })
+}
+fn pro_curve(v: Vec<str>) -> Pv {
+    let l: Vec<Pv> = []
+    for s in v { l.push(.Text { s: s.clone() }) }
+    .Dict { v: [("points", .Dict { v: [("NS.objects", .List { v: move l })] })] }
+}
+fn nr(n: f64) -> Pv { .Num { n: n } }
+fn yep() -> Pv { .Yes { on: true } }
+const DOT: [u8; 16] = [0, 90, 90, 0, 90, 255, 255, 90, 90, 255, 255, 90, 0, 90, 90, 0]
+fn dot_png() -> Vec<u8> { grey_png(4, 4, DOT.to_vec()) }
+/// Half of it white.
+fn half_png() -> Vec<u8> { grey_png(2, 2, [255, 0, 0, 255]) }
+fn pro_parts(dir: str, name: str, keys: Vec<(str, Pv)>) -> Vec<Zipped> { [Zipped { name: "${dir}Brush.archive", d: pro_archive(name, keys) }, Zipped { name: "${dir}Shape.png", d: dot_png(), how: 0 }] }
+fn pro_joined(v: Vec<Vec<Zipped>>) -> Vec<Zipped> {
+    let o: Vec<Zipped> = []
+    for q in v { for e in q { o.push(e.clone()) } }
+    o
+}
+fn pro_read(b: Vec<u8>) -> AbrKit needs { std.sys.Fs, std.tasks.Tasks } { procreate_read(zip_inside(b.clone()), "") }
+/// What a brush with only these settings becomes, and its notes.
+fn pro_one(keys: Vec<(str, Pv)>) -> (Brush, str) needs { std.sys.Fs, std.tasks.Tasks } {
+    let k = pro_read(zip_of(pro_parts("", "One", keys)))
+    if k.sets.len() == 0 { return (Brush { size: -1.0 }, "") }
+    (k.sets[0].presets[0].b, k.notes.clone())
+}
+fn close_to(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "a Procreate brush with no settings at all still draws" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let r = pro_one([])
+        let b = r.0
+        let t = b.dab.main
+        assert b.mode == MODE_DAB && close_to(b.size, 76.8) && b.opacity == 1.0 && b.min_size == 1.0 && b.press_op == 0.0 && b.curve == 1.0
+        assert t.tip == USER_TIP && t.grain == 0 && t.flow == 1.0 && t.round == 1.0 && t.count == 1.0 && t.follow == 0.0 && t.turn == 0.0 && t.angle == 0.0
+        assert b.dab.dual == 0 && b.dab.blend == 0 && b.dab.tool == 0 && b.dab.ps is .None && r.1.is_empty()
+        let m = shape_mesh(Shape { paths: [Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(300.0, 0.0))] }], brush: homed(b), stroke: true, fill: false }, 8, [])
+        assert m.v.len() > 20
+    }
+}
+test "a Procreate brush: size, pressure, lean, speed and the line" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let b = pro_one([("maxSize", nr(2.0)), ("paintSize", nr(0.5)), ("maxOpacity", nr(0.8)), ("dynamicsPressureSize", nr(0.75)), ("dynamicsPressureOpacity", nr(0.5)), ("dynamicsPressureBleed", nr(0.3)), ("dynamicsTiltSize", nr(0.4)), ("dynamicsTiltOpacity", nr(0.2)), ("dynamicsSpeedSize", nr(-0.5)), ("plotSmoothing", nr(0.2)), ("plotMovingAverageStabilization", nr(0.5)), ("pencilTaperStartLength", nr(0.4)), ("taperEndLength", nr(0.2)), ("taperSize", nr(1.0))]).0
+        assert close_to(b.size, 256.0) && close_to(b.opacity, 0.8) && close_to(b.min_size, 0.25) && close_to(b.press_op, 0.5) && close_to(b.dab.bleed, 0.3)
+        assert close_to(b.dab.t_size, 0.4) && close_to(b.dab.t_flow, 0.2) && b.lead == -1.0 && close_to(b.dab.v_size, -0.5)
+        assert close_to(b.smooth, PRO_STEADY + PRO_SMOOTH * 0.5) && close_to(b.taper_in, 2.0) && close_to(b.taper_out, 1.0)
+        // Held between the smallest and the largest, and numbers that are none do nothing.
+        assert pro_one([("maxSize", nr(16.0)), ("paintSize", nr(1.0))]).0.size == PRO_LARGE && pro_one([("maxSize", nr(0.0))]).0.size == PRO_SMALL
+        assert close_to(pro_one([("maxSize", nr(1.0e300)), ("plotSpacing", nr(-1.0e20))]).0.size, 76.8)
+        let r = pro_one([("dynamicsPressureSize", nr(-0.5))])
+        assert r.0.min_size == 1.0 && r.1.contains("Thinner or paler when pressed harder")
+        // A curve that gives a quarter at half the pressure is the power of two. Its points may come in any order.
+        let bent = pro_one([("dynamicsPressureSize", nr(1.0)), ("dynamicsPressureSizeCurve", pro_curve(["{1, 1}", "{0.5, 0.25}", "what", "{9, 9}", "{0, 0}"]))]).0
+        assert close_to(bent.curve, 2.0)
+        assert close_to(pro_one([("dynamicsPressureSize", nr(1.0)), ("dynamicsPressureSizeCurve", pro_curve(["{0, 0}", "{1, 1}"]))]).0.curve, 1.0)
+        // A name that says pencil gives a lead only to one without an answer of its own.
+        assert leaning("Pencil", b).lead == -1.0 && leaning("Pencil", b).dab.t_size > 0.0 && leaning("Pencil", bent).lead > 0.0
+    }
+}
+test "a Procreate brush: how its stamps lie" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let r = pro_one([("plotSpacing", nr(0.5)), ("plotJitter", nr(1.5)), ("plotJitterLongitudinal", nr(0.25)), ("shapeScatter", nr(1.0)), ("shapeRotation", nr(1.0)), ("shapeCount", nr(0.25)), ("shapeCountJitter", nr(0.5)), ("shapeRoundness", nr(0.4)), ("shapeAngle", nr(-1.0)), ("shapeAzimuth", yep()), ("shapeFlipXJitter", yep()), ("shapeFlipYJitter", yep()), ("dynamicsJitterSize", nr(0.3)), ("dynamicsJitterOpacity", nr(0.2))])
+        let t = r.0.dab.main
+        assert t.spacing == 0.5 && t.side == 1.5 && t.run == 0.25 && t.turn == 0.5 && t.follow == 1.0 && t.count == 4.0 && t.count_jit == 0.5
+        assert close_to(t.round, 0.4) && close_to(t.angle, 5.2831853) && r.0.dab.aim == 1.0 && t.flip == 1.0 && close_to(t.size_jit, 0.3) && close_to(t.flow_jit, 0.2)
+        assert r.1.is_empty()
+        let u = pro_one([("plotSpacing", nr(0.0)), ("plotJitter", nr(0.5)), ("shapeOrientation", nr(2.0)), ("shapeFlipXJitter", yep()), ("shapeRotation", nr(-0.5))])
+        assert u.0.dab.main.spacing == PRO_GAP && u.0.dab.main.run == 0.5 && close_to(u.0.dab.main.angle, 3.1415927) && u.0.dab.main.follow == 0.0
+        assert u.1.contains("mirrored one way") && u.1.contains("turns against the stroke")
+    }
+}
+test "a Procreate brush: paint, edges, colour and blending" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let b = pro_one([("dynamicsGlazedFlow", nr(0.4)), ("wetEdgesAmount", nr(0.6)), ("burntEdgesAmount", nr(0.7)), ("dynamicsJitterHue", nr(0.1)), ("dynamicsJitterSaturation", nr(0.2)), ("dynamicsJitterLightness", nr(0.3)), ("dynamicsJitterDarkness", nr(0.35)), ("jitterSecondary", nr(0.4)), ("dynamicsJitterStrokeHue", nr(0.15)), ("dynamicsJitterStrokeLightness", nr(0.25)), ("blendMode", nr(1.0)), ("extendedBlend", nr(34.0))]).0
+        let d = b.dab
+        assert close_to(d.main.flow, 0.4) && close_to(d.wet, 0.6) && close_to(d.burnt, 0.7) && d.by_dab
+        assert close_to(d.hue, 0.1) && close_to(d.sat, 0.2) && close_to(d.light, 0.35) && close_to(d.mix, 0.4) && close_to(d.s_hue, 0.15) && close_to(d.s_light, 0.25)
+        // The newer number for the blend mode counts: Darken.
+        assert d.blend == 4
+        let q = pro_one([("blendMode", nr(77.0))])
+        assert q.0.dab.blend == 0 && q.1.contains("blend mode")
+        for w in [(0u64, 0u64), (1, 1), (2, 2), (11, 3), (17, 29), (3, 14), (18, 16), (26, 26)] { assert pro_blend(w.0) == .Some(w.1) }
+        for n in 0..40u64 { if pro_blend(n) is .Some(m) { assert m < BLENDS.len() } }
+        // The six ways to render, by three switches or by an older number.
+        let way = [(false, true, false), (false, true, true), (false, false, false), (false, false, true), (true, false, true), (true, false, false)]
+        for i in 0..6u64 {
+            let b = pro_one([("renderingRecursiveMixing", .Yes { on: way[i].0 }), ("renderingMaxTransfer", .Yes { on: way[i].1 }), ("renderingModulatedTransfer", .Yes { on: way[i].2 })]).0
+            assert b.dab.main.build == PRO_BUILD[i]
+        }
+        assert pro_one([("dynamicsRenderType", nr(2.0))]).0.dab.main.build == PRO_BUILD[0] && pro_one([("dynamicsGlazeType", nr(3.0))]).0.dab.main.build == PRO_BUILD[5]
+    }
+}
+test "a Procreate brush: its grain moves, lies still, and keeps its pattern" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let grain = Zipped { name: "Grain.png", d: half_png(), how: 0 }
+        let of = pro_read(zip_of(pro_joined([pro_parts("", "G", [("textureApplication", nr(0.0)), ("textureMovement", nr(0.3)), ("textureScale", nr(4.0)), ("grainDepth", nr(0.8)), ("textureBrightness", nr(-0.5)), ("textureContrast", nr(0.5)), ("textureZoom", nr(1.0))]), [grain.clone()]])))
+        let b = of.sets[0].presets[0].b
+        let t = b.dab.main
+        assert t.grain == USER_GRAIN && close_to(t.move_g, 0.3) && t.gscale == 0.5 && close_to(t.bright, -0.25) && close_to(t.contrast, 0.7) && b.grain_by == 1 && !b.one_grain && b.dab.p_grain == 0.0
+        // As much paper stays bare as half a white picture leaves at that depth.
+        assert close_to(t.depth, 0.4)
+        assert of.grains.len() == 1 && (of.grains[0].tiled ?? false) && of.notes.is_empty()
+        let px = pic_px(of.grains[0], "")
+        assert px.len() == 4 && px[0] > 180 && px[1] < 75 && px[0] == px[3]
+        let still = pro_read(zip_of(pro_joined([pro_parts("", "G", [("textureApplication", nr(1.0)), ("textureInverted", yep()), ("textureZoom", nr(0.0))]), [grain]])))
+        let b = still.sets[0].presets[0].b
+        assert b.dab.main.move_g == 1.0 && b.one_grain && b.grain_by == 2 && close_to(b.dab.main.depth, 0.5)
+        assert pic_px(still.grains[0], "")[0] < 75
+        // On the graphics card such a grain is not mixed with a turned copy of itself. Any other is, as it was.
+        let g = homed(b)
+        assert dab_rows(g, Tiles { grain: 0.0, plain: true }, 0.1)[0].r1 == 10.0 && dab_rows(g, Tiles { grain: 0.0 }, 0.1)[0].r1 == 0.0
+        let a = App {}
+        for p in still.grains { let _ = a.take_grain(p.clone()) }
+        let _ = a.take_grain(Pic { name: "own", key: 5, w: 2, h: 2 })
+        assert a.tiled_grain(USER_GRAIN) && !a.tiled_grain(USER_GRAIN + 1) && !a.tiled_grain(USER_GRAIN + 2) && !a.tiled_grain(3)
+        // Not square: made square. White all over, no depth, or blank: no grain.
+        let wide = pro_read(zip_of(pro_joined([pro_parts("", "G", []), [Zipped { name: "Grain.png", d: grey_png(4, 2, [0, 255, 0, 255, 255, 0, 255, 0]) }]])))
+        assert wide.grains[0].size() == (4, 4) && wide.notes.contains("not square")
+        let white = pro_read(zip_of(pro_joined([pro_parts("", "G", []), [Zipped { name: "Grain.png", d: grey_png(2, 2, [255, 255, 255, 255]) }]])))
+        assert white.sets[0].presets[0].b.dab.main.grain == 0
+        assert pro_one([("bundledGrainPath", .Text { s: "Brush-Preset-Blank.png" })]).0.dab.main.grain == 0
+    }
+}
+test "a Procreate brush: grain that rolls lies still, and dragged grain runs along the stroke whatever the angle of the shape" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let grain = Zipped { name: "Grain.png", d: half_png(), how: 0 }
+        let of: Vec<(str, Pv)> = [("textureMovement", nr(1.0))]
+        let b = pro_read(zip_of(pro_joined([pro_parts("", "Rolls", of), [grain.clone()]]))).sets[0].presets[0].b
+        assert b.dab.main.move_g == 1.0 && !b.one_grain
+        // Under a shape that turns at random it would turn too.
+        let b = pro_read(zip_of(pro_joined([pro_parts("", "Turns", [("textureMovement", nr(0.1)), ("shapeScatter", nr(1.0))]), [grain.clone()]]))).sets[0].presets[0].b
+        assert b.dab.main.move_g == 1.0
+        // A bar that lies, with an angle of a quarter turn: it stands, and its angle is used up.
+        let bar = Zipped { name: "Shape.png", d: grey_png(4, 2, [255, 255, 255, 255, 255, 255, 255, 255]) }
+        let k = pro_read(zip_of([Zipped { name: "Brush.archive", d: pro_archive("Bar", [("textureMovement", nr(0.1)), ("shapeAngle", nr(1.5707963)), ("plotSpacing", nr(0.2))]) }, bar.clone(), grain.clone()]))
+        let t = k.sets[0].presets[0].b.dab.main
+        assert k.tips[0].size() == (2, 4) && t.angle == 0.0 && t.size == 1.0 && close_to(t.move_g, 0.1)
+        for c in pic_px(k.tips[0], "") { assert c > 250 }
+        // Slanted it needs more room; the gaps stay as long.
+        let k = pro_read(zip_of([Zipped { name: "Brush.archive", d: pro_archive("Bar", [("textureMovement", nr(0.1)), ("shapeAngle", nr(0.7853982)), ("shapeRoundness", nr(0.5)), ("plotSpacing", nr(0.2))]) }, Zipped { name: "Shape.png", d: grey_png(20, 20, Vec.filled(400, 255)) }, grain]))
+        let t = k.sets[0].presets[0].b.dab.main
+        assert k.tips[0].size() == (21, 21) && close_to(t.size, 1.05) && close_to(t.spacing * t.size, 0.2) && t.round == 1.0
+        // Where the grain lies still the angle stays a setting.
+        let b = pro_one([("textureMovement", nr(1.0)), ("shapeAngle", nr(0.5))]).0
+        assert close_to(b.dab.main.angle, 0.5)
+    }
+}
+test "a picture record without the new field is written as it always was" {
+    let t = std.json.encode(Pic { name: "a", key: 3, w: 2, h: 2 })
+    assert !t.contains("tiled")
+    assert std.json.encode(Pic { tiled: .Some(true) }).contains("tiled")
+    assert (try std.json.decode<Pic>(t)).ok() is .Some(_)
+}
+test "a Procreate brush: pictures that are not in the file, that can not be read, or lie under their own name" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bare = pro_read(zip_of([Zipped { name: "Brush.archive", d: pro_archive("Bare", [("bundledShapePath", .Text { s: "Some Charcoal.png" }), ("bundledGrainPath", .Text { s: "x/Rough Canvas.jpg" })]) }]))
+        let t = bare.sets[0].presets[0].b.dab.main
+        assert t.tip == 16 && t.grain == 2 && close_to(t.depth, 0.5) && bare.partly == 1 && bare.tips.len() == 0
+        assert bare.notes.contains("Shape of Procreate itself") && bare.notes.contains("Grain of Procreate itself") && bare.notes.contains("    Bare")
+        let odd = pro_read(zip_of([Zipped { name: "Brush.archive", d: pro_archive("Odd", []) }, Zipped { name: "Shape.png", d: bytes_to("not a picture") }, Zipped { name: "Grain.png", d: bytes_to("nor this") }]))
+        assert odd.sets[0].presets[0].b.dab.main.tip == 1 && odd.notes.contains("Shape that can not be read") && odd.notes.contains("Grain that can not be read")
+        let own = pro_read(zip_of([Zipped { name: "Brush.archive", d: pro_archive("Own", [("bundledShapePath", .Text { s: "mine.PNG" }), ("shapeInverted", yep())]) }, Zipped { name: "mine.png", d: dot_png() }]))
+        assert own.sets[0].presets[0].b.dab.main.tip == USER_TIP && pic_px(own.tips[0], "")[0] == 255 && pic_px(own.tips[0], "")[5] == 0
+        // All the words lead to tips and grains there are.
+        for w in PRO_TIPS { assert w.1 < TIP_KINDS.len() }
+        for w in PRO_GRAINS { assert w.1 > 0 && w.1 < GRAIN_KINDS.len() }
+    }
+}
+test "a Procreate brush with a second one in it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let k = pro_read(zip_of(pro_joined([pro_parts("", "Two", [("maxSize", nr(2.0)), ("dualBlendMode", nr(20.0))]), pro_parts("Sub01/", "", [("maxSize", nr(1.0)), ("plotSpacing", nr(0.4))]), pro_parts("Reset/", "Two", []), pro_parts("Reset/Sub01/", "", [])])))
+        assert k.sets.len() == 1 && k.sets[0].presets.len() == 1 && k.tips.len() == 1
+        let d = k.sets[0].presets[0].b.dab
+        assert d.dual == 4 && d.second.size == 0.5 && d.second.spacing == 0.4 && d.second.tip == USER_TIP && k.notes.contains("Two brushes in one")
+        for n in 0..40u64 { assert pro_dual(n) > 0 && pro_dual(n) < DUALS.len() }
+    }
+}
+test "a Procreate brush: what is left out is told, once for each brush" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let r = pro_one([("plotSpacingJitter", nr(0.5)), ("dynamicsFalloff", nr(0.3)), ("dynamicsPressureHue", nr(0.2)), ("dynamicsTiltHue", nr(-0.2)), ("alphaThreshold", yep()), ("dynamicsPressureShapeRoundnessMinimum", nr(0.4))])
+        for w in ["Gaps of different length", "Runs out of paint", "Colour changes with pressure or lean", "Edges cut off sharp", "Shape gets flatter"] { assert r.1.contains(w) }
+        assert r.1.split("Colour changes").len() == 2
+    }
+}
+priv fn pro_word(s: str) -> Pv { .Text { s: s.clone() } }
+priv fn pro_names(k: AbrKit) -> str {
+    let o = ""
+    for s in k.sets {
+        o.push("[${s.name}]")
+        for p in s.presets { o.push(" ${p.name}") }
+    }
+    o
+}
+test "a Procreate set: its name, its order, and what the list forgot" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let list = binary_plist(.Dict { v: [("name", pro_word("Wild/Inks")), ("brushes", .List { v: [pro_word("B2"), pro_word("gone"), pro_word("B1"), pro_word("B2")] })] })
+        let all = pro_joined([pro_parts("B1/", "First", [("plotSpacing", nr(0.1))]), pro_parts("B2/", "Second", [("plotSpacing", nr(0.2))]), pro_parts("B3/", "Third", [("plotSpacing", nr(0.3))]), pro_parts("B2/Reset/", "Second", []), pro_parts("__MACOSX/B1/", "Ghost", []), [Zipped { name: "brushset.plist", d: list }]])
+        let k = pro_read(zip_of(all))
+        assert pro_names(k) == "[Wild/Inks] Second First Third"
+        // The same picture is kept once.
+        assert k.tips.len() == 1
+        // The list in words, and no list at all.
+        let words = bytes_to("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>name</key><string>Words</string><key>brushes</key><array><string>B3</string></array></dict></plist>")
+        all[all.len() - 1] = Zipped { name: "brushset.plist", d: words }
+        assert pro_names(pro_read(zip_of(all))) == "[Words] Third First Second"
+        all.truncate(all.len() - 1)
+        assert pro_names(pro_read(zip_of(all))) == "[$IMPORTED] First Second Third"
+    }
+}
+test "a Procreate library: every folder a set, in the order of its hidden lists" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let one = zip_of(pro_parts("", "One", [("plotSpacing", nr(0.1))]))
+        let two = zip_of(pro_parts("", "Two", [("plotSpacing", nr(0.2))]))
+        let three = zip_of(pro_parts("", "Three", [("plotSpacing", nr(0.3))]))
+        // Each line: the name, how far its place is from its line, and when.
+        let tops = bytes_to("Dry/1/0\nWet/-1/0")
+        tops.push(0)
+        put_all(mut tops, bytes_to("rest/is/other things"))
+        let k = pro_read(zip_of([Zipped { name: "Dry/.empty", d: bytes_to("x") }, Zipped { name: "Dry/One.brush", d: one.clone(), how: 0 }, Zipped { name: "Dry/Two.brush", d: two }, Zipped { name: "Wet/Three.brush", d: three }, Zipped { name: "Wet/Bad.brush", d: bytes_to("broken") }, Zipped { name: ".brushlibrary_meta.00ff", d: tops }, Zipped { name: "Dry/.brushset_meta.00aa", d: bytes_to("One.brush/1/0\nTwo.brush/-1/0") }]))
+        assert pro_names(k) == "[Wet] Three[Dry] Two One"
+        // A zip in a zip in a zip is not followed.
+        let deep = zip_of([Zipped { name: "a.brush", d: zip_of([Zipped { name: "b.brush", d: one }]) }])
+        assert pro_read(deep).sets.len() == 0
+    }
+}

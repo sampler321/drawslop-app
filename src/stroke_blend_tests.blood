@@ -1,0 +1,237 @@
+namespace drawslop
+
+/// A textured brush that only covers.
+fn mix_brush(m: u64) -> Brush { Brush { mode: MODE_DAB, size: 40.0, min_size: 1.0, dab: Dab { main: Tip { spacing: 0.2 }, blend: m } } }
+fn mix_line(y: f32, b: Brush) -> Shape { Shape { paths: [Path { a: [corner_at(pt(300.0, y)), corner_at(pt(700.0, y))] }], brush: b } }
+fn mix_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = stacked(2)
+    a.pop = .None
+    a.tool = .Brush
+    a.brush = mix_brush(0)
+    a.build_ui()
+    a
+}
+/// Where the button with this number is on the screen.
+fn mix_spot(mut a: App, id: u64) -> P needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let was = a.mouse
+    let at = P {}
+    a.hover = true
+    let step = 14.0
+    let y = a.top()
+    while y < a.h && at.x == 0.0 {
+        let x = 8.0
+        while x < a.w && at.x == 0.0 {
+            a.mouse = pt(x, y)
+            a.tell.id = 0
+            a.build_ui()
+            if a.tell.id == id { at = a.mouse }
+            x += step * 2.0
+        }
+        y += step
+    }
+    a.mouse = was
+    at
+}
+fn mix_tap(mut a: App, id: u64) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let p = mix_spot(mut a, id)
+    assert p.x > 0.0
+    drag_at(mut a, 10, 0, p.x, p.y)
+    drag_at(mut a, 1, 0, p.x, p.y)
+    a.now += 50.0
+    drag_at(mut a, 3, 0, p.x, p.y)
+}
+/// Draws from the left to the right with the pen.
+fn mix_draw(mut a: App, y: f32) needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let p = a.screen(pt(a.doc.w * 0.4, y))
+    let _ = a.event(Ev { kind: 1, dev: 1, id: 7, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+    for i in 1..20u64 {
+        a.now += 8.0
+        let _ = a.event(Ev { kind: 2, dev: 1, id: 7, x: p.x + i.to_f32() * 8.0, y: p.y, p: 0.5, t: a.now.to_u32() })
+    }
+    let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: p.x + 152.0, y: p.y, p: 0.0, t: a.now.to_u32() })
+    a.build_ui()
+    a.press = false
+    a.rel = false
+    a.now += 900.0
+}
+test "the button under the opacity slider gives the brush a way to mix, and held it takes it away" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        mix_tap(mut a, T_MIX)
+        assert a.pop == .Mix
+        mix_tap(mut a, T_MIX_ROWS + 1)
+        assert a.pop == .None && a.brush.dab.blend == 1 && a.toast == "Brush: Multiply" && a.shelf.mixes == [1]
+        // Once more: now it stands on top as well.
+        mix_tap(mut a, T_MIX)
+        mix_tap(mut a, T_MIX_ROWS + PAINT_BEHIND)
+        assert a.brush.mode_now() == PAINT_BEHIND && a.shelf.mixes == [PAINT_BEHIND, 1]
+        mix_tap(mut a, T_MIX)
+        mix_tap(mut a, T_MIX_LATE + 1)
+        assert a.brush.mode_now() == 1 && a.shelf.mixes == [1, PAINT_BEHIND]
+        let p = mix_spot(mut a, T_MIX)
+        drag_at(mut a, 1, 0, p.x, p.y)
+        a.now += 600.0
+        a.build_ui()
+        drag_at(mut a, 3, 0, p.x, p.y)
+        assert a.brush.mode_now() == 0 && a.pop == .None
+        // Nothing but the brush changed.
+        assert a.undo.len() == 0
+    }
+}
+test "a brush that lays no paint says why it has no blend mode" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        for k in 1..4u64 {
+            a.brush = mix_brush(0)
+            a.brush.dab.tool = k
+            a.mix_hand(3)
+            assert a.brush.mode_now() == 0 && a.brush.dab.blend == 0 && a.toast.contains("no blend mode")
+        }
+        mix_tap(mut a, T_MIX)
+        assert a.pop == .None
+    }
+}
+test "every brush keeps its own blend mode, and a line that gets another brush keeps its" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let at: Vec<u64> = []
+        for i in 0..a.presets.len() { if a.presets[i].b.can_mix() && at.len() < 2 { at.push(i) } }
+        a.pick_brush(at[0])
+        a.mix_hand(1)
+        a.pick_brush(at[1])
+        assert a.brush.mode_now() == a.presets[at[1]].b.mode_now()
+        a.pick_brush(at[0])
+        assert a.brush.mode_now() == 1 && a.brush.does() == "Multiply"
+        a.mix_hand(0)
+        a.pick_brush(at[1])
+        a.pick_brush(at[0])
+        assert a.brush.mode_now() == 0
+        assert swapped_brush(mix_brush(3), mix_brush(0)).mode_now() == 3
+    }
+}
+test "the note that nothing lies under a stroke comes once, and its button lets the layer mix in one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let y = a.doc.h * 0.5
+        a.brush.set_mode(1)
+        a.cur = 0
+        let low = a.add(Shape { paths: [poly_path([a.doc.corner(), pt(a.doc.w, 0.0), a.doc.far()]), poly_path([a.doc.corner(), a.doc.far(), pt(0.0, a.doc.h)])], fill: true, stroke: false })
+        mix_draw(mut a, y)
+        // On the paint of its own layer it shows.
+        assert !a.mix_told()
+        a.cur = 1
+        mix_draw(mut a, y)
+        assert a.mix_told() && a.mixing.ids == a.doc.layers[1].items
+        let before = step_told(a)
+        let n = a.undo.len()
+        mix_tap(mut a, T_MIX + 4)
+        assert a.undo.len() == n + 1 && a.doc.layers.len() == 2 && a.doc.layers[1].blend == 1 && a.pool[a.doc.layers[1].items[0]].sh.mode() == 0
+        a.do_undo()
+        assert step_told(a) == before
+        // Said once for this layer and this way.
+        mix_draw(mut a, y * 0.5)
+        assert !a.mix_told()
+        // With other paint on the layer, the stroke gets one of its own.
+        a.brush.set_mode(2)
+        mix_draw(mut a, y * 1.5)
+        assert a.mix_told()
+        let k = a.doc.layers[1].items.len()
+        let m = a.undo.len()
+        a.mix_by_layer()
+        assert a.undo.len() == m + 1 && a.doc.layers.len() == 3 && a.doc.layers[1].items.len() == k - 1 && a.doc.layers[2].items.len() == 1 && a.doc.layers[2].blend == 2 && a.doc.layers[1].blend == 0
+        assert a.doc.layers[0].items.contains(low)
+    }
+}
+test "the note does not come when there is nothing to mix with at all, nor for paint behind" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        a.brush.set_mode(1)
+        mix_draw(mut a, a.doc.h * 0.5)
+        assert !a.mix_told()
+        a.cur = 0
+        let _ = a.add(Shape { paths: [poly_path([a.doc.corner(), pt(a.doc.w, 0.0), a.doc.far(), pt(0.0, a.doc.h)])], fill: true, stroke: false })
+        a.cur = 1
+        a.brush.set_mode(PAINT_BEHIND)
+        mix_draw(mut a, a.doc.h * 0.7)
+        assert !a.mix_told()
+    }
+}
+test "what is picked gets another blend mode in one step, and erasers keep theirs" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        let rub = mix_brush(0)
+        rub.dab.tool = 3
+        a.sel = [a.add(mix_line(300.0, mix_brush(0))), a.add(mix_line(400.0, mix_brush(3))), a.add(mix_line(500.0, rub))]
+        assert a.picked_mode().is_none()
+        let before = step_told(a)
+        let n = a.undo.len()
+        a.blend_picked(1)
+        assert a.undo.len() == n + 1 && a.pool[a.sel[0]].sh.mode() == 1 && a.pool[a.sel[1]].sh.mode() == 1 && a.pool[a.sel[2]].sh.brush.dab.tool == 3 && a.pool[a.sel[2]].sh.brush.dab.blend == 0
+        // A textured stroke tells the host by its rows that it has to know what is under it.
+        assert (a.pool[a.sel[0]].segs[0].row & 0x40000000) != 0 && a.toast.contains("Erasers")
+        a.do_undo()
+        assert step_told(a) == before
+        let v = a.doc.layers[a.cur].items.clone()
+        a.sel = [v[2]]
+        let m = a.undo.len()
+        a.blend_picked(1)
+        assert a.undo.len() == m && a.toast.contains("no paint")
+    }
+}
+test "the Layers panel speaks of what is picked, and of the layer when that is asked for" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        a.sel = [a.add(mix_line(300.0, mix_brush(0)))]
+        let _ = a.add(mix_line(400.0, mix_brush(0)))
+        a.tool = .Select
+        a.pop = .Layers
+        a.build_ui()
+        mix_tap(mut a, 402)
+        assert a.pop == .Blend
+        mix_tap(mut a, T_MIX_ROWS + 5)
+        assert a.pop == .Layers && a.pool[a.sel[0]].sh.mode() == 5 && a.doc.layers[a.cur].blend == 0
+        mix_tap(mut a, 402)
+        mix_tap(mut a, T_MIX + 3)
+        mix_tap(mut a, 562)
+        assert a.doc.layers[a.cur].blend == 2 && a.pool[a.sel[0]].sh.mode() == 5
+    }
+}
+test "the blend mode of a stroke survives a file, a copy and a brush file, and is in a flat SVG" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = mix_desk()
+        a.sel = [a.add(mix_line(300.0, mix_brush(1)))]
+        assert a.brush.mode_now() == 0
+        let b = mix_desk()
+        assert b.load_text(a.encode(true))
+        let l = b.doc.layers.len() - 1
+        assert b.pool[b.doc.layers[l].items[0]].sh.mode() == 1
+        a.duplicate_sel()
+        assert a.pool[a.sel[0]].sh.mode() == 1
+        let t = a.svg_flat(ExportSet {})
+        assert t.contains("isolation:isolate") && t.contains("<g style=\"mix-blend-mode:multiply\">")
+        let c = mix_desk()
+        let _ = c.add(mix_line(300.0, mix_brush(0)))
+        assert !c.svg_flat(ExportSet {}).contains("isolation")
+    }
+}
+test "the list of a brush and the note fit in every window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [pt(600.0, 600.0), pt(960.0, 461.0), pt(1112.0, 834.0), pt(600.0, 900.0)] { for k in 0..4u64 {
+            let a = mix_desk()
+            a.w = s.x
+            a.h = s.y
+            a.studio = k % 2 == 1
+            a.mixing.studio = a.studio
+            a.mixing.at = if a.studio { Zone { x: a.w - 60.0 - a.studio_w() + 8.0, y: 300.0, w: a.studio_w() - 8.0, h: 34.0 } } else { Zone { x: 10.0, y: 380.0, w: 40.0, h: 34.0 } }
+            a.shelf.mixes = [1, 2, 3]
+            a.mixing.ids = [a.add(mix_line(300.0, mix_brush(20)))]
+            a.mixing.m = 21
+            a.mixing.t = a.now
+            a.mixing.marks = a.marks
+            a.pop = if k > 1 { .None } else { .Mix }
+            for _ in 0..3u64 { a.build_ui() }
+            assert a.pop != .None || k > 1
+            for q in a.lids_new { assert q.z.x >= 1.9 && q.z.y >= a.top() && q.z.x + q.z.w <= s.x - 7.9 && q.z.y + q.z.h <= s.y }
+        } }
+    }
+}

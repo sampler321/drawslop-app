@@ -15,6 +15,12 @@ pub fn write_down(move q: Save) -> Written needs { std.sys.Fs } {
     let to = next_to(q.data)
     let t = q.text()
     let ok = keep_file(to, t)
+    if ok && !q.also.is_empty() {
+        let dir = cut_text(q.also, 0, q.also.rfind("/") ?? 0)
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let _ = try std.sys.Fs.write_atomic(q.also, t)
+        early_thin(dir, q.wall)
+    }
     Written { n: n, ok: ok, ms: ((std.perf.now_ns() - from) / 1000).to_f32() / 1000.0 }
 }
 /// Whoever draws on while nothing can be saved has to know: said at once, and again every minute until it works.
@@ -38,6 +44,7 @@ pub fn App.written_down(mut a: App, w: Written) needs { std.sys.Fs } {
     a.save_ms = w.ms
     if w.ok && (try std.sys.Fs.rename(next_to(a.data), "${a.data}/autosave.slop")).is_ok() {
         a.look.want = a.look.mark == a.look_mark()
+        a.hist.rev += 1
         a.save_went(true)
         return
     }
@@ -53,6 +60,9 @@ fn App.hand_over(mut a: App, move q: Save) needs { std.sys.Fs } {
     a.keep_kit()
     a.saved_at = a.now
     if a.scribe.there {
+        q.also = a.early_due()
+        a.shot_due(q.also)
+        q.wall = a.wall
         a.scribe.last += 1
         q.n = a.scribe.last
         a.scribe.n = q.n

@@ -1,0 +1,37 @@
+/// The heads of live brushes: what shape a wet or an oily brush has where it touches the canvas. Round, a tongue, a straight edge, a fan, a comb.
+/// A brush without one (every brush from before 2027) paints as it always did; `kind` is the shape and the rest are its few measures.
+/// Oil (oil.blood, material 17 in native/shaders.hlsl.h) and live water read the same settings.
+namespace drawslop
+
+// The kinds, as they stand in files: a number never gets another meaning. 0 is a head that says nothing about its shape.
+pub const HEAD_ROUND: u64 = 1
+pub const HEAD_FILBERT: u64 = 2
+pub const HEAD_FLAT: u64 = 3
+pub const HEAD_BRIGHT: u64 = 4
+pub const HEAD_ANGLED: u64 = 5
+pub const HEAD_FAN: u64 = 6
+pub const HEAD_RAKE: u64 = 7
+pub const HEAD_MOP: u64 = 8
+pub const HEAD_HAKE: u64 = 9
+pub const HEAD_RIGGER: u64 = 10
+pub const HEAD_NAMES: [str; 11] = ["As it is", "Round", "Filbert", "Flat", "Bright", "Angled", "Fan", "Rake", "Mop", "Hake", "Rigger"]
+
+/// long: how far its ends reach, in half widths. slant: how much further one side reaches than the other, below 0 the other way round.
+/// split: how far the hairs stand apart, 0 closed. hairs: how many bundles they fall into, 0 as is usual for the kind.
+/// hold: 0 held still on the canvas, 1 turns with the line, 2 points where the pen leans. trail: how far the hairs lag behind in a turn.
+/// edge: the darker rim of water that dried. grain: how much of the canvas stays bare.
+/// two: loaded with both colours, one on each side. dirty: starts with what the last stroke left in it.
+@derive(Copy, std.Json)
+pub struct Head { kind: u64 = 0, long: f32 = 0.0, slant: f32 = 0.0, split: f32 = 0.0, hairs: f32 = 0.0, hold: u64 = 0, trail: f32 = 0.0, edge: f32 = 0.0, grain: f32 = 0.0, two: bool = false, dirty: bool = false }
+
+/// The kind of head a brush has, 0 for none.
+pub fn Brush.head_kind(b: Brush) -> u64 { if b.head is .Some(h) { h.kind } else { 0 } }
+/// The brush for a mirror image of the stroke at hand, which `m` puts in its place: its head is held the other way round there, or turned along.
+/// Brushes without a head hold theirs the same way in every image, as they always did.
+pub fn Brush.in_mirror(b: Brush, m: Mat) -> Brush {
+    let .Some(h) = b.head else { return b }
+    let c = std.f32.cos(b.angle)
+    let s = std.f32.sin(b.angle)
+    if m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 { return b }
+    Brush { angle: std.f32.atan2(m.b * c + m.d * s, m.a * c + m.c * s), head: .Some(Head { slant: if m.a * m.d - m.b * m.c < 0.0 { 0.0 - h.slant } else { h.slant }, ..h }), ..b }
+}

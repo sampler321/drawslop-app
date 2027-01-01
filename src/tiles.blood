@@ -127,9 +127,10 @@ fn GoingStrip.go(mut g: GoingStrip, ds: Vec<GDraw>, look: GLayer, us: Vec<GDraw>
     if by is .Some(q) { g.u = .Some(draws_as(us, lo, hi, k, q, block, [], true)) } else { if two { g.u = .Some(draws_as(us, lo, hi, k, GLayer {}, block, [], true)) } }
 }
 /// The squares of it, cut out of the block.
-fn GoingStrip.landed(g: GoingStrip, cut: bool, room: f32, k: f32) -> Option<Vec<RawTile>> needs { Host } {
+/// bed: what lies under a layer whose colours have to be worked out.
+fn GoingStrip.landed(g: GoingStrip, cut: bool, room: f32, k: f32, bed: Backing) -> Option<Vec<RawTile>> needs { Host, std.tasks.Tasks } {
     let s = landed(g.s)
-    if s.bad { return .None }
+    if s.bad || !bed.work(mut s) { return .None }
     let u: Option<Shot> = if g.u is .Some(e) { .Some(landed(e)) } else { .None }
     if u is .Some(e) { if e.bad { return .None } }
     let out: Vec<RawTile> = []
