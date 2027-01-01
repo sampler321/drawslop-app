@@ -95,9 +95,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: in }
-      # Only the disk image is for people, as it says how to open the app. The zip the app updates itself from is in Drawslop-mac of this run: it goes on the website, where latest.txt says.
+      # The disk image is for people, as it says how to open the app. The zip is what the app updates itself from.
       - run: |
           V=${GITHUB_REF_NAME#mac-v}
-          mkdir out; find in -name Drawslop-mac.dmg -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
+          mkdir out; find in \( -name Drawslop-mac.dmg -o -name Drawslop-mac.zip \) -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --draft --title "Drawslop $V for Mac (experimental)" --notes "See the page of this release."
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
