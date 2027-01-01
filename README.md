@@ -20,7 +20,7 @@ Downloads: <https://drawslop.pages.dev>. What does not work yet: [docs/KNOWN-PRO
 
 | Input | Action |
 | --- | --- |
-| B E P V A W G U C I T | Brush, eraser, pen, select, nodes, width, fill, shapes, cut, pick colour, trim |
+| B S E P V A W G U C I T | Brush, smudge, eraser, pen, select, nodes, width, fill, shapes, cut, pick colour, trim |
 | Two fingers | Pan, zoom, rotate |
 | Two-, three-, four-finger tap | Undo, redo, hide the interface |
 | Wheel, Space + drag | Zoom, pan |
@@ -28,7 +28,7 @@ Downloads: <https://drawslop.pages.dev>. What does not work yet: [docs/KNOWN-PRO
 | Two fingers on a touchpad (Android) | Scroll |
 | Back button or swipe (Android) | Closes one thing at a time, then your drawings, then leaves |
 
-Drawings save themselves to `Documents/Drawslop`. The app exports PNG, JPG, SVG, PDF and Illustrator files. It imports Illustrator and Photoshop brush files ([how](https://drawslop-docs.pages.dev/docs/photoshop-brushes)); no brush files of others come with it.
+Drawings save themselves to `Documents/Drawslop`. The app exports PNG, JPG, SVG, PDF and Illustrator files. It imports brush files of Procreate, Illustrator and Photoshop ([how](https://drawslop-docs.pages.dev/docs/photoshop-brushes)); no brush files of others come with it.
 
 ## Build it
 

@@ -1,0 +1,194 @@
+namespace drawslop
+
+priv fn near3(c: Col, r: f32, g: f32, b: f32) -> bool { std.f32.abs(c.r - r) < 0.003 && std.f32.abs(c.g - g) < 0.003 && std.f32.abs(c.b - b) < 0.003 }
+priv fn blend_dots(n: u64, seed: u64, solid: bool) -> Shot {
+    let s = Shot { px: Vec.filled(n * n * 4, 0), w: n, h: n }
+    for i in 0..n * n {
+        let a = if solid { 255.0 } else { if i % 7 == 0 { 0.0 } else { std.f32.floor(rand01(seed + i * 5) * 255.0) } }
+        for j in 0..3u64 { s.px[i * 4 + j] = (rand01(seed + i * 5 + j + 1) * a).to_u8() }
+        s.px[i * 4 + 3] = a.to_u8()
+    }
+    s
+}
+priv fn blend_slab(x: f32) -> Shape { Shape { paths: [poly_path([pt(x, 100.0), pt(x + 200.0, 100.0), pt(x + 200.0, 300.0), pt(x, 300.0)])], fill: true, stroke: false, fc: Col { r: 1.0 } } }
+/// A drawing with so many layers, a red square on each.
+priv fn storeys(n: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = stacked(n)
+    for l in 0..n {
+        a.cur = l
+        let _ = a.add(blend_slab(100.0 + l.to_f32() * 20.0))
+    }
+    a
+}
+test "the colours modes give are those of the screen" {
+    let b = Col { r: 0.2, g: 0.6, b: 0.9 }
+    let s = Col { r: 0.7, g: 0.5, b: 0.3 }
+    assert near3(blend_col(b, s, 13), 0.0, 0.1, 0.2) && near3(blend_col(b, s, 14), 0.9, 1.0, 1.0)
+    // 0.522 and 0.538 light.
+    assert near3(blend_col(b, s, 18), 0.2, 0.6, 0.9) && near3(blend_col(b, s, 19), 0.7, 0.5, 0.3)
+    assert near3(blend_col(b, s, 20), 0.3333, 0.6, 0.8333) && near3(blend_col(b, s, 21), 0.6, 0.6, 0.5) && near3(blend_col(b, s, 22), 0.4, 0.6, 0.6)
+    assert near3(blend_col(b, s, 23), 0.0, 1.0, 1.0) && near3(blend_col(b, s, 25), 0.0, 0.1, 0.6) && near3(blend_col(b, s, 26), 0.2857, 1.0, 1.0)
+    assert near3(blend_col(b, s, 1), 0.14, 0.3, 0.27) && near3(blend_col(b, s, 24), 0.62, 0.5, 0.66) && near3(blend_col(b, s, 0), 0.7, 0.5, 0.3)
+    // Of Hue the light stays, of Luminosity the light comes along.
+    assert std.f32.abs(blend_lum(blend_col(b, s, 27)) - blend_lum(b)) < 0.001 && std.f32.abs(blend_lum(blend_col(b, s, 11)) - blend_lum(s)) < 0.001
+    // Black and white, where the formulas divide.
+    for m in 0..40u64 { for p in [0.0f32, 1.0] { for q in [0.0f32, 1.0] {
+        let c = blend_col(Col { r: p, g: q, b: p }, Col { r: q, g: q, b: p }, m)
+        for v in [c.r, c.g, c.b] { assert v >= -0.001 && v <= 1.001 }
+    } } }
+}
+test "only modes the files lack are worked out, and never one of a later version" {
+    for b in 0..60u64 { assert blend_worked(b) == (b == 13 || b == 14 || b > 17 && b < 24 || b == 25 || b == 26) }
+}
+test "worked colours that simply lie on top look as the mode does, for every strength of paint" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        for solid in [true, false] { for m in 0..BLENDS.len() {
+            let under = blend_dots(40, seed * 31 + 7, solid)
+            let paint = blend_dots(40, seed * 17 + 90001, false)
+            for op in [1.0f32, 0.6] {
+                let want = under.clone()
+                lay_shot(mut want, paint, op, m)
+                let w = paint.clone()
+                work_shot(mut w, under, 0, 0, m)
+                let got = under.clone()
+                lay_shot(mut got, w, op, 0)
+                for i in 0..want.px.len() {
+                    let d = want.px[i].to_i64() - got.px[i].to_i64()
+                    assert d < 3 && d > -3
+                    if i % 4 == 3 { assert w.px[i] == paint.px[i] }
+                }
+            }
+        } }
+    }
+}
+test "a part of a picture is worked out in its place, the rest stays" {
+    provide { std.tasks.PoolTasks } {
+        let s = blend_dots(50, 3, true)
+        let was = s.clone()
+        let under = Shot { px: Vec.filled(20 * 10 * 4, 255), w: 20, h: 10 }
+        work_shot(mut s, under, 5, 30, 14)
+        for y in 0..50u64 { for x in 0..50u64 { for j in 0..3u64 {
+            let i = (y * 50 + x) * 4 + j
+            // Anything added to white is white.
+            assert s.px[i] == (if x >= 5 && x < 25 && y >= 30 && y < 40 { 255u8 } else { was.px[i] })
+        } } }
+        assert inked_box(s, 0, 0, 50, 50) == .Some([0, 0, 50, 50]) && inked_box(Shot { px: Vec.filled(400, 0), w: 10, h: 10 }, 2, 2, 5, 5).is_none()
+    }
+}
+test "what lies under a layer: what is seen, clipped layers with what holds them, and the paper when it goes along" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = storeys(6)
+        let n = a.doc.layers.len() - 1
+        a.cur = n
+        a.doc.layers[n].blend = 14
+        a.doc.layers[1].clip = true
+        a.doc.layers[1].blend = 20
+        a.doc.layers[3].visible = false
+        a.doc.layers[4].clip = true
+        let b = a.bed_of(ExportSet {}, n)
+        let at: Vec<u64> = []
+        for q in b.v { at.push(q.l) }
+        // The fifth is clipped to a hidden one.
+        assert b.on && b.blend == 14 && b.paper.is_some() && at == [0u64, 1, 2]
+        assert b.v[0].holds && b.v[1].base == 0 && b.v[1].blend == 20 && !b.v[1].holds && b.v[2].base == 2 && !b.v[2].holds && b.v[0].ds.len() > 0
+        assert a.bed_of(ExportSet { paper: false }, n).paper.is_none() && a.bed_of(ExportSet { one: true }, n).v.len() == 0 && !a.bed_of(ExportSet {}, 1 + 1).on
+        a.doc.clear = true
+        assert a.bed_of(ExportSet {}, n).paper.is_none()
+    }
+}
+test "a layer with such a mode goes out as one painting that simply lies on top, also in a folder, clipped or with grain" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for how in 0..4u64 { for b in [1u64, 14] {
+            let a = storeys(3)
+            let n = a.doc.layers.len() - 1
+            a.cur = n
+            let _ = a.add(blend_slab(500.0))
+            a.doc.layers[n].blend = b
+            a.doc.layers[n].opacity = 0.5
+            a.doc.layers[n].clip = how == 1
+            if how == 2 { a.doc.layers[n].grain = 1 }
+            if how == 3 {
+                a.doc.folders.push(Folder { id: 1, name: "Glow" })
+                a.doc.layers[n].folder = 1
+            }
+            let j = a.svg_begin(1)
+            assert a.down_step(mut j)
+            let z = j.down.sheaves.len() - 1
+            let one = j.down.sheaves[z].v.len() == 1 && j.down.sheaves[z].v[0].whole
+            assert j.down.sheaves[z].l == n && one == (b == 14 || how == 2) && !j.down.sheaves[0].v[0].whole
+            let o = SvgJob {}
+            a.layer_head(mut o, n)
+            let t = o.o.to_str() ?? ""
+            assert t.contains("opacity=\"0.5\"") && t.contains("mix-blend-mode") == (b == 1) && t.contains("Glow") == (how == 3)
+            // In a PDF no clean shapes under it, that would be seen through the paint.
+            for kind in [OUT_PDF, OUT_AI] {
+                let p = a.export_begin(ExportSet { kind: kind, strokes: false })
+                p.l = n
+                p.base = n - 1
+                a.svg_step(mut p)
+                let w = p.o.to_str() ?? ""
+                if b == 14 {
+                    assert p.open && p.v.len() > 0 && p.solid.len() == 0 && !w.contains("\"Base\"") && !w.contains("\"Clip\"") && !w.contains("mix-blend")
+                    for q in p.v { assert q.whole && q.ids.len() == 2 }
+                } else { assert w.contains("mix-blend-mode:multiply") }
+            }
+        } }
+    }
+}
+test "when what lies below cannot be painted the export fails, it never goes out wrong" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = storeys(2)
+        let n = a.doc.layers.len() - 1
+        a.doc.layers[n].blend = 23
+        // No chip here: nothing can be painted.
+        let b = a.bed_of(ExportSet {}, n)
+        let s = Shot { px: Vec.filled(100 * 100 * 4, 200), w: 100, h: 100, x: 110.0, y: 110.0, k: 1.0 }
+        assert !b.work(mut s)
+        // Beside all other paint only the paper counts.
+        let far = Shot { px: Vec.filled(10 * 10 * 4, 255), w: 10, h: 10, x: 900.0, y: 700.0, k: 1.0 }
+        assert b.work(mut far) && far.px[3] == 255
+        assert a.svg_painted(1).1 == 0
+    }
+}
+test "what is said after the export" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = storeys(4)
+        let pdf = ExportSet { kind: OUT_PDF }
+        a.doc.layers[1].blend = 1
+        assert a.blends_told(pdf).is_empty()
+        a.doc.layers[2].blend = 14
+        assert a.blends_told(pdf) == ". Add: kept as the colours you see, as such a file has no mode like that"
+        a.doc.layers[3].blend = 20
+        assert a.blends_told(pdf).starts_with(". Add and Vivid light: kept") && a.blends_told(ExportSet { kind: OUT_SVG }) == a.blends_told(pdf)
+        // Flat shapes and live strokes have the nearest one.
+        assert a.blends_told(ExportSet { kind: OUT_SVG, how: 3 }).contains("Add became Screen") && a.blends_told(ExportSet { kind: OUT_AI }).contains("Add became Screen")
+        assert !a.blends_told(ExportSet { kind: OUT_AI, strokes: false }).contains("became")
+        a.doc.layers[3].visible = false
+        assert !a.blends_told(pdf).contains("Vivid")
+        a.cur = 1
+        assert a.blends_told(ExportSet { kind: OUT_PDF, one: true }).is_empty()
+    }
+}
+test "flat tones for Illustrator have the worked colour, not only its strength" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = storeys(2)
+        let n = a.doc.layers.len() - 1
+        a.doc.layers[n].blend = 14
+        let b = a.bed_of(ExportSet {}, n)
+        let s = Shot { px: Vec.filled(60 * 60 * 4, 0), w: 60, h: 60, x: 100.0, y: 100.0, k: 5.0 }
+        for i in 0..60u64 * 60 {
+            for j in 0..3u64 { s.px[i * 4 + j] = [200u8, 90, 40][j] }
+            s.px[i * 4 + 3] = 255
+        }
+        let under = Shot { px: Vec.filled(60 * 60 * 4, 60), w: 60, h: 60 }
+        for i in 0..60u64 * 60 { under.px[i * 4 + 3] = 255 }
+        work_shot(mut s, under, 0, 0, 14)
+        let t = flat_from(s, Piece { lo: pt(101.5, 101.5), hi: pt(110.5, 110.5) }, 5.0, a.flat_own(b, a.doc.layers[n].items))
+        assert t.tones.len() > 0 && t.tint.len() > 0
+        // 255, 150, 100 of 255; the flat colours are a few steps apart.
+        let w = (std.bytes.Bytes.from_vec(inflated(t.tint)).to_str() ?? "").split(" ")
+        let want: [f32; 3] = [1.0, 0.588, 0.392]
+        for j in 0..3u64 { assert std.f32.abs(num_of(w[j]) - want[j]) < 0.03 }
+        assert a.flat_own(a.bed_of(ExportSet {}, 0), a.doc.layers[0].items).len() == a.own_colours(a.doc.layers[0].items).len()
+    }
+}

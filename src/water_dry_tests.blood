@@ -1,0 +1,155 @@
+/// What is left in the paper when watercolour dries, and the brushes that do it.
+namespace drawslop
+
+priv fn wd_pool(h: Head, wet: f32) -> Pool {
+    let b = Brush { mode: MODE_WATER, size: 60.0, opacity: 0.35, wet: wet, head: .Some(Head { kind: HEAD_ROUND, hold: HOLD_LINE, ..h }) }
+    let q: Vec<S> = []
+    for k in 0..30u64 { q.push(S { p: pt(80.0 + k.to_f32() * 6.0, 100.0), w: 1.0, f: 0.6 }) }
+    let p = Pool {}
+    p.suit(30.0, 1000.0)
+    p.stroke_as(spine(q, b, false), b, nib_of(b, 3), rgb(0x2040c0), 20)
+    p
+}
+priv fn wd_px(p: Pool) -> Vec<u8> {
+    let o: Vec<u8> = Vec.filled(p.w * p.h * 4, 0)
+    p.pixels(pig_table(), mut o, 0, 0, p.w, p.h)
+    o
+}
+/// How strong the paint shows on average on a line along the stroke, `off` from its middle.
+priv fn wd_line(p: Pool, px: [u8], off: f32) -> f32 {
+    let j = (std.f32.floor((100.0 + off) / p.cell).to_i64() - p.y).to_u64()
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    for x in 110..220u64 {
+        sum += px[(j * p.w + (std.f32.floor(x.to_f32() / p.cell).to_i64() - p.x).to_u64()) * 4 + 3].to_f32()
+        n += 1.0
+    }
+    sum / n
+}
+test "the edge of a wash dries darker than its middle, and only once it dries" {
+    let p = wd_pool(Head { edge: 1.0 }, 1.0)
+    let wet = wd_px(p)
+    while p.left > 0 { p.tick() }
+    let dry = wd_px(p)
+    assert wd_line(p, dry, 29.0) > wd_line(p, dry, 0.0) + 20.0 && wd_line(p, dry, -29.0) > wd_line(p, dry, 0.0) + 20.0
+    assert wd_line(p, wet, 29.0) < wd_line(p, dry, 29.0) - 20.0
+    // Without one it is as strong all over.
+    let q = wd_pool(Head { split: 0.0 }, 1.0)
+    while q.left > 0 { q.tick() }
+    assert q.trait.len() == 0 && std.f32.abs(wd_line(q, wd_px(q), 29.0) - wd_line(q, wd_px(q), 0.0)) < 4.0
+    // What is mixed is the paint itself: that is the same in both.
+    assert p.c == q.c
+}
+test "grain makes paint uneven and lies still on the canvas" {
+    let p = wd_pool(Head { grain: 1.0 }, 1.0)
+    let q = wd_pool(Head {}, 1.0)
+    while p.left > 0 { p.tick() }
+    while q.left > 0 { q.tick() }
+    let spread: [f32; 2] = [0.0, 0.0]
+    for k in 0..2u64 {
+        let px = if k == 0 { wd_px(p) } else { wd_px(q) }
+        for off in 0..20u64 { spread[k] += std.f32.abs(wd_line(p, px, off.to_f32()) - wd_line(p, px, off.to_f32() + 1.0)) }
+    }
+    assert spread[0] > spread[1] * 2.0
+}
+test "a part of the picture is the same as all of it, and a larger or finer grid keeps how cells dry" {
+    let p = wd_pool(Head { edge: 0.8, grain: 0.5, split: 0.4 }, 0.5)
+    while p.left > 0 { p.tick() }
+    let all = wd_px(p)
+    let o: Vec<u8> = Vec.filled(p.w * p.h * 4, 0)
+    // By columns of 13 cells: what shows may not depend on where a part begins.
+    let x: u64 = 0
+    while x < p.w {
+        p.pixels(pig_table(), mut o, x, 0, std.num.min(x + 13, p.w), p.h)
+        x += 13
+    }
+    for i in 0..p.w * p.h { assert all[i * 4 + 3] == o[i * 4 + 3] && (o[i * 4 + 3] == 0 || all[i * 4] == o[i * 4]) }
+    let big = p.clone()
+    big.fit(pt(-300.0, -200.0), pt(900.0, 500.0))
+    let u = wd_px(big)
+    let dx = (p.x - big.x).to_u64()
+    let dy = (p.y - big.y).to_u64()
+    for j in 0..p.h { for i in 0..p.w { if p.wet[j * p.w + i] > 0.0 { assert all[(j * p.w + i) * 4 + 3] == u[((j + dy) * big.w + i + dx) * 4 + 3] } } }
+    let sum: u64 = 0
+    for v in p.trait { sum += v.to_u64() }
+    let fine = p.clone()
+    fine.halve()
+    let more: u64 = 0
+    for v in fine.trait { more += v.to_u64() }
+    assert sum > 0 && more == sum * 4
+}
+test "the new water brushes have names of their own and are offered on computers only" {
+    let v = presets()
+    let n: u64 = 0
+    for i in 0..v.len() {
+        if v[i].b.mode != MODE_WATER || v[i].b.head.is_none() { continue }
+        n += 1
+        for j in 0..v.len() { assert i == j || v[i].name != v[j].name }
+        assert is_live(v[i]) && medium_of(v[i], "") == 6
+    }
+    assert n == 10
+    for p in offered(v, ON_IPAD) { assert p.b.head.is_none() }
+    assert offered(v, ON_WINDOWS).len() == v.len() && offered(v, ON_ANDROID).len() <= v.len() - 10
+    // One that came with a drawing or a library is always there.
+    assert offered([Preset { group: 6, b: Brush { mode: MODE_WATER, head: .Some(Head { kind: HEAD_FLAT }) } }], ON_IPAD).len() == 1
+}
+test "a plain round wet brush needs no head, and any other setting gives it one" {
+    let b = Brush { mode: MODE_WATER }
+    assert with_wet_head(b, wet_head_of(b)).head.is_none()
+    for h in [Head { kind: HEAD_FLAT }, Head { kind: HEAD_ROUND, edge: 0.3 }, Head { kind: HEAD_ROUND, grain: 0.3 }, Head { kind: HEAD_ROUND, split: 0.3 }] { assert with_wet_head(b, h).head.is_some() }
+    assert with_wet_head(Brush { load: 0.5, ..b }, wet_head_of(b)).head.is_some()
+}
+test "the picture of a wet brush in the list is as wide as the brush, and bare between dry hairs" {
+    let s: Vec<S> = []
+    for k in 0..=36u64 { s.push(S { p: pt(20.0 + k.to_f32() * 7.0, 20.0), w: 1.0, f: 0.7 }) }
+    for p in [Head { kind: HEAD_FLAT, edge: 0.5 }, Head { kind: HEAD_MOP }, Head { kind: HEAD_FAN, split: 0.7 }] {
+        let b = Brush { mode: MODE_WATER, size: 20.0, opacity: 0.4, load: if p.split > 0.0 { 0.5 } else { 1.0 }, head: .Some(Head { hold: HOLD_LINE, ..p }) }
+        let v = wet_picture(s, b, 11, 80.0)
+        let lo: f32 = 1.0e9
+        let hi: f32 = -1.0e9
+        let area: f32 = 0.0
+        for i in 0..v.len() / 3 {
+            let o = v[i * 3]
+            area += std.f32.abs(pt(v[i * 3 + 1].x - o.x, v[i * 3 + 1].y - o.y).cross(pt(v[i * 3 + 2].x - o.x, v[i * 3 + 2].y - o.y))) * 0.5
+            for m in 0..3u64 {
+                lo = fmin(lo, v[i * 3 + m].y)
+                hi = fmax(hi, v[i * 3 + m].y)
+                assert v[i * 3 + m].a >= 0.0 && v[i * 3 + m].a <= 1.0
+            }
+        }
+        assert hi - lo > 17.0 && hi - lo < 20.5
+        assert if p.split > 0.0 { area < 252.0 * 17.0 } else { area > 252.0 * 18.0 }
+    }
+    // The round brush of before has one too; a line too long for it, and nothing at all, have none.
+    assert wet_picture(s, Brush { mode: MODE_WATER, size: 20.0 }, 11, 80.0).len() > 0
+    assert wet_picture([S { p: pt(0.0, 0.0) }, S { p: pt(9000.0, 0.0) }], Brush { mode: MODE_WATER, size: 2.0 }, 11, 80.0).len() == 0 && wet_picture([], Brush { mode: MODE_WATER }, 1, 1.0).len() == 0
+}
+test "the brush a wet stroke gets in Illustrator lies square across it, and its width follows the angle it was held at" {
+    for h in [Head { kind: HEAD_FLAT, edge: 0.5 }, Head { kind: HEAD_FLAT, hold: HOLD_LINE }, Head { kind: HEAD_FAN, hold: HOLD_PEN, split: 0.4 }] {
+        let b = Brush { mode: MODE_WATER, size: 60.0, min_size: 1.0, angle: 0.8, opacity: 0.4, head: .Some(h) }
+        let q = sample_brush(b)
+        let line = Path { a: [Anchor { f: 0.6, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: 0.6, ..corner_at(pt(400.0, 0.0)) }] }
+        let z = wet_sample(q, paint_run(line, q), 1000.0, 1.0, pt(-60.0, -60.0), pt(460.0, 60.0))
+        // As much above the line as below it, over nearly all of the brush, and the same from begin to end.
+        let n: [u64; 2] = [0, 0]
+        for x in [90u64, 250, 420] {
+            let top: u64 = 999
+            let low: u64 = 0
+            for y in 0..z.h { if z.px[(y * z.w + x) * 4 + 3] > 20 {
+                top = std.num.min(top, y)
+                low = y
+                n[if y < 60 { 0 } else { 1 }] += 1
+            } }
+            assert low >= top + 50 && top >= 29 && low <= 91
+        }
+        assert n[0] > 50 && n[1] > 50
+    }
+    // Held still at an angle, a line along that angle is thin and one across it wide.
+    let b = Brush { mode: MODE_WATER, size: 60.0, min_size: 1.0, head: .Some(Head { kind: HEAD_FLAT }) }
+    let wide: Vec<f32> = []
+    for to in [pt(300.0, 0.0), pt(0.0, 300.0)] {
+        let r = paint_run(Path { a: [Anchor { f: 0.6, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: 0.6, ..corner_at(to) }] }, b)
+        wide.push(r[r.len() / 2].h)
+    }
+    assert wide[1] > wide[0] * 4.0
+}

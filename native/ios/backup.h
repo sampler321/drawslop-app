@@ -1,0 +1,24 @@
+// The folder for backups, in Files: on the iPad, in iCloud Drive or of another app. See ds_backup in host.h. It has its own permissions: hold() lets go of those of a drawing as soon as another one is opened.
+// All but the picking runs on a thread of the app that nobody waits for; a folder in the cloud can take its time.
+#pragma once
+static std::mutex vaultM;static NSMutableDictionary<NSString*,NSURL*>*vaults;
+static void vaultKeep(NSURL*u,NSString*path){NSData*b=[u bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:nil];if(!b)return;NSUserDefaults*s=NSUserDefaults.standardUserDefaults;NSMutableDictionary*m=[([s dictionaryForKey:@"folders"]?:@{}) mutableCopy];m[path]=b;[s setObject:m forKey:@"folders"];}
+/// A folder was picked: it stays within reach, also after a restart. The app's own folder comes back as it is; the app itself says no to that.
+static NSString*vaultPicked(NSURL*u){if(!u)return nil;if([[u.path stringByResolvingSymlinksInPath] isEqual:[docs() stringByResolvingSymlinksInPath]])return docs();if(NSString*p=own(u.path))return p;
+ if(![u startAccessingSecurityScopedResource])return nil;std::lock_guard<std::mutex>g(vaultM);if(!vaults)vaults=[NSMutableDictionary new];vaults[u.path]=u;vaultKeep(u,u.path);return u.path;}
+static NSURL*vaultOf(NSString*path){std::lock_guard<std::mutex>g(vaultM);if(NSURL*u=vaults[path])return u;NSData*b=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"folders"][path];if(!b)return nil;
+ BOOL old=NO;NSError*e=nil;NSURL*u=[NSURL URLByResolvingBookmarkData:b options:0 relativeToURL:nil bookmarkDataIsStale:&old error:&e];if(!u||![u startAccessingSecurityScopedResource]){NSLog(@"backup: %@",e);return nil;}
+ if(old)vaultKeep(u,path);if(!vaults)vaults=[NSMutableDictionary new];vaults[path]=u;return u;}
+/// A file that is only in the cloud shows on older systems as ".name.icloud". Its real name and size, or the ones it has.
+static NSString*vaultName(NSString*dir,NSString*n,NSNumber**size){if(![n hasPrefix:@"."]||![n hasSuffix:@".icloud"]||n.length<9)return n;NSDictionary*d=[NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingPathComponent:n]];if([d[@"NSURLFileSizeKey"] isKindOfClass:NSNumber.class])*size=d[@"NSURLFileSizeKey"];return[n substringWithRange:NSMakeRange(1,n.length-8)];}
+API int32_t ds_backup(uint32_t what,const uint8_t*p,size_t n,const uint8_t*q,size_t m){@autoreleasepool{NSString*a=str(p,n),*b=str(q,m),*place=what==1?b:a;NSRange cut=[place rangeOfString:@"\n"];NSString*folder=cut.length?[place substringToIndex:cut.location]:place,*rel=cut.length?[place substringFromIndex:cut.location+1]:@"";
+ NSURL*u=vaultOf(folder);if(!u)return 0;NSFileManager*f=[NSFileManager new];NSFileCoordinator*c=[[NSFileCoordinator alloc]initWithFilePresenter:nil];__block bool ok=false;__block NSError*w=nil;NSError*e=nil;NSURL*t=rel.length?[u URLByAppendingPathComponent:rel]:u;
+ if(what==0)[c coordinateReadingItemAtURL:u options:NSFileCoordinatorReadingWithoutChanges error:&e byAccessor:^(NSURL*x){BOOL dir=NO;ok=[f fileExistsAtPath:x.path isDirectory:&dir]&&dir;}];
+ // A file there stays whole until the new one is: that is written beside it first.
+ if(what==1){[f createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];[c coordinateWritingItemAtURL:t options:NSFileCoordinatorWritingForReplacing error:&e byAccessor:^(NSURL*x){NSURL*part=[x URLByAppendingPathExtension:@"part"];NSError*y=nil;[f removeItemAtURL:part error:nil];
+  ok=[f copyItemAtURL:[NSURL fileURLWithPath:a] toURL:part error:&y]&&!rename(part.fileSystemRepresentation,x.fileSystemRepresentation);if(!ok)[f removeItemAtURL:part error:nil];w=y;}];}
+ if(what==2)[c coordinateReadingItemAtURL:t options:0 error:&e byAccessor:^(NSURL*x){NSError*y=nil;[f removeItemAtPath:b error:nil];ok=[f copyItemAtURL:x toURL:[NSURL fileURLWithPath:b] error:&y];w=y;}];
+ if(what==3)[c coordinateReadingItemAtURL:t options:NSFileCoordinatorReadingWithoutChanges error:&e byAccessor:^(NSURL*x){BOOL dir=NO;if(![f fileExistsAtPath:x.path isDirectory:&dir]||!dir)return;NSMutableString*s=[NSMutableString string];NSDirectoryEnumerator*v=[f enumeratorAtPath:x.path];
+  for(NSString*i in v)@autoreleasepool{NSDictionary*d=v.fileAttributes;if([d[NSFileType] isEqual:NSFileTypeDirectory]){if(v.level>4)[v skipDescendants];continue;}if(![d[NSFileType] isEqual:NSFileTypeRegular]||[i containsString:@"\n"])continue;NSNumber*size=@(d.fileSize);NSString*in=i.stringByDeletingLastPathComponent,*name=vaultName([x.path stringByAppendingPathComponent:in],i.lastPathComponent,&size);[s appendFormat:@"%@\t%@\n",size,[in stringByAppendingPathComponent:name]];}
+  ok=[s writeToFile:b atomically:YES encoding:NSUTF8StringEncoding error:nil];}];
+ if(!ok&&(e||w))NSLog(@"backup %u: %@ %@",what,e,w);return ok?1:0;}}

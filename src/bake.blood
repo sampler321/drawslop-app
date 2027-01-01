@@ -1,8 +1,9 @@
 /// Tips and papers as the graphics card wants them. Working one out needs nothing of the app, so it can be done on any core.
 namespace drawslop
 
-/// A tile to be made. how: 0 one that is made in the old way, on the spot; 1 a paper of the app's own, 2 a paper from a picture, 3 a tip pixel for pixel, 4 a round one of a hardness, 5 any other tip, 6 and 7 the small ones, 10 the tile of print ink.
-pub struct Batter { how: u64 = 0, w: Want = Want {}, q: Drawn = Drawn {}, raw: Vec<u8> = [] }
+/// A tile to be made. how: 0 one that is made in the old way, on the spot; 1 a paper of the app's own, 2 a paper from a picture, 3 a tip pixel for pixel, 4 a round one of a hardness, 5 any other tip, 6 and 7 the small ones, 8 and 11 small ones from a tip or paper that came with a brush, 10 the tile of print ink.
+/// at: the folder where its picture still has to be read.
+pub struct Batter { how: u64 = 0, w: Want = Want {}, q: Drawn = Drawn {}, raw: Vec<u8> = [], at: str = "" }
 pub struct Baked { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
 
 /// Works a tile out. One whose picture can not be read is a plain round tip, or a paper of the app's own: left empty, its place would still hold
@@ -34,14 +35,68 @@ fn cook_it(t: Batter) -> Baked {
         // The small ones for the brush lists.
         6 => Baked { w: 128, h: 128, px: tip_tile(Tone { n: 128, v: tip_draw_at(t.w.key - LITTLE, 128) }) }
         7 => Baked { w: 256, h: 256, px: grain_draw_at(t.w.key - LITTLE, 2) }
+        8 => small_tip(t)
+        11 => small_paper(t)
         10 => Baked { w: INK_SIDE, h: INK_SIDE, px: ink_tile() }
         _ => Baked {}
     }
+}
+/// The small ones are as their large ones, with fewer pixels: a list never zooms in.
+fn small_tip(t: Batter) -> Baked {
+    let k = t.w.key - LITTLE
+    if k >= PS_KEY {
+        if t.q.pic is .Some(p) { if p.w > 0 {
+            let px = px_of(p, t.raw)
+            if px.len() != p.w * p.h { return Baked {} }
+            let f = fmax(fmax(p.w.to_f32(), p.h.to_f32()) / 128.0, 1.0)
+            let tw = fmax(p.w.to_f32() / f, 1.0).to_u64()
+            let th = fmax(p.h.to_f32() / f, 1.0).to_u64()
+            let q = tip_layers_by(ringed(shrink(px, p.w, p.h, tw, th), tw, th, 0), tw + 4, th + 4, 1)
+            return Baked { w: q.1, h: q.2, px: move q.0 }
+        } }
+        let e = exact_of(t.q, t.raw)
+        let tw = if e.1 > 132 { 132 } else { e.1 }
+        let th = if e.2 > 132 { 132 } else { e.2 }
+        let q = tip_layers_by(shrink(e.0, e.1, e.2, tw, th), tw, th, 1)
+        return Baked { w: q.1, h: q.2, px: move q.0 }
+    }
+    let v = if k >= HARD_KEY { hard_tone((k - HARD_KEY).to_f32()) } else { tone_of(t.q, t.raw) }
+    // Averages first, then the outline: that is the slow part, and it goes with the number of pixels.
+    let n: u64 = 128
+    let s = v.n / n
+    if s > 1 && v.n == n * s {
+        let o: Vec<f32> = Vec.filled(n * n, 0.0)
+        for y in 0..v.n { for x in 0..v.n { o[(y / s) * n + x / s] += v.v[y * v.n + x] } }
+        let share = 1.0 / (s * s).to_f32()
+        for i in 0..n * n { o[i] = o[i] * share }
+        v = Tone { n: n, v: move o, cut: v.cut }
+    }
+    Baked { w: v.n, h: v.n, px: tip_tile(v) }
+}
+fn small_paper(t: Batter) -> Baked {
+    let .Some(p) = t.q.pic else { return Baked {} }
+    let q = p.size()
+    let px = px_of(p, t.raw)
+    if px.len() != q.0 * q.1 { return Baked {} }
+    let f = fmax(fmax(q.0.to_f32(), q.1.to_f32()) / 512.0, 1.0)
+    let tw = fmax(q.0.to_f32() / f, 1.0).to_u64()
+    let th = fmax(q.1.to_f32() / f, 1.0).to_u64()
+    // The tones that guided() adds are for zooming in, which a list never does.
+    let o: Vec<u8> = []
+    for v in shrink(px, q.0, q.1, tw, th) {
+        o.push(v)
+        o.push(v)
+    }
+    Baked { w: tw, h: th, px: move o }
 }
 /// Gathers what a tile is made from.
 fn App.batter(a: App, w: Want) -> Batter needs { std.sys.Fs } {
     if w.key >= LITTLE {
         let k = w.key - LITTLE
+        if travels(w) {
+            if w.kind == 1 && k >= USER_GRAIN { return if k - USER_GRAIN < a.grains.len() { Batter { how: 11, w: w, q: Drawn { pic: .Some(a.grains[k - USER_GRAIN].clone()) }, at: a.data.clone() } } else { Batter { how: 9, w: w } } }
+            if w.kind == 0 && k >= USER_TIP { return Batter { how: 8, w: w, q: if k >= PS_KEY { a.pic_of(k - PS_KEY) } else { if k >= HARD_KEY { Drawn {} } else { a.pic_of(k) } }, at: a.data.clone() } }
+        }
         return Batter { how: if w.kind == 1 && k < USER_GRAIN { 7 } else { if w.kind == 0 && k < USER_TIP { 6 } else { 0 } }, w: w }
     }
     if w.kind == 1 {
@@ -68,8 +123,12 @@ fn App.to_oven(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.tasks.T
 }
 /// Whether the other thread is free to make a tile for the lists.
 fn App.away_free(a: App) -> bool { a.scribe.there && !a.opening && !a.job.on && a.drag == .None && a.scribe.n == 0 && !a.saving.on && !a.arrive.on && !a.arrive.keeping }
-/// Those from a picture are quick, and made on the spot.
-fn travels(w: Want) -> bool { w.key >= LITTLE && w.key - LITTLE < (if w.kind == 1 { USER_GRAIN } else { USER_TIP }) }
+/// Which ones it makes. Small ones all but those of texture shapes, papers and your own things, which are drawn a part at a time; those from a large picture stopped a list for a moment each.
+/// Of the large ones those that are drawn from scratch: a page of papers in Brush Studio stood still for each.
+fn travels(w: Want) -> bool {
+    if w.key < LITTLE { return w.key < (if w.kind == 1 { USER_GRAIN } else { USER_TIP }) }
+    w.kind == 1 || w.key - LITTLE < STAMP_KEY || w.key - LITTLE >= HARD_KEY
+}
 /// Has the small tiles that were asked for last made there, eight at a time: by then the list may show others.
 fn App.send_small(mut a: App, racing: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let mine: Vec<Want> = []
@@ -128,8 +187,9 @@ fn App.serve(mut a: App, t: Batter, q: Baked) needs { Host } {
     }
     if q.px.len() == 0 || (if t.w.kind == 0 { a.tip_at[t.w.slot].key } else { a.grain_at[t.w.slot].key }) != t.w.key { return }
     let _ = Host.tile(t.w.kind.to_u32(), t.w.slot.to_u32(), q.w.to_u32(), q.h.to_u32(), q.px)
-    // The drawing itself never shows the small ones.
-    if !a.opening && !t.w.hand && t.w.key < LITTLE { a.touch() }
+    // The drawing itself never shows the small ones, nor those that only a list asked for.
+    let used = if t.w.kind == 0 { a.tip_at[t.w.slot].pin } else { a.grain_at[t.w.slot].pin }
+    if !a.opening && !t.w.hand && t.w.key < LITTLE && used { a.touch() }
 }
 /// Makes these tiles and hands them over. More than one are made side by side, a few at a time to stay small.
 pub fn App.bake_all(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.tasks.Tasks } {
@@ -142,7 +202,9 @@ pub fn App.bake_all(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.ta
             at += 1
             // The place may have gone to another tile while this one waited.
             if (if w.kind == 0 { a.tip_at[w.slot].key } else { a.grain_at[w.slot].key }) != w.key { continue }
-            v.push(a.batter(w))
+            let t = a.batter(w)
+            if !t.at.is_empty() { if t.q.pic is .Some(p) { t.raw = pic_raw(p, t.at) } }
+            v.push(move t)
         }
         let done: Vec<Baked> = if v.len() == 1 { [cook(v[0])] } else { std.tasks.par_map_dynamic(v, 1, { t => cook(t) }) }
         for i in 0..v.len() {

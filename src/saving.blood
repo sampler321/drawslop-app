@@ -2,7 +2,7 @@
 namespace drawslop
 
 /// A drawing being written: first its strokes are gathered, then all of it becomes text. The second part needs nothing of the app, so another thread can do it, see scribe.blood.
-pub struct Save { on: bool = false, whole: bool = false, todo: Vec<u64> = [], at: u64 = 0, doc: Doc = Doc {}, shapes: Vec<Shape> = [], bag: Bag = Bag {}, here: Here = Here {}, data: str = "", ms: f32 = 0.0, n: u64 = 0 }
+pub struct Save { on: bool = false, whole: bool = false, todo: Vec<u64> = [], at: u64 = 0, doc: Doc = Doc {}, shapes: Vec<Shape> = [], bag: Bag = Bag {}, here: Here = Here {}, data: str = "", ms: f32 = 0.0, n: u64 = 0, also: str = "", wall: i64 = 0 }
 
 /// `whole` files carry every picture and open anywhere; the autosave only names those in the brush folder.
 pub fn App.encode(a: App, whole: bool) -> str needs { std.sys.Fs } {
@@ -47,7 +47,7 @@ pub fn Save.text(mut q: Save) -> std.bytes.Bytes needs { std.sys.Fs } {
     let o = std.bytes.Bytes.new()
     let areas: Vec<Vec<Vec<P>>> = []
     let keys: Vec<u64> = []
-    o.push_str("{\"v\":1,\"doc\":")
+    o.push_str("{\"v\":${file_needs(q.doc, q.shapes, q.bag.tips, q.bag.grains)},\"doc\":")
     o.push_str(std.json.encode(q.doc))
     o.push_str(",\"shapes\":[")
     for i in 0..q.shapes.len() {

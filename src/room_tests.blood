@@ -120,7 +120,7 @@ test "full screen without windows hides the interface, and the corner button bri
 test "no panel sticks out, whatever the size of the screen" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         let sizes: [P; 6] = [pt(1112.0, 834.0), pt(834.0, 1112.0), pt(1194.0, 834.0), pt(768.0, 1024.0), pt(600.0, 900.0), pt(600.0, 600.0)]
-        let pops: [Pop; 14] = [.None, .Brushes, .Color, .Layers, .File, .Canvas, .Shapes, .Erase, .Blend, .Grain, .Photo, .Simplify, .Fill, .Scan]
+        let pops: [Pop; 16] = [.None, .Brushes, .Color, .Layers, .File, .Canvas, .Shapes, .Erase, .Blend, .Grain, .Photo, .Simplify, .Fill, .Scan, .History, .Mix]
         for s in sizes { for p in pops { for k in 0..8u64 {
             let a = tablet(s.x, s.y)
             let id = a.add(Shape { paths: [poly_path([pt(10.0, 10.0), pt(300.0, 10.0), pt(300.0, 300.0)])], fill: true, stroke: false })

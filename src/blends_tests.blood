@@ -1,0 +1,38 @@
+namespace drawslop
+
+test "every way to mix is in the list once, and has a name, words and a nearest one for other files" {
+    for b in 0..BLENDS.len() {
+        let n: u64 = if b == LAST_BLEND { 1 } else { 0 }
+        for k in BLEND_LIST { if k == b { n += 1 } }
+        assert n == (if b == 8 || b > 14 && b < 18 { 0 } else { 1 })
+        assert !BLENDS[b].is_empty() && !BLEND_WORDS[b].is_empty() && PSD_BLENDS[b].len() == 4
+        assert blend_known(near_blend(b)) && CSS_BLENDS[b].is_empty() == PDF_BLENDS[b].is_empty() && !css_blend(b).is_empty()
+    }
+    // A number of a later version.
+    assert near_blend(77) == 0 && blend_name(77) == "Normal"
+}
+test "the list tries a mode out on the screen only, and a tap gives it to all that are picked" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        a.cur = 2
+        a.pop = .Blend
+        a.build_ui()
+        let at = P {}
+        for y in 0..90u64 { for x in 0..40u64 {
+            let p = pt(20.0 + x.to_f32() * 30.0, 10.0 + y.to_f32() * 10.0)
+            let _ = a.event(Ev { kind: 10, dev: 0, id: 0, x: p.x, y: p.y })
+            a.build_ui()
+            if a.blend_try == .Some(20) { at = p }
+        } }
+        assert at.x > 0.0
+        let n = a.undo.len()
+        drag_at(mut a, 10, 0, at.x, at.y)
+        assert a.blend_shown(2) == 20 && a.blend_shown(1) == 0 && a.doc.layers[2].blend == 0 && a.undo.len() == n
+        drag_at(mut a, 1, 0, at.x, at.y)
+        drag_at(mut a, 3, 0, at.x, at.y)
+        assert a.doc.layers[2].blend == 20 && a.undo.len() == n + 1 && a.pop == .Layers && a.blend_shown(2) == 20
+        assert a.blends_lost().is_empty()
+        let _ = a.add(Shape { paths: [poly_path([pt(1.0, 1.0), pt(50.0, 1.0), pt(50.0, 50.0)])], fill: true })
+        assert a.blends_lost().contains("Vivid light became Hard light")
+    }
+}

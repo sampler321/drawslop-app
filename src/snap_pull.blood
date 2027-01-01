@@ -1,34 +1,80 @@
-/// A stroke held into a clean shape goes on listening to the pen until it lifts: pull outwards for larger, around for a turn.
+/// A stroke held into a clean shape goes on listening to the pen until it lifts: pull outwards for larger, around for a turn. A finger on the glass
+/// meanwhile makes it perfect: a circle, a square, a triangle with three equal sides, or a line at a round angle.
 namespace drawslop
+
+/// The clean shape in the hand. base: as it was drawn, even: the perfect one. from: where the pen was then, at: where it is. finger: the one that asks for the perfect one. fresh: it changed from one to the other just now. line: it is a straight one.
+pub struct SnapHand { base: Vec<S> = [], even: Vec<S> = [], from: P = P {}, at: P = P {}, finger: Option<(u32, u32)> = .None, fresh: bool = false, line: bool = false }
 
 /// What a held stroke is judged by. Strong smoothing draws a small quick circle as an egg, so then it is the way the pen went.
 pub fn App.held_line(a: App) -> Vec<S> {
     if a.brush.smooth <= 0.5 { return a.ink.so_far(a.brush) }
     let v: Vec<S> = []
-    for n in a.ink.nibs { if v.len() == 0 || n.p.dist(v[v.len() - 1].p) > 0.7 * a.px() { v.push(S { p: n.p, w: a.brush.width_at(n.w) * n.gain, f: n.w, t: n.lean, v: n.v }) } }
+    for n in a.ink.nibs { if v.len() == 0 || n.p.dist(v[v.len() - 1].p) > 0.7 * a.px() { v.push(S { p: n.p, w: a.brush.width_at(n.w) * n.gain, f: n.w, t: n.lean, v: n.v, k: n.k }) } }
     v
 }
 /// What a held stroke became.
 pub fn App.snap_to(mut a: App, q: Path) {
+    let turn = a.ink.mean_turn()
     a.ink.pts = flatten(q, 0.03, 2)
+    for e in mut a.ink.pts { e.k = turn }
     a.ink.snapped = true
-    a.snap_base = a.ink.pts.clone()
-    a.snap_from = a.world(a.mouse)
+    let at = a.world(a.mouse)
+    a.clean = SnapHand { base: a.ink.pts.clone(), even: flatten(even_path(q), 0.03, 2), from: at, at: at, line: q.a.len() == 2 && !q.closed }
+}
+/// The perfect shape nearest to this one: with all corners as far from the middle, and as far from each other. What has more than four corners, and a curve, stays as it is.
+pub fn even_path(q: Path) -> Path {
+    let n = q.a.len()
+    if !q.closed || n < 3 || n > 4 { return q.clone() }
+    let bent = false
+    for e in q.a { if e.i.dist(e.p) + e.o.dist(e.p) > 0.01 { bent = true } }
+    if bent && n != 4 { return q.clone() }
+    let c = pt(0.0, 0.0)
+    for e in q.a { c = c.add(e.p.mul(1.0 / n.to_f32())) }
+    let out = q.clone()
+    let r: f32 = 0.0
+    for e in q.a { r += e.p.dist(c) / n.to_f32() }
+    if bent {
+        let u = q.a[0].p.sub(c)
+        let e = ellipse_path(c, r, r)
+        e.map(Mat.turn_at(c, std.f32.atan2(u.y, u.x)))
+        for k in 0..n { out.a[k] = Anchor { p: e.a[k].p, i: e.a[k].i, o: e.a[k].o, ..q.a[k] } }
+        return out
+    }
+    // Which way round it was drawn, and the turn that suits all corners best: a long upright box becomes an upright square.
+    let v: Vec<P> = []
+    for e in q.a { v.push(e.p) }
+    let step = 6.2831853 / n.to_f32() * (if area(v) < 0.0 { -1.0 } else { 1.0 })
+    let sum = pt(0.0, 0.0)
+    for k in 0..n {
+        let d = q.a[k].p.sub(c)
+        let g = std.f32.atan2(d.y, d.x) - step * k.to_f32()
+        sum = sum.add(pt(std.f32.cos(g), std.f32.sin(g)).mul(d.len()))
+    }
+    if sum.len() < 0.0001 { return q.clone() }
+    let g = std.f32.atan2(sum.y, sum.x)
+    for k in 0..n {
+        let p = c.add(pt(std.f32.cos(g + step * k.to_f32()), std.f32.sin(g + step * k.to_f32())).mul(r))
+        out.a[k] = Anchor { p: p, i: p, o: p, ..q.a[k] }
+    }
+    out
+}
+/// Steps of 15 degrees, as seen from `c`.
+fn round_way(c: P, p: P) -> P {
+    let d = p.sub(c)
+    let g = std.f32.round(std.f32.atan2(d.y, d.x) / 0.2617994) * 0.2617994
+    c.add(pt(std.f32.cos(g), std.f32.sin(g)).mul(d.len()))
 }
 /// The pen moved after that.
 pub fn App.pull_snap(mut a: App, p: P) {
-    let n = a.ink.pts.len()
-    // A line follows with its end.
-    if n == 2 {
-        a.ink.pts[1].p = p
-        return
-    }
-    if n < 3 || a.snap_base.len() != n { return }
+    a.clean.at = p
+    let even = a.clean.finger.is_some()
+    let b = if even { a.clean.even.clone() } else { a.clean.base.clone() }
+    let n = b.len()
+    if n < 3 { return }
     // The hand trembles a little; that must not undo the clean shape.
     let dead = 6.0 * a.px() * a.dpi
-    let far = p.dist(a.snap_from)
-    let to = if far <= dead { a.snap_from } else { p.sub(p.sub(a.snap_from).unit().mul(dead)) }
-    let b = a.snap_base.clone()
+    let far = p.dist(a.clean.from)
+    let to = if far <= dead { a.clean.from } else { p.sub(p.sub(a.clean.from).unit().mul(dead)) }
     // A closed shape grows and turns around its middle, an open curve around its start.
     let c = b[0].p
     if b[0].p.dist(b[n - 1].p) < 0.05 {
@@ -40,14 +86,43 @@ pub fn App.pull_snap(mut a: App, p: P) {
         let e = bounds([move v])
         if n > 20 { c = e.0.mix(e.1, 0.5) }
     }
-    let u = a.snap_from.sub(c)
+    let u = a.clean.from.sub(c)
     let v = to.sub(c)
-    if u.len() < dead || v.len() < dead * 0.5 { return }
-    let k = v.len() / u.len()
-    let g = std.f32.atan2(u.cross(v), u.dot(v))
-    if a.shift { g = std.f32.round(g / 0.2617994) * 0.2617994 }
-    let m = Mat.scale_at(c, k, k).then(Mat.turn_at(c, g))
-    for i in 0..n { a.ink.pts[i].p = m.apply(b[i].p) }
+    let m = Mat {}
+    if u.len() >= dead && v.len() >= dead * 0.5 {
+        let k = v.len() / u.len()
+        let g = std.f32.atan2(u.cross(v), u.dot(v))
+        if a.shift && !a.clean.line { g = std.f32.round(g / 0.2617994) * 0.2617994 }
+        m = Mat.scale_at(c, k, k).then(Mat.turn_at(c, g))
+    } else { if !a.clean.fresh { return } }
+    // A line goes by where it points on the page, not by how far it was turned.
+    if a.clean.line && (even || a.shift) {
+        let e = b[n - 1].p.sub(c)
+        let z = round_way(c, m.apply(b[n - 1].p)).sub(c)
+        if e.len() > 0.0001 && z.len() > 0.0001 { m = Mat.scale_at(c, z.len() / e.len(), z.len() / e.len()).then(Mat.turn_at(c, std.f32.atan2(e.cross(z), e.dot(z)))) }
+    }
+    a.clean.fresh = false
+    let out: Vec<S> = []
+    for e in b { out.push(S { p: m.apply(e.p), ..e }) }
+    a.ink.pts = move out
     // Oil met other paint where it was before.
     a.oil_snap = false
+}
+/// A finger while a clean shape is in the hand: it is no hand that rests and no gesture. Says whether it was that.
+pub fn App.snap_finger(mut a: App, e: Ev) -> bool {
+    if e.dev != 2 || a.drag != .Ink || !a.ink.snapped || a.own_dev == 2 && a.own_id == e.id { return false }
+    if e.kind == 1 {
+        if a.clean.finger.is_some() { return true }
+        a.clean.finger = .Some((e.dev, e.id))
+    } else {
+        if a.clean.finger != .Some((e.dev, e.id)) { return false }
+        if e.kind == 2 { return true }
+        if e.kind != 3 && e.kind != 11 { return false }
+        a.clean.finger = .None
+    }
+    a.clean.fresh = true
+    let p = a.clean.at
+    a.pull_snap(p)
+    a.frames = 3
+    true
 }

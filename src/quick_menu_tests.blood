@@ -1,0 +1,124 @@
+namespace drawslop
+
+fn quick_send(mut a: App, kind: u32, dev: u32, p: P, flags: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 30.0
+    let _ = a.event(Ev { kind: kind, dev: dev, id: 4 + dev, flags: flags, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+    a.fingers_held()
+    a.late_step(-1.0)
+    a.build_ui()
+    a.press = false
+    a.rel = false
+}
+test "the quick menu stays on the screen wherever the pen is, and every button of it can be reached" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [(1200.0f32, 800.0f32), (360.0, 640.0), (560.0, 330.0)] { for c in [pt(0.0, 0.0), pt(1.0, 0.0), pt(0.0, 1.0), pt(1.0, 1.0), pt(0.5, 0.5)] { for i in 0..6u64 {
+            let a = touch_desk()
+            a.w = s.0
+            a.h = s.1
+            a.cur = 0
+            a.new_layer("Second")
+            quick_send(mut a, 10, 1, pt(a.w * c.x, a.h * c.y), 0)
+            a.do_job(JOB_QUICK)
+            a.build_ui()
+            let p = a.quick_spot(i)
+            assert a.quick.on && p.x > 29.0 && p.y > 29.0 && p.x < a.w - 29.0 && p.y < a.h - 46.0
+            quick_send(mut a, 1, 1, p, 0)
+            quick_send(mut a, 3, 1, p, 0)
+            assert !a.quick.on && a.drag == .None
+            assert i != 2 || a.flipped
+            assert i != 3 || a.doc.layers.len() == 3
+            assert i != 4 || a.doc.layers.len() == 1
+            assert i != 5 || a.tool == .Pick
+        } } }
+    }
+}
+test "the pen that opens it with its button slides to a job and lifts, or lifts in the middle and taps" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for slide in [true, false] {
+            let a = touch_desk()
+            a.gst.side = JOB_QUICK
+            let c = pt(700.0, 500.0)
+            quick_send(mut a, 1, 1, c, 2)
+            assert a.quick.on
+            let p = a.quick_spot(2)
+            if slide { for k in 1..=5u64 { quick_send(mut a, 2, 1, c.mix(p, k.to_f32() / 5.0), 2) } }
+            quick_send(mut a, 3, 1, if slide { p } else { c }, 0)
+            assert a.flipped == slide && a.quick.on == !slide
+            if !slide {
+                quick_send(mut a, 1, 1, p, 0)
+                quick_send(mut a, 3, 1, p, 0)
+                assert a.flipped && !a.quick.on
+            }
+            // And the pen draws as before.
+            quick_send(mut a, 1, 1, c, 0)
+            assert a.drag == .Ink
+            quick_send(mut a, 2, 1, c.add(pt(60.0, 9.0)), 0)
+            quick_send(mut a, 3, 1, c.add(pt(90.0, 9.0)), 0)
+            assert a.undo.len() == 1
+        }
+    }
+}
+test "nothing is painted while it is there: beside it, with a hand, with keys, or when the screen turns" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let was = step_told(a)
+        let pan = a.pan
+        for dev in 0..3u64 {
+            a.now += 3000.0
+            a.do_job(JOB_QUICK)
+            a.build_ui()
+            let p = pt(300.0, 700.0)
+            quick_send(mut a, 1, dev.to_u32(), p, 0)
+            quick_send(mut a, 2, dev.to_u32(), p.add(pt(50.0, 0.0)), 0)
+            assert a.quick.on
+            quick_send(mut a, 3, dev.to_u32(), p.add(pt(50.0, 0.0)), 0)
+            assert !a.quick.on && step_told(a) == was && a.pan.dist(pan) == 0.0 && a.drag == .None && a.touches.len() == 0
+        }
+        // The side of the hand comes down while the pen hovers over the buttons.
+        a.now += 3000.0
+        a.do_job(JOB_QUICK)
+        quick_send(mut a, 10, 1, pt(600.0, 400.0), 0)
+        quick_send(mut a, 1, 2, pt(700.0, 700.0), 0)
+        quick_send(mut a, 3, 2, pt(700.0, 700.0), 0)
+        assert a.quick.on
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert !a.quick.on && a.pop == .None
+        a.do_job(JOB_QUICK)
+        a.do_job(JOB_QUICK)
+        assert !a.quick.on
+        a.do_job(JOB_QUICK)
+        let _ = a.event(Ev { kind: 8, x: 800.0, y: 1200.0 })
+        assert !a.quick.on && a.w == 800.0
+        a.build_ui()
+        // Two fingers were down when it opened: their lifting undoes nothing.
+        a.mark()
+        a.now += 3000.0
+        for k in 1..3u64 { let _ = a.event(Ev { kind: 1, dev: 2, id: k.to_u32(), x: 300.0 + 80.0 * k.to_f32(), y: 600.0, p: 0.5, t: a.now.to_u32() }) }
+        a.do_job(JOB_QUICK)
+        for k in 1..3u64 { let _ = a.event(Ev { kind: 3, dev: 2, id: k.to_u32(), x: 300.0 + 80.0 * k.to_f32(), y: 600.0, t: a.now.to_u32() }) }
+        assert a.quick.on && a.undo.len() == 1 && a.touches.len() == 0 && a.gest == 0
+        a.help = true
+        a.build_ui()
+        assert !a.quick.on
+    }
+}
+test "a button that is held gets another job, the others keep theirs, and an unknown number is the one it came with" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.do_job(JOB_QUICK)
+        a.build_ui()
+        let p = a.quick_spot(1)
+        quick_send(mut a, 1, 2, p, 0)
+        a.now += 700.0
+        a.build_ui()
+        assert !a.quick.on && a.pop == .Gestures && a.gest_for == .Some(11)
+        quick_send(mut a, 3, 2, p, 0)
+        a.build_ui()
+        // The list for it leaves the menu itself out: the third is "Last tool".
+        assert press_id(mut a, 625102) && a.pop == .None && a.undo.len() == 0
+        assert a.gst.quick_job(1) == JOB_LAST && a.gst.quick_job(0) == JOB_UNDO && a.gst.quick_job(5) == JOB_PICK
+        let g = Gest { quick: [7777, JOB_CLEAR, JOB_QUICK, 0] }
+        assert g.quick_job(0) == JOB_UNDO && g.quick_job(1) == JOB_CLEAR && g.quick_job(2) == JOB_MIRROR && g.quick_job(3) == JOB_NEW_LAYER && g.quick_job(5) == JOB_PICK
+        for n in JOBS { assert !job_icon(n).is_empty() }
+    }
+}

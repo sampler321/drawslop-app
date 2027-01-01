@@ -36,7 +36,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     /** started: a screen was made in this process. begun: native code runs. now: the newest screen. */
     static boolean started, begun;
     static Main now;
-    static final String[] EXT = {"slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai"};
+    static final String[] EXT = {"slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai", "psd", "ttf", "ase"};
     Canvas_ view;
     File docs;
 
@@ -97,6 +97,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     Files files;
     @Override public void onWindowFocusChanged(boolean on) {
         super.onWindowFocusChanged(on);
+        if (!on) key(6, 0, 0); // every key is up: nobody tells when they are let go elsewhere
         WindowInsetsController c = getWindow().getInsetsController();
         if (on && c != null) { c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(WindowInsets.Type.systemBars()); }
     }
@@ -171,7 +172,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             if (kind == 11 && !down[i]) return; // Android takes back a touch it never told of: with pen and finger together it does that for the new one
             if (kind != 10) touchAt = e.getEventTime();
             if (kind == 1 || ids[i] == 0) ids[i] = ++next;
-            int f = mods(e.getMetaState()) | (tool == MotionEvent.TOOL_TYPE_ERASER ? 1 : 0) | ((e.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0 || side ? 2 : 0) | ((e.getButtonState() & MotionEvent.BUTTON_TERTIARY) != 0 ? 4 : 0);
+            int f = mods(e.getMetaState()) | (tool == MotionEvent.TOOL_TYPE_ERASER ? 1 : 0) | ((e.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0 || side ? 2 : 0) | ((e.getButtonState() & MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 ? 2 | 512 /* the second of two */ : 0) | ((e.getButtonState() & MotionEvent.BUTTON_TERTIARY) != 0 ? 4 : 0);
             // Android takes fingers back as soon as a pen comes near, before it is down: 128 tells the app, which then still puts back what the hand moved.
             if (kind == 11 && dev == 2) f |= 128;
             int n = 0, h = kind == 2 || kind == 10 ? Math.min(255, e.getHistorySize()) : 0;
@@ -214,7 +215,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             if (c >= KeyEvent.KEYCODE_A && c <= KeyEvent.KEYCODE_Z) return 65 + c - KeyEvent.KEYCODE_A;
             if (c >= KeyEvent.KEYCODE_0 && c <= KeyEvent.KEYCODE_9) return 48 + c - KeyEvent.KEYCODE_0;
             if (c >= KeyEvent.KEYCODE_F1 && c <= KeyEvent.KEYCODE_F12) return 112 + c - KeyEvent.KEYCODE_F1;
+            if (c >= KeyEvent.KEYCODE_NUMPAD_0 && c <= KeyEvent.KEYCODE_NUMPAD_9) return 96 + c - KeyEvent.KEYCODE_NUMPAD_0;
             switch (c) {
+                case KeyEvent.KEYCODE_PAGE_UP: return 33; case KeyEvent.KEYCODE_PAGE_DOWN: return 34; case KeyEvent.KEYCODE_MOVE_END: return 35; case KeyEvent.KEYCODE_MOVE_HOME: return 36; case KeyEvent.KEYCODE_NUMPAD_ADD: return 107; case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return 109; case KeyEvent.KEYCODE_PLUS: return 187;
+                case KeyEvent.KEYCODE_SEMICOLON: return 186; case KeyEvent.KEYCODE_SLASH: return 191; case KeyEvent.KEYCODE_GRAVE: return 192; case KeyEvent.KEYCODE_BACKSLASH: return 220; case KeyEvent.KEYCODE_APOSTROPHE: return 222;
+                case KeyEvent.KEYCODE_FORWARD: return 6; // the front button of a mouse at the thumb; the other one is Android's own way back
                 case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER: return 13; case KeyEvent.KEYCODE_ESCAPE: return 27; case KeyEvent.KEYCODE_DEL: return 8; case KeyEvent.KEYCODE_FORWARD_DEL: return 46;
                 case KeyEvent.KEYCODE_TAB: return 9; case KeyEvent.KEYCODE_SPACE: return 32; case KeyEvent.KEYCODE_DPAD_LEFT: return 37; case KeyEvent.KEYCODE_DPAD_UP: return 38; case KeyEvent.KEYCODE_DPAD_RIGHT: return 39; case KeyEvent.KEYCODE_DPAD_DOWN: return 40;
                 case KeyEvent.KEYCODE_LEFT_BRACKET: return 219; case KeyEvent.KEYCODE_RIGHT_BRACKET: return 221; case KeyEvent.KEYCODE_EQUALS: return 187; case KeyEvent.KEYCODE_MINUS: return 189; case KeyEvent.KEYCODE_COMMA: return 188; case KeyEvent.KEYCODE_PERIOD: return 190;
@@ -236,7 +241,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             // The numbers at the side write numbers, also with Num Lock off: nothing shows on a tablet that it is off.
             if (typing && (mods(e.getMetaState()) & 8) == 0 && (c >= KeyEvent.KEYCODE_NUMPAD_0 && c <= KeyEvent.KEYCODE_NUMPAD_9 || c == KeyEvent.KEYCODE_NUMPAD_DOT)) { stands(); accent = 0; Main.this.key(13, c == KeyEvent.KEYCODE_NUMPAD_DOT ? '.' : 48 + c - KeyEvent.KEYCODE_NUMPAD_0, 0); return true; }
             int k = vk(c); boolean sign = typing && (mods(e.getMetaState()) & 8) == 0 && e.getUnicodeChar() != 0;
-            // ; ' / and the numbers at the side are no shortcuts, but they do write.
+            // What is no shortcut here may still write.
             if (k == 0) { if (!sign) return super.onKeyDown(c, e); stands(); letter(e); return true; }
             Main.this.key(5, k, mods(e.getMetaState()) | (e.getRepeatCount() > 0 ? 64 : 0));
             if (!typing || k >= 16 && k <= 18) return true;
@@ -301,7 +306,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     static volatile boolean asking, picking; // picking: in a screen of Android's, which outlives ours
     void reply(String path) { if (!asking) return; asking = picking = false; answer(path); }
     void ask(int kind, String name) { asking = true; runOnUiThread(() -> { if (!asking) return; if (now.isDestroyed()) reply(null); else now.asked(kind, name); }); }
-    void asked(int kind, String name) { if (kind == 0 || kind == 2 || kind == 3 || kind == 6 || kind >= 8) save(EXT[kind], name.isEmpty() ? "Untitled" : name); else open(kind); }
+    void asked(int kind, String name) { if (kind == 0 || kind == 2 || kind == 3 || kind == 6 || kind >= 8 && kind < 12) save(EXT[kind], name.isEmpty() ? "Untitled" : name); else open(kind); }
     void save(String ext, String was) {
         EditText f = new EditText(this); f.setText(was); f.setSingleLine(); f.setSelectAllOnFocus(true);
         FrameLayout box = new FrameLayout(this); int q = (int) (20 * getResources().getDisplayMetrics().density); box.setPadding(q, q / 2, q, 0); box.addView(f);
@@ -317,6 +322,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
     /** Drawings and brushes: those in the app's own folder first, and a way to all other files. */
     void open(int kind) {
+        if (kind == 14) { // a folder for backups, see Vault
+            picking = true; try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 1 + kind); } catch (ActivityNotFoundException e) { reply(null); }
+            return;
+        }
         if (kind == 5) { // as on the iPad: the photos, or any file
             new AlertDialog.Builder(this).setTitle("Choose a picture").setItems(new String[]{"Photos", "Files"}, (d, i) -> { if (i == 0) pick(kind, PHOTOS); else pick(kind); }).setOnCancelListener(d -> reply(null)).setNegativeButton("Cancel", (d, i) -> reply(null)).show();
             return;
@@ -340,19 +349,21 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override protected void onActivityResult(int req, int res, Intent d) {
         Uri u = res == RESULT_OK && d != null ? d.getData() : null; boolean waits = asking;
         if (!waits) { if (u != null) late(req - 1, u); return; }
-        new Thread(() -> reply(u == null ? null : req == 2 ? files.reach(u) : files.fetch(u))).start();
+        new Thread(() -> reply(u == null ? null : req == 15 ? Vault.take(getApplicationContext(), u) : req == 2 ? files.reach(u) : files.fetch(u))).start();
     }
     /** Android ended the app behind the picker. What can only be meant in one way is still done; a picture could be for the page or for a brush, so that is asked again. */
     void late(int kind, Uri u) {
         new Thread(() -> {
             String n = files.name(u).toLowerCase(Locale.ROOT);
-            boolean sure = kind == 1 || kind == 4 && n.endsWith(".svg") || kind == 7 && (n.endsWith(".slopbrush") || n.endsWith(".abr") || n.endsWith(".ai"));
+            boolean sure = kind == 1 || kind == 4 && n.endsWith(".svg") || kind == 7 && (n.endsWith(".slopbrush") || n.endsWith(".brush") || n.endsWith(".brushset") || n.endsWith(".brushlibrary") || n.endsWith(".abr") || n.endsWith(".ai"));
             String p = !sure ? null : kind == 1 ? files.reach(u) : files.fetch(u); if (p != null) { hand(p); return; } // a drawing is saved back to where it was picked
-            runOnUiThread(() -> Toast.makeText(this, sure ? "Could not read that file" : "Android closed Drawslop while you were choosing. Your drawing is still here; please choose the file again.", Toast.LENGTH_LONG).show());
+            runOnUiThread(() -> Toast.makeText(this, sure ? "Could not read that file" : "Android closed Drawslop while you were choosing. Your drawing is still here; please choose again.", Toast.LENGTH_LONG).show());
         }).start();
     }
     /** Called by native code: writes a drawing back to where it was picked, see Files. */
     int put(String path, ByteBuffer data) { return files.put(path, data); }
+    /** Called by native code, on a thread of its own: the folder for backups, see Vault. */
+    static int backup(int what, byte[] from, byte[] to) { return Vault.work(now.getApplicationContext(), what, new String(from, java.nio.charset.StandardCharsets.UTF_8), new String(to, java.nio.charset.StandardCharsets.UTF_8)); }
     static void copy(InputStream i, File f) throws IOException { try (OutputStream o = new FileOutputStream(f)) { byte[] b = new byte[1 << 16]; for (int n; (n = i.read(b)) > 0; ) o.write(b, 0, n); } }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); opened(i); }
     void opened(Intent i) {
@@ -361,6 +372,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
     /** What is to be shared goes to Download/Drawslop/Shared, and the share menu opens for it. */
     void share(String path) {
+        if (path.contains("\n")) { shareAll(path.split("\n")); return; }
         File f = new File(path);
         try {
             Uri u = publish(f);
@@ -369,6 +381,46 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             send.setClipData(android.content.ClipData.newUri(getContentResolver(), f.getName(), u));
             runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
         } catch (Exception e) { failed(f.getName() + " could not be shared. Is the tablet full?", e); }
+    }
+    /** The same for several at once. What could not be put there is left out, and said. */
+    void shareAll(String[] paths) {
+        java.util.ArrayList<Uri> all = new java.util.ArrayList<>(); android.content.ClipData clip = null; String kind = null; int lost = 0;
+        for (String p : paths) {
+            if (p.isEmpty()) continue;
+            File f = new File(p);
+            try {
+                Uri u = publish(f); all.add(u);
+                if (clip == null) clip = android.content.ClipData.newUri(getContentResolver(), f.getName(), u); else clip.addItem(new android.content.ClipData.Item(u));
+                kind = kind == null || kind.equals(type(p)) ? type(p) : "*/*";
+            } catch (Exception e) { lost++; Log.w("drawslop", e); }
+        }
+        if (lost > 0) failed(lost + " of " + paths.length + " could not be shared. Is the tablet full?", null);
+        if (all.isEmpty()) return;
+        Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType(kind).putParcelableArrayListExtra(Intent.EXTRA_STREAM, all).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(clip);
+        runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
+    }
+    /** The clipboard. Android has no number for what is on it, but says when it was put there. Runs on the native thread. */
+    static long clipMine = -1;
+    static long clipAt(ClipboardManager m) { android.content.ClipDescription d = m.getPrimaryClipDescription(); return d == null ? 0 : d.getTimestamp(); }
+    static boolean isSvg(String s) { String t = s.substring(0, Math.min(s.length(), 4000)).trim(); return t.startsWith("<") && t.contains("<svg"); }
+    String clip(int how, String path) {
+        try {
+            ClipboardManager m = getSystemService(ClipboardManager.class);
+            if (how == 0) { clipMine = clipAt(m); return null; }
+            if (how == 2) {
+                File d = new File(docs, "Shared"); d.mkdirs(); File f = new File(d, "copied.png"); try (InputStream i = new FileInputStream(path)) { copy(i, f); }
+                Uri u = publish(f); f.delete(); m.setPrimaryClip(android.content.ClipData.newUri(getContentResolver(), "Drawslop", u)); clipMine = clipAt(m); return "yes";
+            }
+            if (!m.hasPrimaryClip() || clipAt(m) == clipMine) return null;
+            android.content.ClipData c = m.getPrimaryClip(); if (c == null || c.getItemCount() == 0) return null;
+            android.content.ClipData.Item i = c.getItemAt(0); CharSequence s = i.getText();
+            if (s != null && isSvg(s.toString())) { File f = new File(path, "pasted.svg"); try (OutputStream o = new FileOutputStream(f)) { o.write(s.toString().getBytes("UTF-8")); } return f.getPath(); }
+            Uri u = i.getUri(); if (u == null || !"content".equals(u.getScheme())) return null;
+            String k = getContentResolver().getType(u); if (k == null || !k.startsWith("image/")) return null;
+            File f = new File(path, k.startsWith("image/svg") ? "pasted.svg" : k.equals("image/png") ? "pasted.png" : "pasted.jpg");
+            try (InputStream n = getContentResolver().openInputStream(u)) { copy(n, f); } return f.getPath();
+        } catch (Exception e) { Log.w("drawslop", e); return null; }
     }
     void failed(String s, Exception e) { Log.w("drawslop", e); runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show()); }
     /** Puts a copy where other apps and the Files app find it: Download, Drawslop. The same name replaces the copy made before, unless that was renamed,

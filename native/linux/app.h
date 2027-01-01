@@ -259,7 +259,7 @@ static void noGraphics() {
  _exit(1);
 }
 
-static double inFrame() { return 0; }
+static double inFrame();
 /// How long the screen the window is on shows one picture, in ms.
 static double screenMs() {
  const int m = headless ? 0 : dslx_wl_mhz();
@@ -287,6 +287,11 @@ static void inStep() {
 // ---- Test script runner ("kind dev id flags x y p [key [tx ty]]", "wait MS", "snap FILE", "stat NAME", "size W H SCALE", "lost",
 // "stall MS": the computer is busy that long, and what was done meanwhile comes in one go)
 static double left_;
+/* DS_REAL=1: time goes on within a frame too, so work that is spread over frames is spread here as well; as on Windows. */
+static double inFrame() {
+  static const bool on = getenv("DS_REAL") != 0;
+  return on && left_ > 0 ? std::max(0., tick() - left_) : 0;
+}
 static std::vector<double> cpuT, wayT, gapT;
 
 static void stat(const char* n) {
@@ -358,8 +363,8 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
    if (got) { memcpy(o, Q.data(), (size_t)got * sizeof(DsEv)); Q.erase(Q.begin(), Q.begin() + got); }
    left_ = tick(); return true;
   }
-  if (sscanf(b, "%u %u %u %u %f %f %f %u %f %f",
-   &e.kind, &e.dev, &e.id, &e.flags, &e.x, &e.y, &e.p, &e.key, &e.tx, &e.ty) >= 7) {
+  if (sscanf(b, "%u %u %u %u %f %f %f %u %f %f %f",
+   &e.kind, &e.dev, &e.id, &e.flags, &e.x, &e.y, &e.p, &e.key, &e.tx, &e.ty, &e.tw) >= 7) {
    e.t = (uint32_t)clock_;
    o[got++] = e;
    if (clock_ < jam && (size_t)got < room) { if (e.kind == 2) clock_ += 4; continue; }
@@ -385,6 +390,7 @@ static void warm() {
   C->pair(V[at], P[at]);
   at++;
  }
+ fetchReady();
 }
 
 static void drainWayland() {
@@ -454,6 +460,14 @@ API int64_t ds_peek(DsEv* o, size_t n) {
 API float ds_painted(void) { return partPainted; }
 API void ds_cursor(uint32_t k) { if (!headless) dslx_wl_set_cursor(k); }
 API int32_t ds_fullscreen(void) { return headless ? 0 : dslx_wl_toggle_fullscreen(); }
+API void ds_menu(uint32_t, uint32_t, uint32_t) {}
+API int64_t ds_key_name(uint32_t k, uint8_t* o, size_t n) {
+ const uint32_t c = headless ? 0 : dslx_wl_key_sign(k);
+ std::string s;
+ if (c > 32 && c < 128) s += (char)c;
+ else if (c >= 160 && c < 0x800) { s += (char)(0xC0 | c >> 6); s += (char)(0x80 | (c & 63)); }
+ return (int64_t)s.copy((char*)o, n);
+}
 API void ds_title(const uint8_t* p, size_t n) { if (!headless) dslx_wl_set_title(p, n); }
 API void ds_typing(uint32_t on) { if (!headless) dslx_wl_typing(on); }
 

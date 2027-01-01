@@ -1,0 +1,41 @@
+namespace drawslop
+
+test "the name of a font is drawn in its own letters, and not when it lacks them" {
+    provide { std.sys.Host } {
+        let .Some(f) = font_from(SANS, 0) else { return }
+        let .Some(m) = face_ink(f, "Ho", 40.0, 300) else { assert false; return }
+        assert m.h == 60 && m.w > 45 && m.w < 65 && m.ink.len() == m.w * m.h
+        // The left leg of the H is solid, beside it and over it nothing.
+        let solid: u64 = 0
+        let sum: u64 = 0
+        for k in m.ink {
+            if k == 255 { solid += 1 }
+            sum += k.to_u64()
+        }
+        assert solid > 150 && sum / 255 > 250 && sum / 255 < 700
+        for x in 0..m.w { assert m.ink[x] == 0 && m.ink[(m.h - 1) * m.w + x] == 0 }
+        // What does not fit is cut.
+        let .Some(n) = face_ink(f, "A very long name for a font", 40.0, 120) else { assert false; return }
+        assert n.w == 120
+        // This one has no Chinese.
+        assert face_ink(f, "\u{4e2d}\u{6587}", 40.0, 300).is_none() && face_ink(f, " ", 40.0, 300).is_none()
+    }
+}
+test "a name drawn before comes from its file, and another font under that name does not" {
+    provide { std.sys.Host } {
+        let dir = "${test_room()}/faces-${std.time.wall_ns()}"
+        let q = FaceAsk { row: FontRow { file: SANS.clone() }, s: "Ho", px: 40.0, age: 7 }
+        let first = faces_made([q.clone()], ["k"], dir)
+        if first[0].ink.len() == 0 { return }
+        // Its font is gone: only the file can tell what it looked like.
+        let to = "$dir/f${mark_of("0|$SANS|Ho|40|300|7")}.smp"
+        let b = (try std.sys.Fs.read(to)).ok() ?? []
+        assert b.len() > 8
+        let again = faces_made([q.clone()], ["k"], dir)
+        assert again[0].w == first[0].w && again[0].h == first[0].h && again[0].ink == first[0].ink && again[0].key == "k"
+        // Half a file counts for nothing.
+        let _ = try std.sys.Fs.write_atomic(to, b.slice(0, b.len() / 2))
+        assert faces_made([q.clone()], ["k"], dir)[0].ink == first[0].ink
+        let _ = try std.sys.Fs.remove(to)
+    }
+}

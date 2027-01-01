@@ -1,0 +1,150 @@
+/// The list of steps in the History panel: what was done, newest on top. A tap goes there, a slider goes there step by step. What lies ahead, and comes back with redo, is dimmed.
+namespace drawslop
+
+/// One state of the drawing in the list: what was in the hand when it was made, and in words what led to it, once somebody looked.
+pub struct StepRow { hand: u64 = 0, w: Option<StepWord> = .None }
+/// rows: state k is the drawing after k steps, 0 the oldest there is. live: the one whose name was made for this frame only, because the hand may still be at it.
+/// all: how many steps there were when the names were last looked at. at: the step the list last showed.
+pub struct StepList { rows: Vec<StepRow> = [], live: u64 = NO_STEP, all: u64 = 0, at: u64 = NO_STEP }
+pub const NO_STEP: u64 = 1000000
+pub const STEP_SCROLL: u64 = 8
+const STEP_ID: u64 = 602100
+const STEP_ROW: f32 = 44.0
+
+/// Called when a step is made, after the drawing was put with the steps. shift: the oldest one fell off.
+pub fn App.step_made(mut a: App, shift: bool) {
+    let hand = a.hand_now()
+    if shift && a.steps.rows.len() > 0 { let _ = a.steps.rows.remove(0) ?? StepRow {} }
+    let n = a.undo.len()
+    a.steps.rows.truncate(n)
+    while a.steps.rows.len() < n { a.steps.rows.push(StepRow {}) }
+    a.steps.rows.push(StepRow { hand: hand })
+}
+/// The name of the step that led to state k.
+fn App.step_named(a: App, k: u64) -> StepWord {
+    let n = a.undo.len()
+    let m = a.redo.len()
+    let from: view Doc = if k - 1 < n { a.undo[k - 1] } else { if k - 1 == n { a.doc } else { a.redo[m - (k - 1 - n)] } }
+    let to: view Doc = if k < n { a.undo[k] } else { if k == n { a.doc } else { a.redo[m - (k - n)] } }
+    step_word(from, to, a.pool, a.steps.rows[k].hand)
+}
+/// Gives names to the steps that have none, the newest first, as far as that goes in `ms`. Whether all have one now.
+pub fn App.name_steps(mut a: App, ms: f32) -> bool needs { Host } {
+    let n = a.undo.len()
+    let all = a.steps_all()
+    // Something was taken away or put back behind the back of the list: what lies ahead is looked at again.
+    if all != a.steps.all { for k in n + 1..a.steps.rows.len() { a.steps.rows[k].w = .None } }
+    a.steps.all = all
+    a.steps.rows.truncate(all + 1)
+    while a.steps.rows.len() <= all { a.steps.rows.push(StepRow {}) }
+    if a.steps.live <= all { a.steps.rows[a.steps.live].w = .None }
+    a.steps.live = NO_STEP
+    if n > 0 {
+        a.steps.rows[n].w = .Some(a.step_named(n))
+        a.steps.live = n
+    }
+    let clock = GInfo {}
+    Host.info(mut clock)
+    let from = clock.ms
+    let k = all
+    while k > 0 {
+        if a.steps.rows[k].w.is_none() {
+            if clock.ms - from >= ms { return false }
+            a.steps.rows[k].w = .Some(a.step_named(k))
+            Host.info(mut clock)
+        }
+        k -= 1
+    }
+    true
+}
+/// The lines of the list, newest first: the first and the last state in each. A row of the same kind is one line, but for the place where one is now.
+pub fn App.step_lines(a: App) -> Vec<(u64, u64)> {
+    let o: Vec<(u64, u64)> = []
+    let n = a.undo.len()
+    let k = a.steps_all()
+    while k > 0 && k < a.steps.rows.len() {
+        let .Some(w) = a.steps.rows[k].w else { return o }
+        let to = k
+        while k > 1 && k - 1 != n {
+            let .Some(q) = a.steps.rows[k - 1].w else { return o }
+            if !w.joins(q) { break }
+            k -= 1
+        }
+        o.push((k, to))
+        k -= 1
+    }
+    if k == 0 { o.push((0, 0)) }
+    o
+}
+/// What a line says: what was done, and on which layer.
+pub fn App.step_says(a: App, l: (u64, u64)) -> (str, str) {
+    if l.1 == 0 { return ("Start", if a.undo.len() + a.redo.len() >= MOST_STEPS { "The oldest step there is" } else { "" }) }
+    let .Some(w) = a.steps.rows[l.1].w else { return ("", "") }
+    let n: u64 = 0
+    for k in l.0..=l.1 { if a.steps.rows[k].w is .Some(q) { n += q.n } }
+    let q = w.clone()
+    q.n = n
+    (q.says(), w.on.clone())
+}
+pub fn step_words(id: u64) -> (str, str) {
+    match id {
+        602000 => said("", "Goes through what you did step by step, back and forward.")
+        602001 => said("", "You went back and drew on. What came after that place is kept, and this brings it back. What you have now is kept in its stead.")
+        _ => said("", "Tap a step and the drawing is as it was just after it. What came later stays in the list until you draw on.")
+    }
+}
+/// The tab Steps: fills this part of a panel.
+pub fn App.steps_tab(mut a: App, x: f32, y: f32, w: f32, h: f32) needs { Host } {
+    let d = a.dpi
+    let t = a.theme()
+    while a.scroll.len() <= STEP_SCROLL { a.scroll.push(0.0) }
+    let all = a.steps_all()
+    if all == 0 {
+        let ls = a.two_lines(0, "Nothing to go back to yet. What you do from now on is listed here.", w - 4.0 * d)
+        for i in 0..ls.len() { a.text(0, x + 2.0 * d, y + 18.0 * d + i.to_f32() * 20.0 * d, ls[i], t.dim) }
+        return
+    }
+    let n = a.undo.len()
+    let to = std.f32.round(a.slider(602000, x + 2.0 * d, y, w - 4.0 * d, "Step", n.to_f32(), 0.0, all.to_f32(), 1.0, 3)).to_u64()
+    if to != n { let _ = a.step_to(to) }
+    let done = a.name_steps(3.0)
+    if !done { a.frames = 3 }
+    n = a.undo.len()
+    let top = y + 48.0 * d
+    let left = a.left_many()
+    if left > 0 {
+        let word = if left == 1 { "1 other step is kept" } else { "$left other steps are kept" }
+        a.text(0, x + 2.0 * d, top + 20.0 * d, a.fitted(0, word, w - 126.0 * d), t.ink)
+        if a.btn(602001, x + w - 112.0 * d, top + 1.0 * d, 112.0 * d, 38.0 * d, "Go back there", false) { let _ = a.go_left() }
+        top += 46.0 * d
+    }
+    let v = a.step_lines()
+    let high = fmax(h - (top - y), 1.0)
+    let rh = STEP_ROW * d
+    // Where one is now comes into view when that changes, and not when somebody scrolls.
+    if a.steps.at != n { for i in 0..v.len() { if v[i].1 == n {
+        let p = i.to_f32() * rh
+        if a.steps.at == NO_STEP { a.scroll[STEP_SCROLL] = p - (high - rh) * 0.5 } else { a.scroll[STEP_SCROLL] = clampf(a.scroll[STEP_SCROLL], p + rh - high, p) }
+        a.scroll[STEP_SCROLL] = fmax(a.scroll[STEP_SCROLL], 0.0)
+        a.steps.at = n
+    } } }
+    a.clip_to(x, top, w, high)
+    let off = std.f32.round(a.scroller(STEP_SCROLL, v.len().to_f32() * rh + 6.0 * d))
+    let go: Option<u64> = .None
+    for i in 0..v.len() {
+        let ry = top + i.to_f32() * rh - off
+        if ry > top + high || ry + rh < top { continue }
+        let here = v[i].1 == n
+        let ahead = v[i].0 > n
+        let s = a.step_says(v[i])
+        if here { a.box(x, ry + 1.0 * d, w, rh - 2.0 * d, 8.0 * d, t.on) } else { if a.over(x, ry, w, rh) { a.box(x, ry + 1.0 * d, w, rh - 2.0 * d, 8.0 * d, t.field) } }
+        let c = if here { rgb(0xffffff) } else { if ahead { t.ink.fade(0.42) } else { t.ink } }
+        let wide = w - 24.0 * d
+        a.text(1, x + 12.0 * d, ry + rh * 0.5 - (if s.1.is_empty() { 0.0 } else { 8.0 * d }), a.fitted(1, s.0, wide), c)
+        if !s.1.is_empty() { a.text(3, x + 12.0 * d, ry + rh * 0.5 + 9.0 * d, a.fitted(3, s.1, wide), c.fade(0.7)) }
+        if a.tap(STEP_ID + v[i].1, x, ry, w, rh) && !here { go = .Some(v[i].1) }
+        a.reads(STEP_ID + v[i].1, s.0)
+    }
+    a.clip_off()
+    if go is .Some(k) { let _ = a.step_to(k) }
+}

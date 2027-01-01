@@ -1,0 +1,202 @@
+/// The window with all keys: find one, give it another key, or start from the keys of another program. What the keys are is in keys.blood.
+namespace drawslop
+
+/// A letter for the search field above the list.
+pub fn App.keys_type(mut a: App, c: u32) -> bool {
+    match c {
+        8 | 127 => if !a.keys.find.is_empty() { a.keys.find = less_one(a.keys.find) }
+        13 | 10 | 27 => a.typing = false
+        _ => {
+            if c >= 32 && c < 127 && a.keys.find.len() < 40 { a.keys.find.push_byte(c.to_u8()) }
+            if c >= 160 && for_names(c) && a.keys.find.len() < 40 { a.keys.find = "${a.keys.find}${plain(spelled([c]))}" }
+        }
+    }
+    a.scroll[5] = 0.0
+    true
+}
+/// The window is not there: nothing waits any more.
+pub fn App.keys_closed(mut a: App) {
+    a.keys.wait = .None
+    a.keys.before = .None
+    a.keys.note = ""
+    a.keys.find = ""
+    a.keys.sets_open = false
+}
+/// Whether a line is one that is looked for, by its name or by its key: "undo" and "ctrl z" both find it.
+fn App.key_fits(a: App, i: u64, q: str) -> bool {
+    if q.is_empty() { return true }
+    let name = std.text.ascii_lower_str(key_of(i).0)
+    // However somebody calls that key.
+    let sys = system_of(a.data)
+    let q = if sys == ON_MAC || sys == ON_IPAD { q.replace("ctrl", "cmd").replace("command", "cmd") } else { q.replace("command", "ctrl").replace("cmd", "ctrl") }
+    let keys = [a.keys.live(i, false), a.keys.live(i, true)]
+    for c in keys { if c.key > 0 {
+        let s = std.text.ascii_lower_str(a.combo(c))
+        if s == q || s.ends_with(" $q") || q.len() > 1 && s.contains(q) { return true }
+    } }
+    // One letter is most likely a key; as part of a name it would be everywhere.
+    if q.len() == 1 { return name.starts_with(q) }
+    for w in words_of(q) { if !name.contains(w) { return false } }
+    true
+}
+/// One key as a small plate that ends at x. Returns where it begins.
+fn App.key_plate(mut a: App, x: f32, y: f32, h: f32, s: str, faint: bool) -> f32 {
+    let d = a.dpi
+    let t = a.theme()
+    let w = a.text_w(3, s) + 14.0 * d
+    a.box(x - w, y, w, h, 5.0 * d, t.field.mix(t.ink, 0.08))
+    a.text(3, x - w + 7.0 * d, y + h * 0.5, s, if faint { t.dim } else { t.ink })
+    x - w
+}
+/// The list. In two columns where there is room.
+pub fn App.keys_window(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let two = a.w > 860.0 * d
+    let w = fmin((if two { 740.0 } else { 380.0 }) * d, a.w - 20.0 * d)
+    let x = fmax((a.w - w) * 0.5, 10.0 * d)
+    let row = 34.0 * d
+    let head = 38.0 * d
+    let find = std.text.ascii_lower_str(plain(a.keys.find.trim()))
+    let finding = !find.is_empty()
+    // What there is to show: which lines, in which group, and how tall the columns get.
+    let rows: Vec<Vec<u64>> = []
+    for _ in 0..KEY_GROUPS.len() { rows.push([]) }
+    for i in 0..KEY_LIST.len() { if a.key_fits(i, find) { rows[key_of(i).1.group].push(i) } }
+    let some = false
+    let tall: [f32; 2] = [0.0, 0.0]
+    // A group with a line that waits for its key is never closed over it.
+    let open: Vec<bool> = []
+    for g in 0..KEY_GROUPS.len() {
+        let bit: u64 = 1 << g
+        // By itself only the first two are open where there is one column.
+        open.push(two || finding || (a.keys.folded & bit != 0) != (g < 2) || a.keys.wait is .Some(i) && key_of(i).1.group == g)
+        if finding && rows[g].len() == 0 { continue }
+        some = true
+        let c: u64 = if two && g > 2 { 1 } else { 0 }
+        tall[c] += head + (if open[g] { rows[g].len().to_f32() * row + 6.0 * d } else { 0.0 })
+        if a.keys.wait is .Some(i) { if open[g] && rows[g].contains(i) { tall[c] += 42.0 * d } }
+    }
+    if !some { tall[0] = 50.0 * d }
+    let note = if a.keys.wait.is_some() && a.keys.note.is_empty() { "Press the new key. Esc keeps the old one, Backspace takes the key away." } else { if a.keys.note.is_empty() { "Tap a line to give it another key." } else { a.keys.note.clone() } }
+    let back = a.keys.before.is_some()
+    let ls = a.two_lines(3, note, w - (if back { 160.0 } else { 40.0 }) * d)
+    let sets = if a.keys.sets_open { if two { 42.0 } else { 84.0 } } else { 0.0 }
+    let top = (186.0 + sets) * d
+    let y0 = a.top() + 10.0 * d
+    let y = a.tall_panel(x, y0, w, top + fmax(tall[0], tall[1]) + 56.0 * d)
+    a.text(2, x + 20.0 * d, y + 28.0 * d, "Keyboard shortcuts", t.ink)
+    // Looking for one.
+    let fx = x + 20.0 * d
+    let fw = w - 40.0 * d
+    let fy = y + 50.0 * d
+    a.box(fx, fy, fw, 38.0 * d, 10.0 * d, t.field)
+    if a.typing { a.ring(fx, fy, fw, 38.0 * d, 10.0 * d, t.on) }
+    a.icon(I_ZOOM, fx + 20.0 * d, fy + 19.0 * d, 16.0 * d, t.dim)
+    let said = a.keys.find.clone()
+    while a.text_w(0, said) > fw - 90.0 * d && said.len() > 1 { said = without_first(said) }
+    a.text(0, fx + 38.0 * d, fy + 19.0 * d, if said.is_empty() { "Search a name or a key" } else { said.clone() }, if said.is_empty() { t.dim } else { t.ink })
+    if a.typing { a.box(fx + 38.0 * d + (if said.is_empty() { -2.0 * d } else { a.text_w(0, said) + 1.0 * d }), fy + 10.0 * d, 1.5 * d, 18.0 * d, 0.0, t.on) }
+    if a.tap(600000, fx, fy, fw - 38.0 * d, 38.0 * d) {
+        a.write_here()
+        a.keys.wait = .None
+        a.keys.note = ""
+    }
+    a.reads(600000, "Search")
+    if !a.keys.find.is_empty() && a.icon_btn(600001, I_CLOSE, fx + fw - 19.0 * d, fy + 19.0 * d, 34.0 * d, false, true) { a.keys.find = "" }
+    // Where the keys come from.
+    let by = y + 98.0 * d
+    if a.btn(600002, fx, by, fmin(220.0 * d, fw - 108.0 * d), 34.0 * d, "Start from: ${KEY_SETS[a.keys.set]}", a.keys.sets_open) { a.keys.sets_open = !a.keys.sets_open }
+    if (a.keys.own.len() > 0 || a.keys.set > 0) && a.btn(980900, fx + fw - 100.0 * d, by, 100.0 * d, 34.0 * d, "Reset all", false) { a.keys_start(0) }
+    if a.keys.sets_open {
+        let n: f32 = if two { 4.0 } else { 2.0 }
+        let bw = (fw - (n - 1.0) * 8.0 * d) / n
+        for k in 0..KEY_SETS.len() {
+            let c = k % n.to_u64()
+            let r = k / n.to_u64()
+            if a.btn(600010 + k, fx + c.to_f32() * (bw + 8.0 * d), by + 42.0 * d + r.to_f32() * 42.0 * d, bw, 34.0 * d, KEY_SETS[k], a.keys.set == k) {
+                a.keys_start(k)
+                a.keys.sets_open = false
+            }
+        }
+    }
+    let ny = by + (42.0 + sets) * d
+    for k in 0..ls.len() { a.text(3, fx, ny + (if ls.len() > 1 { 9.0 } else { 17.0 }) * d + k.to_f32() * 17.0 * d, ls[k], if a.keys.wait.is_some() || !a.keys.note.is_empty() { t.on } else { t.dim }) }
+    if back && a.btn(600003, fx + fw - 110.0 * d, ny, 110.0 * d, 34.0 * d, "Put it back", false) { a.keys_back() }
+    if !some { a.text(0, fx, y + top + 20.0 * d, "Nothing has that name or key", t.dim) }
+    let cw = if two { (fw - 24.0 * d) * 0.5 } else { fw }
+    let at: [f32; 2] = [y + top, y + top]
+    for g in 0..KEY_GROUPS.len() {
+        if finding && rows[g].len() == 0 { continue }
+        let c: u64 = if two && g > 2 { 1 } else { 0 }
+        let cx = fx + c.to_f32() * (cw + 24.0 * d)
+        let fold = !two && !finding
+        if fold && a.over(cx - 6.0 * d, at[c], cw + 12.0 * d, head - 2.0 * d) { a.box(cx - 6.0 * d, at[c], cw + 12.0 * d, head - 2.0 * d, 7.0 * d, t.field) }
+        a.text(1, cx, at[c] + 18.0 * d, KEY_GROUPS[g], t.ink)
+        a.box(cx, at[c] + 33.0 * d, cw, 1.0, 0.0, t.line)
+        if fold {
+            a.icon(if open[g] { I_UP } else { I_DOWN }, cx + cw - 9.0 * d, at[c] + 17.0 * d, 15.0 * d, t.dim)
+            if a.tap(600020 + g, cx - 6.0 * d, at[c], cw + 12.0 * d, head - 2.0 * d) { a.keys.folded = a.keys.folded ^ (1 << g) }
+            a.reads(600020 + g, KEY_GROUPS[g])
+        }
+        at[c] += head
+        if !open[g] { continue }
+        for i in rows[g] {
+            a.key_line(i, cx, at[c], cw, row)
+            at[c] += row
+            if a.keys.wait == .Some(i) {
+                a.key_choice(i, cx, at[c] + 4.0 * d, cw)
+                at[c] += 42.0 * d
+            }
+        }
+        at[c] += 6.0 * d
+    }
+    if a.switch(600004, fx, y + top + fmax(tall[0], tall[1]) + 8.0 * d, fw, "Hold a tool key to borrow it", a.keys.spring) {
+        a.keys.spring = !a.keys.spring
+        a.keys_keep()
+    }
+}
+/// One line: the name, a dot when it was changed, and its keys.
+fn App.key_line(mut a: App, i: u64, x: f32, y: f32, w: f32, h: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let q = key_of(i)
+    let waits = a.keys.wait == .Some(i)
+    if waits { a.box(x - 6.0 * d, y, w + 12.0 * d, h, 7.0 * d, t.on) } else { if !q.1.fixed && a.over(x - 6.0 * d, y, w + 12.0 * d, h) { a.box(x - 6.0 * d, y, w + 12.0 * d, h, 7.0 * d, t.field) } }
+    let end = x + w
+    if waits {
+        let s = "Press a key"
+        end -= a.text_w(3, s)
+        a.text(3, end, y + h * 0.5, s, rgb(0xffffff))
+    } else {
+        let (one, other) = (a.keys.live(i, false), a.keys.live(i, true))
+        if one.key == 0 && other.key == 0 {
+            end -= a.text_w(3, "none")
+            a.text(3, end, y + h * 0.5, "none", t.dim)
+        }
+        if other.key > 0 { end = a.key_plate(end, y + 7.0 * d, h - 14.0 * d, a.combo(other), false) - 5.0 * d }
+        if one.key > 0 { end = a.key_plate(end, y + 7.0 * d, h - 14.0 * d, a.combo(one), q.1.fixed) }
+    }
+    let name = a.fitted(0, q.0, end - x - 20.0 * d)
+    a.text(0, x, y + h * 0.5, name, if waits { rgb(0xffffff) } else { if q.1.fixed { t.dim } else { t.ink } })
+    if a.keys.owns(i) { a.dot(pt(x + a.text_w(0, name) + 9.0 * d, y + h * 0.5), 3.0 * d, if waits { rgb(0xffffff) } else { t.on }) }
+    if !q.1.fixed && a.tap(980000 + i, x - 6.0 * d, y, w + 12.0 * d, h) {
+        a.keys.wait = if waits { .None } else { .Some(i) }
+        a.keys.second = false
+        a.keys.note = ""
+        a.typing = false
+    }
+    a.reads(980000 + i, q.0)
+}
+/// Under a line that waits: which of its two keys is meant, and back to what it was.
+fn App.key_choice(mut a: App, i: u64, x: f32, y: f32, w: f32) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let n: f32 = if a.keys.owns(i) { 3.0 } else { 2.0 }
+    let bw = fmin((w - (n - 1.0) * 6.0 * d) / n, 130.0 * d)
+    // The number keys go together: there is no second one.
+    if i == K_NUMBERS { n = 1.0 } else {
+        if a.btn(600030, x, y, bw, 34.0 * d, "First key", !a.keys.second) { a.keys.second = false }
+        if a.btn(600031, x + bw + 6.0 * d, y, bw, 34.0 * d, "Second key", a.keys.second) { a.keys.second = true }
+    }
+    if a.keys.owns(i) && a.btn(600032, x + (n - 1.0) * (bw + 6.0 * d), y, bw, 34.0 * d, "Reset", false) { a.key_reset(i) }
+}

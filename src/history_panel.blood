@@ -1,0 +1,259 @@
+/// The panel History: on one tab the versions of this drawing, on the other the steps of the last minutes. And the large picture of one version, here and on the home page.
+namespace drawslop
+
+/// tab: 0 versions, 1 steps. named: only those with a name. list: the versions, the oldest first, as they were read for `key`; rev: goes up when they may have changed.
+/// look: the version whose large picture is open, 0 for none, look_of: of which drawing. keeping: one is being written.
+/// land: the drawing a version is on its way to, plain: it is a copy of its own. shot: a version whose picture is due, without its ending, shot_mark: what the drawing was like then.
+/// pics: the pictures the graphics card has, big: the large one, big_name: what that version is called.
+pub struct HistoryView {
+    tab: u64 = 0, named: bool = false, list: Vec<Early> = [], key: str = "", rev: u64 = 0, until: f32 = 0.0, read_at: f32 = 0.0
+    look: i64 = 0, look_of: str = "", keeping: bool = false, land: str = "", plain: bool = false, shot: str = "", shot_mark: str = ""
+    pics: Vec<Held> = [], turn: u64 = 0, big: Held = Held {}, big_name: str = ""
+}
+/// Its place in the list of keys.
+pub const KEY_HISTORY: u64 = 42
+const HIST_SCROLL: u64 = 12
+/// Where its pictures are on the graphics card: some for the rows, and the large one.
+const HIST_PICS: u64 = 130
+const HIST_PICS_MOST: u64 = 24
+const HIST_BIG: u64 = 154
+
+pub fn App.show_history(mut a: App) {
+    a.pop = .History
+    a.hist.look = 0
+    a.hist.key = ""
+    a.frames = 3
+}
+pub fn App.show_version(mut a: App, of: str, at: i64) {
+    a.hist.look = at
+    a.hist.look_of = of.clone()
+    a.hot = 0
+    a.frames = 3
+}
+/// Keys while the large picture is open, or a name is asked for on the home page. True when it took them.
+pub fn App.version_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if e.kind != 5 && e.kind != 13 { return false }
+    if a.home.on && a.naming.what > 0 {
+        if e.kind == 13 {
+            if e.key == 13 || e.key == 10 { a.name_done(true) } else { let _ = a.type_in(e.key) }
+        } else { if e.key == 27 { a.name_done(false) } else { a.name_key(e.key) } }
+        return true
+    }
+    if a.hist.look == 0 || a.naming.what > 0 || a.help { return false }
+    if e.kind == 5 && e.key == 27 { a.hist.look = 0 }
+    true
+}
+pub fn version_words(id: u64) -> (str, str) {
+    match id {
+        601001 => said("Versions", "What this drawing was like earlier. Tap one to see it large, and to go back to it.")
+        601002 => said("Steps", "What you did in the last minutes, one by one.")
+        601003 => said("Close", "Closes this panel.")
+        601010 => said("Keep a version now", "Keeps the drawing as it is now, with a name, for as long as you want. You can always come back to it.")
+        601011 => said("Named only", "Hides the versions that were kept by themselves.")
+        601021 => said("Go back to this", "Your drawing becomes what it was then. What you have now is kept as a version first.")
+        601022 => said("Open as a copy", "Opens this version as a drawing of its own. Your drawing stays as it is.")
+        601023 => said("Name", "A version with a name stays until you take the name away.")
+        601024 => said("Remove name", "Takes the name away. The version then goes by itself in time, like the others.")
+        601025 => said("Close", "Closes the picture. Nothing changes.")
+        601040 => said("History", "Versions of this drawing that were kept, and the steps of the last minutes.")
+        _ => said("Version", "What the drawing was like then. Tap it to see it large.")
+    }
+}
+
+// ---- The panel
+pub fn App.history_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(320.0 * d, a.w - 72.0 * d)
+    let x = a.right_x(w)
+    let y = a.top() + 10.0 * d
+    let h = fmin(660.0 * d, a.h - y - 10.0 * d)
+    a.panel(x, y, w, h)
+    let ix = x + 16.0 * d
+    let iw = w - 32.0 * d
+    a.text(2, ix + 2.0 * d, y + 28.0 * d, "History", t.ink)
+    if a.icon_btn(601003, I_CLOSE, x + w - 30.0 * d, y + 28.0 * d, 40.0 * d, false, true) {
+        a.pop = .None
+        return
+    }
+    let bw = (iw - 6.0 * d) * 0.5
+    if a.btn(601001, ix, y + 54.0 * d, bw, 38.0 * d, "Versions", a.hist.tab == 0) { a.hist.tab = 0 }
+    if a.btn(601002, ix + bw + 6.0 * d, y + 54.0 * d, bw, 38.0 * d, "Steps", a.hist.tab == 1) { a.hist.tab = 1 }
+    // What a tab has for itself: x, y, width, height.
+    let top = y + 104.0 * d
+    if a.hist.tab == 1 { a.steps_tab(ix, top, iw, y + h - top - 10.0 * d) } else { a.versions_tab(ix, top, iw, y + h - top - 10.0 * d) }
+}
+/// Reads the versions when something about them may have changed, and for a few seconds after: a picture comes a moment later.
+fn App.versions_read(mut a: App) needs { std.sys.Fs } {
+    let key = "${a.kept_as}|${a.hist.rev}|${a.data}"
+    let new = key != a.hist.key
+    if new { a.hist.until = a.now + 4000.0 }
+    if a.now < a.hist.until { a.frames = 3 }
+    if !new && (a.now >= a.hist.until || a.now - a.hist.read_at < 500.0) { return }
+    a.hist.key = move key
+    a.hist.read_at = a.now
+    a.hist.list = early_in(a.early_dir(a.kept_as, false))
+}
+fn App.versions_tab(mut a: App, x: f32, y: f32, w: f32, h: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    a.versions_read()
+    if a.btn(601010, x, y, w, 44.0 * d, if a.hist.keeping { "Keeping it..." } else { "Keep a version now" }, false) { a.keep_version("") }
+    if a.switch(601011, x + 2.0 * d, y + 54.0 * d, w - 4.0 * d, "Named only", a.hist.named) { a.hist.named = !a.hist.named }
+    let top = y + 94.0 * d
+    let tall = h - 94.0 * d
+    let v: Vec<u64> = []
+    for k in 0..a.hist.list.len() {
+        let i = a.hist.list.len() - 1 - k
+        if !a.hist.named || !a.hist.list[i].name.is_empty() { v.push(i) }
+    }
+    if v.len() == 0 {
+        let one = a.hist.list.len() > 0
+        a.text(1, x + 2.0 * d, top + 18.0 * d, if one { "None has a name yet" } else { "No versions yet" }, t.ink)
+        let say: [str; 2] = if one { ["Tap one in the list to give it a name.", ""] } else { ["One is kept every ten minutes", "while you draw, and when you tap the button."] }
+        for i in 0..2u64 { a.text(3, x + 2.0 * d, top + (42.0 + 17.0 * i.to_f32()) * d, a.fitted(3, say[i], w), t.dim) }
+        return
+    }
+    while a.scroll.len() <= HIST_SCROLL { a.scroll.push(0.0) }
+    let row = 70.0 * d
+    a.clip_to(x, top, w, tall)
+    let off = std.f32.round(a.scroller(HIST_SCROLL, v.len().to_f32() * row))
+    a.hist.turn += 1
+    let dir = a.early_dir(a.kept_as, false)
+    let open: i64 = 0
+    for k in 0..v.len() {
+        let ry = top + k.to_f32() * row - off
+        if ry > top + tall || ry + row < top { continue }
+        let q = a.hist.list[v[k]].clone()
+        let rh = row - 6.0 * d
+        a.box(x, ry, w, rh, 10.0 * d, if a.over(x, ry, w, rh) && !a.scrolling { t.field.mix(t.ink, 0.1) } else { t.field })
+        a.version_pic(dir, q, x + 6.0 * d, ry + 6.0 * d, 74.0 * d, rh - 12.0 * d)
+        let when = when_words(q.at, a.wall, a.zone)
+        let tx = x + 92.0 * d
+        a.text(1, tx, ry + 22.0 * d, if q.name.is_empty() { when.clone() } else { a.fitted(1, q.name, x + w - tx - 12.0 * d) }, t.ink)
+        a.text(3, tx, ry + 43.0 * d, if q.name.is_empty() { "Kept by itself" } else { when }, t.dim)
+        let hit = a.tap(601100 + k % 800, x, ry, w, rh)
+        a.reads(601100 + k % 800, "Version")
+        if hit { open = q.at }
+    }
+    a.clip_off()
+    if open != 0 { a.show_version(a.kept_as.clone(), open) }
+}
+/// The small picture of a version in a row, once it is there.
+fn App.version_pic(mut a: App, dir: str, q: Early, x: f32, y: f32, w: f32, h: f32) needs { Host } {
+    let t = a.theme()
+    a.box(x, y, w, h, 6.0 * a.dpi, t.panel)
+    let at: Option<u64> = .None
+    if q.pic {
+        let key = "$dir/${q.at}.png"
+        let old: Option<u64> = .None
+        for i in 0..a.hist.pics.len() {
+            if a.hist.pics[i].key == key { at = .Some(i) }
+            if a.hist.pics[i].used + 1 < a.hist.turn { old = .Some(i) }
+        }
+        if at.is_none() {
+            if a.hist.pics.len() < HIST_PICS_MOST {
+                a.hist.pics.push(Held { key: key.clone(), coming: true })
+                at = .Some(a.hist.pics.len() - 1)
+            } else { if old is .Some(i) {
+                a.hist.pics[i] = Held { key: key.clone(), coming: true }
+                at = .Some(i)
+            } }
+        }
+        if at is .Some(i) {
+            a.hist.pics[i].used = a.hist.turn
+            if a.hist.pics[i].coming {
+                let z = Host.pic((HIST_PICS + i).to_u32() + 65536, key)
+                let n = if z > 0 { z.to_u32() } else { 0 }
+                a.hist.pics[i].coming = z < 0
+                a.hist.pics[i].w = (n >> 16).to_f32()
+                a.hist.pics[i].h = (n & 65535).to_f32()
+                if z < 0 { a.frames = 3 }
+            }
+        }
+    }
+    if at is .Some(i) { if a.hist.pics[i].w > 0.0 { return a.pic_in((HIST_PICS + i).to_u32(), a.hist.pics[i].w, a.hist.pics[i].h, x, y, w, h) } }
+    a.icon(I_CLOCK, x + w * 0.5, y + h * 0.5, 20.0 * a.dpi, t.dim)
+}
+/// A picture of pw by ph dots as large as it fits in this box.
+fn App.pic_in(mut a: App, slot: u32, pw: f32, ph: f32, x: f32, y: f32, w: f32, h: f32) {
+    let k = fmin(w / pw, h / ph)
+    let (iw, ih) = (std.f32.round(pw * k), std.f32.round(ph * k))
+    a.pic_image(slot, std.f32.round(x + (w - iw) * 0.5), std.f32.round(y + (h - ih) * 0.5), iw, ih)
+}
+
+// ---- One version, large
+/// Called last of all, every time: it also lets go of pictures nobody looks at any more.
+pub fn App.version_sheet(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if (a.pop != .History || a.zen || a.home.on) && a.hist.pics.len() > 0 {
+        for i in 0..a.hist.pics.len() { let _ = Host.pic((HIST_PICS + i).to_u32(), "") }
+        a.hist.pics.clear()
+    }
+    if a.home.on && a.home.old.is_empty() || !a.home.on && (a.pop != .History || a.zen) { a.hist.look = 0 }
+    if a.hist.look == 0 {
+        if !a.hist.big.key.is_empty() {
+            let _ = Host.pic(HIST_BIG.to_u32(), "")
+            a.hist.big = Held {}
+        }
+        return
+    }
+    let d = a.dpi
+    let t = a.theme()
+    let at = a.hist.look
+    let of = a.hist.look_of.clone()
+    let was = a.level
+    // Over everything but the window for a name. What is under it stays out of reach.
+    a.level = 8
+    a.zone(0.0, 0.0, a.w, a.h)
+    a.lids_new.push(Lid { z: Zone { x: 0.0, y: 0.0, w: a.w, h: a.h }, level: 8 })
+    a.box(-4.0, -4.0, a.w + 8.0, a.h + 8.0, 0.0, Col { a: 0.5 })
+    let w = fmin(680.0 * d, a.w - 16.0 * d)
+    let h = fmin(680.0 * d, a.h - 16.0 * d)
+    let x = std.f32.round((a.w - w) * 0.5)
+    let y = std.f32.round((a.h - h) * 0.5)
+    a.shadow(x, y, w, h, 14.0 * d)
+    a.box(x, y, w, h, 14.0 * d, t.panel)
+    a.ring(x, y, w, h, 14.0 * d, t.line)
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    let dir = a.early_dir(of, false)
+    // Read when it opens, and again after a name was given.
+    let key = "$dir/$at|${a.hist.rev}"
+    if a.hist.big.key != key { a.version_big(dir, at, key) }
+    let name = a.hist.big_name.clone()
+    let when = when_words(at, a.wall, a.zone)
+    a.text(2, ix, y + 26.0 * d, if name.is_empty() { when.clone() } else { a.fitted(2, name, iw - 50.0 * d) }, t.ink)
+    a.text(3, ix, y + 47.0 * d, if name.is_empty() { "Goes by itself in time. Give it a name to keep it" } else { "$when. Stays until you remove its name" }, t.dim)
+    let shut = a.icon_btn(601025, I_CLOSE, x + w - 32.0 * d, y + 30.0 * d, 44.0 * d, false, true)
+    let by = y + h - 112.0 * d
+    let py = y + 64.0 * d
+    let ph = by - 12.0 * d - py
+    a.box(ix, py, iw, ph, 10.0 * d, t.field)
+    if a.hist.big.w > 0.0 { a.pic_in(HIST_BIG.to_u32(), a.hist.big.w, a.hist.big.h, ix + 8.0 * d, py + 8.0 * d, iw - 16.0 * d, ph - 16.0 * d) } else { a.text_mid(1, ix + iw * 0.5, py + ph * 0.5, "No picture", t.dim) }
+    let bw = (iw - 8.0 * d) * 0.5
+    let back = a.btn(601021, ix, by, bw, 44.0 * d, "Go back to this", true)
+    let copy = a.btn(601022, ix + bw + 8.0 * d, by, bw, 44.0 * d, "Open as a copy", false)
+    let call = a.btn(601023, ix, by + 52.0 * d, if name.is_empty() { iw } else { bw }, 44.0 * d, if name.is_empty() { "Give it a name" } else { "Rename" }, false)
+    let free = !name.is_empty() && a.btn(601024, ix + bw + 8.0 * d, by + 52.0 * d, bw, 44.0 * d, "Remove name", false)
+    let out = !a.over(x, y, w, h) && a.tap(601020, 0.0, 0.0, a.w, a.h)
+    a.level = was
+    if shut || out { a.hist.look = 0 }
+    if call { a.name_it(VERSION_NAME, at.to_u64()) }
+    if free { a.name_version(of, at, "") }
+    if copy {
+        a.hist.look = 0
+        a.pop = .None
+        a.open_copy(of, at)
+    }
+    if back {
+        a.hist.look = 0
+        let _ = a.back_to(of, at)
+    }
+}
+/// Puts its picture on the graphics card. That is one picture, once.
+fn App.version_big(mut a: App, dir: str, at: i64, key: str) needs { Host, std.sys.Fs } {
+    let z = if there("$dir/$at.png") { Host.pic(HIST_BIG.to_u32(), "$dir/$at.png") } else { 0 }
+    let n = if z > 0 { z.to_u32() } else { 0 }
+    a.hist.big = Held { key: key.clone(), w: (n >> 16).to_f32(), h: (n & 65535).to_f32() }
+    a.hist.big_name = early_name(dir, at)
+}
