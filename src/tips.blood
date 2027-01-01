@@ -9,8 +9,9 @@ pub const USER_GRAIN: u64 = 17
 
 /// A tip or grain made by the user, kept as outlines where there are any, else as a packed picture of w by h
 /// (512 square when not given). nw and nh are its size in the program it came from; far means the picture sits in a file of its own.
+/// tiled: a grain with a pattern or a direction of its own, never to be mixed with a turned copy of itself.
 @derive(std.Json)
-pub struct Pic { name: str = "", key: u64 = 0, parts: Vec<Part> = [], data: str = "", ink: str = "", w: u64 = 0, h: u64 = 0, nw: u64 = 0, nh: u64 = 0, far: bool = false }
+pub struct Pic { name: str = "", key: u64 = 0, parts: Vec<Part> = [], data: str = "", ink: str = "", w: u64 = 0, h: u64 = 0, nw: u64 = 0, nh: u64 = 0, far: bool = false, @std.Json(omit_empty) tiled: Option<bool> = .None }
 pub fn Pic.size(p: Pic) -> (u64, u64) { if p.w == 0 { (TILE, TILE) } else { (p.w, p.h) } }
 /// A square tone picture, n pixels a side, 0 none .. 1 full ink. Below `cut` counts as empty.
 pub struct Tone { n: u64 = 512, v: Vec<f32> = [], cut: f32 = 0.045 }

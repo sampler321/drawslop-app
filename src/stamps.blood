@@ -293,6 +293,7 @@ pub fn Shape.map(mut s: Shape, m: Mat) {
     for r in mut s.area { for p in mut r { p = m.apply(p) } }
     for r in mut s.own { for p in mut r { p = m.apply(p) } }
     s.grad.map(m)
+    for t in mut s.twin { t.way.map(m) }
     s.turn_over(m)
     s.grow = s.grow * std.f32.sqrt(std.f32.abs(m.a * m.d - m.b * m.c))
     move_lie(mut s.lie, m, s.stroke && s.brush.grows())

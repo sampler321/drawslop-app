@@ -1,0 +1,29 @@
+mkdir -p $T/d/Brushes/pics; python3 - $T/d <<'P'
+import sys,json,zlib,random,math
+d=sys.argv[1];random.seed(5);W,H=900,760;Z=bytes(W);packed=[]
+for n in range(12):
+    noise=[bytes(random.choices((0,60,150,220,255),(1+n%4,2,3,3,2),k=W)) for _ in range(40)];cs=[(random.randint(200,700),random.randint(180,580),random.randint(60,170)) for _ in range(6)];rows=[]
+    for y in range(H):
+        r=bytearray(Z);q=noise[(y*7)%40]
+        for cx,cy,R in cs:
+            k=R*R-(y-cy)**2
+            if k>0: s=int(math.sqrt(k));a,b=max(0,cx-s),min(W,cx+s);r[a:b]=q[a:b]
+        rows.append(bytes(r))
+    packed.append(zlib.compress(b"".join(rows),1))
+for s in range(4):
+    tips=[];ps=[]
+    for i in range(40):
+        k=70000000+s*1000+i;open(f"{d}/Brushes/pics/{k}.px","wb").write(packed[(s*5+i)%12]);tips.append({"name":f"t{i}","key":k,"w":W,"h":H,"nw":W,"nh":H,"far":True})
+    for i in range(150):
+        ps.append({"name":f"Mega Painter's Brush Collection Volume {s+1} - Textured Bristle Number {i} for Landscapes","group":5,"b":{"size":40+i%60,"mode":4,"dab":{"main":{"tip":32+i%40,"spacing":0.03+0.01*(i%9),"flow":0.3+0.07*(i%10),"turn":0.2*(i%4),"size_jit":0.1*(i%5)},"ps":{"a":{},"b":{}}}}})
+    json.dump({"v":1,"presets":ps,"tips":tips,"set":f"Big Set {s+1}"},open(f"{d}/Brushes/Big Set {s+1}.slopbrush","w"))
+P
+fling() { awk -v x=$1 -v a=$2 -v b=$3 -v n=$4 'BEGIN{printf "1 2 7 0 %s %s .5\nwait 8\n",x,a;for(i=1;i<=n;i++)printf "2 2 7 0 %s %.1f .5\nwait 8\n",x,a+(b-a)*i/n;printf "3 2 7 0 %s %s 0\n",x,b}'; }
+K=${1##*x}; W=$((${1%%x*}/K)); P=$((W/2-520)); [ $P -gt 62 ] || P=62
+at() { tap $(($1*K)) $(($2*K)); }
+chars() { for c in $*; do echo "13 0 0 0 0 0 0 $c"; echo "wait 120"; done; }
+pause 2500
+at $((W/2-253)) 25; pause 1500; echo "stat start"
+at $((P+100)) 310; echo "wait 1500"; echo "stat set1"; at $((P+100)) 354; echo "wait 1500"; echo "stat set2"; at $((P+100)) 310; echo "wait 1000"; echo "stat set1again"; snap sets
+at $((P+200)) 94; echo "wait 300"; chars 98 114 105 115 116 108 101; echo "wait 1500"; echo "stat search"; snap search
+at $((P+360)) 220; echo "wait 30"; snap tapped; at $((W/2-253)) 25; echo "wait 600"; snap reopened

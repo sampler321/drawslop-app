@@ -1,0 +1,93 @@
+/// The menu of the share button: your drawing, out of the app and into it, the interface and the pen, and the app itself. Its height is counted from its rows,
+/// so a row that is added never hangs over the edge; in a low window the menu scrolls.
+namespace drawslop
+
+/// kind: 0 a row to tap, 1 a switch, 2 the slider for the pen, 3 the line between two groups. key: what stands at the right, on: how a switch stands.
+pub struct MenuRow { id: u64 = 0, kind: u64 = 0, s: str = "", key: str = "", on: bool = false }
+fn MenuRow.tall(q: MenuRow) -> f32 { match q.kind {
+    2 => 48.0
+    3 => 13.0
+    _ => 36.0
+} }
+fn menu_row(id: u64, s: str, key: str) -> MenuRow { MenuRow { id: id, s: s.clone(), key: key.clone() } }
+fn menu_tall(v: Vec<MenuRow>) -> f32 {
+    let h: f32 = 16.0
+    for q in v { h += q.tall() }
+    h
+}
+/// What is in it now.
+fn App.menu_rows(a: App) -> Vec<MenuRow> needs { Host } {
+    let line = MenuRow { kind: 3 }
+    let v: Vec<MenuRow> = []
+    // Your drawing
+    v.push(menu_row(602, "Save", a.key_text(31)))
+    v.push(menu_row(603, "Save as...", a.key_text(32)))
+    v.push(menu_row(601040, "History...", a.key_text(KEY_HISTORY)))
+    v.push(line.clone())
+    // Out of the app, and into it
+    v.push(menu_row(605, if on_desk(system_of(a.data)) { "Export..." } else { "Export or share..." }, ""))
+    v.push(menu_row(609, "Copy as a picture", a.key_text(40)))
+    v.push(menu_row(610, "Paste from another app", a.key_text(23)))
+    v.push(menu_row(604, "Place SVG artwork...", ""))
+    v.push(line.clone())
+    // The pen and the hand
+    v.push(MenuRow { id: 608, kind: 1, s: "Draw with finger", on: a.finger })
+    v.push(MenuRow { id: 614, kind: 2 })
+    v.push(menu_row(609000, a.pen_row(204.0 * a.dpi), ">"))
+    v.push(menu_row(625020, "Pen and gestures", ">"))
+    v.push(line.clone())
+    // The app
+    v.push(MenuRow { id: 607, kind: 1, s: "Light interface", on: a.light })
+    v.push(menu_row(619, "Keyboard shortcuts", a.key_text(36)))
+    v.push(line.clone())
+    // When something goes wrong, and updates
+    if a.mishap.notes { v.push(menu_row(616, if Host.share("") != 0 { "Send crash notes..." } else { "Show crash notes" }, "")) }
+    v.push(menu_row(1890, "Report a problem", ""))
+    v.push(menu_row(617, a.newer.says(), a.newer.own.split(" of ")[0].clone()))
+    if a.newer.state != 7 { v.push(MenuRow { id: 618, kind: 1, s: "Look for updates by itself", on: !a.newer.quiet }) }
+    v
+}
+pub fn App.file_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let w = 270.0 * d
+    let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
+    let rows = a.menu_rows()
+    let y = a.tall_panel(x, a.top() + 8.0 * d, w, menu_tall(rows) * d) + 8.0 * d
+    let ix = x + 8.0 * d
+    let iw = w - 16.0 * d
+    let hit: u64 = 0
+    for q in rows {
+        match q.kind {
+            1 => if a.switch(q.id, ix + 12.0 * d, y + 2.0 * d, iw - 24.0 * d, q.s, q.on) { hit = q.id }
+            2 => a.pen_slider(ix + 12.0 * d, y + 3.0 * d, iw - 24.0 * d)
+            3 => a.box(ix + 12.0 * d, y + 6.0 * d, iw - 24.0 * d, 1.0, 0.0, t.line)
+            _ => if row_btn(mut a, q.id, ix, y, iw, q.s, q.key) { hit = q.id }
+        }
+        y += q.tall() * d
+    }
+    if hit > 0 { a.menu_does(hit) }
+}
+fn App.menu_does(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    match id {
+        // These stay in the menu.
+        607 => return a.light = !a.light
+        608 => return a.set_finger(!a.finger)
+        617 => return a.newer_tap()
+        618 => return a.newer_quiet()
+        // These open something in its place.
+        601040 => return a.show_history()
+        605 => return a.pop = .Export
+        609000 => return a.pop = .MyPen
+        619 => return a.pop = .Keys
+        625020 => return a.pop = .Gestures
+        602 => a.save(false)
+        603 => a.save(true)
+        604 => a.place_svg()
+        609 => a.copy_picture()
+        610 => a.paste_any()
+        616 => { let _ = Host.share(a.mishap_notes()) }
+        _ => a.newer_ask(4)
+    }
+    a.pop = .None
+}

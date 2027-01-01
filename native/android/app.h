@@ -69,7 +69,7 @@ static bool openWindow(){{uint8_t b[1024];ds_datadir(b,sizeof b);} /* the note a
 /// Without graphics there is no interface either: Android says so, as the iPad does, and leaves closing to the user. Windows of the screen are still handed back at once.
 static void noGraphics(){logf("no graphics");boxOn(false);jmethodID m=E->GetMethodID(Me,"noGraphics","()V");E->CallVoidMethod(me,m);threw();for(;;){{std::unique_lock<std::mutex>g(mu);cv.wait(g,[]{return winDue;});winDue=false;if(nextWin){ANativeWindow_release(nextWin);nextWin=0;}winDone=true;}cv.notify_all();}}
 static double inFrame(){return 0;} // only the Windows script counts time within a frame
-// ---- events. A test script has the lines the other hosts take: "kind dev id flags x y p [key [tilt x, tilt y]]", "wait MS", "snap FILE", "stat NAME", "size W H SCALE"; made for a view 2224 wide.
+// ---- events. A test script has the lines the other hosts take: "kind dev id flags x y p [key [tilt x, tilt y[, turned], in degrees]]", "wait MS", "snap FILE", "stat NAME", "size W H SCALE"; made for a view 2224 wide.
 static double left_;static std::vector<double>cpuT,wayT,gapT;
 static void stat(const char*n){pass.tell(n);static const char*N[]={"app","until shown","interval"};int i=0;for(auto*v:{&cpuT,&wayT,&gapT}){std::sort(v->begin(),v->end());double q=0;for(double x:*v)q+=x;size_t k=v->size();logf("BENCH %s %s: %zu frames, mean %.2f, 95%% %.2f, worst %.2f ms",n,N[i++],k,k?q/(double)k:0,k?(*v)[k*95/100]:0,k?v->back():0);v->clear();}}
 /// Pen points come four at a time, as from a pen that tells its place 240 times a second.
@@ -79,12 +79,12 @@ static bool scripted(DsEv*o,size_t room,int64_t&got){static double hold,last;got
  if(hold>tick()){left_=tick();return true;}
  for(long at;at=ftell(script),fgets(b,sizeof b,script);){DsEv e={};float t;if(got&&!strchr("0123456789",b[0])){fseek(script,at,SEEK_SET);left_=tick();return true;}if(sscanf(b,"wait %f",&t)==1){hold=tick()+t;left_=tick();return true;}if(!strncmp(b,"take",4)){lostTake();continue;}if(sscanf(b,"stat %399s",f)==1){stat(f);continue;}if(sscanf(b,"snap %399[^\r\n]",f)==1){const char*q=strrchr(f,'/');if(S&&S->t)savePng(docs+"/bench/"+(q?q+1:f),S->t,cw,ch);if(!script)return true; /* gone meanwhile: lost() closed it */ continue;}
   UINT w,h;if(sscanf(b,"size %u %u %f",&w,&h,&t)==3){rescale(t);cw=w;ch=h;sized=true;e.kind=8;e.x=(float)w;e.y=(float)h;e.t=nowms();o[0]=e;got=1;return true;}
-  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty)>=7){e.x*=(float)cw/2224;e.y*=(float)cw/2224;e.t=nowms();o[got++]=e;if(e.kind==2&&got<4&&(size_t)got<room)continue;left_=tick();return true;}}
+  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)>=7){e.x*=(float)cw/2224;e.y*=(float)cw/2224;e.t=nowms();o[got++]=e;if(e.kind==2&&got<4&&(size_t)got<room)continue;left_=tick();return true;}}
  if(got)return true;fclose(script);script=0;logf("BENCH done");return true;}
 #include "beat.h"
 /// While nobody does anything the brushes are made ready, one pair of shaders at a time: left to the first stroke with each, that stroke began with a halt.
 static void warm(){static size_t at;if(glGone||pending||ll.empty()||!downs.empty())return;ID3D11VertexShader*V[]={vs,vsf,vsd,vsd,vscv,vscv,vscv,vscv,vsm,vsm,vsq,vsq,vsq};ID3D11PixelShader*P[]={ps,psn,psd[0],psd[1],pscv[0],pscv[1],pscb[0],pscb[1],psm[0],psm[1],psld,pswp,psbn};
- while(at<sizeof V/sizeof*V){{std::lock_guard<std::mutex>g(mu);if(!inbox.empty()||winDue||asleep)return;}C->pair(V[at],P[at]);at++;}}
+ while(at<sizeof V/sizeof*V){{std::lock_guard<std::mutex>g(mu);if(!inbox.empty()||winDue||asleep)return;}C->pair(V[at],P[at]);at++;}fetchReady();}
 API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){takeWindow();newScale();if(wait||script)warm();{int64_t g;if(script&&scripted(o,n,g)){told(o,g);lostLook();return g;}}lostLook();if(shown){shown=false;if(!asleep)inStep();}
  std::unique_lock<std::mutex>g(mu);talking=false;auto due=[]{return !inbox.empty()||winDue||asleep;};if(winMissing())wait=std::min(wait,250u);/* see takeWindow */if(inbox.empty()&&wait)cv.wait_for(g,std::chrono::milliseconds(wait),due);
  while(asleep&&inbox.empty()){if(winDue){g.unlock();takeWindow();g.lock();continue;}if(!rested){g.unlock();letGo();g.lock();rested=asleep;cv.notify_all();continue;}cv.wait(g);} // put away: nothing to draw, nothing to do
@@ -98,7 +98,7 @@ API void ds_export_log(const uint8_t*p,size_t n,const uint8_t*path,size_t m){sta
 #include "tight.h"
 // ---- files
 static std::string answer;static bool answered;
-API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){size_t z=0;while(z<n&&o[z])z++;{std::lock_guard<std::mutex>g(mu);answered=false;}static jmethodID m=E->GetMethodID(Me,"ask","(ILjava/lang/String;)V");jstring s=E->NewStringUTF(wide(o,z).c_str());E->CallVoidMethod(me,m,(jint)std::min(k,10u),s);E->DeleteLocalRef(s);if(threw())return 0;
+API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){size_t z=0;while(z<n&&o[z])z++;{std::lock_guard<std::mutex>g(mu);answered=false;}static jmethodID m=E->GetMethodID(Me,"ask","(ILjava/lang/String;)V");jstring s=E->NewStringUTF(wide(o,z).c_str());E->CallVoidMethod(me,m,(jint)std::min(k,14u),s);E->DeleteLocalRef(s);if(threw())return 0;
  std::unique_lock<std::mutex>g(mu);talking=true;cv.notify_all();while(!answered){if(winDue){g.unlock();takeWindow();g.lock();continue;}cv.wait(g);}std::string r=answer;talking=false;g.unlock();takeMe();return out(r,o,n);}
 static void tell(const char*what,const std::string&s){jmethodID m=E->GetMethodID(Me,what,"(Ljava/lang/String;)V");jstring j=E->NewStringUTF(s.c_str());E->CallVoidMethod(me,m,j);E->DeleteLocalRef(j);threw();}
 /// How much of the picture is painted, for a bar while a drawing opens.
@@ -110,11 +110,18 @@ API int64_t ds_update(uint32_t what,uint8_t*o,size_t n){if(what==2)tell("page","
 API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 1;tell("share",wide(p,n));return 1;} // an exported file may be in Download only by now: Java knows, and says so when it is nowhere
 /// Writes a drawing back to where it was picked, see Files.java. -1: a file of the app itself. Without data the copy here becomes what the file is now.
 API int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){std::string f=wide(p,n);if(!f.compare(0,docs.size()+1,docs+"/"))return -1;static jmethodID j=E->GetMethodID(Me,"put","(Ljava/lang/String;Ljava/nio/ByteBuffer;)I");jstring s=E->NewStringUTF(f.c_str());jobject b=m?E->NewDirectByteBuffer((void*)d,(jlong)m):0;jint r=E->CallIntMethod(me,j,s,b);if(threw())r=0;E->DeleteLocalRef(s);if(b)E->DeleteLocalRef(b);return r;}
+/// The folder for backups, see ds_backup in host.h and Vault.java. This comes from a thread of the app that Java knows nothing of: it is introduced for as long as this takes.
+API int32_t ds_backup(uint32_t what,const uint8_t*p,size_t n,const uint8_t*q,size_t m){JNIEnv*e=0;const bool known=vm->GetEnv((void**)&e,JNI_VERSION_1_6)==JNI_OK;if(!known&&vm->AttachCurrentThread(&e,0)!=JNI_OK)return 0;
+ auto bytes=[&](const uint8_t*d,size_t k){jbyteArray a=e->NewByteArray((jsize)k);if(a&&k)e->SetByteArrayRegion(a,0,(jsize)k,(const jbyte*)d);return a;};jbyteArray a=bytes(p,n),b=a?bytes(q,m):0;jint r=0;
+ if(jmethodID j=a&&b?e->GetStaticMethodID(Me,"backup","(I[B[B)I"):0)r=e->CallStaticIntMethod(Me,j,(jint)what,a,b);if(e->ExceptionCheck()){e->ExceptionDescribe();e->ExceptionClear();r=0;}if(a)e->DeleteLocalRef(a);if(b)e->DeleteLocalRef(b);if(!known)vm->DetachCurrentThread();return r;}
+/// The clipboard, see ds_clip in host.h and clip() in Main.java.
+API int64_t ds_clip(uint32_t how,const uint8_t*p,size_t n,uint8_t*o,size_t m){if(getenv("DS_SCRIPT")&&!getenv("DS_CLIP"))return 0;static jmethodID j=E->GetMethodID(Me,"clip","(ILjava/lang/String;)Ljava/lang/String;");jstring s=E->NewStringUTF(wide(p,n).c_str());jstring r=(jstring)E->CallObjectMethod(me,j,(jint)how,s);if(threw())r=0;E->DeleteLocalRef(s);if(!r)return 0;const char*c=E->GetStringUTFChars(r,0);std::string q=c?c:"";if(c)E->ReleaseStringUTFChars(r,c);E->DeleteLocalRef(r);return how==2?(int64_t)!q.empty():out(q,o,m);}
 API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(mu);std::string s=handedIn;handedIn="";return out(s,o,n);}
 API int64_t ds_datadir(uint8_t*o,size_t n){if(!getenv("DS_SCRIPT")){boxStart(docs,!asleep);return out(docs,o,n);}std::string t=docs+"/bench";mkdir(t.c_str(),0700);if(!getenv("DS_KEEP"))unlink((t+"/autosave.slop").c_str());boxStart(t,!asleep);return out(t,o,n);}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){std::string d=wide(p,n),r;std::vector<std::string>v;if(DIR*h=opendir(d.c_str())){while(dirent*e=readdir(h)){struct stat s;std::string f=e->d_name;if(f[0]!='.'&&!::stat((d+"/"+f).c_str(),&s)&&S_ISREG(s.st_mode))v.push_back(f);}closedir(h);}std::sort(v.begin(),v.end());for(auto&f:v)r+=f+"\n";return out(r,o,m);}
 API uint64_t ds_mtime(const uint8_t*p,size_t n){struct stat s;if(::stat(wide(p,n).c_str(),&s))return 0;return(uint64_t)s.st_mtim.tv_sec*1000000000ull+(uint64_t)s.st_mtim.tv_nsec;}
-API void ds_cursor(uint32_t k){(void)k;}API void ds_leave(void){static jmethodID m=E->GetMethodID(Me,"leave","()V");E->CallVoidMethod(me,m);threw();}API int32_t ds_fullscreen(void){return 0;}API void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
+API void ds_cursor(uint32_t k){(void)k;}API void ds_leave(void){static jmethodID m=E->GetMethodID(Me,"leave","()V");E->CallVoidMethod(me,m);threw();}API int32_t ds_fullscreen(void){return 0;}API void ds_menu(uint32_t,uint32_t,uint32_t){}API int64_t ds_key_name(uint32_t,uint8_t*,size_t){return 0;} // its keys go by what is printed on them
+API void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
 API void ds_typing(uint32_t on){typing_=on!=0;static jmethodID m=E->GetMethodID(Me,"typing","(I)V");E->CallVoidMethod(me,m,(jint)on);threw();}
 // ---- called by Java, on its own thread
 J(void,start)(JNIEnv*e,jobject o,jstring dir,jfloat scale,jstring play,jboolean keep){boxSystem();if(keep){setenv("DS_KEEP","1",1);setenv("DS_SIZE","2224x1668x2",1);}e->GetJavaVM(&vm);const char*c=e->GetStringUTFChars(dir,0);docs=c;e->ReleaseStringUTFChars(dir,c);if(play){c=e->GetStringUTFChars(play,0);setenv("DS_SCRIPT",c,1);e->ReleaseStringUTFChars(play,c);}dpi=scale;me=e->NewGlobalRef(o);Me=(jclass)e->NewGlobalRef(e->GetObjectClass(o));

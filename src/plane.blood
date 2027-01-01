@@ -617,7 +617,7 @@ priv fn rebow(rs: Vec<Vec<Step>>, bows: Vec<Bow>, tol: f32) -> Vec<Path> {
             let p = at[k]
             let back = c.dir(w[z].t1).mul((w[z].t1 - w[z].t0) / 3.0)
             let ahead = d.dir(w[k].t0).mul((w[k].t1 - w[k].t0) / 3.0)
-            let e = Anchor { p: p, i: if c.line { p } else { p.sub(back) }, o: if d.line { p } else { p.add(ahead) }, w: mixf(d.a.w, d.b.w, w[k].t0), f: mix_force(d.a.f, d.b.f, w[k].t0), t: d.a.t.mix(d.b.t, w[k].t0), v: mixf(d.a.v, d.b.v, w[k].t0), smooth: false }
+            let e = Anchor { p: p, i: if c.line { p } else { p.sub(back) }, o: if d.line { p } else { p.add(ahead) }, w: mixf(d.a.w, d.b.w, w[k].t0), f: mix_force(d.a.f, d.b.f, w[k].t0), t: d.a.t.mix(d.b.t, w[k].t0), v: mixf(d.a.v, d.b.v, w[k].t0), k: turn_mix(d.a.k, d.b.k, w[k].t0), smooth: false }
             if c.line && d.line {
                 // Two straight pieces in one line need no node between them.
                 let l = at[z]
@@ -680,6 +680,7 @@ priv fn solid_cap(mut out: Vec<Vec<P>>, r: R, h: f32, d: P, full: bool) {
 /// The pieces a plain stroke is drawn with, all turned the same way; they overlap and share edges.
 /// `more` widens the stroke on each side. Follows `ribbon` in tess.blood.
 pub fn stroke_pieces(q: Path, b: Brush, more: f32, tol: f32, steps: u64) -> Vec<Vec<P>> {
+    if b.lined() is .Some(l) { return lined_rings(q, b, l, more, tol, steps) }
     let out: Vec<Vec<P>> = []
     let r = drawn_run(q, b, tol, steps)
     let n = r.len()

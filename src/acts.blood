@@ -1,0 +1,420 @@
+/// What the keys do: a key finds its line in the list of keys.blood, and the line does something here. The few keys that are always the same come first.
+namespace drawslop
+
+/// The keys at the side write the same numbers and signs as the others.
+pub fn side_key(k: u32) -> u32 { if k >= 96 && k <= 105 { k - 48 } else { if k == 107 { 187 } else { if k == 109 { 189 } else { k } } } }
+/// A key went down.
+pub fn App.key(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let held = (e.flags & 64) != 0
+    let line: Option<u64> = if e.key >= K_MENU && e.key < K_MENU + KEY_LIST.len().to_u32() { .Some((e.key - K_MENU).to_u64()) } else { .None }
+    // Letters go to the field; see type_in.
+    if a.naming.what > 0 || a.typing { return a.key_typed(if line is .Some(i) { key_of(i).1.c.key } else { e.key }) }
+    if a.key_taken(if line is .Some(i) { a.keys.now(i) } else { chord_of(a, e) }) {
+        a.frames = 3
+        return
+    }
+    // Whatever is being drawn or dragged is finished first.
+    if a.drag != .None && a.drag != .Ui && e.key != 27 && e.key != 32 { return }
+    if line is .Some(i) { return a.act(i, held) }
+    if a.fixed_key(e.key, held) { return }
+    let i = a.keys.find(chord_of(a, e)) ?? return
+    if i == K_NUMBERS {
+        if !held { a.strength_to(if e.key == 48 { 1.0 } else { (e.key - 48).to_f32() * 0.1 }) }
+        return
+    }
+    if i >= K_PULL_SIZE && i <= K_PULL_TURN {
+        if !held {
+            a.keys.pull = i
+            a.keys.pull_key = e.key
+        }
+        return
+    }
+    let was = Borrow { key: e.key, was: a.tool, lock: a.circ_lock, trim: a.circ_trim }
+    a.act(i, held)
+    // A tool key that stays down only borrows the tool. Not the pen, whose path would end, and not with Ctrl: a Mac does not say when such a key goes up.
+    if !held && !a.ctrl && (i < 2 || i > 2 && i < 9 || i == 43) && a.tool != was.was && a.keys.spring { a.keys.lent = .Some(Borrow { now: a.tool, ..was }) }
+}
+fn chord_of(a: App, e: Ev) -> Chord { Chord { key: e.key, ctrl: a.ctrl, shift: a.shift, alt: a.alt } }
+/// Whether this key takes back a step, asked before the app itself has looked at it.
+pub fn App.means_undo(a: App, e: Ev) -> bool {
+    e.key == K_MENU + K_UNDO.to_u32() || a.keys.find(Chord { key: e.key, ctrl: (e.flags & 8) != 0, shift: (e.flags & 16) != 0, alt: (e.flags & 32) != 0 }) == .Some(K_UNDO)
+}
+/// While something is typed.
+fn App.key_typed(mut a: App, k: u32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.naming.what > 0 {
+        if k == 27 { a.name_done(false) } else { a.name_key(k) }
+        return
+    }
+    if a.text_key(k) { return }
+    if k == 27 {
+        a.typing = false
+        a.form.field = 0
+        a.measure.field = 0
+        a.measure.text = ""
+    }
+}
+/// The keys that always do the same. True when it was one of them.
+fn App.fixed_key(mut a: App, k: u32, held: bool) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !never_free(k) { return false }
+    if a.ctrl { return true }
+    if k >= 37 && k <= 40 {
+        if (a.tool == .Select || a.tool == .Node && a.nodes.len() > 0) && a.sel.len() > 0 { a.arrow_key(k, held) }
+        return true
+    }
+    if held { return true }
+    match k {
+        32 => a.space = true
+        13 => a.finish_pen(false)
+        27 if a.help => a.set_help(false)
+        27 => if a.manage_back() {} else { if a.pen_live { a.finish_pen(false) } else { if !a.step_out() {
+            a.pick_none()
+            a.pop = .None
+        } } }
+        8 | 46 => if a.pen_live { a.pen_back() } else { match a.tool {
+            .Node => a.delete_nodes()
+            .Width => a.drop_width_point()
+            _ => a.delete_sel()
+        } }
+        _ => {}
+    }
+    true
+}
+fn App.pick_none(mut a: App) {
+    a.only.clear()
+    a.sel.clear()
+    a.nodes.clear()
+}
+/// Opens a panel, or closes it. With the buttons hidden nobody would see it.
+fn App.key_pop(mut a: App, p: Pop) {
+    a.pop = if a.pop == p && !a.zen { .None } else { p }
+    a.zen = false
+}
+/// Does what line `i` of the list says. held: the key was down already, and says itself again.
+pub fn App.act(mut a: App, i: u64, held: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if i >= KEY_LIST.len() || held && !key_of(i).1.again { return }
+    match i {
+        0 => a.tool = .Brush
+        1 => {
+            a.tool = .Eraser
+            a.tell_eraser()
+        }
+        2 => a.tool = .Pen
+        3 => a.tool = .Select
+        4 => a.tool = .Node
+        5 => a.tool = .Width
+        6 => a.tool = .Fill
+        7 => a.tool = .Shape
+        8 => a.tool = .Cut
+        9 => a.trim_key()
+        10 => a.tool = .Pick
+        // Brush and colour
+        11 => a.size_by(0.92)
+        12 => a.size_by(1.08)
+        13 => a.swap_colours()
+        14 => a.find_brush()
+        51 => a.size_by(0.75)
+        52 => a.size_by(1.0 / 0.75)
+        53 => a.strength_step(false)
+        54 => a.strength_step(true)
+        56 => a.last_brush()
+        57 | 58 | 59 | 60 | 61 => a.fav_brush(i - 57)
+        62 => {
+            a.second = false
+            a.col2 = rgb(0xffffff)
+            a.set_col(rgb(0x000000))
+        }
+        71 => {
+            a.studio = !a.studio || a.zen
+            a.zen = false
+        }
+        // View
+        15 => a.fit_view()
+        16 => a.zen = !a.zen
+        17 => a.full_screen()
+        41 => a.mirror_view()
+        63 => a.zoom_at(a.middle(), 1.25)
+        64 => a.zoom_at(a.middle(), 0.8)
+        65 => a.zoom_at(a.middle(), a.dpi / a.zoom)
+        66 => a.turn_view(a.middle(), 0.0 - a.rot)
+        67 => a.fit_picked()
+        68 => a.turn_view(a.middle(), -0.2617994)
+        69 => a.turn_view(a.middle(), 0.2617994)
+        72 => {
+            a.nav = !a.nav || a.zen
+            a.nav_new = true
+            a.zen = false
+        }
+        // Layers
+        70 => {
+            if a.pop == .Blend || a.pop == .Grain { a.pop = .Layers }
+            a.key_pop(.Layers)
+        }
+        47 => {
+            a.keyless(i)
+            a.say("New layer: ${a.doc.layers[a.cur].name}")
+        }
+        73 => a.next_layer(true)
+        74 => a.next_layer(false)
+        75 => if a.wide() { a.put_many_by(true) } else {
+            a.eye_tap(a.cur)
+            a.say("${a.doc.layers[a.cur].name} is ${if a.doc.layers[a.cur].visible { "shown" } else { "hidden" }}")
+        }
+        76 => if a.wide() { a.put_many_by(false) } else {
+            a.lock_tap(a.cur)
+            a.say("${a.doc.layers[a.cur].name} is ${if a.doc.layers[a.cur].locked { "locked" } else { "open again" }}")
+        }
+        48 => if a.wide() { a.merge_many(false) } else { a.keyless(i) }
+        77 => if a.wide() { a.bin_many() } else { if a.doc.layers.len() < 2 { a.say("One layer has to stay") } else {
+            let name = a.doc.layers[a.cur].name.clone()
+            a.bin_layer()
+            a.say("$name deleted")
+        } }
+        78 => a.solo(a.cur)
+        // Edit
+        19 => a.do_undo()
+        20 => a.do_redo()
+        21 => a.cut_here()
+        22 => a.copy_here()
+        23 => a.paste_any()
+        24 => if a.sel.len() > 0 { a.duplicate_sel() }
+        25 => if a.can_draw() {
+            a.within = .None
+            a.sel = a.free_items(a.cur)
+            a.nodes.clear()
+            a.tool = .Select
+        }
+        26 => a.group_sel()
+        27 => a.ungroup_sel()
+        28 => if a.sel.len() > 0 { a.order_sel(false) }
+        29 => if a.sel.len() > 0 { a.order_sel(true) }
+        40 => a.copy_picture()
+        79 => a.step_sel(false)
+        80 => a.step_sel(true)
+        81 => {
+            a.within = .None
+            a.pick_none()
+        }
+        // Drawing, and the rest
+        31 => a.save(false)
+        32 => a.save(true)
+        33 => a.open()
+        34 => a.go_home()
+        35 => a.set_help(!a.help)
+        36 => {
+            a.key_pop(.Keys)
+            a.keys_signs()
+        }
+        43 => a.tool = .Smudge
+        42 => if a.pop == .History && !a.zen { a.pop = .None } else {
+            a.zen = false
+            a.show_history()
+        }
+        // What fingers and the pen can have as well, see gestures.blood.
+        _ => a.keyless(i)
+    }
+}
+
+// ---- Size and strength: of the eraser while that is in hand, as the two sliders
+pub fn App.sizes_eraser(a: App) -> bool { (a.tool == .Eraser || a.tmp_erase || (a.circle && a.tool == .Brush)) && !a.own_eraser() }
+pub fn App.size_by(mut a: App, k: f32) { a.size_to((if a.sizes_eraser() { a.eraser } else { a.brush.size }) * k) }
+/// As small and as large as the slider lets it be.
+pub fn App.size_to(mut a: App, v: f32) {
+    if a.sizes_eraser() { a.eraser = clampf(v, 0.5, SIZE_MAX) } else {
+        let q = a.brush.size_span()
+        a.brush.size = clampf(v, q.0, q.1)
+    }
+}
+fn App.strength_to(mut a: App, v: f32) {
+    let q = clampf(v, 0.02, 1.0)
+    if a.sizes_eraser() {
+        if a.cuts() { return a.no_half() }
+        a.erase_op = q
+    } else { a.brush.opacity = q }
+    // Said aloud, so that a number typed by accident is noticed.
+    a.say("${if a.tool == .Smudge { "Strength" } else { "Opacity" }} ${std.f32.round(q * 100.0).to_i64()}%")
+}
+/// To the next 5 percent, up or down.
+fn App.strength_step(mut a: App, up: bool) {
+    let v = (if a.sizes_eraser() { a.erase_op } else { a.brush.opacity }) * 20.0
+    a.strength_to((if up { std.f32.floor(v + 0.01) + 1.0 } else { std.f32.ceil(v - 0.01) - 1.0 }) * 0.05)
+}
+
+// ---- Brushes
+/// While brushes are tried on what is selected, one that is picked goes to those lines. A key means the hand.
+fn App.trying_brushes(mut a: App) -> bool {
+    if !a.swap || a.sel.len() == 0 { return false }
+    a.say("You are choosing a brush for your lines. Finish that first")
+    true
+}
+fn App.last_brush(mut a: App) {
+    if a.trying_brushes() { return }
+    for k in a.shelf.recent.clone() { if k != a.held { if a.brush_at(k) is .Some(i) {
+        a.pick_brush(i)
+        return a.say(shown_name(a.presets[i]))
+    } } }
+    a.say("There is no brush before this one yet")
+}
+fn App.fav_brush(mut a: App, n: u64) {
+    if a.trying_brushes() { return }
+    if n < a.shelf.fav.len() { if a.brush_at(a.shelf.fav[n]) is .Some(i) {
+        a.pick_brush(i)
+        return a.say(shown_name(a.presets[i]))
+    } }
+    a.say("There is no favourite ${n + 1} yet. Tap the star of a brush in the list")
+}
+
+// ---- Layers: what the buttons do as well
+pub fn App.eye_tap(mut a: App, l: u64) {
+    a.mark()
+    a.doc.layers[l].visible = !a.doc.layers[l].visible
+    a.doc.layers[l].hid = false
+    a.touch()
+}
+pub fn App.lock_tap(mut a: App, l: u64) {
+    a.mark()
+    a.doc.layers[l].locked = !a.doc.layers[l].locked
+}
+/// Goes to another layer, as a tap on its row does.
+pub fn App.onto_layer(mut a: App, l: u64) {
+    a.book.many.clear()
+    // It is about the whole layer again.
+    if a.picked_inside() {
+        a.sel.clear()
+        a.nodes.clear()
+        a.within = .None
+    }
+    a.only.clear()
+    a.cur = l
+    // Another layer has a mode of its own: the list belonged to the last one.
+    if a.pop == .Blend { a.pop = .Layers }
+}
+/// The layer above or below. Those in a closed folder are passed over: their rows are not there either.
+fn App.next_layer(mut a: App, up: bool) {
+    let n = a.doc.layers.len()
+    let l = a.cur
+    while if up { l + 1 < n } else { l > 0 } {
+        l = if up { l + 1 } else { l - 1 }
+        let shut = false
+        for f in a.doc.folders { if f.id == a.doc.layers[l].folder && f.shut { shut = true } }
+        if shut { continue }
+        a.onto_layer(l)
+        return a.say(a.doc.layers[l].name)
+    }
+    a.say(if up { "This is the top layer" } else { "This is the lowest layer" })
+}
+
+// ---- What is selected
+/// As large as fits, the page turned as it is.
+fn App.fit_picked(mut a: App) {
+    if a.sel.len() == 0 { return a.say("Select something first") }
+    let b = a.sel_box()
+    let c = std.f32.abs(std.f32.cos(a.rot))
+    let s = std.f32.abs(std.f32.sin(a.rot))
+    let w = fmax(b.1.x - b.0.x, 1.0)
+    let h = fmax(b.1.y - b.0.y, 1.0)
+    let z = fmin((a.w - 200.0 * a.dpi) / (w * c + h * s), (a.h - a.top() - 170.0 * a.dpi) / (w * s + h * c))
+    a.zoom = clampf(z, 0.02, 64.0)
+    a.pan = a.pan.add(a.middle().sub(a.screen(b.0.mix(b.1, 0.5))))
+    a.loose = true
+    a.view_new = true
+}
+/// Moves what is selected over or under its next neighbour, in every layer it is on. A group that is not open goes as one, and is passed as one.
+pub fn App.step_sel(mut a: App, up: bool) {
+    if a.sel.len() == 0 { return }
+    let on = a.ticked(a.sel)
+    let inner = a.inside_of()
+    let new: Vec<(u64, Vec<u64>)> = []
+    for l in 0..a.doc.layers.len() {
+        let y: view Layer = a.doc.layers[l]
+        if inner is .Some(q) { if q.0 != l { continue } }
+        let all: Vec<u64> = if inner is .Some(q) { y.groups[q.1].items.clone() } else { y.items.clone() }
+        // Which group each of them goes with, plus one.
+        let of: Vec<u64> = Vec.filled(a.pool.len(), 0)
+        if inner.is_none() { for g in 0..y.groups.len() { if !y.groups[g].hide { for i in y.groups[g].items { of[i] = g + 1 } } } }
+        let parts: Vec<Vec<u64>> = []
+        let mine: Vec<bool> = []
+        for k in 0..all.len() {
+            let i = all[k]
+            if k > 0 && of[i] > 0 && of[all[k - 1]] == of[i] {
+                parts[parts.len() - 1].push(i)
+                if on[i] { mine[mine.len() - 1] = true }
+            } else {
+                parts.push([i])
+                mine.push(on[i])
+            }
+        }
+        let n = parts.len()
+        let moved = false
+        for z in 1..n {
+            // From the end it moves to, so that none jumps over another that is selected.
+            let (from, to) = if up { (n - 1 - z, n - z) } else { (z, z - 1) }
+            if !mine[from] || mine[to] { continue }
+            let p = parts[from].clone()
+            parts[from] = parts[to].clone()
+            parts[to] = move p
+            mine[from] = false
+            mine[to] = true
+            moved = true
+        }
+        if !moved { continue }
+        let out: Vec<u64> = []
+        for p in parts { out.append_copy(p) }
+        new.push((l, move out))
+    }
+    if new.len() == 0 { return a.say(if up { "It is in front already" } else { "It is at the back already" }) }
+    a.mark()
+    for q in new {
+        if inner is .Some(g) {
+            let member = a.ticked(q.1)
+            let at: u64 = 0
+            for k in 0..a.doc.layers[q.0].items.len() { if member[a.doc.layers[q.0].items[k]] {
+                a.doc.layers[q.0].items[k] = q.1[at]
+                at += 1
+            } }
+            a.doc.layers[q.0].groups[g.1].items = q.1.clone()
+        } else {
+            a.doc.layers[q.0].items = q.1.clone()
+            a.doc.layers[q.0].knit()
+        }
+        a.soil(q.0)
+    }
+}
+
+// ---- Names of buttons
+/// The line of the list a button stands for.
+fn act_of(id: u64) -> Option<u64> {
+    let i: u64 = match id {
+        1 => 34
+        T_SMUDGE => 43
+        2 => K_UNDO
+        3 => K_REDO
+        4 => K_FULL
+        T_HELP => 35
+        10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 => id - 10
+        19 | 53 => 10
+        40 => 70
+        41 => 71
+        43 => 47
+        44 => 75
+        47 | 46 => 72
+        407 => 48
+        406 => 76
+        951 => 64
+        952 => 63
+        954 => 15
+        955 => 65
+        956 => 66
+        957 => 41
+        9101 => 26
+        9102 => 27
+        _ => return .None
+    }
+    .Some(i)
+}
+/// The name of a button with its key behind it. On a tablet only for the tools: most have no keyboard.
+pub fn App.named_key(a: App, id: u64, name: str) -> str {
+    if name.is_empty() || !on_desk(system_of(a.data)) && (id < 10 || id > 19) && id != T_SMUDGE { return name.clone() }
+    let i = act_of(id) ?? return name.clone()
+    let key = a.key_text(i)
+    if key.is_empty() { name.clone() } else { "$name  $key" }
+}

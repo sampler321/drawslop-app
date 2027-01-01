@@ -1,0 +1,260 @@
+/// Exports many drawings at once: each comes on the canvas, behind the home page, and is exported as it would be by itself. Afterwards the drawing that was open is there again.
+/// That one is written to its own file and to the autosave before anything else, and the autosave then stays as it is: when the app is closed halfway, it opens with that drawing.
+namespace drawslop
+
+/// at: which of names is next. stage: see below. to: the file of this one. made: the files that are there, unread and unsaved: the drawings that could not be read or written.
+/// halt: somebody had enough. lost: this one could not be read. long: the longest side of pictures in pixels, 0 as drawn. tops: the folder each goes in, as files of several are kept apart.
+pub struct Outing {
+    on: bool = false, stage: u64 = 0, names: Vec<str> = [], tops: Vec<str> = [], at: u64 = 0, set: ExportSet = ExportSet {}, long: f32 = 0.0, dir: str = "", share: bool = false, to: str = ""
+    made: Vec<str> = [], unread: Vec<str> = [], unsaved: Vec<str> = [], halt: bool = false, lost: bool = false, good: bool = false, stop: Zone = Zone {}
+    // What was there before: what was chosen for an export, and how the drawing was seen.
+    out: ExportSet = ExportSet {}, named: str = "", back: str = "", zoom: f32 = 1.0, rot: f32 = 0.0, pan: P = P {}, flipped: bool = false, w: f32 = 0.0, h: f32 = 0.0
+}
+const B_NEXT: u64 = 0
+const B_LOAD: u64 = 1
+const B_OUT: u64 = 2
+const B_BACK: u64 = 3
+pub const ASK_EXPORT: u64 = 7
+const G_OUT: u64 = 603100
+
+/// Begins. Nothing happens when the drawing that is open can't be kept safe first.
+pub fn App.batch_start(mut a: App, names: Vec<str>, tops: Vec<str>, set: ExportSet, long: f32, dir: str, share: bool) needs { Host, std.sys.Fs } {
+    if names.len() == 0 || a.outing.on || !a.set_aside() { return }
+    a.autosave()
+    if a.scribe.bad { return a.say("Nothing was exported: there is no space left to keep your drawing safe") }
+    a.outing = Outing {
+        on: true, names: names.clone(), tops: tops.clone(), set: ExportSet { area: 0, one: false, more: false, scale: 1.0, ..set }, long: long, share: share
+        dir: if share { a.share_as("", "") } else { dir.clone() }
+        out: a.out, named: a.named.clone(), back: a.kept_as.clone(), zoom: a.zoom, rot: a.rot, pan: a.pan, flipped: a.flipped, w: a.w, h: a.h
+    }
+    // share_as gives the place of a file; all of them go beside each other there.
+    if share { a.outing.dir = "${a.data}/Shared" }
+    a.frames = 3
+}
+/// Puts a drawing on the canvas without keeping what was there: that is a drawing from the shelf that nobody touched.
+fn App.batch_load(mut a: App, file: str, past: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.outing.lost = false
+    a.look_down()
+    a.reset()
+    a.no_home()
+    a.changed = false
+    if !there(file) {
+        a.outing.lost = true
+        return
+    }
+    if a.scribe.there {
+        a.arrive.past = past.clone()
+        return a.send_for(file)
+    }
+    if !a.load_text(drawn_text(file) ?? "") {
+        a.outing.lost = true
+        return
+    }
+    a.opening = true
+    if !past.is_empty() { a.past_in(past) }
+}
+/// It came, and could not be read.
+pub fn App.batch_lost(mut a: App) {
+    a.arrive.on = false
+    a.arrive.past = ""
+    a.opening = false
+    a.outing.lost = true
+    a.doc = Doc { layers: a.doc.layers.clone() }
+    a.kept_as = ""
+}
+/// A name for the next file that nothing has yet, whatever the disk thinks of capitals.
+fn App.batch_path(a: App, name: str, end: str) -> str needs { std.sys.Fs } {
+    let top = a.outing.tops.get(a.outing.at) ?? ""
+    let dir = if top.is_empty() { a.outing.dir.clone() } else { "${a.outing.dir}/$top" }
+    let b = safe_name(name)
+    let q = "$dir/$b.$end"
+    let n: u64 = 1
+    while true {
+        let had = there(q)
+        for m in a.outing.made { if m.lower() == q.lower() { had = true } }
+        if !had { return q }
+        n += 1
+        q = "$dir/$b $n.$end"
+    }
+    q
+}
+/// The next bit, once in every round.
+pub fn App.batch_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.outing.on { return }
+    a.frames = 3
+    if a.opening || a.arrive.on || a.out_go > 0 || a.job.on { return }
+    match a.outing.stage {
+        B_NEXT => {
+            if a.outing.halt || a.outing.at >= a.outing.names.len() {
+                a.outing.stage = B_BACK
+                // As after a restart: with its layer, its file elsewhere, and its size when it was still empty.
+                return a.batch_load("${a.data}/autosave.slop", "")
+            }
+            a.outing.stage = B_LOAD
+            let name = a.outing.names[a.outing.at].clone()
+            a.batch_load(a.file_of(name, false), name)
+        }
+        B_LOAD => {
+            let name = a.outing.names[a.outing.at].clone()
+            if a.outing.halt || a.outing.lost {
+                if a.outing.lost { a.outing.unread.push(name) }
+                a.outing.at += 1
+                a.outing.stage = B_NEXT
+                return
+            }
+            a.out = a.outing.set
+            let z = a.export_area(a.out)
+            if a.outing.long > 0.0 { a.out.scale = a.outing.long / fmax(z.w, z.h) }
+            a.outing.to = a.batch_path(name, OUT_ENDS[a.out.kind])
+            let to = a.outing.to.clone()
+            let _ = try std.sys.Fs.make_dir_all(cut_text(to, 0, to.rfind("/") ?? 0))
+            a.outing.good = false
+            a.outing.stage = B_OUT
+            a.out_go = 1
+        }
+        B_OUT => {
+            if a.outing.good { a.outing.made.push(a.outing.to.clone()) } else { if !a.outing.halt { a.outing.unsaved.push(a.outing.names[a.outing.at].clone()) } }
+            a.outing.at += 1
+            a.outing.stage = B_NEXT
+        }
+        _ => {
+            // The autosave can't be read: its own file has the same.
+            if a.outing.lost && !a.outing.back.is_empty() {
+                let name = std.mem.replace(mut a.outing.back, "")
+                return a.batch_load(a.file_of(name, false), name)
+            }
+            a.batch_end()
+        }
+    }
+}
+fn App.batch_end(mut a: App) needs { Host } {
+    let b = std.mem.replace(mut a.outing, Outing {})
+    a.out = b.out
+    a.named = b.named.clone()
+    if b.w == a.w && b.h == a.h {
+        a.zoom = b.zoom
+        a.rot = b.rot
+        a.pan = b.pan
+        a.flipped = b.flipped
+        a.view_new = true
+    }
+    a.touch()
+    a.toast = ""
+    a.choose_end()
+    let n = b.made.len()
+    let more = ""
+    if b.halt { more = "Stopped. The others were not exported." }
+    if b.unread.len() > 0 { more = "$more ${b.unread.len()} could not be read: ${name_list(b.unread)}." }
+    if b.unsaved.len() > 0 { more = "$more ${b.unsaved.len()} could not be written: ${name_list(b.unsaved)}. There may be no space left." }
+    if more.is_empty() { more = if n == 0 { "" } else { if b.share { "Choose where they go." } else { "All in ${place_of("${b.dir}/x", "").replace("x in ", "")}." } } }
+    // A tablet and a Mac take all of them, the others show the folder they are in.
+    let path = ""
+    for p in b.made { if path.is_empty() { path = p.clone() } else { if b.share || system_of(a.data) == ON_MAC { path = "$path\n$p" } } }
+    if b.share && n > 0 && !b.halt { let _ = Host.share(path) }
+    a.job = SvgJob { done: if n == 0 { "Nothing was exported" } else { "${so_many(n)} exported" }, more: more.trim().clone(), path: path }
+    a.frames = 3
+}
+/// The first few names, and how many more.
+fn name_list(v: Vec<str>) -> str {
+    let o = ""
+    for i in 0..v.len() {
+        if i == 4 { return "$o and ${v.len() - 4} more" }
+        o = if i == 0 { v[i].clone() } else { "$o, ${v[i]}" }
+    }
+    o
+}
+/// While it runs everything else waits; only stopping it is possible.
+pub fn App.batch_event(mut a: App, e: Ev) -> bool needs { Host } {
+    if e.kind == 8 || e.kind == 9 || e.kind == 12 || (e.kind == 3 || e.kind == 11) && (a.touches.len() > 0 || a.drag != .None || a.circ_on) { return false }
+    let z = a.outing.stop
+    if e.kind == 1 && e.x >= z.x && e.y >= z.y && e.x < z.x + z.w && e.y < z.y + z.h || e.kind == 5 && (e.key == 27 || e.key == K_BACK) { a.export_ends() }
+    true
+}
+pub fn App.batch_panel(mut a: App) {
+    let d = a.dpi
+    let t = a.theme()
+    let n = a.outing.names.len()
+    if a.job.on { a.job.bar = fmax(a.job.bar, a.export_part()) }
+    let back = a.outing.stage == B_BACK || a.outing.at >= n || a.outing.halt
+    let part = if back { 1.0 } else { (a.outing.at.to_f32() + (if a.job.on { a.job.bar } else { 0.0 })) / n.to_f32() }
+    let w = fmin(380.0 * d, a.w - 20.0 * d)
+    let x = (a.w - w) * 0.5
+    let y = (a.h - 154.0 * d) * 0.5
+    a.box(-4.0, -4.0, a.w + 8.0, a.h + 8.0, 0.0, Col { a: 0.45 })
+    a.panel(x, y, w, 154.0 * d)
+    a.text(1, x + 20.0 * d, y + 28.0 * d, if back { "Opening your drawing again" } else { a.fitted(1, "${a.outing.at + 1} of $n: ${a.outing.names[a.outing.at]}", w - 40.0 * d) }, t.ink)
+    a.box(x + 20.0 * d, y + 48.0 * d, w - 40.0 * d, 6.0 * d, 3.0 * d, t.field)
+    a.box(x + 20.0 * d, y + 48.0 * d, fmax((w - 40.0 * d) * part, 6.0 * d), 6.0 * d, 3.0 * d, t.on)
+    a.text(0, x + 20.0 * d, y + 76.0 * d, "Exporting to ${OUT_NAMES[a.outing.set.kind]}", t.dim)
+    a.outing.stop = Zone {}
+    if back { return }
+    let s = Zone { x: x + w - 120.0 * d, y: y + 96.0 * d, w: 100.0 * d, h: 44.0 * d }
+    a.outing.stop = s
+    a.job.stop = s
+    a.box(s.x, s.y, s.w, s.h, 9.0 * d, t.field)
+    a.text_mid(1, s.x + s.w * 0.5, s.y + s.h * 0.5, "Cancel", t.ink)
+}
+
+// ---- The sheet
+/// Asks how these are to be exported.
+pub fn App.ask_export(mut a: App, names: Vec<str>) {
+    a.home.going = names.clone()
+    a.home.go_kind = a.out.kind
+    a.scroll[HOME_SHEET] = 0.0
+    a.ask_about(ASK_EXPORT)
+}
+fn App.export_many(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let share = share_here()
+    let k = a.home.go_kind
+    let pic = k == OUT_PNG || k == OUT_JPG || k == OUT_PSD
+    let afresh = a.undo.len() > 0
+    let w = fmin(420.0 * d, a.w - 16.0 * d)
+    let h = (270.0 + (if pic { 76.0 } else { 0.0 }) + (if afresh { 40.0 } else { 0.0 })) * d
+    let x = (a.w - w) * 0.5
+    let y = fmax((a.h - h) * 0.4, 8.0 * d)
+    if a.tap(1806, x, y, w, h) {}
+    y = a.tall_sheet(HOME_SHEET, x, y, w, h)
+    let ix = x + 20.0 * d
+    let iw = w - 40.0 * d
+    a.text(2, ix, y + 32.0 * d, "Export ${so_many(a.home.going.len())}", t.ink)
+    let shut = a.icon_btn(G_OUT, I_CLOSE, x + w - 32.0 * d, y + 32.0 * d, 44.0 * d, false, true)
+    let q = y + 62.0 * d
+    let rows: [[u64; 4]; 2] = [[OUT_PNG, OUT_JPG, OUT_SVG, OUT_PDF], [OUT_AI, OUT_PSD, OUT_SLOP, 9]]
+    for r in 0..2u64 {
+        let n: u64 = if r == 0 { 4 } else { 3 }
+        let bw = (iw + 6.0 * d) / n.to_f32()
+        for i in 0..n { if a.btn(G_OUT + 1 + r * 4 + i, ix + bw * i.to_f32(), q, bw - 6.0 * d, 44.0 * d, OUT_NAMES[rows[r][i]], k == rows[r][i]) { a.home.go_kind = rows[r][i] } }
+        q += 50.0 * d
+    }
+    let says = out_says(k, system_of(a.data))
+    a.text(3, ix, q + 10.0 * d, says.0, t.dim)
+    a.text(3, ix, q + 26.0 * d, says.1, t.dim)
+    q += 44.0 * d
+    if pic {
+        a.text(0, ix, q + 8.0 * d, "Longest side in pixels", t.ink)
+        let bw = (iw + 6.0 * d) / 4.0
+        let longs: [f32; 4] = [0.0, 1920.0, 3000.0, 4096.0]
+        for i in 0..4u64 { if a.btn(G_OUT + 10 + i, ix + bw * i.to_f32(), q + 20.0 * d, bw - 6.0 * d, 44.0 * d, ["As drawn", "1920", "3000", "4096"][i], a.home.go_long == longs[i]) { a.home.go_long = longs[i] } }
+        q += 76.0 * d
+    }
+    if afresh {
+        a.text(3, ix, q + 8.0 * d, "The drawing that is open can't be undone further back", t.dim)
+        a.text(3, ix, q + 24.0 * d, "after this. It stays as it is.", t.dim)
+    }
+    let go = a.btn(G_OUT + 20, ix, y + h - 60.0 * d, iw, 44.0 * d, if share { "Share..." } else { "Save in a folder..." }, true)
+    a.tall_end()
+    if shut { a.home.asks = 0 }
+    if !go { return }
+    let dir = ""
+    if !share {
+        let .Some(p) = a.ask(14) else { return }
+        dir = p.replace("\\", "/")
+        if dir.ends_with("/") { dir = cut_text(dir, 0, dir.len() - 1) }
+    }
+    a.home.asks = 0
+    let v = a.home.going.clone()
+    let set = ExportSet { kind: a.home.go_kind, ..a.out }
+    a.batch_start(v, if share { [] } else { a.tops_of(v) }, set, if pic { a.home.go_long } else { 0.0 }, dir, share)
+}

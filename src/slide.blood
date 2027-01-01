@@ -1,0 +1,95 @@
+/// How a list runs on after a flick. On Android it goes as in every other app there: as far, as long and in the same way to rest as the system's own lists.
+/// Elsewhere it slows down evenly, as lists do there.
+namespace drawslop
+
+/// A list that runs on by itself: where it began, when, how far it goes and how long that takes. ms: 0 when it goes the other way.
+/// at, n: where the finger was lately and when, in time and place, for its speed.
+@derive(Copy)
+pub struct Slide { from: f32 = 0.0, t: f32 = 0.0, far: f32 = 0.0, ms: f32 = 0.0, ts: [f32; 12] = [0.0; 12], ys: [f32; 12] = [0.0; 12], n: u64 = 0 }
+
+/// The numbers of Android's OverScroller: how hard a list brakes, where its curve bends, and how steep that is.
+const BRAKE: f32 = 0.015
+const BEND: f32 = 0.35
+const STEEP: f32 = 2.3582017
+/// The slowest and the fastest flick, in points a second.
+const FLICK_LEAST: f32 = 50.0
+const FLICK_MOST: f32 = 8000.0
+/// How far back the speed of the finger is looked at, in ms.
+const SPEED_MS: f32 = 100.0
+
+/// How far a flick of `v` dots a ms goes, and for how many ms, where a point is `dpi` dots.
+pub fn android_flick(v: f32, dpi: f32) -> (f32, f32) {
+    let s = std.f32.abs(v) * 1000.0
+    if s < 1.0 { return (0.0, 0.0) }
+    let brake = BRAKE * 9.80665 * 39.37 * 160.0 * dpi * 0.84
+    let l = std.f32.ln(BEND * s / brake)
+    let far = brake * std.f32.exp(STEEP / (STEEP - 1.0) * l)
+    (if v < 0.0 { 0.0 - far } else { far }, 1000.0 * std.f32.exp(l / (STEEP - 1.0)))
+}
+/// Which part of the way is done after this part of the time: fast at first, then very gently to rest. The curve is Android's, solved where it is asked for.
+pub fn android_way(t: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _ in 0..22u64 {
+        let x = (lo + hi) * 0.5
+        let c = 3.0 * x * (1.0 - x)
+        if c * ((1.0 - x) * 0.175 + x * 0.35) + x * x * x < t { lo = x } else { hi = x }
+    }
+    let x = (lo + hi) * 0.5
+    3.0 * x * (1.0 - x) * ((1.0 - x) * 0.5 + x) + x * x * x
+}
+/// Notes where the finger is, `y` counted the way the list goes.
+pub fn Slide.feel(mut q: Slide, t: f32, y: f32) {
+    if q.n > 0 { if t <= q.ts[(q.n - 1) % 12] { return } }
+    q.ts[q.n % 12] = t
+    q.ys[q.n % 12] = y
+    q.n += 1
+}
+/// How fast it went lately, in dots a ms: the line that fits its last places best, so that one place that came a little late changes nothing.
+pub fn Slide.speed(q: Slide, now: f32) -> f32 {
+    let n: f32 = 0.0
+    let st: f32 = 0.0
+    let sy: f32 = 0.0
+    let has = if q.n < 12 { q.n } else { 12 }
+    for k in 0..has { if now - q.ts[k] <= SPEED_MS {
+        n += 1.0
+        st += q.ts[k] - now
+        sy += q.ys[k]
+    } }
+    if n < 2.0 { return 0.0 }
+    let up: f32 = 0.0
+    let down: f32 = 0.0
+    for k in 0..has { if now - q.ts[k] <= SPEED_MS {
+        let t = q.ts[k] - now - st / n
+        up += t * (q.ys[k] - sy / n)
+        down += t * t
+    } }
+    if down < 0.5 { 0.0 } else { up / down }
+}
+/// Whether the finger let go of a list while it still went on. fling_v then says how fast.
+fn App.flicked(mut a: App) -> bool {
+    if system_of(a.data) != ON_ANDROID { return std.f32.abs(a.fling_v) > 0.15 * a.dpi }
+    let most = FLICK_MOST * a.dpi * 0.001
+    a.fling_v = clampf(a.slide.speed(a.now), 0.0 - most, most)
+    std.f32.abs(a.fling_v) * 1000.0 > FLICK_LEAST * a.dpi
+}
+/// The list runs on from here.
+pub fn App.glide_from(mut a: App, at: f32) {
+    a.slide.ms = 0.0
+    if system_of(a.data) != ON_ANDROID { return }
+    let (far, ms) = android_flick(a.fling_v, a.dpi)
+    a.slide.from = at
+    a.slide.t = a.now
+    a.slide.far = far
+    a.slide.ms = ms
+}
+/// Where it is now. Says with fling_v how fast that still goes: big pictures wait for a list that races by.
+pub fn App.glide_at(mut a: App) -> f32 {
+    let t = (a.now - a.slide.t) / a.slide.ms
+    let to = a.slide.from + a.slide.far * android_way(t)
+    a.fling_v = a.slide.far * (android_way(t + 4.0 / a.slide.ms) - android_way(t)) / 4.0
+    if t >= 1.0 { a.fling_v = 0.0 }
+    to
+}

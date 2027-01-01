@@ -1,0 +1,115 @@
+/// Real wet paint for the interface: a small stroke is painted in a pool of its own, left to dry, and shown as triangles that know how strong the paint is
+/// at each corner. So the list and Brush Studio show the head, the dry hairs, the rim and the grain that the brush really has.
+namespace drawslop
+
+/// The brush is this many cells wide while its picture is made.
+const SHOW_WIDE: f32 = 32.0
+/// What is under one line across the brush: its middle, how far it reaches to the sides, and which point of the stroke it belongs to.
+@derive(Copy)
+struct Rib { c: P, h: f32, k: u64, v: f32 = 1.0 }
+/// The triangles of a wet stroke, `b` as large as it is to be seen; `real`: its size on the canvas, which says how wide the rim is beside it.
+pub fn wet_picture(s: [S], b: Brush, seed: u64, real: f32) -> Vec<Vtx> {
+    let out: Vec<Vtx> = []
+    let f = SHOW_WIDE / fmax(b.size, 0.1)
+    let big = Brush { size: SHOW_WIDE, ..b }
+    let q: Vec<S> = []
+    for e in s { q.push(S { p: e.p.mul(f), ..e }) }
+    let r = spine(q, big, false)
+    let n = r.len()
+    if n == 0 || r[n - 1].s > SHOW_WIDE * 60.0 { return out }
+    let nib = nib_of(big, seed)
+    let p = Pool { cell: 1.0, unit: clampf(SHOW_WIDE / fmax(real, 1.0), 0.3, 1.2) }
+    p.stroke_as(r, big, nib, Col {}, 30)
+    for _ in 0..10u64 { p.tick() }
+    for i in 0..p.lively.len() { p.lively[i] = 0.0 }
+    let px: Vec<u8> = Vec.filled(p.w * p.h * 4, 0)
+    p.pixels(pig_table(), mut px, 0, 0, p.w, p.h)
+    // Lines across: a few for the near end, one at every point, a few for the far end.
+    let w: WetHead = if nib.on { nib } else { WetHead {} }
+    let ribs: Vec<Rib> = []
+    let turns: u64 = if w.box { 1 } else { 6 }
+    for side in 0..2u64 {
+        let k = if side == 0 { 0 } else { n - 1 }
+        let e = r[k]
+        let o = show_way(e).perp()
+        if o.dot(e.d) < 0.0 { o = o.mul(-1.0) }
+        if side == 1 { for i in 0..n { ribs.push(Rib { c: r[i].p, h: r[i].h * w.long, k: i }) } }
+        for i in 1..=turns {
+            let g = (if side == 0 { turns + 1 - i } else { i }).to_f32() / turns.to_f32()
+            let far = if w.box { g } else { std.f32.sin(g * 1.5707963) }
+            ribs.push(Rib { c: e.p.add(o.mul(e.h * w.thin * far * (if side == 0 { -1.0 } else { 1.0 }))), h: e.h * w.long * (if w.box { 1.0 } else { std.f32.cos(g * 1.5707963) }), k: k })
+        }
+    }
+    let lanes: u64 = if w.n > 0 { w.n } else { 10 }
+    for i in 1..ribs.len() { for j in 0..lanes {
+        let c: [Vtx; 4] = [Vtx {}, Vtx {}, Vtx {}, Vtx {}]
+        let seen = false
+        for m in 0..2u64 {
+            let g = ribs[i - 1 + m]
+            let e = r[g.k]
+            let x = -1.0 + 2.0 * j.to_f32() / lanes.to_f32()
+            let y = x + 2.0 / lanes.to_f32()
+            if w.n > 0 {
+                let t = w.strand(j, e.s, e.f)
+                let half = fmax(t.1, 0.0)
+                if half > 0.0 { seen = true }
+                // Strands that touch meet half way: over each other they would show twice as strong.
+                let lo: f32 = if j > 0 { (w.strand(j - 1, e.s, e.f).0 + t.0) * 0.5 } else { -1.0 }
+                let hi: f32 = if j + 1 < lanes { (w.strand(j + 1, e.s, e.f).0 + t.0) * 0.5 } else { 1.0 }
+                x = fmax(t.0 - half, lo)
+                y = fmin(t.0 + half, hi)
+            } else { seen = true }
+            for z in 0..2u64 {
+                let at = g.c.add(show_way(e).mul(g.h * (if z == 0 { x } else { y })))
+                c[m * 2 + z] = Vtx { x: at.x / f, y: at.y / f, a: p.seen_at(px, at), w: -2.0 }
+            }
+        }
+        if seen { out.append_copy([c[0], c[1], c[2], c[1], c[3], c[2]]) }
+    } }
+    out
+}
+fn show_way(e: R) -> P { if e.way.len() > 0.5 { e.way } else { e.d.perp() } }
+/// How strong the paint shows at a place, 0 to 1.
+fn Pool.seen_at(p: Pool, px: [u8], at: P) -> f32 {
+    if p.w < 2 || p.h < 2 { return 0.0 }
+    let u = clampf(at.x / p.cell - p.x.to_f32() - 0.5, 0.0, (p.w - 1).to_f32() - 0.001)
+    let v = clampf(at.y / p.cell - p.y.to_f32() - 0.5, 0.0, (p.h - 1).to_f32() - 0.001)
+    let i = (v.to_u64() * p.w + u.to_u64()) * 4 + 3
+    let x = u - std.f32.floor(u)
+    let d = p.w * 4
+    mixf(mixf(px[i].to_f32(), px[i + 4].to_f32(), x), mixf(px[i + d].to_f32(), px[i + d + 4].to_f32(), x), v - std.f32.floor(v)) / 255.0
+}
+/// Shows wet strokes in the interface, `move` away from where they were worked out. Each is made once; two in one frame at most, and a faint line holds the
+/// place of the others until then. False when this one can't be shown so.
+pub fn App.wet_shown(mut a: App, s: Vec<S>, b: Brush, seed: u64, real: f32, by: P, c: Col) -> bool {
+    if s.len() == 0 || a.slot + ROWS > UI_ROWS { return false }
+    let key: u64 = 77 + seed
+    for v in std.bytes.of_str(std.json.encode(b)) { key = (key * 1000003 + v.to_u64()) % 999999999989 }
+    for e in s { for v in [e.p.x, e.p.y, e.w, e.f, real] { key = (key * 1000003 + (v * 64.0 + 1000000.0).to_u64()) % 999999999989 } }
+    if !a.wet_pics.contains(key) {
+        if a.wet_pic_at != a.stamp {
+            a.wet_pic_at = a.stamp
+            a.wet_pic_n = 0
+        }
+        if a.wet_pic_n >= 2 {
+            a.frames = 3
+            let u = s[0].p.add(by)
+            let v = s[s.len() - 1].p.add(by)
+            a.line(u, v, 2.0 * a.dpi, c.fade(0.12))
+            return true
+        }
+        a.wet_pic_n += 1
+        // Room for a long list; then all go at once, and those in view are made again.
+        if a.wet_pics.len() > 60 { a.wet_pics = Map.new() }
+        a.wet_pics.insert(key, wet_picture(s, b, seed, real))
+    }
+    let v = a.wet_pics.lookup(key) ?? []
+    if v.len() == 0 { return false }
+    flush(mut a, 0, 0)
+    let id = a.slot
+    a.slot += ROWS
+    a.brush_rows(id, c, c, Brush { mode: MODE_STAMP, size: b.size }, 0.37, [])
+    for e in v { a.ui.push(Vtx { x: e.x + by.x, y: e.y + by.y, s: id.to_u32(), ..e }) }
+    flush(mut a, 4, 0)
+    true
+}

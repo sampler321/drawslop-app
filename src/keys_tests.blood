@@ -1,44 +1,142 @@
 namespace drawslop
 
-test "every shortcut in the list has a name, a group and a key, and no two have the same key" {
+fn plain_key(k: u32) -> Chord { Chord { key: k } }
+fn ctrl_key(k: u32) -> Chord { Chord { key: k, ctrl: true } }
+test "every shortcut in the list has a name and a group, and no two have the same key" {
+    let k = Keys {}
+    let had: Vec<Chord> = []
     for i in 0..KEY_LIST.len() {
         let q = key_of(i)
-        assert !q.0.is_empty() && q.1.group < KEY_GROUPS.len() && q.1.key > 0
-        for j in 0..i {
-            let p = key_of(j).1
-            assert p.key != q.1.key || p.ctrl != q.1.ctrl || p.shift != q.1.shift
+        assert !q.0.is_empty() && q.1.group < KEY_GROUPS.len()
+        for second in [false, true] {
+            let c = k.born(i, second)
+            for h in had { assert !h.is(c) }
+            if c.key > 0 { had.push(c) }
         }
     }
-    assert key_of(0).0 == "Brush" && key_of(19).0 == "Undo" && key_of(31).0 == "Save" && key_of(32).0 == "Save as" && key_of(36).0 == "Keyboard shortcuts" && key_of(16).0 == "Hide the buttons"
+    // The numbers are in files: none may ever move.
+    let names: [(u64, str); 16] = [(0, "Brush"), (16, "Hide the buttons"), (19, "Undo"), (31, "Save"), (32, "Save as"), (36, "Keyboard shortcuts"), (41, "Mirror the view"), (42, "History"), (43, "Smudge"), (47, "New layer"), (50, "Quick menu"), (55, "Opacity by number"), (57, "Favourite brush 1"), (70, "Layers"), (81, "Select nothing"), (86, "Drag to turn the page")]
+    for n in names { assert key_of(n.0).0 == n.1 }
 }
-test "a key somebody chose stands for the one it replaces, and that one does nothing any more" {
+test "the keys of before do what they did, also with Shift or Alt held" {
     let k = Keys {}
-    // The brush on Q, and undo on U with Ctrl.
-    k.put(OwnKey { act: 0, key: 81 })
-    k.put(OwnKey { act: 19, key: 85, ctrl: true })
-    let q = k.meant(81, false, false) ?? KeyOf {}
-    assert q.key == 66 && !q.ctrl
-    assert k.meant(66, false, false).is_none() && k.meant(90, true, false).is_none()
-    q = k.meant(85, true, false) ?? KeyOf {}
-    assert q.key == 90 && q.ctrl
-    // What nobody touched stays: the eraser, redo with Shift, and the space bar.
-    assert (k.meant(69, false, false) ?? KeyOf {}).key == 69 && (k.meant(90, true, true) ?? KeyOf {}).key == 90 && (k.meant(32, false, false) ?? KeyOf {}).key == 32
-    // Back to its own key: then there is nothing to keep.
-    k.put(OwnKey { act: 0, key: 66 })
-    assert k.own.len() == 1
+    let plain: [(u32, u64); 16] = [(66, 0), (69, 1), (80, 2), (86, 3), (65, 4), (87, 5), (71, 6), (85, 7), (67, 8), (84, 9), (73, 10), (88, 13), (9, 16), (122, 17), (112, 35), (77, 41)]
+    for q in plain {
+        assert k.find(plain_key(q.0)) == .Some(q.1)
+        assert k.find(Chord { key: q.0, shift: true }) == .Some(q.1) && k.find(Chord { key: q.0, alt: true }) == .Some(q.1)
+    }
+    let ctrl: [(u32, u64, u64); 14] = [(70, 14, 14), (48, 15, 15), (90, 19, 20), (89, 20, 20), (88, 21, 21), (86, 23, 23), (68, 24, 24), (74, 24, 24), (71, 26, 27), (83, 31, 32), (79, 33, 33), (75, 36, 36), (67, 22, 40), (65, 25, 81)]
+    for q in ctrl { assert k.find(ctrl_key(q.0)) == .Some(q.1) && k.find(Chord { key: q.0, ctrl: true, shift: true }) == .Some(q.2) }
+    assert k.find(plain_key(219)) == .Some(11) && k.find(plain_key(221)) == .Some(12)
+    // AltGr types a Polish letter: it saves nothing, and nothing is no key.
+    assert k.find(Chord { key: 83, ctrl: true, alt: true }).is_none() && k.find(plain_key(0)).is_none() && k.find(plain_key(999)).is_none()
+    assert k.find(plain_key(53)) == .Some(K_NUMBERS) && k.find(Chord { key: 53, shift: true }).is_none()
 }
-test "the next key goes to what waits for it, and takes itself away from what had it" {
+test "a key somebody chose is stronger than one that came, and the old key does nothing" {
+    let k = Keys {}
+    // The brush on Q, undo on U with Ctrl, and trim on the key of the layers.
+    k.put(0, false, plain_key(81))
+    k.put(19, false, ctrl_key(85))
+    k.put(9, false, plain_key(76))
+    assert k.find(plain_key(81)) == .Some(0) && k.find(plain_key(66)).is_none() && k.find(Chord { key: 66, shift: true }).is_none()
+    assert k.find(ctrl_key(85)) == .Some(19) && k.find(ctrl_key(90)).is_none() && k.find(Chord { key: 90, ctrl: true, shift: true }) == .Some(20)
+    assert k.find(plain_key(76)) == .Some(9) && k.now(70).key == 0 && k.now(56).key == 0
+    // What was only pushed aside is not in the file, and comes back by itself.
+    assert k.own.len() == 3
+    k.put(9, false, plain_key(84))
+    assert k.own.len() == 2 && k.now(70).key == 76
+    // A second key, and the same key twice is once.
+    k.put(1, true, plain_key(72))
+    assert k.find(plain_key(69)) == .Some(1) && k.find(plain_key(72)) == .Some(1)
+    k.put(1, true, plain_key(69))
+    assert k.live(1, false).key == 0 && k.live(1, true).key == 69
+    // Undo without its key is not reached through redo's.
+    k.put(20, true, Chord {})
+    assert k.find(Chord { key: 90, ctrl: true, shift: true }).is_none()
+}
+test "the next key goes to what waits for it, and some keys are refused" {
     provide { Host, std.sys.Host } {
         let a = App { data: "/nowhere/at/all" }
-        assert !a.key_taken(81, false, false)
+        assert !a.key_taken(plain_key(81))
         a.keys.wait = .Some(0)
         // Shift by itself is not a key yet.
-        assert a.key_taken(16, false, true) && a.keys.wait == .Some(0)
-        assert a.key_taken(69, false, false) && a.keys.wait.is_none()
+        assert a.key_taken(Chord { key: 16, shift: true }) && a.keys.wait == .Some(0)
+        for k in [13u32, 32, 37, 38, 39, 40] { assert a.key_taken(plain_key(k)) && a.keys.wait == .Some(0) && !a.keys.note.is_empty() && a.keys.now(0).key == 66 }
+        assert a.key_taken(plain_key(69)) && a.keys.wait.is_none() && a.keys.note.contains("Eraser")
         assert a.keys.now(0).key == 69 && a.keys.now(1).key == 0
+        // Put it back: all as it was.
+        a.keys_back()
+        assert a.keys.own.len() == 0 && a.keys.now(1).key == 69 && a.keys.before.is_none()
         a.keys.wait = .Some(0)
-        assert a.key_taken(27, false, false) && a.keys.now(0).key == 69
+        assert a.key_taken(plain_key(27)) && a.keys.now(0).key == 66 && a.keys.wait.is_none()
         a.keys.wait = .Some(0)
-        assert a.key_taken(8, false, false) && a.keys.now(0).key == 0 && a.key_text(0) == ""
+        assert a.key_taken(plain_key(8)) && a.keys.now(0).key == 0 && a.key_text(0) == ""
+        // Reset takes the key back from what has it now.
+        a.keys.wait = .Some(2)
+        assert a.key_taken(plain_key(66)) && a.keys.now(2).key == 66
+        a.key_reset(0)
+        assert a.keys.now(0).key == 66 && a.keys.now(2).key == 0
+        // The number keys are on or off; a key to hold has nothing besides.
+        a.keys.wait = .Some(K_NUMBERS)
+        assert a.key_taken(plain_key(66)) && a.keys.wait.is_some() && a.key_taken(plain_key(46)) && a.keys.find(plain_key(53)).is_none()
+        a.keys.wait = .Some(K_PULL_ZOOM)
+        assert a.key_taken(ctrl_key(85)) && a.keys.wait.is_some()
+        // AltGr only types, but Option with Command is a key like any other.
+        a.keys.wait = .Some(5)
+        assert a.key_taken(Chord { key: 85, ctrl: true, alt: true }) && a.keys.wait.is_none()
+        let w = App { data: "C:/x/Drawslop" }
+        w.keys.wait = .Some(5)
+        assert w.key_taken(Chord { key: 85, ctrl: true, alt: true }) && w.keys.wait.is_some() && w.key_taken(Chord { key: 85, alt: true }) && w.key_text(5) == "Alt U"
+        let m = App { data: "/Users/me/Drawslop" }
+        m.keys.mac = true
+        m.keys.wait = .Some(5)
+        assert m.key_taken(ctrl_key(81)) && m.keys.wait.is_some() && m.key_text(20) == "Cmd Shift Z"
     }
+}
+test "keys chosen in an older version are read, its file is left alone, and nonsense in a file does no harm" {
+    provide { Host, std.sys.Host } {
+        let dir = "/tmp/drawslop-keys-test"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let _ = try std.sys.Fs.remove("$dir/keys2.json")
+        let old = "[{\"act\":9,\"key\":76,\"ctrl\":false,\"shift\":false},{\"act\":20,\"key\":85,\"ctrl\":true,\"shift\":false},{\"act\":0,\"key\":37,\"ctrl\":false,\"shift\":false},{\"act\":900,\"key\":70,\"ctrl\":false,\"shift\":false}]"
+        assert (try std.sys.Fs.write_atomic("$dir/keys.json", old)).is_ok()
+        let a = App { data: dir.clone() }
+        a.keys_read()
+        assert a.keys.now(9).key == 76 && a.keys.now(70).key == 0 && a.keys.find(ctrl_key(85)) == .Some(20) && a.keys.find(Chord { key: 90, ctrl: true, shift: true }) == .Some(20)
+        assert a.keys.now(0).key == 0
+        a.keys.wait = .Some(0)
+        assert a.key_taken(Chord { key: 66, alt: true })
+        assert ((try std.sys.Fs.read_text("$dir/keys.json")).ok() ?? "") == old
+        let b = App { data: dir.clone() }
+        b.keys_read()
+        assert b.key_text(0) == "Option B" && b.keys.now(9).key == 76 && b.keys.spring
+        // Two lines with one key, a set that is not there, a key that is never free.
+        b.keys.take(KeyFile { set: 77, own: [OwnKeys { act: 3, a: plain_key(81) }, OwnKeys { act: 4, a: plain_key(81), b: plain_key(13) }, OwnKeys { act: 3, a: plain_key(82) }, OwnKeys { act: 18, a: plain_key(82) }] })
+        assert b.keys.set == 0 && b.keys.own.len() == 2 && b.keys.now(3).key == 81 && b.keys.now(4).key == 0
+        let _ = try std.sys.Fs.write_atomic("$dir/keys2.json", "not this")
+        b.keys = Keys {}
+        b.keys_read()
+        assert b.keys.own.len() == 0
+        let _ = try std.sys.Fs.remove("$dir/keys2.json")
+        let _ = try std.sys.Fs.remove("$dir/keys.json")
+    }
+}
+test "the sets of other programs have no key twice, and name lines that are there" {
+    for set in 1..KEY_SETS.len() {
+        let v = keys_in(set)
+        assert v.len() > 5
+        for i in 0..v.len() {
+            assert v[i].act < KEY_LIST.len() && !key_of(v[i].act).1.fixed && v[i].a.key > 0 && !never_free(v[i].a.key)
+            for j in 0..i { assert v[i].act != v[j].act && !v[i].a.is(v[j].a) }
+        }
+        let k = Keys { set: set, from: keys_in(set) }
+        // No line that came with the app shares a key with one of the set.
+        for i in 0..KEY_LIST.len() { let c = k.now(i)
+            if c.key > 0 && !key_of(i).1.fixed { assert k.find(c) == .Some(i) || i == K_NUMBERS } }
+    }
+    let p = Keys { set: 1, from: keys_in(1) }
+    assert p.find(ctrl_key(68)) == .Some(81) && p.find(ctrl_key(74)) == .Some(24) && p.find(plain_key(70)) == .Some(17)
+    // One's own key is stronger than that of the set.
+    p.put(0, false, plain_key(70))
+    assert p.find(plain_key(70)) == .Some(0) && p.now(17).key == 0
 }

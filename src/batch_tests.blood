@@ -1,0 +1,201 @@
+namespace drawslop
+
+/// Rounds of the app, as `rounds` does them, until this is over. `most`: no more than so many.
+fn batch_out(mut a: App, most: u64) -> u64 needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let n: u64 = 0
+    while (a.outing.on || a.opening || a.job.on || a.out_go > 0) && n < most {
+        n += 1
+        a.now += 16.0
+        a.build_ui()
+        draw(mut a)
+        a.batch_step()
+        by_hand(mut a)
+        a.arrive_step(1.0e9)
+    }
+    n
+}
+fn bytes_in(path: str) -> Vec<u8> needs { std.sys.Fs } { (try std.sys.Fs.read(path)).ok() ?? [] }
+/// Three drawings of filled shapes on the home page, each another one, and a fourth that is open.
+fn stock(name: str) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = desk_of(name)
+    a.w = 1200.0
+    a.h = 800.0
+    a.now = 10000.0
+    a.presets = presets()
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    for i in 0..4u64 {
+        for k in 0..=i { let _ = a.add(Shape { paths: [poly_path([pt(20.0 + k.to_f32() * 60.0, 30.0), pt(70.0 + k.to_f32() * 60.0, 40.0), pt(50.0, 200.0)])], fill: true, stroke: false, fc: rgb(0x3366aa) }) }
+        a.changed = true
+        a.kept_as = ["Harbour", "Sea", "Tree", "Mine"][i].clone()
+        let _ = a.set_aside()
+        if i < 3 { a.start_new() }
+    }
+    a.autosave()
+    a.scribe.there = true
+    a.go_home()
+    by_hand(mut a)
+    a
+}
+test "each file of an export of many is the one you get of that drawing alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stock("batch")
+        for k in [OUT_SVG, OUT_PDF, OUT_AI, OUT_SLOP] {
+            let set = ExportSet { kind: k, look: LOOK_QUICK, twin: false }
+            let _ = try std.sys.Fs.remove("${a.data}/export.json")
+            a.batch_start(["Harbour", "Sea", "Tree"], [], set, 0.0, "${a.data}/out $k", false)
+            assert a.outing.on && batch_out(mut a, 4000) < 4000 && a.job.done == "3 drawings exported" && !there("${a.data}/export.json")
+            a.job = SvgJob {}
+            for n in ["Harbour", "Sea", "Tree"] {
+                let b = App { data: a.data.clone(), w: a.w, h: a.h, now: 10000.0, wall: a.wall }
+                b.presets = presets()
+                b.font = a.font.clone()
+                b.sync_dirty()
+                b.reset()
+                b.open_past(n)
+                let _ = batch_out(mut b, 400)
+                b.out = set
+                b.errand.to = "${a.data}/alone.${OUT_ENDS[k]}"
+                let _ = try std.sys.Fs.remove(b.errand.to)
+                b.out_go = 1
+                assert batch_out(mut b, 4000) < 4000
+                let one = bytes_in(b.errand.to)
+                assert one.len() > 100 && one == bytes_in("${a.data}/out $k/$n.${OUT_ENDS[k]}")
+            }
+        }
+        // And afterwards the open one is there, with its name, and what is chosen for a single export is as it was.
+        assert a.kept_as == "Mine" && strokes(a) == 4 && !a.stale() && a.out.kind == ExportSet {}.kind
+    }
+}
+test "the drawing that is open comes back as it was: its latest strokes, its layer, its view and its file elsewhere" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stock("batchback")
+        a.new_layer("Two")
+        a.new_layer("Three")
+        a.cur = 1
+        let _ = a.add(Shape { paths: [poly_path([pt(1.0, 1.0), pt(90.0, 5.0), pt(50.0, 50.0)])], fill: true, stroke: false })
+        a.changed = true
+        a.path = "${a.data}/Elsewhere.slop"
+        a.path_at = 77
+        a.path_off = true
+        a.zoom = 3.0
+        a.rot = 0.4
+        a.pan = pt(12.0, 34.0)
+        let was = a.encode(true)
+        a.batch_start(["Sea", "Mine", "Harbour"], [], ExportSet { kind: OUT_SLOP }, 0.0, "${a.data}/out", false)
+        let kept = bytes_in("${a.data}/autosave.slop")
+        let shelf: Vec<Vec<u8>> = []
+        for n in ["Harbour", "Sea", "Tree", "Mine"] { shelf.push(bytes_in(a.file_of(n, false))) }
+        let n: u64 = 0
+        while a.outing.on {
+            let _ = batch_out(mut a, 1)
+            // At every moment the autosave is the drawing that was open: that is what the next start opens with.
+            a.autosave()
+            a.autosave_soon()
+            assert !a.save_due() && !a.save_overdue() && !a.look_take() && bytes_in("${a.data}/autosave.slop") == kept
+            n += 1
+            assert n < 4000
+        }
+        let _ = batch_out(mut a, 100)
+        assert a.encode(true) == was && a.cur == 1 && a.kept_as == "Mine" && a.path == "${a.data}/Elsewhere.slop" && a.path_at == 77 && a.path_off
+        assert a.zoom == 3.0 && a.rot == 0.4 && a.pan.x == 12.0 && !a.stale()
+        // Not one of the drawings was written again.
+        for i in 0..4u64 { assert bytes_in(a.file_of(["Harbour", "Sea", "Tree", "Mine"][i], false)) == shelf[i] }
+        let b = App {}
+        b.sync_dirty()
+        assert b.load_text(drawn_text("${a.data}/out/Mine.slop") ?? "") && b.doc.layers.len() == 3
+    }
+}
+test "an empty canvas that was open comes back with its size, and no drawing comes of it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stock("batchempty")
+        a.leave_home()
+        a.start_new()
+        a.doc.w = 777.0
+        a.doc.h = 333.0
+        a.go_home()
+        a.batch_start(["Sea"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        let _ = batch_out(mut a, 4000)
+        assert !a.outing.on && a.doc.w == 777.0 && a.doc.h == 333.0 && a.is_empty() && a.kept_as.is_empty() && a.names_in(false).len() == 4 && there("${a.data}/out/Sea.svg")
+    }
+}
+test "one that can't be read does not stop the others, and is named" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for threads in [true, false] {
+            let a = stock("batchbad")
+            a.scribe.there = threads
+            let junk = "{\"v\":1,\"doc\":{\"lay"
+            let _ = try std.sys.write_text(a.file_of("Broken", false), junk)
+            a.batch_start(["Harbour", "Broken", "Gone", "Sea"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+            let _ = batch_out(mut a, 4000)
+            assert !a.outing.on && a.job.done == "2 drawings exported" && a.job.more.contains("2 could not be read: Broken, Gone") && a.home.on
+            assert a.kept_as == "Mine" && strokes(a) == 4 && told_same(a.file_of("Broken", false), junk) && there("${a.data}/out/Sea.svg")
+        }
+    }
+}
+fn told_same(path: str, t: str) -> bool needs { std.sys.Fs } { ((try std.sys.Fs.read_text(path)).ok() ?? "") == t }
+test "Cancel stops it, keeps what was made, and brings the open drawing back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stock("batchstop")
+        a.batch_start(["Harbour", "Sea", "Tree"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        while a.outing.made.len() == 0 { let _ = batch_out(mut a, 1) }
+        // A tap beside the button does nothing at all.
+        assert a.event(Ev { kind: 1, x: 5.0, y: 5.0 }) == false && !a.outing.halt && a.drag == .None
+        a.build_ui()
+        let z = a.outing.stop
+        assert z.w > 40.0
+        let _ = a.event(Ev { kind: 1, x: z.x + 9.0, y: z.y + 9.0 })
+        let _ = a.event(Ev { kind: 3, x: z.x + 9.0, y: z.y + 9.0 })
+        assert a.outing.halt
+        let _ = batch_out(mut a, 4000)
+        assert !a.outing.on && a.kept_as == "Mine" && strokes(a) == 4 && a.job.more.starts_with("Stopped") && there("${a.data}/out/Harbour.svg") && !there("${a.data}/out/Tree.svg")
+    }
+}
+test "files that are there are never written over, and names that differ only in capitals stay apart" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stock("batchnames")
+        let _ = try std.sys.Fs.make_dir_all("${a.data}/out")
+        let _ = try std.sys.write_text("${a.data}/out/Sea.svg", "mine")
+        let _ = try std.sys.Fs.write_atomic(a.file_of("sea", false), bytes_in(a.file_of("Tree", false)))
+        let _ = try std.sys.Fs.write_atomic(a.file_of("harbour", false), bytes_in(a.file_of("Tree", false)))
+        a.batch_start(["Sea", "Harbour", "harbour"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        let _ = batch_out(mut a, 4000)
+        assert told_same("${a.data}/out/Sea.svg", "mine") && there("${a.data}/out/Sea 2.svg") && there("${a.data}/out/Harbour.svg") && there("${a.data}/out/harbour 2.svg") && !there("${a.data}/out/harbour.svg") && a.job.done == "3 drawings exported"
+        // Drawings from different folders go in real folders.
+        a.job = SvgJob {}
+        a.batch_start(["Sea", "sea", "Harbour"], ["Water", "Blue", ""], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        let _ = batch_out(mut a, 4000)
+        assert there("${a.data}/out/Water/Sea.svg") && there("${a.data}/out/Blue/sea.svg") && there("${a.data}/out/Harbour 2.svg") && told_same("${a.data}/out/Sea.svg", "mine")
+    }
+}
+test "with a full disk nothing is exported, that is said, and every drawing is whole" {
+    provide { Host, std.sim.SimDisk, std.sys.SimFs, std.tasks.PoolTasks } {
+        let a = stock("batchfull")
+        let was: Vec<Vec<u8>> = []
+        for n in ["Harbour", "Sea", "Tree", "Mine"] { was.push(bytes_in(a.file_of(n, false))) }
+        let _ = try std.sys.Fs.make_dir_all("${a.data}/out")
+        // Full from the first file on.
+        a.batch_start(["Harbour", "Sea"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1 })
+        let _ = batch_out(mut a, 4000)
+        assert !a.outing.on && a.job.done == "Nothing was exported" && a.job.more.contains("no space left") && a.kept_as == "Mine" && strokes(a) == 4
+        a.job = SvgJob {}
+        // Full before it began, with strokes that are nowhere yet: then it does not begin.
+        let _ = a.add(Shape { paths: [poly_path([pt(1.0, 1.0), pt(90.0, 5.0), pt(50.0, 50.0)])], fill: true, stroke: false })
+        a.changed = true
+        a.batch_start(["Harbour"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        assert !a.outing.on && strokes(a) == 5 && !a.toast.is_empty()
+        for i in 0..4u64 { assert bytes_in(a.file_of(["Harbour", "Sea", "Tree", "Mine"][i], false)) == was[i] }
+    }
+}
+test "the back button stops an export of many, and does not leave the app" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stock("batchkey")
+        a.batch_start(["Harbour", "Sea"], [], ExportSet { kind: OUT_SVG, how: 3 }, 0.0, "${a.data}/out", false)
+        let _ = a.event(Ev { kind: 5, key: K_BACK })
+        assert a.outing.halt && a.home.on
+        let _ = batch_out(mut a, 4000)
+        assert a.job.done == "Nothing was exported" && a.home.on && a.kept_as == "Mine"
+    }
+}

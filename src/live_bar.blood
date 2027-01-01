@@ -1,0 +1,386 @@
+/// The bar of a live group, and its handles on the page: the line of a mirror, the middle of a ring, the steps of a grid, how wide an outline is, how many steps lie between two shapes.
+/// It stands in the place of the bars of the selection, as that of a gradient does.
+namespace drawslop
+
+fn App.live_open(mut a: App, id: u64, at: u64) {
+    a.grad_close()
+    a.bend = Bend {}
+    a.lives.on = true
+    a.lives.id = id
+    a.lives.at = at
+    a.lives.hold = 99
+    a.pop = .None
+    a.studio = false
+    a.frames = 3
+}
+fn App.live_shut(mut a: App) {
+    a.live_ink_back()
+    a.lives.on = false
+    a.lives.hold = 99
+    a.lives.mine.clear()
+    a.lives.base.clear()
+}
+/// The colour that was in hand before the bar took one.
+fn App.live_ink_back(mut a: App) {
+    if !a.lives.tinting { return }
+    a.lives.tinting = false
+    let c = a.lives.was
+    a.set_col(c)
+}
+/// The word in the row above the selection bar.
+pub fn App.live_word(a: App) -> Option<(u64, str)> {
+    let q = a.live_group() ?? return .None
+    let v: view Vec<Live> = a.doc.layers[q.0].groups[q.1].live
+    .Some((623000, if v.len() > 1 { "Live parts" } else { live_name(v[0]) }))
+}
+fn live_name(q: Live) -> str { match q.kind { L_MIRROR => "Mirror", L_RING => "Ring", L_GRID => "Grid", L_EDGE => "Outline", _ => "Blend" } }
+/// With a number when there are more of that name.
+fn tab_name(v: Vec<Live>, k: u64) -> str {
+    let all: u64 = 0
+    let me: u64 = 0
+    for i in 0..v.len() { if live_name(v[i]) == live_name(v[k]) {
+        all += 1
+        if i <= k { me += 1 }
+    } }
+    if all > 1 { "${live_name(v[k])} $me" } else { live_name(v[k]) }
+}
+/// The group the bar is for.
+fn App.live_here(a: App) -> Option<(u64, u64)> {
+    if !a.lives.on { return .None }
+    let q = a.group_at(a.lives.id) ?? return .None
+    if a.lives.at < a.doc.layers[q.0].groups[q.1].live.len() { .Some(q) } else { .None }
+}
+fn App.live_ways_now(a: App, l: u64, g: u64) -> Option<Vec<Frame3>> { if a.lives.due && a.lives.id == a.doc.layers[l].groups[g].id { .Some(a.lives.ways.clone()) } else { a.live_ways(l, g) } }
+/// What lies there before part `at` of the recipe is done.
+fn App.live_before(a: App, l: u64, g: u64, at: u64) -> Vec<u64> {
+    let k: view Group = a.doc.layers[l].groups[g]
+    let v: Vec<Live> = []
+    for i in at..k.live.len() { v.push(k.live[i]) }
+    let o: Vec<u64> = []
+    for i in k.items { if !made_by(a.pool[i].sh, v) { o.push(i) } }
+    o
+}
+/// Puts a changed part of the recipe to work. Many shapes wait until the hand lets go.
+fn App.live_set(mut a: App, q: Live, way: Option<Frame3>) needs { Host, std.tasks.Tasks } {
+    let (l, g) = a.live_here() ?? return
+    let ways = a.live_ways_now(l, g) ?? return
+    if !a.styling {
+        a.mark()
+        a.styling = true
+    }
+    let at = a.lives.at
+    if way is .Some(w) { ways[at] = w }
+    a.doc.layers[l].groups[g].live[at] = q
+    a.live_follow(l, g, ways)
+}
+fn App.live_follow(mut a: App, l: u64, g: u64, ways: Vec<Frame3>) needs { Host, std.tasks.Tasks } {
+    let old = a.live_copies(l, g)
+    let n = live_count(a.live_firsts(l, g).len(), a.doc.layers[l].groups[g].live)
+    let wait = (a.down || a.drag == .Live) && (n > LIVE_LIGHT || a.points_of(old) * n / (old.len() + 1) > LIVE_POINTS)
+    a.lives.ways = ways.clone()
+    a.lives.due = wait
+    a.changed = true
+    if !wait && !a.live_again(l, g, ways) { a.live_drop(l, g, "That can't be made") }
+}
+/// Mirror, Ring or Grid instead of what it was.
+fn App.live_kind(mut a: App, kind: u64) needs { Host, std.tasks.Tasks } {
+    let (l, g) = a.live_here() ?? return
+    let q = a.doc.layers[l].groups[g].live[a.lives.at]
+    let n: u64 = match kind { L_RING => 6, L_GRID => 3, _ => 2 }
+    let sel = a.sel.clone()
+    a.sel = a.live_before(l, g, a.lives.at)
+    let w = a.live_way(kind, n)
+    a.sel = move sel
+    a.styling = false
+    a.live_set(Live { kind: kind, n: n, m: n, ..q }, .Some(w))
+    a.styling = false
+}
+
+// ---- On the page
+/// The handles, by number.
+fn App.live_grips(a: App) -> Vec<(u64, P)> {
+    let v: Vec<(u64, P)> = []
+    let (l, g) = a.live_here() ?? return v
+    let ways = a.live_ways_now(l, g) ?? return v
+    let q = a.doc.layers[l].groups[g].live[a.lives.at]
+    let w = ways[a.lives.at]
+    match q.kind {
+        L_MIRROR => {
+            v.push((0, w.a))
+            v.push((1, w.b))
+            v.push((2, w.a.mix(w.b, 0.5)))
+        }
+        L_RING => {
+            v.push((0, w.a))
+            v.push((1, a.live_mid(l, g, w)))
+        }
+        L_GRID => {
+            let c = a.live_mid(l, g, w)
+            if q.n > 1 { v.push((1, c.add(w.b.sub(w.a)))) }
+            if q.m > 1 { v.push((2, c.add(w.c.sub(w.a)))) }
+        }
+        _ => {}
+    }
+    v
+}
+/// The middle of what the part of the recipe in the bar begins with.
+fn App.live_mid(a: App, l: u64, g: u64, w: Frame3) -> P {
+    let v: Vec<LiveBit> = []
+    for i in a.live_before(l, g, a.lives.at) { v.push(LiveBit { sh: a.pool[i].sh.clone() }) }
+    if w.scale() > 0.0 { w.outer(middle_in(v, w)) } else { w.a }
+}
+/// The pen comes down while the handles are out. True when it took one.
+pub fn App.live_press(mut a: App, p: P) -> bool {
+    if a.live_here().is_none() { return false }
+    let near = 22.0 * a.px() * a.dpi
+    let best = 99u64
+    for q in a.live_grips() { if q.1.dist(p) < near {
+        near = q.1.dist(p)
+        best = q.0
+        a.lives.off = q.1.sub(p)
+    } }
+    if best == 99 || a.sel_shut() { return false }
+    a.lives.hold = best
+    a.lives.mine.clear()
+    a.drag = .Live
+    true
+}
+/// Nearly upright or level is upright or level.
+fn squarely(v: P, steps: bool) -> P {
+    let g = std.f32.atan2(v.y, v.x)
+    let step: f32 = if steps { 0.2617994 } else { 1.5707963 }
+    let k = std.f32.round(g / step) * step
+    if steps || std.f32.abs(g - k) < 0.045 { pt(std.f32.cos(k), std.f32.sin(k)).mul(v.len()) } else { v }
+}
+pub fn App.live_move(mut a: App, p0: P) needs { Host, std.tasks.Tasks } {
+    let (l, g) = a.live_here() ?? return
+    let ways = a.live_ways_now(l, g) ?? return
+    let q = a.doc.layers[l].groups[g].live[a.lives.at]
+    let w = ways[a.lives.at]
+    let p = p0.add(a.lives.off)
+    if !a.moved && a.screen(p0).dist(a.screen(a.from)) < 3.0 * a.dpi { return }
+    let even = a.shift || a.circle
+    if q.kind == L_RING && a.lives.hold == 1 { return a.live_pull(l, g, p0) }
+    if !a.moved {
+        a.mark()
+        a.moved = true
+    }
+    a.styling = true
+    match q.kind {
+        L_MIRROR => {
+            if a.lives.hold == 2 {
+                let d = p.sub(w.a.mix(w.b, 0.5))
+                w = Frame3 { a: w.a.add(d), b: w.b.add(d), c: w.c.add(d) }
+            } else {
+                let stay = if a.lives.hold == 0 { w.b } else { w.a }
+                let d = squarely(p.sub(stay), even)
+                if d.len() < 1.0 { return }
+                let (x, y) = if a.lives.hold == 0 { (stay.add(d), stay) } else { (stay, stay.add(d)) }
+                // Set by hand it is a true mirror again, however the whole was stretched before.
+                w = Frame3 { a: x, b: y, c: x.add(y.sub(x).perp()) }
+            }
+        }
+        L_RING => {
+            let d = p.sub(w.a)
+            w = Frame3 { a: p, b: w.b.add(d), c: w.c.add(d) }
+        }
+        _ => {
+            let from = a.live_mid(l, g, w)
+            let d = squarely(p.sub(from), even)
+            if d.len() < 0.5 { return }
+            let n = if a.lives.hold == 1 { Frame3 { b: w.a.add(d), ..w } } else { Frame3 { c: w.a.add(d), ..w } }
+            // Never on one line: then it has no two sides any more.
+            if std.f32.abs(n.b.sub(n.a).cross(n.c.sub(n.a))) < 0.02 * n.b.dist(n.a) * n.c.dist(n.a) { return }
+            w = n
+        }
+    }
+    ways[a.lives.at] = w
+    a.live_follow(l, g, ways)
+}
+/// Pulls what was drawn away from the middle of its ring, or round it.
+fn App.live_pull(mut a: App, l: u64, g: u64, p: P) needs { Host, std.tasks.Tasks } {
+    if !a.moved {
+        let v = a.live_firsts(l, g)
+        let sel = a.sel.clone()
+        a.lives.base.clear()
+        for i in v { a.lives.base.push(a.pool[i].sh.clone()) }
+        a.sel = v.clone()
+        a.edit_sel()
+        a.lives.mine = a.sel.clone()
+        let now = a.ticked(v)
+        sel.retain { i => i >= now.len() || !now[i] }
+        sel.append_copy(a.lives.mine)
+        a.sel = move sel
+        a.moved = true
+        a.styling = true
+    }
+    // A step back in the middle of it took them away.
+    for i in a.lives.mine { if a.layer_of(i).is_none() { return } }
+    if a.lives.mine.len() != a.lives.base.len() || a.lives.mine.len() == 0 { return }
+    let ways = a.live_ways_now(l, g) ?? return
+    let d = p.sub(a.from)
+    let ids = a.lives.mine.clone()
+    for k in 0..ids.len() {
+        let s = a.lives.base[k].clone()
+        s.map(Mat.shift(d.x, d.y))
+        a.pool[ids[k]].sh = move s
+    }
+    a.rebuild_all(ids)
+    a.soil(l)
+    a.live_follow(l, g, ways)
+}
+pub fn App.live_let_go(mut a: App) {
+    a.lives.hold = 99
+    a.lives.mine.clear()
+    a.lives.base.clear()
+    a.styling = false
+}
+fn App.live_line(mut a: App, x: P, y: P) {
+    let c = a.theme().on
+    a.line(x, y, 3.4 * a.dpi, Col { a: 0.3 })
+    a.line(x, y, 1.8 * a.dpi, c)
+}
+pub fn App.live_overlay(mut a: App) {
+    let (l, g) = a.live_here() ?? return
+    let ways = a.live_ways_now(l, g) ?? return
+    let q = a.doc.layers[l].groups[g].live[a.lives.at]
+    let w = ways[a.lives.at]
+    let d = a.dpi
+    let m = a.view()
+    let c = a.theme().on
+    let white = rgb(0xffffff)
+    if a.drag != .None && a.drag != .Ui && a.drag != .Live { return }
+    let v = a.live_grips()
+    match q.kind {
+        L_MIRROR => a.live_line(m.apply(w.a), m.apply(w.b))
+        L_RING => if v.len() > 1 { a.live_line(m.apply(w.a), m.apply(v[1].1)) }
+        L_GRID => {
+            let o = m.apply(a.live_mid(l, g, w))
+            for z in v { a.live_line(o, m.apply(z.1)) }
+            a.dot(o, 4.0 * d, c)
+        }
+        _ => {}
+    }
+    for z in v {
+        let p = m.apply(z.1)
+        a.dot(p, 10.0 * d, Col { a: 0.3 })
+        a.dot(p, 8.5 * d, if a.lives.hold == z.0 { white } else { c })
+        a.dot(p, 6.0 * d, if a.lives.hold == z.0 { c } else { white })
+    }
+}
+
+// ---- The bar
+/// Every picture: a colour chosen in the Colour panel goes to the outline in the bar.
+fn App.live_tint(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.lives.tinting { return }
+    if a.pop != .Color { return a.live_ink_back() }
+    let (l, g) = a.live_here() ?? return
+    let q = a.doc.layers[l].groups[g].live[a.lives.at]
+    if q.kind != L_EDGE { return a.live_ink_back() }
+    if a.col.pack() == a.lives.seen.pack() { return }
+    a.lives.seen = a.col
+    let c = Col { a: 1.0, ..a.col }
+    a.live_set(Live { col: c, ..q }, .None)
+    if !a.down { a.styling = false }
+}
+pub fn App.live_bar(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.drag != .None && a.drag != .Ui { return }
+    let (l, g) = a.live_here() ?? return
+    let v = a.doc.layers[l].groups[g].live.clone()
+    let q = v[a.lives.at]
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(560.0 * d, a.bar_most())
+    let tabs = v.len() > 1
+    let top = if tabs { 44.0 * d } else { 0.0 }
+    let h = 154.0 * d + top
+    let x = a.bar_x(w)
+    // Out of the way of the Colour panel, where there is room for both.
+    if a.pop == .Color && a.w > 1000.0 * d { x = 62.0 * d }
+    let y = a.h - h - 14.0 * d
+    a.panel(x, y, w, h)
+    a.bar_top(y)
+    let ix = x + 16.0 * d
+    let iw = w - 32.0 * d
+    if tabs {
+        // In the order they are done.
+        let bw = fmin(iw / v.len().to_f32(), 104.0 * d)
+        for k in 0..v.len() { if a.btn(623010 + k, ix + bw * k.to_f32(), y + 10.0 * d, bw - 6.0 * d, 34.0 * d, a.fitted(1, tab_name(v, k), bw - 14.0 * d), k == a.lives.at) && k != a.lives.at {
+            a.live_ink_back()
+            a.lives.at = k
+            return
+        } }
+    }
+    let ry = y + 12.0 * d + top
+    if a.icon_btn(623001, I_CLOSE, ix + iw - 20.0 * d, ry + 18.0 * d, 40.0 * d, false, true) { return a.live_shut() }
+    let sy = ry + 42.0 * d
+    let half = (iw - 24.0 * d) * 0.5
+    if q.repeats() {
+        let names: [str; 3] = ["Mirror", "Ring", "Grid"]
+        let bw = fmin((iw - 50.0 * d) / 3.0, 110.0 * d)
+        for i in 0..3u64 { if a.btn(623020 + i, ix + i.to_f32() * bw, ry, bw - 6.0 * d, 36.0 * d, names[i], q.kind == i + 1) && q.kind != i + 1 { return a.live_kind(i + 1) } }
+    } else { a.text(2, ix, ry + 18.0 * d, if q.kind == L_EDGE { "Outline" } else { "Steps between two" }, t.ink) }
+    // As many as still fit in one group: how many shapes there would be for each one of these.
+    let all = live_count(a.live_firsts(l, g).len(), v)
+    match q.kind {
+        L_MIRROR => a.text(0, ix, sy + 20.0 * d, a.fitted(0, "Drag the line to where the mirror stands", iw), t.dim)
+        L_RING => {
+            let n = a.live_number(623030, ix, sy, half, "Copies", q.n, 2, live_room(all, q.n, 60))
+            if n != q.n { return a.live_set(Live { n: n, ..q }, .None) }
+            if a.switch(623033, ix + half + 24.0 * d, sy + 6.0 * d, half, "Keep upright", q.upright) {
+                a.styling = false
+                a.live_set(Live { upright: !q.upright, ..q }, .None)
+                a.styling = false
+                return
+            }
+        }
+        L_GRID => {
+            let n = a.live_number(623031, ix, sy, half, "Across", q.n, 1, live_room(all, q.n, 30))
+            let m = a.live_number(623032, ix + half + 24.0 * d, sy, half, "Down", q.m, 1, live_room(all, q.m, 30))
+            if n != q.n || m != q.m { return a.live_set(Live { n: n, m: m, ..q }, .None) }
+        }
+        L_EDGE => {
+            let ways = a.live_ways_now(l, g) ?? return
+            let k = fmax(ways[a.lives.at].scale(), 0.0001)
+            let now = q.grow * k
+            let to = a.slider(623034, ix, sy, iw - 226.0 * d, "Width", now, 0.5, fmax(120.0, now), 2.0, 1)
+            if to != now { return a.live_set(Live { grow: fmax(std.f32.round(to * 2.0) * 0.5, 0.5) / k, ..q }, .None) }
+            let cx = ix + iw - 206.0 * d
+            if a.btn(623035, cx, sy + 3.0 * d, 92.0 * d, 36.0 * d, "Colour", a.lives.tinting) {
+                if a.lives.tinting { a.pop = .None } else {
+                    a.lives.tinting = true
+                    a.lives.was = a.col
+                    a.second = false
+                    a.set_col(q.col)
+                    a.lives.seen = a.col
+                    a.pop = .Color
+                }
+                return
+            }
+            if a.btn(623036, cx + 98.0 * d, sy + 3.0 * d, 108.0 * d, 36.0 * d, "Add another", false) {
+                a.live_ink_back()
+                return a.live_edge()
+            }
+        }
+        _ => {
+            let n = a.live_number(623037, ix, sy, half, "Steps", q.n, 1, 200)
+            if n != q.n { return a.live_set(Live { n: n, ..q }, .None) }
+            let e = a.slider(623038, ix + half + 24.0 * d, sy, half, "Closer to", q.ease, -1.0, 1.0, 1.0, 99)
+            if std.f32.abs(e) < 0.06 { e = 0.0 }
+            if e != q.ease { return a.live_set(Live { ease: e, ..q }, .None) }
+        }
+    }
+    let by = y + h - 46.0 * d
+    if a.btn(623039, ix, by, 92.0 * d, 34.0 * d, "Remove", false) {
+        a.live_ink_back()
+        return a.live_less(a.lives.at)
+    }
+    if a.btn(623040, ix + 98.0 * d, by, 150.0 * d, 34.0 * d, "Turn into shapes", false) { a.live_bake() }
+}
+fn live_room(all: u64, now: u64, most: u64) -> u64 { clampu(LIVE_MOST * clampu(now, 1, 200) / clampu(all, 1, 1000000), 2, most) }
+/// A slider for a number of things.
+fn App.live_number(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, v: u64, lo: u64, hi: u64) -> u64 {
+    let top = fmax(hi.to_f32(), v.to_f32())
+    let r = a.slider(id, x, y, w, s, v.to_f32(), lo.to_f32(), top, if top > 40.0 { 2.0 } else { 1.0 }, 3)
+    clampu(std.f32.round(r).to_u64(), lo, hi)
+}

@@ -1,0 +1,304 @@
+namespace drawslop
+
+fn live_desk(v: Vec<Shape>) -> App needs { Host } {
+    let a = App { w: 1200.0, h: 800.0 }
+    a.presets = presets()
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.doc = Doc { w: 1000.0, h: 800.0 }
+    a.new_layer("One")
+    for s in v { a.doc.layers[0].items.push(a.alloc(s.clone())) }
+    a.undo.clear()
+    a.tool = .Select
+    a.now = 10000.0
+    a.sel = a.doc.layers[0].items.clone()
+    a.fit_view()
+    a
+}
+/// A fill with a side that is not like the others, so that turning and mirroring show.
+fn pennant(x: f32, y: f32) -> Shape { Shape { fill: true, stroke: false, fc: Col { r: 0.8 }, paths: [poly_path([pt(x, y), pt(x + 40.0, y), pt(x + 40.0, y + 60.0), pt(x, y + 20.0)])] } }
+fn live_settle(mut a: App) needs { Host, std.tasks.Tasks } {
+    a.tie_step()
+    if a.live_step() {
+        a.tie_step()
+        a.live_note_all()
+    }
+}
+fn first_nodes(a: App, ids: Vec<u64>) -> Vec<P> {
+    let v: Vec<P> = []
+    for i in ids { v.push(a.pool[i].sh.paths[0].a[0].p) }
+    v
+}
+fn lies_at(p: P, x: f32, y: f32) -> bool { p.dist(pt(x, y)) < 0.05 }
+/// What is made is what its recipe says, from what is drawn now.
+fn live_true(a: App) -> bool {
+    for l in 0..a.doc.layers.len() { for g in 0..a.doc.layers[l].groups.len() {
+        if a.doc.layers[l].groups[g].live.len() == 0 { continue }
+        let .Some(w) = a.live_ways(l, g) else { return false }
+        let fs: Vec<Shape> = []
+        for i in a.live_firsts(l, g) { fs.push(a.pool[i].sh.clone()) }
+        let t = TieNos { top: 90000 }
+        let .Some(v) = live_made(fs, a.doc.layers[l].groups[g].live, w, mut t) else { return false }
+        let it = a.doc.layers[l].groups[g].items.clone()
+        if v.len() != it.len() { return false }
+        for k in 0..v.len() { if !looks_like(v[k].sh, a.pool[it[k]].sh) { return false } }
+    } }
+    sound(a)
+}
+test "a mirror picture follows what is drawn, in the same step to undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0)])
+        a.live_repeat()
+        live_settle(mut a)
+        assert a.undo.len() == 1 && a.doc.layers[0].items.len() == 2 && a.lives.on && a.sel.len() == 2 && live_true(a)
+        // Beside it: the line is on the right side of the box.
+        let c = a.live_copies(0, 0)
+        assert c.len() == 1 && lies_at(a.pool[c[0]].sh.paths[0].a[0].p, 280.0, 200.0)
+        // What is drawn moves by itself.
+        let id = a.live_firsts(0, 0)[0]
+        assert a.go_inside(c[0]) && a.sel == [id]
+        a.map_sel(Mat.shift(-30.0, 10.0))
+        live_settle(mut a)
+        c = a.live_copies(0, 0)
+        assert a.undo.len() == 2 && lies_at(a.pool[c[0]].sh.paths[0].a[0].p, 310.0, 210.0) && live_true(a)
+        a.do_undo()
+        live_settle(mut a)
+        assert lies_at(a.pool[a.live_copies(0, 0)[0]].sh.paths[0].a[0].p, 280.0, 200.0) && live_true(a)
+        a.do_redo()
+        live_settle(mut a)
+        assert lies_at(a.pool[a.live_copies(0, 0)[0]].sh.paths[0].a[0].p, 310.0, 210.0) && live_true(a)
+        a.do_undo()
+        a.do_undo()
+        live_settle(mut a)
+        assert a.doc.layers[0].items.len() == 1 && a.doc.layers[0].groups.len() == 0 && !a.lives.on
+    }
+}
+test "moved, turned, stretched and flipped as a whole it stays what it is, and goes on from there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for kind in 1..4u64 {
+            let a = live_desk([pennant(200.0, 200.0)])
+            a.live_repeat()
+            live_settle(mut a)
+            if kind > 1 { a.live_kind(kind) }
+            live_settle(mut a)
+            let n = a.doc.layers[0].items.len()
+            assert n == [0u64, 2, 6, 9][kind] && live_true(a)
+            for m in [Mat.shift(37.0, -12.0), Mat.turn_at(pt(300.0, 300.0), 0.7), Mat.scale_at(pt(100.0, 100.0), 1.7, 0.6), Mat.scale_at(pt(250.0, 250.0), -1.0, 1.0)] {
+                a.map_sel(m)
+                let ids = a.doc.layers[0].items.clone()
+                live_settle(mut a)
+                // Nothing had to be made again.
+                assert a.doc.layers[0].items == ids && a.doc.layers[0].groups[0].live.len() == 1 && live_true(a)
+            }
+            // Then a change of what was drawn is in every copy.
+            let id = a.live_firsts(0, 0)[0]
+            assert a.go_inside(id)
+            a.edit_sel()
+            a.pool[a.sel[0]].sh.fc = Col { b: 1.0 }
+            a.refresh_sel()
+            live_settle(mut a)
+            assert a.doc.layers[0].items.len() == n && live_true(a)
+            for i in a.doc.layers[0].items { assert a.pool[i].sh.fc.b == 1.0 }
+        }
+    }
+}
+test "a ring turns its copies along, or keeps them upright" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0)])
+        a.live_repeat()
+        a.live_kind(L_RING)
+        live_settle(mut a)
+        let q = a.doc.layers[0].groups[0].live[0]
+        let w = (a.live_ways(0, 0) ?? [])[0]
+        a.live_set(Live { n: 4, ..q }, .None)
+        a.styling = false
+        live_settle(mut a)
+        assert a.doc.layers[0].items.len() == 4 && live_true(a)
+        for i in a.doc.layers[0].items { assert std.f32.abs(a.pool[i].sh.paths[0].a[0].p.dist(w.a) - pt(200.0, 200.0).dist(w.a)) < 0.05 }
+        a.live_set(Live { n: 4, upright: true, ..q }, .None)
+        a.styling = false
+        live_settle(mut a)
+        for i in a.doc.layers[0].items {
+            let v = a.pool[i].sh.paths[0].a.clone()
+            assert lies_at(v[1].p.sub(v[0].p), 40.0, 0.0) && lies_at(v[3].p.sub(v[0].p), 0.0, 20.0)
+        }
+        // Turned as a whole they all turn by the same.
+        a.map_sel(Mat.turn_at(w.a, 1.5707963))
+        live_settle(mut a)
+        assert a.doc.layers[0].groups[0].live.len() == 1 && live_true(a)
+    }
+}
+test "the recipe is in the file, in a copy, and in another drawing nothing of it is missed" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0), pennant(300.0, 200.0)])
+        // Without one the file says nothing of it.
+        let plain = a.encode(true)
+        assert !plain.contains("twin") && !plain.contains("live\"")
+        a.live_repeat()
+        live_settle(mut a)
+        let b = App { w: 1200.0, h: 800.0 }
+        assert b.load_text(a.encode(true))
+        live_settle(mut b)
+        assert b.doc.layers[0].groups[0].live.len() == 1 && live_true(b) && b.doc.layers[0].items.len() == 4
+        b.sel = b.doc.layers[0].items.clone()
+        b.duplicate_sel()
+        live_settle(mut b)
+        assert b.doc.layers[0].groups.len() == 2 && b.doc.layers[0].groups[1].live.len() == 1 && live_true(b)
+        // A change in the one is not in the other.
+        let two = b.doc.layers[0].groups[1].items.clone()
+        assert b.go_inside(b.live_firsts(0, 0)[0])
+        b.map_sel(Mat.shift(0.0, 40.0))
+        live_settle(mut b)
+        assert b.doc.layers[0].groups[1].items == two && live_true(b)
+        b.sel = b.doc.layers[0].groups[0].items.clone()
+        b.copy_sel()
+        b.new_layer("Two")
+        b.paste_sel()
+        live_settle(mut b)
+        assert b.doc.layers[1].groups[0].live.len() == 1 && live_true(b)
+        // Hidden and shown again.
+        let id = b.doc.layers[1].groups[0].id
+        b.hide_group(id, true)
+        live_settle(mut b)
+        b.hide_group(id, false)
+        live_settle(mut b)
+        assert b.doc.layers[1].groups[0].live.len() == 1 && live_true(b)
+        // Half of it copied is just shapes.
+        b.sel = b.live_copies(1, 0)
+        b.copy_sel()
+        b.paste_sel()
+        live_settle(mut b)
+        assert b.doc.layers[1].groups.len() == 1
+    }
+}
+test "an eraser that bites in a copy ends it, one that bites in the first is in all" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for turn in 0..3u64 {
+            let a = live_desk([beam(100.0)])
+            a.live_repeat()
+            live_settle(mut a)
+            let before = a.doc.layers[0].items.len()
+            assert before == 2
+            a.sel.clear()
+            a.tool = .Eraser
+            a.eraser = 10.0
+            // The line runs to 200, its copy from there to 390. In turn 2 both are crossed.
+            if turn == 2 {
+                wipe_by(mut a, pt(50.0, 100.0), pt(350.0, 100.0))
+            } else { wipe_by(mut a, pt(if turn == 0 { 100.0 } else { 300.0 }, 60.0), pt(if turn == 0 { 100.0 } else { 300.0 }, 140.0)) }
+            live_settle(mut a)
+            if a.doc.layers[0].groups.len() == 0 { continue }
+            assert sound(a)
+            if turn == 0 { assert a.doc.layers[0].groups[0].live.len() == 1 && a.live_firsts(0, 0).len() == 2 && a.doc.layers[0].items.len() == 4 && live_true(a) } else { assert a.doc.layers[0].groups[0].live.len() == 0 }
+        }
+    }
+}
+test "one shape made of all ends it, and so does perspective" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([pennant(200.0, 200.0)])
+        a.live_repeat()
+        live_settle(mut a)
+        a.bool_sel(.Unite)
+        live_settle(mut a)
+        assert a.doc.layers[0].items.len() == 1
+        for g in a.doc.layers[0].groups { assert g.live.len() == 0 }
+        a.do_undo()
+        live_settle(mut a)
+        assert a.doc.layers[0].groups[0].live.len() == 1 && live_true(a)
+        let v: Vec<u64> = []
+        for i in a.doc.layers[0].items.clone() { v.push(a.alloc(seen_shape(a.pool[i].sh, View { g: 0.4, sx: 0.001, sy: 0.001 }))) }
+        a.mark()
+        let old = a.doc.layers[0].items.clone()
+        a.swap_all(old, [[v[0]], [v[1]]])
+        live_settle(mut a)
+        assert a.doc.layers[0].groups[0].live.len() == 0 && a.doc.layers[0].items == v
+    }
+}
+test "a mask inside what repeats is in every copy, and one around all of it stays where it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = live_desk([disc_at(100.0, 110.0, 40.0), beam(110.0)])
+        let v = a.doc.layers[0].items.clone()
+        a.sel = [v[1]]
+        a.tie_to([v[0]])
+        a.sel = a.doc.layers[0].items.clone()
+        a.live_repeat()
+        a.live_kind(L_GRID)
+        live_settle(mut a)
+        assert a.doc.layers[0].items.len() == 18 && live_true(a)
+        let ids: Vec<u64> = []
+        for i in a.doc.layers[0].items { if a.pool[i].sh.tied > 0 && !ids.contains(a.pool[i].sh.tied) { ids.push(a.pool[i].sh.tied) } }
+        assert ids.len() == 9
+        // The disc moves: what is seen of the line moves in all.
+        let f = a.live_firsts(0, 0)
+        assert a.go_inside(f[0])
+        let undo = a.undo.len()
+        a.map_sel(Mat.shift(20.0, 0.0))
+        live_settle(mut a)
+        assert a.undo.len() == undo + 1 && live_true(a) && a.doc.layers[0].items.len() == 18
+        for i in a.doc.layers[0].items { if a.pool[i].sh.tied > 0 {
+            let w = a.pool[i].sh.twin.len()
+            assert w < 2 && a.pool[i].sh.area.len() > 0
+        } }
+        // And the numbers don't run up.
+        for k in 0..5u64 {
+            a.map_sel(Mat.shift(1.0, 0.0))
+            live_settle(mut a)
+        }
+        for i in a.doc.layers[0].items { assert a.pool[i].sh.tied < 24 }
+        // A mask from outside.
+        let b = live_desk([disc_at(150.0, 110.0, 60.0), beam(110.0)])
+        let w = b.doc.layers[0].items.clone()
+        b.sel = [w[1]]
+        b.live_repeat()
+        live_settle(mut b)
+        let all = b.doc.layers[0].groups[0].items.clone()
+        b.sel = all.clone()
+        b.tie_to([b.doc.layers[0].items[0]])
+        live_settle(mut b)
+        live_settle(mut b)
+        assert b.doc.layers[0].groups[0].live.len() == 1
+        b.sel = [b.live_firsts(0, 0)[0]]
+        b.within = .Some(b.doc.layers[0].groups[0].id)
+        b.map_sel(Mat.shift(0.0, 20.0))
+        live_settle(mut b)
+        for i in b.doc.layers[0].groups[0].items { assert b.pool[i].sh.tied > 0 && !hits(b, i, pt(300.0, 130.0), 0.0) }
+        let n = b.made
+        live_settle(mut b)
+        // Then it rests.
+        assert b.made == n
+    }
+}
+test "odd recipes from a file do no harm" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for q in [Live { kind: 99, key: 1 }, Live { kind: L_RING, key: 1, n: 4000000000 }, Live { kind: L_GRID, key: 1, n: 100000, m: 100000 }, Live { kind: L_EDGE, key: 1, grow: -5.0 }, Live { kind: L_BLEND, key: 1, n: 0 }] {
+            for w in [Frame3 {}, Frame3 { a: pt(1.0, 1.0), b: pt(1.0, 1.0), c: pt(1.0, 1.0) }, Frame3 { a: pt(1.0e30, 0.0), b: pt(0.0, 0.0), c: pt(5.0, 1.0e30) }] {
+                let a = live_desk([pennant(200.0, 200.0), pennant(260.0, 200.0)])
+                a.group_sel()
+                a.doc.layers[0].groups[0].live = [q]
+                let i = a.doc.layers[0].items[1]
+                a.pool[i].sh.twin = [Twin { key: 1, way: w, of: 77 }]
+                live_settle(mut a)
+                a.sel = [i]
+                live_settle(mut a)
+                let f = a.live_firsts(0, 0)
+                a.sel = [f[0]]
+                a.map_sel(Mat.shift(3.0, 0.0))
+                live_settle(mut a)
+                assert sound(a) && a.doc.layers[0].items.len() <= LIVE_MOST + 1 && a.doc.layers[0].items.len() > 0
+            }
+        }
+    }
+}
+test "two halves meet on the line of the mirror without a pale line" {
+    let f = Frame3 { a: pt(240.0, 0.0), b: pt(240.0, 100.0), c: pt(140.0, 0.0) }
+    let t = TieNos {}
+    let v = live_made([pennant(200.0, 200.0)], [Live { kind: L_MIRROR, key: 1 }], [f], mut t) ?? []
+    assert v.len() == 2 && v[1].first
+    // The copy, which lies under it, goes a little way past the line, and nowhere outside what covers it.
+    let lo: f32 = 1000.0
+    for r in rings(v[0].sh, 0.1) { for p in r {
+        lo = fmin(lo, p.x)
+        if p.x < 239.99 { assert inside(rings(v[1].sh, 0.1)[0], p) }
+    } }
+    assert lo < 239.5 && lo > 235.0
+}

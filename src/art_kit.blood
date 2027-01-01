@@ -1,0 +1,653 @@
+/// Brushes that stretch or repeat one drawing, with the drawings themselves: worked out here from a few numbers each, nobody else's artwork is in them.
+/// A drawing travels inside every file that uses it, see packs.blood, so it looks the same where this brush is not in the list, or is drawn better one day.
+namespace drawslop
+
+/// How much of the drawing keeps its shape at either end of a stretched brush, when it does not say so itself.
+pub const ENDS_KEPT: f32 = 0.22
+pub const T_KEEP: u64 = 613000
+@inline pub fn Brush.kept(b: Brush) -> f32 { clampf(b.keep ?? ENDS_KEPT, 0.02, 0.45) }
+/// The slider for it, for the page Type.
+pub fn App.keep_slider(mut a: App, b: Brush, x: f32, y: f32, w: f32) -> Brush {
+    let now = b.kept()
+    let new = a.slider(T_KEEP, x, y, w, "Keep the ends", now, 0.02, 0.45, 1.0, 0)
+    if new == now { b } else { Brush { keep: .Some(new), ..b } }
+}
+
+// ---- Small tools. Drawings are measured in half heights: y from -1 to 1, x from 0 on
+priv fn kit_slow_step(t: f32) -> f32 {
+    let u = clampf(t, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+/// Chance that runs smoothly along a line, -1 to 1.
+priv fn chance_line(x: f32, s: u64) -> f32 {
+    let k = std.f32.floor(x)
+    let n = s * 977 + (k + 50.0).to_u64()
+    mixf(rand01(n), rand01(n + 1), kit_slow_step(x - k)) * 2.0 - 1.0
+}
+/// The same over an area, 0 to 1.
+priv fn chance_field(x: f32, y: f32, s: u64) -> f32 {
+    let i = std.f32.floor(x)
+    let j = std.f32.floor(y)
+    let n = s * 100003 + (i + 400.0).to_u64() * 911 + (j + 400.0).to_u64()
+    let u = kit_slow_step(x - i)
+    mixf(mixf(rand01(n), rand01(n + 911), u), mixf(rand01(n + 1), rand01(n + 912), u), kit_slow_step(y - j))
+}
+/// A smooth line through points, without bumps of its own. Its height at x.
+priv fn kit_through(v: Vec<P>, x: f32) -> f32 {
+    let n = v.len()
+    if x <= v[0].x { return v[0].y }
+    for i in 0..n - 1 {
+        if x > v[i + 1].x { continue }
+        let h = v[i + 1].x - v[i].x
+        let t = (x - v[i].x) / h
+        let m0 = kit_steep(v, i, i) * h
+        let m1 = kit_steep(v, i + 1, i) * h
+        let t2 = t * t
+        let t3 = t2 * t
+        return (2.0 * t3 - 3.0 * t2 + 1.0) * v[i].y + (t3 - 2.0 * t2 + t) * m0 + (3.0 * t2 - 2.0 * t3) * v[i + 1].y + (t3 - t2) * m1
+    }
+    v[n - 1].y
+}
+priv fn kit_steep(v: Vec<P>, j: u64, i: u64) -> f32 {
+    if j == 0 || j == v.len() - 1 { return (v[i + 1].y - v[i].y) / (v[i + 1].x - v[i].x) }
+    let p = (v[j].y - v[j - 1].y) / (v[j].x - v[j - 1].x)
+    let q = (v[j + 1].y - v[j].y) / (v[j + 1].x - v[j].x)
+    if p * q <= 0.0 { 0.0 } else { 2.0 * p * q / (p + q) }
+}
+/// Paint turns one way round and holes the other, as the fill wants it.
+priv fn kit_inky_ring(move r: Vec<P>) -> Vec<P> {
+    if area(r) < 0.0 { r.reverse() }
+    r
+}
+priv fn kit_hole_ring(move r: Vec<P>) -> Vec<P> {
+    if area(r) > 0.0 { r.reverse() }
+    r
+}
+/// Along one side and back along the other.
+priv fn kit_there_and_back(u: Vec<P>, d: Vec<P>) -> Vec<P> {
+    let r = u.clone()
+    for i in 0..d.len() { r.push(d[d.len() - 1 - i]) }
+    kit_inky_ring(move r)
+}
+/// A sliver from one point to another, h to either side of its middle, thickest at `fat` of its length.
+priv fn kit_sliver(p: P, q: P, h: f32, n: u64, fat: f32) -> Vec<P> {
+    let u: Vec<P> = [p]
+    let d: Vec<P> = []
+    let bend = std.f32.ln(0.5) / std.f32.ln(fat)
+    for i in 1..n {
+        let t = i.to_f32() / n.to_f32()
+        let w = h * std.f32.sin(3.1415927 * std.f32.pow(t, bend))
+        let c = p.mix(q, t)
+        u.push(pt(c.x, c.y + w))
+        d.push(pt(c.x, c.y - w))
+    }
+    u.push(q)
+    kit_there_and_back(u, d)
+}
+priv fn kit_egg(c: P, a: f32, b: f32, n: u64, turn: f32) -> Vec<P> {
+    let r: Vec<P> = []
+    let k = std.f32.cos(turn)
+    let s = std.f32.sin(turn)
+    for i in 0..n {
+        let g = 6.2831853 * i.to_f32() / n.to_f32()
+        let x = a * std.f32.cos(g)
+        let y = b * std.f32.sin(g)
+        r.push(pt(c.x + x * k - y * s, c.y + x * s + y * k))
+    }
+    r
+}
+/// The upper and the lower edge of a mark, as points a line runs through.
+struct KitEdges { top: Vec<P> = [], low: Vec<P> = [] }
+priv fn KitEdges.at(e: KitEdges, x: f32, v: f32) -> f32 { mixf(kit_through(e.top, x), kit_through(e.low, x), v) }
+/// One bundle of hairs at the end of a mark: how far across the mark it reaches, where its point is, and how deep the gap after it goes.
+@derive(Copy)
+struct KitTine { v: f32 = 0.0, tip: f32 = 0.0, root: f32 = 0.0 }
+/// Unequal shares that make one together.
+priv fn uneven_shares(n: u64, seed: u64, uneven: f32) -> Vec<f32> {
+    let w: Vec<f32> = []
+    let all: f32 = 0.0
+    for i in 0..n {
+        w.push(1.0 + uneven * (rand01(seed + i * 7) * 2.0 - 1.0))
+        all += w[i]
+    }
+    let o: Vec<f32> = []
+    let k: f32 = 0.0
+    for e in w {
+        k += e / all
+        o.push(k)
+    }
+    o[n - 1] = 1.0
+    o
+}
+/// The mark of a brush: two edges that waver a little, and hairs that part at both ends.
+priv fn kit_hairy(e: KitEdges, n: u64, head: Vec<KitTine>, tail: Vec<KitTine>, waver: f32, seed: u64) -> Vec<P> {
+    let r: Vec<P> = []
+    let a = head[0].root
+    let b = tail[0].root
+    for i in 0..=n {
+        let x = mixf(a, b, i.to_f32() / n.to_f32())
+        r.push(pt(x, kit_through(e.top, x) * (1.0 + waver * chance_line(x * n.to_f32() * 0.7, seed + 1))))
+    }
+    let v0: f32 = 0.0
+    for i in 0..tail.len() {
+        let c = tail[i]
+        let back = if i > 0 { tail[i - 1].root } else { c.root }
+        let w = c.v - v0
+        if i > 0 {
+            let x = back + (c.tip - back) * 0.45
+            r.push(pt(x, e.at(x, v0 + w * 0.1)))
+        }
+        let x1 = c.tip - std.f32.abs(c.tip - back) * 0.18
+        r.push(pt(x1, e.at(x1, v0 + w * 0.28)))
+        r.push(pt(c.tip, e.at(c.tip, (v0 + c.v) * 0.5 + w * 0.15 * (rand01(seed + i * 3) - 0.5))))
+        let x2 = c.tip - std.f32.abs(c.tip - c.root) * 0.2
+        r.push(pt(x2, e.at(x2, c.v - w * 0.26)))
+        if i + 1 < tail.len() {
+            let x3 = c.root + (c.tip - c.root) * 0.45
+            r.push(pt(x3, e.at(x3, c.v - w * 0.1)))
+            r.push(pt(c.root, e.at(c.root, c.v)))
+        }
+        v0 = c.v
+    }
+    let a2 = head[head.len() - 1].root
+    let b2 = tail[tail.len() - 1].root
+    for i in 0..=n {
+        let x = mixf(b2, a2, i.to_f32() / n.to_f32())
+        r.push(pt(x, kit_through(e.low, x) * (1.0 + waver * chance_line(x * n.to_f32() * 0.7, seed + 2))))
+    }
+    for k in 0..head.len() {
+        let i = head.len() - 1 - k
+        let c = head[i]
+        let from = if i > 0 { head[i - 1].v } else { 0.0 }
+        let before = if i > 0 { head[i - 1].root } else { head[0].root }
+        let w = c.v - from
+        if k > 0 {
+            let x = c.root + (c.tip - c.root) * 0.5
+            r.push(pt(x, e.at(x, c.v - w * 0.1)))
+        }
+        r.push(pt(c.tip + (c.root - c.tip) * 0.18, e.at(c.tip, c.v - w * 0.28)))
+        r.push(pt(c.tip, e.at(c.tip, (from + c.v) * 0.5)))
+        r.push(pt(c.tip + (before - c.tip) * 0.18, e.at(c.tip, from + w * 0.28)))
+        if i > 0 {
+            let x = before + (c.tip - before) * 0.5
+            r.push(pt(x, e.at(x, from + w * 0.1)))
+            r.push(pt(before, e.at(before, from)))
+        }
+    }
+    kit_inky_ring(move r)
+}
+/// Rings round everything above zero. g: nx + 1 numbers a row, ny + 1 rows, over `long` by 2; the rim counts as below.
+fn level_rings(g: Vec<f32>, nx: u64, ny: u64, long: f32) -> Vec<Vec<P>> {
+    let none: u64 = 0xffffffff
+    let side = nx + 1
+    // A crossing lies on an edge of the grid: two for every point, one to the right and one down.
+    let next: Vec<u64> = Vec.filled(side * (ny + 1) * 2, none)
+    for j in 0..ny { for i in 0..nx {
+        let p = j * side + i
+        let c: [u64; 4] = [p, p + 1, p + side + 1, p + side]
+        let e: [u64; 4] = [p * 2, (p + 1) * 2 + 1, (p + side) * 2, p * 2 + 1]
+        let n: u64 = 0
+        for k in 0..4u64 { if g[c[k]] > 0.0 && g[c[(k + 1) % 4]] <= 0.0 { n += 1 } }
+        for k in 0..4u64 {
+            if !(g[c[k]] > 0.0 && g[c[(k + 1) % 4]] <= 0.0) { continue }
+            let m = k
+            if n == 2 { m = (k + 3) % 4 } else { while !(g[c[m]] <= 0.0 && g[c[(m + 1) % 4]] > 0.0) { m = (m + 1) % 4 } }
+            next[e[k]] = e[m]
+        }
+    } }
+    let out: Vec<Vec<P>> = []
+    for s in 0..next.len() {
+        let k = s
+        let r: Vec<P> = []
+        while next[k] != none {
+            let p = k / 2
+            let q = if k % 2 == 0 { p + 1 } else { p + side }
+            let t = clampf(g[p] / (g[p] - g[q]), 0.08, 0.92)
+            let x = (p % side).to_f32() + (if k % 2 == 0 { t } else { 0.0 })
+            let y = (p / side).to_f32() + (if k % 2 == 0 { 0.0 } else { t })
+            r.push(pt(x * long / nx.to_f32(), y * 2.0 / ny.to_f32() - 1.0))
+            let to = next[k]
+            next[k] = none
+            k = to
+        }
+        if r.len() > 2 { out.push(move r) }
+    }
+    out
+}
+/// Fewer points where they lie on a line, and no specks.
+priv fn kit_lighter(rs: Vec<Vec<P>>, tol: f32, speck: f32) -> Vec<Vec<P>> {
+    let out: Vec<Vec<P>> = []
+    for r in rs {
+        let o: Vec<P> = []
+        for i in 0..r.len() {
+            if o.len() > 1 && i + 1 < r.len() {
+                let a = o[o.len() - 1]
+                let d = r[i + 1].sub(a)
+                let l = fmax(d.len(), 0.00001)
+                if l < 0.5 && std.f32.abs(d.cross(r[i].sub(a))) / l < tol { continue }
+            }
+            o.push(r[i])
+        }
+        if o.len() > 2 && std.f32.abs(area(o)) > speck { out.push(move o) }
+    }
+    out
+}
+
+// ---- The drawings
+/// Everything in one strength: k is how light it is, where a half is the stroke's own colour.
+struct KitShade { k: f32 = 0.5, rs: Vec<Vec<P>> = [] }
+struct KitSketch { long: f32 = 1.0, v: Vec<KitShade> = [] }
+/// A wet brush pen: a full belly that runs out in a few split hairs.
+priv fn ink_swash() -> KitSketch {
+    let hw: Vec<P> = [pt(0.0, 0.0), pt(0.35, 0.16), pt(1.1, 0.5), pt(2.2, 0.86), pt(3.6, 1.0), pt(6.0, 0.93), pt(9.5, 0.74), pt(13.0, 0.54), pt(16.0, 0.34), pt(18.0, 0.14)]
+    let cy: Vec<P> = [pt(0.0, 0.34), pt(1.2, 0.16), pt(3.0, 0.0), pt(8.0, -0.03), pt(13.0, 0.05), pt(18.0, 0.24)]
+    let e = KitEdges {}
+    for i in 0..=36u64 {
+        let x = i.to_f32() * 0.5
+        e.top.push(pt(x, fmin(kit_through(cy, x) + kit_through(hw, x), 1.0)))
+        e.low.push(pt(x, fmax(kit_through(cy, x) - kit_through(hw, x) * 0.96, -1.0)))
+    }
+    let v = uneven_shares(6, 11, 0.5)
+    let tips: [f32; 6] = [15.6, 17.1, 18.0, 17.5, 16.4, 14.7]
+    let roots: [f32; 6] = [11.6, 13.2, 14.4, 12.5, 10.8, 11.6]
+    let tail: Vec<KitTine> = []
+    for i in 0..6u64 { tail.push(KitTine { v: v[i], tip: tips[i], root: roots[i] }) }
+    let rs: Vec<Vec<P>> = [kit_hairy(e, 26, [KitTine { v: 1.0, root: 0.3 }], tail, 0.012, 5)]
+    for q in [(7.2f32, 4.4f32, 0.63f32, 0.017f32), (8.8, 4.0, 0.33, 0.02), (5.4, 3.2, 0.84, 0.014), (10.2, 3.0, 0.5, 0.016), (9.4, 2.2, 0.8, 0.016), (6.4, 2.4, 0.18, 0.012)] {
+        rs.push(kit_hole_ring(kit_sliver(pt(q.0, e.at(q.0, q.2)), pt(q.0 + q.1, e.at(q.0 + q.1, q.2)), q.3, 6, 0.6)))
+    }
+    rs.push(kit_sliver(pt(11.2, e.at(11.2, 0.0) + 0.06), pt(15.4, e.at(15.4, 0.0) + 0.078), 0.016, 6, 0.4))
+    rs.push(kit_sliver(pt(12.8, e.at(12.8, 1.0) - 0.09), pt(16.2, e.at(16.2, 1.0) - 0.117), 0.013, 6, 0.4))
+    KitSketch { long: 18.0, v: [KitShade { rs: rs }] }
+}
+/// A flat brush that runs dry: streaks open in the paint and the hairs part.
+priv fn dry_sweep() -> KitSketch {
+    let e = KitEdges { top: [pt(0.0, 0.84), pt(0.8, 0.95), pt(3.0, 1.0), pt(9.0, 0.97), pt(16.0, 0.9)] }
+    for p in e.top { e.low.push(pt(p.x, p.y * -0.98)) }
+    let v = uneven_shares(19, 31, 0.7)
+    let tail: Vec<KitTine> = []
+    for i in 0..19u64 { tail.push(KitTine { v: v[i], tip: 16.0 - 3.6 * std.f32.pow(rand01(200 + i), 1.5) - (if i == 0 || i == 18 { 1.5 } else { 0.0 }), root: 10.6 - 3.8 * rand01(300 + i) }) }
+    let u = uneven_shares(8, 71, 0.6)
+    let head: Vec<KitTine> = []
+    for i in 0..8u64 { head.push(KitTine { v: u[i], tip: 0.42 * rand01(400 + i) + (if i == 0 || i == 7 { 0.22 } else { 0.0 }), root: 0.5 + 0.45 * rand01(500 + i) }) }
+    let rs: Vec<Vec<P>> = [kit_hairy(e, 30, head, tail, 0.02, 9)]
+    for i in 0..34u64 {
+        let x = 1.6 + 9.5 * std.f32.pow(rand01(700 + i), 0.8)
+        let y = e.at(x, 0.04 + 0.92 * (i.to_f32() + 0.5 * rand01(600 + i)) / 34.0)
+        rs.push(kit_hole_ring(kit_sliver(pt(x, y), pt(fmin(x + 1.6 + 4.2 * rand01(800 + i), 15.2), y), 0.01 + 0.022 * rand01(900 + i), 5, 0.62)))
+    }
+    KitSketch { long: 16.0, v: [KitShade { rs: rs }] }
+}
+/// A ribbon that turns over twice. Which of its faces shows, and how much of it, goes up and down like a wave.
+@derive(Copy)
+struct KitTwist { k: f32 = 0.498666, from: f32 = -1.05 }
+priv fn KitTwist.half(t: KitTwist, x: f32) -> f32 { 0.6 * std.f32.cos(t.k * x + t.from) }
+priv fn KitTwist.mid(t: KitTwist, x: f32) -> f32 { 0.33 * std.f32.sin(t.k * x + t.from + 0.5) }
+/// Part of a face, between two lines along it (-1 to 1). `thin`: pointed at both ends.
+priv fn KitTwist.face(t: KitTwist, a: f32, b: f32, lo: f32, hi: f32, thin: bool) -> Vec<P> {
+    let u: Vec<P> = []
+    let d: Vec<P> = []
+    for i in 0..=16u64 {
+        let g = 3.1415927 * i.to_f32() / 16.0
+        let x = mixf(a, b, 0.5 - 0.5 * std.f32.cos(g))
+        let h = (hi - lo) * 0.5 * (if thin { std.f32.sin(g) } else { 1.0 })
+        u.push(pt(x, t.mid(x) + t.half(x) * ((lo + hi) * 0.5 + h)))
+        d.push(pt(x, t.mid(x) + t.half(x) * ((lo + hi) * 0.5 - h)))
+    }
+    kit_there_and_back(u, d)
+}
+/// The shade in a fold: the whole ribbon at a, running out along one edge towards b.
+priv fn KitTwist.fold(t: KitTwist, a: f32, b: f32, side: f32) -> Vec<P> {
+    let u: Vec<P> = []
+    let d: Vec<P> = []
+    for i in 0..=9u64 {
+        let g = i.to_f32() / 9.0
+        let x = mixf(a, b, g)
+        u.push(pt(x, t.mid(x) + side * t.half(x)))
+        d.push(pt(x, t.mid(x) + side * t.half(x) * (1.0 - 2.0 * std.f32.pow(1.0 - g, 1.6))))
+    }
+    kit_there_and_back(u, d)
+}
+priv fn ribbon_fold() -> KitSketch {
+    let t = KitTwist {}
+    let long: f32 = 16.4
+    let c: [f32; 4] = [0.0, (1.5707963 - t.from) / t.k, (4.712389 - t.from) / t.k, long]
+    let back: Vec<Vec<P>> = [t.face(c[1], c[2], -1.0, 1.0, false)]
+    let deep: Vec<Vec<P>> = []
+    let front: Vec<Vec<P>> = []
+    let shade: Vec<Vec<P>> = []
+    let soft: Vec<Vec<P>> = []
+    let shine: Vec<Vec<P>> = []
+    let l = c[2] - c[1]
+    deep.push(t.fold(c[1], c[1] + l * 0.62, -1.0))
+    deep.push(t.fold(c[2], c[2] - l * 0.55, 1.0))
+    for i in 0..2u64 {
+        let a = c[i * 2]
+        let b = c[i * 2 + 1]
+        let w = b - a
+        // Cut as a swallow's tail where the ribbon ends.
+        let notch = if i == 0 { a + 0.95 } else { b - 0.95 }
+        let r: Vec<P> = []
+        for j in 0..=16u64 {
+            let x = mixf(a, b, 0.5 - 0.5 * std.f32.cos(3.1415927 * j.to_f32() / 16.0))
+            r.push(pt(x, t.mid(x) + t.half(x)))
+        }
+        if i == 1 { r.push(pt(notch, t.mid(notch))) }
+        for j in 0..=16u64 {
+            let x = mixf(b, a, 0.5 - 0.5 * std.f32.cos(3.1415927 * j.to_f32() / 16.0))
+            r.push(pt(x, t.mid(x) - t.half(x)))
+        }
+        if i == 0 { r.push(pt(notch, t.mid(notch))) }
+        front.push(kit_inky_ring(move r))
+        shade.push(if i == 0 { t.fold(b, b - w * 0.55, 1.0) } else { t.fold(a, a + w * 0.62, -1.0) })
+        let x0 = a + w * (if i == 0 { 0.16 } else { 0.26 })
+        let x1 = b - w * (if i == 0 { 0.24 } else { 0.16 })
+        soft.push(t.face(x0, x1, -0.16, 0.56, true))
+        shine.push(t.face(mixf(x0, x1, 0.12), mixf(x0, x1, 0.84), 0.06, 0.36, true))
+    }
+    KitSketch { long: long, v: [KitShade { k: 0.36, rs: back }, KitShade { k: 0.24, rs: deep }, KitShade { rs: front }, KitShade { k: 0.42, rs: shade }, KitShade { k: 0.66, rs: soft }, KitShade { k: 0.82, rs: shine }] }
+}
+/// The side of a stick of chalk, pulled over rough paper.
+priv fn chalk_sweep() -> KitSketch {
+    let long: f32 = 18.0
+    let g: Vec<f32> = []
+    for j in 0..=34u64 { for i in 0..=270u64 {
+        if i == 0 || j == 0 || i == 270 || j == 34 {
+            g.push(-1.0)
+            continue
+        }
+        let x = long * i.to_f32() / 270.0
+        let y = j.to_f32() / 17.0 - 1.0
+        // Finer towards the middle, which is the part that gets stretched: so the ends don't stand out from it.
+        let u = x - long * 0.0557 * std.f32.sin(6.2831853 * x / long)
+        let grain = 0.55 * chance_field(u * 7.0, y * 8.5, 3) + 0.45 * chance_field(u * 14.5, y * 16.0, 4)
+        let rim = 1.0 - fmin((1.0 - std.f32.abs(y)) / 0.42, 1.0)
+        let end = 1.0 - clampf(fmin(x / 0.45, 1.0) * fmin((long - x) / 1.3, 1.0), 0.0, 1.0)
+        g.push(0.68 - 0.3 * rim * rim - 0.13 * kit_slow_step((x - long * 0.35) / (long * 0.65)) - 0.5 * std.f32.pow(end, 1.6) + 0.3 * (chance_field(x * 0.5, y * 1.7, 5) - 0.5) - grain)
+    } }
+    KitSketch { long: long, v: [KitShade { rs: kit_lighter(level_rings(g, 270, 34, long), 0.018, 0.006) }] }
+}
+/// How thick the ridge of a palette knife is at x: it grows from nothing and runs out.
+priv fn kit_ridge(y: f32, h: f32, s: u64) -> Vec<P> {
+    let u: Vec<P> = []
+    let d: Vec<P> = []
+    for i in 0..=24u64 {
+        let x = 1.0 + 7.2 * i.to_f32() / 24.0
+        let t = h * clampf(fmin((x - 0.8) / 0.9, (8.3 - x) / 2.6), 0.0, 1.0)
+        u.push(pt(x, y - t - 0.025 * chance_line(x * 1.1, s)))
+        d.push(pt(x, y + t + 0.03 * chance_line(x * 0.9, s + 1)))
+    }
+    kit_there_and_back(u, d)
+}
+/// A palette knife: a clean slab with a ridge along one side, torn where the paint lets go.
+priv fn blade_stroke() -> KitSketch {
+    let long: f32 = 11.0
+    let g: Vec<f32> = []
+    for j in 0..=50u64 { for i in 0..=110u64 {
+        if i == 0 || j == 0 || i == 110 || j == 50 {
+            g.push(-1.0)
+            continue
+        }
+        let x = long * i.to_f32() / 110.0
+        let y = j.to_f32() / 25.0 - 1.0
+        let v = y + 0.02 * chance_line(x * 0.8, 4)
+        let streak = 0.6 * chance_field(x * 0.55, y * 7.5, 21) + 0.4 * chance_field(x * 1.9, y * 13.0, 22)
+        let start = x - (0.25 + 0.275 * (y + 1.0)) - 0.05 * chance_line(y * 4.0, 3)
+        let edge = fmin(0.88 + 0.02 * chance_line(x * 1.3, 5) - v, v + 0.9 + 0.012 * chance_line(x * 2.0, 6)) * 6.0
+        let paint = 1.06 - 0.92 * std.f32.pow(kit_slow_step((x - long * 0.42) / (long * 0.56)), 1.25) - streak + (if y > 0.55 { 0.16 } else { 0.0 })
+        g.push(fmin(fmin(edge, start * 4.0), fmin(paint, (long - 0.1 - x) * 2.0)))
+    } }
+    let low: Vec<Vec<P>> = [kit_ridge(0.56, 0.045, 31), kit_sliver(pt(1.0, -0.7), pt(7.2, -0.66), 0.05, 10, 0.35), kit_sliver(pt(2.2, -0.12), pt(6.2, -0.1), 0.018, 7, 0.5), kit_sliver(pt(1.6, 0.24), pt(5.0, 0.26), 0.014, 7, 0.4)]
+    let high: Vec<Vec<P>> = [kit_sliver(pt(0.9, -0.5), pt(6.4, -0.46), 0.055, 10, 0.35), kit_sliver(pt(1.4, 0.06), pt(5.6, 0.08), 0.03, 8, 0.4)]
+    KitSketch { long: long, v: [KitShade { rs: kit_lighter(level_rings(g, 110, 50, long), 0.01, 0.01) }, KitShade { k: 0.16, rs: low }, KitShade { k: 0.6, rs: high }, KitShade { k: 0.74, rs: [kit_ridge(0.71, 0.055, 41)] }] }
+}
+/// A feather: barbs in locks that lie over each other, down at the foot, and a pale shaft over it all.
+priv fn kit_feather() -> KitSketch {
+    let long: f32 = 11.0
+    let sh: Vec<P> = [pt(0.0, 0.22), pt(2.0, 0.06), pt(5.0, -0.05), pt(8.0, -0.04), pt(11.0, 0.12)]
+    let wide: [Vec<P>; 2] = [[pt(2.0, 0.1), pt(2.8, 0.46), pt(4.4, 0.66), pt(7.0, 0.68), pt(9.0, 0.52), pt(10.3, 0.28), pt(11.0, 0.03)], [pt(1.7, 0.12), pt(2.6, 0.6), pt(4.2, 0.86), pt(6.6, 0.84), pt(8.8, 0.6), pt(10.3, 0.3), pt(11.0, 0.03)]]
+    let sets: [Vec<Vec<P>>; 3] = [[], [], []]
+    for s in 0..2u64 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let n = 30 + s * 2
+        let seed = s + 1
+        let w = (long - 2.05) / n.to_f32()
+        for i in 0..n {
+            let a = 1.75 + w * i.to_f32()
+            let tip = fmin(a + 0.62 + 0.95 * (1.0 - i.to_f32() / n.to_f32()) + w * 0.6 + 0.1 * rand01(seed * 90 + i), long - 0.02 * (n - i).to_f32())
+            let h = side * kit_through(wide[s], tip - 0.25) * (1.0 - 0.07 * rand01(seed * 70 + i))
+            // Here and there a lock stands apart.
+            let w2 = w * (if rand01(seed * 50 + i) < 0.16 { 0.74 } else { 1.25 })
+            let r: Vec<P> = []
+            for t in [0.0f32, 0.25, 0.5, 0.75, 0.92] {
+                let x = a + (tip - a) * std.f32.pow(t, 1.25)
+                r.push(pt(x, kit_through(sh, x) + h * (1.0 - std.f32.pow(1.0 - t, 1.55))))
+            }
+            r.push(pt(tip + w2 * 0.75, kit_through(sh, tip) + h * 0.985))
+            for t in [0.93f32, 0.75, 0.5, 0.25, 0.0] {
+                let x = a + w2 * (1.06 - 0.12 * t) + (tip - a) * std.f32.pow(t, 1.25)
+                r.push(pt(x, kit_through(sh, x) + h * (1.0 - std.f32.pow(1.0 - t, 1.55))))
+            }
+            let k = (i * 7 + seed) % 5
+            // A point past the end of the box would be pulled back to it.
+            for p in mut r { p.x = fmin(p.x, long) }
+            sets[if k < 3 { k } else { 0 }].push(kit_inky_ring(move r))
+        }
+    }
+    for i in 0..16u64 {
+        let side: f32 = if i % 2 == 1 { 1.0 } else { -1.0 }
+        let k = i.to_f32()
+        let a = 0.95 + 1.25 * k / 16.0
+        let l = 0.55 + 0.5 * rand01(820 + i)
+        let h = side * (0.22 + 0.42 * rand01(840 + i)) * (0.6 + k / 24.0)
+        let u: Vec<P> = []
+        let d: Vec<P> = []
+        for j in 0..6u64 {
+            let t = j.to_f32() / 5.0
+            let y = kit_through(sh, a) + h * (1.0 - (1.0 - t) * (1.0 - t)) + 0.05 * side * std.f32.sin(t * 7.0 + k) * t
+            let x = a + l * t + 0.1 * std.f32.sin(t * 5.0 + k)
+            u.push(pt(x, y - 0.022 * (1.0 - j.to_f32() / 6.0)))
+            d.push(pt(x, y + 0.022 * (1.0 - j.to_f32() / 6.0)))
+        }
+        sets[0].push(kit_there_and_back(u, d))
+    }
+    let up: Vec<P> = []
+    let low: Vec<P> = []
+    let under: Vec<P> = []
+    for i in 0..=18u64 {
+        let x = long * 0.985 * i.to_f32() / 18.0
+        let h = 0.05 * std.f32.pow(1.0 - x / long, 0.7) + 0.004
+        up.push(pt(x, kit_through(sh, x) - h))
+        low.push(pt(x, kit_through(sh, x) + h))
+        if i > 2 { under.push(pt(x, kit_through(sh, x) + h + 0.03 * (1.0 - x / long))) }
+    }
+    KitSketch { long: long, v: [KitShade { rs: sets[0].clone() }, KitShade { k: 0.42, rs: sets[1].clone() }, KitShade { k: 0.58, rs: sets[2].clone() }, KitShade { k: 0.2, rs: [kit_there_and_back(low.slice(3, 19), under)] }, KitShade { k: 0.8, rs: [kit_there_and_back(up, low)] }] }
+}
+/// Rope: two turns that repeat, between two ends that are bound and frayed.
+const ROPE_TURN: f32 = 0.72
+const ROPE_END: f32 = 2.1
+const ROPE_LONG: f32 = 5.64
+/// A place on a strand: a across it, 0 to 1, and y.
+priv fn strand_at(x: f32, a: f32, y: f32) -> P {
+    let v = y * 0.97
+    pt(x + 0.62 * v + 0.3 * v * v * v + 0.025 + (ROPE_TURN - 0.05) * a, y)
+}
+priv fn rope_strand(x: f32) -> Vec<P> {
+    let r: Vec<P> = []
+    for k in 0..28u64 {
+        let n = k.to_f32()
+        let a: f32 = if k < 6 { n / 5.0 } else { if k < 14 { 1.0 } else { if k < 20 { (19.0 - n) / 5.0 } else { 0.0 } } }
+        let y: f32 = if k < 6 { -1.0 } else { if k < 14 { (n - 5.0) * 2.0 / 9.0 - 1.0 } else { if k < 20 { 1.0 } else { 1.0 - (n - 19.0) * 2.0 / 9.0 } } }
+        let p = strand_at(x, a, y)
+        // Every strand bulges, so the rope has no straight edge.
+        r.push(pt(p.x, y * (1.0 - 0.15 * (2.0 * a - 1.0) * (2.0 * a - 1.0)) * 0.985))
+    }
+    kit_inky_ring(move r)
+}
+/// A line that runs along a strand: light on it, or the shade between its fibres.
+priv fn rope_fibre(x: f32, a: f32, y0: f32, y1: f32, h: f32) -> Vec<P> {
+    let u: Vec<P> = []
+    let d: Vec<P> = []
+    for j in 0..=7u64 {
+        let t = j.to_f32() / 7.0
+        let p = strand_at(x, a, mixf(y0, y1, t))
+        let w = h * std.f32.sin(3.1415927 * t)
+        u.push(pt(p.x - w, p.y * 0.97))
+        if j > 0 && j < 7 { d.push(pt(p.x + w, p.y * 0.97)) }
+    }
+    kit_there_and_back(u, d)
+}
+priv fn kit_rope() -> KitSketch {
+    let base: Vec<Vec<P>> = []
+    let dark: Vec<Vec<P>> = []
+    let light: Vec<Vec<P>> = []
+    let tie: Vec<Vec<P>> = []
+    for i in 0..18u64 {
+        let x = ROPE_END + (i.to_f32() - 8.0) * ROPE_TURN
+        let to: [u64; 6] = [0, 2, 2, 1, 1, 1]
+        let v: Vec<Vec<P>> = [rope_strand(x), rope_fibre(x, 0.4, -0.8, 0.55, 0.085), rope_fibre(x, 0.17, -0.5, 0.3, 0.018), rope_fibre(x, 0.78, -0.75, 0.9, 0.06), rope_fibre(x, 0.6, -0.3, 0.86, 0.016), rope_fibre(x, 0.92, -0.9, 0.6, 0.03)]
+        for k in 0..6u64 {
+            let r = between(v[k], 1.62, ROPE_LONG - 1.62)
+            if r.len() < 3 { continue }
+            if to[k] == 0 { base.push(move r) } else { if to[k] == 1 { dark.push(move r) } else { light.push(move r) } }
+        }
+    }
+    for s in 0..2u64 {
+        for i in 0..6u64 {
+            let u: Vec<P> = []
+            let d: Vec<P> = []
+            for t in 0..9u64 {
+                let y = (t.to_f32() / 4.0 - 1.0) * (1.0 + 0.03 * (i % 2).to_f32())
+                let x = 1.05 + i.to_f32() * 0.115 + 0.03 * y
+                u.push(pt(x - 0.047, y * 0.86))
+                d.push(pt(x + 0.047, y * 0.86))
+            }
+            tie.push(turned_end(kit_there_and_back(u, d), s))
+        }
+        for i in 0..15u64 {
+            let v = (2.0 * i.to_f32() + 1.0) / 15.0 - 1.0
+            let l = 1.12 * (1.0 - 0.28 * v * v) * (0.72 + 0.28 * rand01(60 + i + s * 40))
+            let to = v * 0.9 + 0.1 * (rand01(30 + i + s * 40) - 0.5)
+            let u: Vec<P> = []
+            let d: Vec<P> = []
+            for j in 0..5u64 {
+                let t = j.to_f32() / 4.0
+                let p = pt(1.1 - l * t, mixf(v * 0.72, to, t) + 0.03 * std.f32.sin(t * 5.0 + i.to_f32()))
+                let h = 0.058 * (1.0 - 0.9 * t * t)
+                u.push(pt(p.x, p.y - h))
+                d.push(pt(p.x, p.y + h))
+            }
+            let r = turned_end(kit_there_and_back(u, d), s)
+            if i % 3 > 0 { base.push(move r) } else { if i % 2 == 1 { dark.push(move r) } else { light.push(move r) } }
+        }
+    }
+    KitSketch { long: ROPE_LONG, v: [KitShade { rs: base }, KitShade { k: 0.28, rs: dark }, KitShade { k: 0.76, rs: light }, KitShade { k: 0.46, rs: tie }] }
+}
+/// The same at the other end.
+priv fn turned_end(r: Vec<P>, s: u64) -> Vec<P> {
+    if s == 0 { return r.clone() }
+    let o: Vec<P> = []
+    for p in r { o.push(pt(ROPE_LONG - p.x, p.y)) }
+    kit_inky_ring(move o)
+}
+const LACE_WIDE: f32 = 2.6
+/// The outer edge of a scallop.
+priv fn kit_scallop(x: f32) -> f32 {
+    let u = 2.0 * x / LACE_WIDE - 1.0
+    0.46 + 0.4 * std.f32.sqrt(fmax(1.0 - u * u * 0.96, 0.0))
+}
+/// Lace: a band with eyelets and ladder work, a net, and a scallop with a fan in it. One scallop, over and over.
+priv fn kit_lace() -> KitSketch {
+    let w = LACE_WIDE
+    let rs: Vec<Vec<P>> = []
+    let holes: Vec<Vec<P>> = []
+    let out: Vec<P> = []
+    for i in 0..=8u64 { out.push(pt(w * i.to_f32() / 8.0, -0.93)) }
+    for i in 0..=36u64 {
+        let x = w * (1.0 - i.to_f32() / 36.0)
+        out.push(pt(x, kit_scallop(x)))
+    }
+    rs.push(kit_inky_ring(move out))
+    for i in 0..8u64 { holes.push(kit_egg(pt(w * (i.to_f32() + 0.5) / 8.0, -0.8), 0.062, 0.062, 8, 0.0)) }
+    for i in 0..12u64 {
+        let x = w * (i.to_f32() + 0.5) / 12.0
+        holes.push([pt(x - 0.075, -0.62), pt(x + 0.075, -0.62), pt(x + 0.075, -0.44), pt(x - 0.075, -0.44)])
+    }
+    let dx = w / 12.0
+    for j in 0..5u64 { for i in 0..13u64 {
+        let x = (i.to_f32() + (if j % 2 == 1 { 0.5 } else { 0.0 })) * dx
+        let y = j.to_f32() * 0.093 - 0.25
+        // The net leaves room for the fan and for the flower between two scallops.
+        let fan = pt((x - w * 0.5) / 0.82, (y - 0.34) / 0.5).len()
+        let flower = pt(fmin(x, std.f32.abs(x - w)) / 0.36, (y - 0.18) / 0.3).len()
+        if fan < 1.0 || flower < 1.0 { continue }
+        holes.push([pt(x - dx * 0.4, y), pt(x, y - 0.075), pt(x + dx * 0.4, y), pt(x, y + 0.075)])
+    } }
+    for i in 0..7u64 {
+        let g = 3.1415927 * (i.to_f32() + 0.5) / 7.0
+        let c = std.f32.cos(g)
+        let s = std.f32.sin(g)
+        let r: Vec<P> = []
+        for q in [(0.16f32, 0.0f32), (0.28, 0.045), (0.38, 0.075), (0.46, 0.06), (0.5, 0.0), (0.46, -0.06), (0.38, -0.075), (0.28, -0.045)] { r.push(pt(w * 0.5 + 1.22 * (q.0 * c - q.1 * s), 0.02 + q.0 * s + q.1 * c)) }
+        holes.push(move r)
+    }
+    for i in 0..13u64 {
+        let x = w * (0.07 + 0.86 * (i.to_f32() + 0.5) / 13.0)
+        let u = 2.0 * x / w - 1.0
+        holes.push(kit_egg(pt(x, 0.34 + 0.38 * std.f32.sqrt(fmax(1.0 - u * u * 0.96, 0.0))), 0.042, 0.042, 7, 0.0))
+    }
+    for x in [0.0f32, w] { for k in 0..4u64 {
+        let g = 0.7853982 + k.to_f32() * 1.5707963
+        holes.push(kit_egg(pt(x + 0.13 * std.f32.cos(g), 0.17 + 0.13 * std.f32.sin(g)), 0.095, 0.05, 8, g))
+    } }
+    for h in holes {
+        // What lies over the edge is the next scallop's.
+        let r = between(h, 0.0, w)
+        if r.len() > 2 && std.f32.abs(area(r)) > 0.0001 { rs.push(kit_hole_ring(move r)) }
+    }
+    for i in 0..11u64 {
+        let x = w * (i.to_f32() + 0.5) / 11.0
+        let n = pt((2.0 * x / w - 1.0) * 0.9, 1.0).unit().mul(0.055)
+        let c = pt(x, kit_scallop(x)).add(n)
+        rs.push(kit_inky_ring(kit_egg(c, 0.078, 0.078, 10, 0.0)))
+        rs.push(kit_hole_ring(kit_egg(pt(c.x, c.y + 0.005), 0.036, 0.036, 7, 0.0)))
+    }
+    for i in 0..16u64 { rs.push(kit_inky_ring(kit_egg(pt(w * (i.to_f32() + 0.5) / 16.0, -0.93), 0.05, 0.065, 8, 0.0))) }
+    KitSketch { long: w, v: [KitShade { rs: rs }] }
+}
+
+// ---- The brushes
+/// A drawing as artwork. Its key is its name with a number: every device has the same one, however it rounds. Another drawing takes another number.
+priv fn drawn_art(s: KitSketch, name: str) -> Art {
+    let a = Art { name: name.clone(), aspect: s.long * 0.5, key: mark_of("drawslop $name 1") }
+    let mid = pt(s.long * 0.5, 0.0)
+    let side = fmax(s.long * 0.5, 1.0)
+    for e in s.v {
+        let ink = Col { r: e.k, g: e.k, b: e.k }
+        a.parts.push(to_part(e.rs, mid, ART_Q, 1.0))
+        if s.v.len() > 1 { a.cols.push(ink.pack()) }
+        // As triangles too, a little plainer, for who scatters the drawing in place of stretching it.
+        for r in e.rs {
+            if area(r) < 0.0 { continue }
+            for p in triangulate(thin_ring(r, side * 0.004)) { a.tris.push(p.sub(mid).mul(1.0 / side)) }
+        }
+        if s.v.len() > 1 { while a.tint.len() < a.tris.len() / 3 { a.tint.push(ink.pack()) } }
+    }
+    a
+}
+/// Puts these brushes in the list, behind the others that come with the app, and their drawings with them.
+pub fn App.add_drawn_brushes(mut a: App) {
+    let one = Brush { mode: MODE_ART, spacing: 0.0, smooth: 0.5 }
+    let row = Brush { mode: MODE_PATTERN, spacing: 0.0, smooth: 0.5 }
+    let v: [(str, u64, u64, KitSketch, Brush); 8] = [
+        ("Ink Swash", 0, 4, ink_swash(), Brush { size: 46.0, min_size: 0.3, keep: .Some(0.3), ..one })
+        ("Dry Sweep", 2, 9, dry_sweep(), Brush { size: 70.0, min_size: 0.45, keep: .Some(0.3), turn: 1.0, ..one })
+        ("Ribbon Fold", 4, 17, ribbon_fold(), Brush { size: 64.0, min_size: 0.6, keep: .Some(0.18), own: true, mine: true, ..one })
+        ("Chalk Sweep", 1, 2, chalk_sweep(), Brush { size: 76.0, min_size: 0.6, keep: .Some(0.16), turn: 1.0, ..one })
+        ("Blade Stroke", 2, 8, blade_stroke(), Brush { size: 84.0, min_size: 0.6, keep: .Some(0.3), own: true, mine: true, ..one })
+        ("Feather", 4, 16, kit_feather(), Brush { size: 90.0, min_size: 0.5, keep: .Some(0.3), own: true, mine: true, ..one })
+        ("Rope", 4, 17, kit_rope(), Brush { size: 40.0, min_size: 0.8, ends: ROPE_END / ROPE_LONG, own: true, mine: true, ..row })
+        ("Lace", 4, 17, kit_lace(), Brush { size: 72.0, min_size: 0.85, ..row })
+    ]
+    for q in v { a.presets.push(Preset { name: q.0.clone(), group: q.1, med: q.2, b: homed(Brush { tip: a.take_art(drawn_art(q.3, q.0)), ..q.4 }) }) }
+}

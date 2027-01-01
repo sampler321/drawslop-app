@@ -1,0 +1,247 @@
+/// Offset: the outline of what is selected again, a little further out or in, as a new shape. The first one stays as it is.
+///
+/// What the slider asks for is worked out on the other thread, roughly while it moves and exactly once it is let go. The result is on the page all
+/// the time as an ordinary shape, and however often it changes, it is one step to undo.
+namespace drawslop
+
+/// on: the window has a selection in hand, `sel`. v: where the slider is, -1 to 1; `far` is how many pixels an end of it means.
+/// base: what each shape covers, worked out once. made: the new shapes that are on the page, for the distance `at`, exact or not.
+/// busy: the number of what was asked for and is not back. ending: Done was tapped and the exact one is still to come.
+/// marks: so many steps to undo there were after its own; redo: what was undone before, to give back after Cancel.
+pub struct Offset { on: bool = false, sel: Vec<u64> = [], v: f32 = 0.0, far: f32 = 0.0, base: Vec<Vec<Path>> = [], made: Vec<u64> = [], step: bool = false, at: f32 = 0.0, exact: bool = true, busy: u64 = 0, n: u64 = 0, ending: bool = false, marks: u64 = 0, redo: Vec<Doc> = [], none: bool = false }
+/// One thing to work out: for shapes, or for what they cover when that is known.
+pub struct OffsetAsk { n: u64 = 0, by: f32 = 0.0, exact: bool = false, shapes: Vec<Shape> = [], base: Vec<Vec<Path>> = [] }
+pub struct OffsetMade { n: u64 = 0, by: f32 = 0.0, exact: bool = false, base: Vec<Vec<Path>> = [], out: Vec<Vec<Path>> = [] }
+
+const R_OFFSET: u64 = 620002
+const R_OFF_BY: u64 = 620010
+const R_OFF_NO: u64 = 620011
+const R_OFF_OK: u64 = 620012
+/// More shapes at once than this only one after the other is no use to anybody.
+const MOST_OFFSET: u64 = 300
+
+// ---- The outline further out or in
+/// A shape can have an outline around it: everything but what is not paint.
+fn can_offset(s: Shape) -> bool { s.tex.is_empty() && !s.wipe && s.burn.len() == 0 && !erases(s) && !smears(s) && !is_gap(s) }
+/// What a shape covers, fill and line together, as clean paths.
+fn offset_base(s: Shape) -> Vec<Path> {
+    let v: Vec<Path> = []
+    if s.fill { v = cut_area(Shape { area: [], ..s.clone() }) }
+    if s.stroke {
+        let l: Vec<Path> = if s.brush.mode == MODE_RIBBON { solid_paths(s) } else { [] }
+        if s.brush.mode != MODE_RIBBON { for r in ink_rings(s) {
+            let q = ring_path(r, 0.06)
+            if q.a.len() > 1 { l.push(move q) }
+        } }
+        v = if v.len() == 0 { l } else { unite_all([v, l]) }
+    }
+    if s.area.len() > 0 { v = within_area(Shape { area: if s.grow > 0.0 { wider(s.area, s.grow) } else { s.area.clone() } }, move v) }
+    crumbless(v)
+}
+/// The area `v` with its border `by` further out, or in when that is below nothing. Corners come out round on the side they point to.
+pub fn offset_paths(v: Vec<Path>, by: f32, exact: bool) -> Vec<Path> {
+    let far = std.f32.abs(by)
+    if v.len() == 0 || far < 0.001 { return v.clone() }
+    // A band along the border, the same width everywhere, whatever pen the shape was drawn with.
+    let edge = Shape { brush: Brush { size: far * 2.0, min_size: 1.0 } }
+    for q in v {
+        let a: Vec<Anchor> = []
+        for e in q.a { a.push(Anchor { p: e.p, i: e.i, o: e.o, smooth: e.smooth }) }
+        if a.len() == 0 { continue }
+        // All the way round and back at its first node, with a round end there on both sides: a closed line has a seam in that place.
+        a.push(a[0])
+        edge.paths.push(Path { a: move a })
+    }
+    let fine = clampf(far * 0.002, 0.0005, 0.012)
+    let tol = clampf(far * 0.008, 0.003, 0.1)
+    let band: Vec<Path> = []
+    for r in solid_within(edge, if exact { fine } else { clampf(far * 0.03, 0.05, 0.6) }, if exact { 6 } else { 1 }) {
+        let q = ring_path(r, if exact { tol } else { clampf(far * 0.04, 0.1, 1.0) })
+        if q.a.len() > 1 { band.push(move q) }
+    }
+    crumbless(combine_paths(v, band, if by > 0.0 { .Unite } else { .Subtract }, true))
+}
+pub fn offset_work(move q: OffsetAsk) -> OffsetMade needs { std.tasks.Tasks } {
+    let base = if q.base.len() > 0 { q.base.clone() } else { std.tasks.par_map_dynamic(q.shapes, 1, { s => offset_base(s) }) }
+    let (by, exact) = (q.by, q.exact)
+    let out = std.tasks.par_map_dynamic(base, 1, { v => offset_paths(v, by, exact) })
+    OffsetMade { n: q.n, by: by, exact: exact, base: move base, out: move out }
+}
+
+// ---- On the page
+pub fn App.offset_open(mut a: App) {
+    if a.sel.len() == 0 || a.sel_shut() || a.sel_locked() { return }
+    if a.sel.len() > MOST_OFFSET { return a.say("That is too much at once: select $MOST_OFFSET shapes or fewer") }
+    for i in a.sel { if !can_offset(a.pool[i].sh) { return a.say("Stamps, erased and smudged strokes have no outline to offset: leave them out") } }
+    a.pop = .Offset
+}
+/// The slider has more room near the middle, where a pixel counts.
+fn Offset.by(o: Offset) -> f32 { o.v * std.f32.abs(o.v) * o.far }
+fn App.offset_take(mut a: App) {
+    for i in a.sel { if !can_offset(a.pool[i].sh) { return } }
+    let b = a.sel_box()
+    let small = fmin(b.1.x - b.0.x, b.1.y - b.0.y)
+    let n = a.offs.n
+    // To the left end a round shape is gone; no further than makes sense for a small one.
+    let far = clampf(fmax(small * 0.55, (b.1.x - b.0.x + b.1.y - b.0.y) * 0.08), 6.0, 600.0)
+    a.offs = Offset { on: true, n: n, sel: a.in_order(a.sel), far: far, redo: a.redo.clone() }
+    a.sel = a.offs.sel.clone()
+}
+/// Whether the selection and the steps are still what this began with.
+fn App.offset_holds(a: App) -> bool { same_ids(a.sel, a.offs.sel) && (!a.offs.step || a.marks == a.offs.marks) }
+fn App.offset_ask(mut a: App, exact: bool) -> OffsetAsk {
+    a.offs.n += 1
+    let q = OffsetAsk { n: a.offs.n, by: a.offs.by(), exact: exact, base: a.offs.base.clone() }
+    if q.base.len() == 0 { for i in a.offs.sel { q.shapes.push(a.pool[i].sh.clone()) } }
+    q
+}
+/// Every round while the window is open: asks for what the slider says, one thing at a time.
+pub fn App.offset_step(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.offs.on { return }
+    let by = a.offs.by()
+    if a.offs.busy > 0 {
+        a.frames = 2
+        return
+    }
+    if std.f32.abs(by) < 0.05 {
+        if a.offs.made.len() > 0 || a.offs.at != 0.0 { a.offset_put(OffsetMade { exact: true, base: a.offs.base.clone() }) }
+        if a.offs.ending { a.end_offset(true) }
+        return
+    }
+    let exact = !a.down || a.offs.ending
+    if by != a.offs.at || exact && !a.offs.exact {
+        let q = a.offset_ask(exact)
+        a.offs.busy = q.n
+        a.arrive.long.push(.Offset { q: move q })
+        a.frames = 2
+        return
+    }
+    if a.offs.ending { a.end_offset(true) }
+}
+/// Something is back from the other thread.
+pub fn App.offset_back(mut a: App, move r: OffsetMade) needs { Host, std.tasks.Tasks } {
+    if !a.offs.on || r.n != a.offs.busy { return }
+    a.offs.busy = 0
+    if !a.offset_holds() { return }
+    a.offset_put(move r)
+}
+/// The colour of a new shape: the one in hand, or else one that can be told from the shape it belongs to.
+fn App.offset_col(a: App, s: Shape) -> Col {
+    let c = if s.fill { s.fc } else { s.sc }
+    if !alike(a.col, c) { return a.col }
+    if !alike(a.col2, c) { return a.col2 }
+    c.mix(if c.r + c.g + c.b > 1.5 { Col { a: c.a } } else { Col { r: 1.0, g: 1.0, b: 1.0, a: c.a } }, 0.35)
+}
+/// Takes the new shapes off the page and puts these there. Further out they lie under all that is selected, further in right on top of their own shape.
+fn App.offset_put(mut a: App, move r: OffsetMade) needs { Host, std.tasks.Tasks } {
+    if !a.offs.step {
+        if r.out.len() == 0 { return }
+        a.mark()
+        a.offs.step = true
+        a.offs.marks = a.marks
+    }
+    let gone = std.mem.replace(mut a.offs.made, [])
+    a.swap_all(gone, Vec.filled(gone.len(), []))
+    let v: Vec<Shape> = []
+    let of: Vec<u64> = []
+    for k in 0..r.out.len() {
+        if r.out[k].len() == 0 { continue }
+        let s: view Shape = a.pool[a.offs.sel[k]].sh
+        v.push(Shape { paths: r.out[k].clone(), fill: true, stroke: false, fc: a.offset_col(s), seed: s.seed })
+        of.push(a.offs.sel[k])
+    }
+    let made = a.alloc_all(move v)
+    for k in 0..made.len() {
+        let l = a.layer_of(of[k]) ?? continue
+        let at: u64 = 0
+        if r.by > 0.0 {
+            // Under the lowest one of this layer, in the order of the shapes themselves.
+            let on = a.ticked(a.offs.sel)
+            for i in 0..a.doc.layers[l].items.len() { if on[a.doc.layers[l].items[i]] {
+                at = i
+                break
+            } }
+        } else {
+            // A text keeps to its letters: what is new lies above all of it.
+            let after = of[k]
+            if a.doc.layers[l].group_with(of[k]) is .Some(g) { if a.doc.layers[l].groups[g].said.len() > 0 { after = a.doc.layers[l].groups[g].items[a.doc.layers[l].groups[g].items.len() - 1] } }
+            for i in 0..a.doc.layers[l].items.len() { if a.doc.layers[l].items[i] == after { at = i + 1 } }
+        }
+        a.insert_at(l, at, made[k])
+        a.soil(l)
+    }
+    a.offs.none = made.len() == 0 && r.by != 0.0
+    a.offs.made = move made
+    a.offs.base = move r.base
+    a.offs.at = r.by
+    a.offs.exact = r.exact
+    a.nav_new = true
+    a.frames = 3
+}
+/// Ends it: one step to undo, or none without `keep` or when there is nothing new.
+pub fn App.end_offset(mut a: App, keep: bool) needs { Host, std.tasks.Tasks } {
+    if !a.offs.on { return }
+    let mine = a.offs.step && a.marks == a.offs.marks
+    // Closed by something else before the exact one came: that is worked out now.
+    if mine && keep && (!a.offs.exact || a.offs.by() != a.offs.at) && std.f32.abs(a.offs.by()) >= 0.05 {
+        let q = a.offset_ask(true)
+        let r = offset_work(move q)
+        a.offset_put(move r)
+    }
+    let o = std.mem.replace(mut a.offs, Offset {})
+    a.offs.n = o.n
+    a.frames = 3
+    if !mine { return }
+    if keep && o.made.len() > 0 && std.f32.abs(o.by()) >= 0.05 {
+        if same_ids(a.sel, o.sel) { a.sel = o.made.clone() }
+        return
+    }
+    if (try a.undo.pop()).ok() is .Some(d) {
+        a.doc = move d
+        a.marks -= 1
+        a.wake()
+        a.ahead_again(o.redo.clone())
+        a.nodes.clear()
+        a.sync_dirty()
+        a.touch()
+    }
+}
+/// A distance in words.
+fn offset_said(by: f32) -> str {
+    let q = std.f32.round(std.f32.abs(by) * 10.0).to_i64()
+    if q == 0 { return "Drag to either side" }
+    "${q / 10}.${q % 10} px ${if by < 0.0 { "in" } else { "out" }}"
+}
+pub fn App.offset_window(mut a: App) needs { Host, std.tasks.Tasks } {
+    // Another selection, or a step back: this one is done.
+    if a.offs.on && !a.offset_holds() { a.end_offset(true) }
+    if !a.offs.on && a.sel.len() > 0 && a.sel.len() <= MOST_OFFSET && a.drag != .Move && a.drag != .Scale && a.drag != .Turn { a.offset_take() }
+    let d = a.dpi
+    let t = a.theme()
+    let w = 300.0 * d
+    let x = a.right_x(w)
+    let y = a.top() + 10.0 * d
+    let some = a.offs.on
+    a.panel(x, y, w, (if some { 190.0 } else { 92.0 }) * d)
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    a.text(2, ix, y + 26.0 * d, "Offset", t.ink)
+    if !some {
+        a.text(3, ix, y + 58.0 * d, "Select a shape to put another around it.", t.dim)
+        return
+    }
+    let v = a.slider(R_OFF_BY, ix, y + 46.0 * d, iw, offset_said(a.offs.by()), a.offs.v, -1.0, 1.0, 1.0, 7)
+    // The middle holds on a little.
+    a.offs.v = mid_hold(v, 0.03)
+    a.box(x + w * 0.5 - 0.75 * d, y + 82.0 * d, 1.5 * d, 5.0 * d, 0.0, t.dim)
+    a.text(3, ix, y + 106.0 * d, if a.offs.none { "Nothing is left this far in." } else { "To the left further in, to the right out." }, t.dim)
+    let bw = (iw - 8.0 * d) * 0.5
+    if a.btn(R_OFF_NO, ix, y + 134.0 * d, bw, 38.0 * d, "Cancel", false) {
+        a.end_offset(false)
+        a.pop = .None
+        return
+    }
+    if a.btn(R_OFF_OK, ix + bw + 8.0 * d, y + 134.0 * d, bw, 38.0 * d, if a.offs.ending { "One moment..." } else { "Done" }, true) { a.offs.ending = true }
+    a.offset_step()
+    if !a.offs.on { a.pop = .None }
+}

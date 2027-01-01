@@ -1,0 +1,81 @@
+namespace drawslop
+
+test "a colour gets another hue, strength and lightness, grey stays grey, and nothing moved is nothing changed" {
+    let c = rgb(0xc84020)
+    let q = hued(c, 0.0, 0.0, 0.0)
+    assert q.r == c.r && q.g == c.g && q.b == c.b
+    let h = hued(c, 1.0 / 3.0, 0.0, 0.0)
+    assert std.f32.abs(h.g - c.r) < 0.01 && std.f32.abs(h.b - c.g) < 0.01 && std.f32.abs(h.r - c.b) < 0.01
+    let g = rgb(0x808080)
+    for k in [(0.3f32, 0.8f32), (-0.4, -0.5)] {
+        let z = hued(g, k.0, k.1, 0.0)
+        assert std.f32.abs(z.r - z.g) < 0.001 && std.f32.abs(z.g - z.b) < 0.001
+    }
+    assert hued(c, 0.0, -1.0, 0.0).to_hsv().1 < 0.001 && hued(c, 0.2, 0.3, 1.0).pack() == rgb(0xffffff).pack() && hued(c, 0.2, 0.3, -1.0).pack() == rgb(0).pack()
+    assert hued(Col { a: 0.4, ..c }, 0.1, 0.1, 0.1).a == 0.4
+}
+test "adjusting colours reaches every colour in the selection, is one step to undo, and none when it ends where it began" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        a.sync_dirty()
+        a.reset()
+        let s = Shape { paths: [poly_path([pt(10.0, 10.0), pt(90.0, 10.0), pt(90.0, 90.0)])], fill: true, fc: rgb(0xff0000), sc: rgb(0x00ff00) }
+        let g = s.clone()
+        g.grad = Grad { kind: G_LINE, a: pt(0.0, 0.0), b: pt(50.0, 50.0), stops: [Shade { at: 0.0, c: rgb(0xff0000) }, Shade { at: 1.0, c: rgb(0x0000ff) }] }
+        let p = a.add(move s)
+        let q = a.add(move g)
+        let steps = a.undo.len()
+        a.sel = [p, q]
+        a.open_tint()
+        a.tint.hue = 1.0 / 3.0
+        a.run_tint()
+        a.tint.light = -0.5
+        a.run_tint()
+        a.tint.light = 0.0
+        a.run_tint()
+        assert a.undo.len() == steps + 1 && a.pool[a.sel[0]].sh.fc.pack() == rgb(0x00ff00).pack() && a.pool[a.sel[0]].sh.sc.pack() == rgb(0x0000ff).pack()
+        assert a.pool[a.sel[1]].sh.grad.stops[1].c.pack() == rgb(0xff0000).pack()
+        a.end_tint(true)
+        assert a.undo.len() == steps + 1
+        a.do_undo()
+        assert a.pool[a.doc.layers[0].items[0]].sh.fc.pack() == rgb(0xff0000).pack()
+        // Back in the middle, or cancelled: as if nothing had been.
+        for keep in [true, false] {
+            a.sel = a.doc.layers[0].items.clone()
+            let was = a.sel.clone()
+            a.open_tint()
+            a.tint.hue = 0.2
+            a.run_tint()
+            if keep {
+                a.tint.hue = 0.0
+                a.run_tint()
+            }
+            a.end_tint(keep)
+            assert a.undo.len() == steps && a.sel == was && a.doc.layers[0].items == was
+        }
+    }
+}
+test "what was undone is there to do again after Adjust colours was cancelled, also when the app tidied in between" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App { w: 1280.0, h: 800.0 }
+        a.sync_dirty()
+        a.reset()
+        let block = fn_block(0.0)
+        let p = a.add(block)
+        a.mark()
+        let q = a.add(fn_block(300.0))
+        let was = a.pool[q].sh.paths[0].a[0].p
+        a.do_undo()
+        a.sel = [p]
+        a.open_tint()
+        a.tint.hue = 0.2
+        a.run_tint()
+        a.tidy_now()
+        a.end_tint(false)
+        a.do_redo()
+        assert a.doc.layers[0].items.len() == 2
+        let s: view Shape = a.pool[a.doc.layers[0].items[1]].sh
+        assert s.paths.len() == 1 && s.paths[0].a[0].p.dist(was) < 0.01
+    }
+}
+fn fn_block(x: f32) -> Shape { Shape { paths: [poly_path([pt(x, 0.0), pt(x + 90.0, 0.0), pt(x + 90.0, 90.0), pt(x, 90.0)])], fill: true, stroke: false } }

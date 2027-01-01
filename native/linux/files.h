@@ -40,9 +40,9 @@ static bool linuxEndsWithCI(const std::string &s, const char *ext) {
 }
 
 static std::string linuxEnsureSaveExt(std::string path, uint32_t k) {
-  static const char *X[11] = {
-      "slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai"};
-  if (k > 10) k = 10;
+  static const char *X[14] = {
+      "slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai", "psd", "ttf", "ase"};
+  if (k > 13) k = 13;
   if (linuxEndsWithCI(path, X[k])) return path;
   if (k == 9 && linuxEndsWithCI(path, "jpeg")) return path;
   path += ".";
@@ -185,6 +185,8 @@ API int32_t ds_put(const uint8_t *p, size_t n, const uint8_t *d, size_t m) {
   return -1; // Direct filesystem writes work on Linux, same as Windows.
 }
 
+API int32_t ds_backup(uint32_t, const uint8_t *, size_t, const uint8_t *, size_t) { return -1; }
+
 #include "one.h"
 
 /// Asks before a file is written over that the file window did not ask about: it was picked as "foo", and "foo.slop" is there.
@@ -202,13 +204,21 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
     return env && *env ? out(std::string(env), o, n) : 0;
   }
 
-  k = std::min(k, 10u);
-  const bool save = (k == 0 || k == 2 || k == 3 || k == 6 || k >= 8);
-  static const char *titles[11] = {
+  if (k == 14) { // a folder, for backups or an export
+    std::string dir;
+    int rc = linuxRunCapture({"zenity", "--file-selection", "--directory", "--title=Choose a folder"}, dir);
+    if (rc == 127) rc = linuxRunCapture({"kdialog", "--getexistingdirectory", ".", "--title", "Choose a folder"}, dir);
+    if (rc == 127) logf("no file window: install zenity or kdialog");
+    return rc == 0 && !dir.empty() ? out(dir, o, n) : 0;
+  }
+
+  k = std::min(k, 13u);
+  const bool save = (k == 0 || k == 2 || k == 3 || k == 6 || (k >= 8 && k < 12));
+  static const char *titles[14] = {
       "Save Drawslop document", "Open Drawslop document", "Export SVG", "Export PNG",
       "Open SVG", "Open Image", "Save Drawslop brush", "Open Brush",
-      "Export PDF", "Export JPG", "Export Illustrator"};
-  static const char *zFilters[11] = {
+      "Export PDF", "Export JPG", "Export Illustrator", "Export Photoshop", "Open Font", "Open Palette"};
+  static const char *zFilters[14] = {
       "Drawslop document | *.slop",
       "Drawslop document | *.slop",
       "SVG | *.svg",
@@ -216,11 +226,14 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
       "SVG artwork | *.svg",
       "Images | *.png *.jpg *.jpeg *.jfif *.bmp *.gif *.webp *.tif *.tiff *.heic *.heif *.avif",
       "Drawslop brush | *.slopbrush",
-      "Brushes and artwork | *.abr *.slopbrush *.ai *.svg",
+      "Brushes and artwork | *.brushset *.brush *.brushlibrary *.abr *.slopbrush *.ai *.svg",
       "PDF | *.pdf",
       "JPG image | *.jpg *.jpeg",
-      "Illustrator | *.ai"};
-  static const char *kFilters[11] = {
+      "Illustrator | *.ai",
+      "Photoshop | *.psd",
+      "Fonts | *.ttf *.otf *.ttc *.otc",
+      "Palettes | *.ase *.aco *.act *.gpl *.swatches *.hex *.pal *.txt"};
+  static const char *kFilters[14] = {
       "*.slop|Drawslop document",
       "*.slop|Drawslop document",
       "*.svg|SVG",
@@ -228,10 +241,13 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
       "*.svg|SVG artwork",
       "*.png *.jpg *.jpeg *.jfif *.bmp *.gif *.webp *.tif *.tiff *.heic *.heif *.avif|Images",
       "*.slopbrush|Drawslop brush",
-      "*.abr *.slopbrush *.ai *.svg|Brushes and artwork",
+      "*.brushset *.brush *.brushlibrary *.abr *.slopbrush *.ai *.svg|Brushes and artwork",
       "*.pdf|PDF",
       "*.jpg *.jpeg|JPG image",
-      "*.ai|Illustrator"};
+      "*.ai|Illustrator",
+      "*.psd|Photoshop",
+      "*.ttf *.otf *.ttc *.otc|Fonts",
+      "*.ase *.aco *.act *.gpl *.swatches *.hex *.pal *.txt|Palettes"};
 
   std::string proposed;
   if (save) {
@@ -272,6 +288,14 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
     if (full == picked || ::lstat(full.c_str(), &s) != 0 || linuxReplace(full, kde)) return out(full, o, n);
     proposed = full; // back to the file window, with that name
   }
+}
+
+API int64_t ds_clip(uint32_t how, const uint8_t *p, size_t n, uint8_t *o, size_t m) {
+  if (script && !getenv("DS_CLIP")) return 0; // a test takes nothing that somebody copied meanwhile
+  if (!how) { dslx_clip_mine(); return 0; }
+  if (how == 2) return dslx_clip_give(wide(p, n).c_str());
+  char b[4096];
+  return dslx_clip_take(wide(p, n).c_str(), b, sizeof b) ? out(std::string(b), o, m) : 0;
 }
 
 API void ds_reveal(const uint8_t *p, size_t n) {

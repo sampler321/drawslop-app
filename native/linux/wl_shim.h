@@ -27,6 +27,7 @@ int32_t dslx_wl_take_resized(uint32_t *out_phys_w, uint32_t *out_phys_h, float *
 int32_t dslx_wl_mhz(void);
 int32_t dslx_wl_is_open(void);
 int32_t dslx_wl_is_closing(void);
+uint32_t dslx_wl_key_sign(uint32_t key);
 void    dslx_wl_set_title(const uint8_t *title, size_t len);
 void    dslx_wl_set_cursor(uint32_t kind);
 /* A field for words is open (1, 2) or not (0): the desktop shows its keyboard on the screen, if it has one. */
@@ -40,6 +41,10 @@ void    dslx_wl_idle(void);
 void    dslx_wl_frame_ask(void);
 void    dslx_wl_frame_wait(uint32_t most_ms);
 int32_t dslx_wl_pop_event(DsEv *out);
+/* The clipboard, see ds_clip. take: the file that was made for it in this folder, or that it names. give: a PNG. Both answer whether it worked. */
+void    dslx_clip_mine(void);
+int32_t dslx_clip_take(const char *dir, char *path, size_t n);
+int32_t dslx_clip_give(const char *png);
 #ifdef __cplusplus
 }
 #endif

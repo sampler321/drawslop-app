@@ -1,0 +1,47 @@
+/// Which version a drawing says it needs.
+namespace drawslop
+
+test "everything that an older version would lose asks for a newer one, and nothing else does" {
+    let one = Layer { groups: [Group { id: 1 }] }
+    assert file_needs(Doc { layers: [one.clone()] }, [Shape {}], [Pic {}], [Pic {}]) == 1
+    for b in [Brush { line: .Some(LineStyle {}) }, Brush { head: .Some(Head {}) }, Brush { keep: .Some(0.2) }, Brush { small: .Some(Quirks {}) }, Brush { dab: Dab { gap: .Some(0.5) } }, Brush { dab: Dab { damp: .Some(Damp {}) } }] { assert file_needs(Doc {}, [Shape { brush: b }], [], []) == 2 }
+    assert file_needs(Doc {}, [Shape { twin: [Twin {}] }], [], []) == 2 && file_needs(Doc {}, [Shape { leads: .Some(1) }], [], []) == 2
+    assert file_needs(Doc { layers: [Layer { groups: [Group { id: 1, said: [Said { way: [OnLine {}] }] }] }] }, [], [], []) == 2
+    assert file_needs(Doc { layers: [Layer { groups: [Group { id: 1, said: [Said {}] }] }] }, [], [], []) == 1
+    assert file_needs(Doc { layers: [Layer { groups: [Group { id: 1, live: [Live {}] }] }] }, [], [], []) == 2
+    assert file_needs(Doc {}, [], [Pic { tiled: .Some(true) }], []) == 2 && file_needs(Doc {}, [], [], [Pic { tiled: .Some(false) }]) == 2
+    // Brushes that were always there need nothing new.
+    let n: u64 = 0
+    for p in presets() { for name in ["Studio Ink", "Monoline", "Pencil", "Oil", "Watercolor", "Halftone", "Leaves"] { if p.name == name {
+        n += 1
+        assert !brush_is_new(p.b)
+    } } }
+    assert n >= 7
+}
+
+test "only a drawing with something newer in it says so, and opening one that is newer still tells you once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        a.sync_dirty()
+        a.reset()
+        a.now = 5000.0
+        let _ = a.add(Shape { paths: [poly_path([pt(0.0, 0.0), pt(90.0, 40.0)])] })
+        let t = a.encode(true)
+        assert t.starts_with("{\"v\":1,") && !t.contains("\"line\"")
+        assert a.load_text(t) && a.toast != NEWER_FILE
+        let _ = a.add(Shape { paths: [poly_path([pt(0.0, 0.0), pt(90.0, 40.0)])], brush: Brush { line: .Some(LineStyle { dash: 2.0, gap: 1.0 }) } })
+        let u = a.encode(true)
+        assert u.starts_with("{\"v\":2,")
+        assert a.load_text(u) && a.toast != NEWER_FILE
+        assert a.encode(true) == u
+        // From a version that is not there yet, with things nobody here knows.
+        let z = u.replace("{\"v\":2,", "{\"v\":3,\"sparks\":[{\"a\":[1,2]}],").replace("\"paths\":", "\"glow\":{\"k\":1.5},\"paths\":")
+        assert z != u && a.load_text(z) && a.toast == NEWER_FILE
+        assert a.encode(true) == u
+        a.say_opened("Opened")
+        assert a.toast == NEWER_FILE
+        a.now += 100.0
+        a.say_opened("Opened")
+        assert a.toast == "Opened"
+    }
+}

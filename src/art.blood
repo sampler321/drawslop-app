@@ -119,10 +119,9 @@ fn rail(r: [R], step: f32, ease: f32) -> Rail {
     let d = g.o[k + 1]
     pt(a.x + (b.x - a.x) * t + (c.x + (d.x - c.x) * t) * y, a.y + (b.y - a.y) * t + (c.y + (d.y - c.y) * t) * y)
 }
-/// Where art position x (0..1) lands on a stroke: the ends keep their shape, only the middle stretches.
-@inline fn reach(x: f32, len: f32, natural: f32) -> f32 {
+/// Where art position x (0..1) lands on a stroke: the ends keep their shape, only the middle stretches. cap: how much an end is.
+@inline fn reach(x: f32, len: f32, natural: f32, cap: f32) -> f32 {
     if len <= natural { return x * len }
-    let cap = 0.22
     let e = natural * cap
     if x < cap { return x * natural }
     if x > 1.0 - cap { return len - (1.0 - x) * natural }
@@ -158,6 +157,7 @@ pub fn art_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, seed: u64,
     let force: f32 = 0.0
     for e in r { force += e.a / n.to_f32() }
     let natural = a.aspect * b.size
+    let cap = b.kept()
     let reps: u64 = if b.mode == MODE_PATTERN { clampf(std.f32.round(len / fmax(natural * (1.0 + b.spacing), 0.5 * b.unit())), 1.0, 300.0).to_u64() } else { 1 }
     let each = len / reps.to_f32()
     // Strokes that vary may use the artwork mirrored, so neighbours don't look like twins.
@@ -178,12 +178,12 @@ pub fn art_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, seed: u64,
                 }
                 if show.len() > 0 {
                     let ring: Vec<P> = []
-                    for i in at..at + c { ring.push(pt(base + reach(clampf(p.q[i * 2].to_f32() * wide + 0.5, 0.0, 1.0), each, natural), p.q[i * 2 + 1].to_f32() / ART_Q * flip)) }
+                    for i in at..at + c { ring.push(pt(base + reach(clampf(p.q[i * 2].to_f32() * wide + 0.5, 0.0, 1.0), each, natural, cap), p.q[i * 2 + 1].to_f32() / ART_Q * flip)) }
                     at += c
                     for w in show { lay_ring(mut m, g, between(ring, w.0, w.1), run, id, mut lo, mut hi) }
                     continue
                 }
-                let x0 = base + reach(clampf(p.q[at * 2].to_f32() * wide + 0.5, 0.0, 1.0), each, natural)
+                let x0 = base + reach(clampf(p.q[at * 2].to_f32() * wide + 0.5, 0.0, 1.0), each, natural, cap)
                 let y0 = p.q[at * 2 + 1].to_f32() / ART_Q * flip
                 let pivot = g.at(x0, y0)
                 m.v.push(Vtx { x: pivot.x, y: pivot.y, u: pivot.x, v: pivot.y, w: 1.0, s: id })
@@ -193,7 +193,7 @@ pub fn art_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, seed: u64,
                 let py = y0
                 for i in 1..=c {
                     let k = at + (if i == c { 0 } else { i })
-                    let x = base + reach(clampf(p.q[k * 2].to_f32() * wide + 0.5, 0.0, 1.0), each, natural)
+                    let x = base + reach(clampf(p.q[k * 2].to_f32() * wide + 0.5, 0.0, 1.0), each, natural, cap)
                     let y = p.q[k * 2 + 1].to_f32() / ART_Q * flip
                     // Long edges get extra points so they follow the bend.
                     let cuts = clampf(std.f32.ceil(std.f32.abs(x - px) / run), 1.0, 400.0).to_u64()

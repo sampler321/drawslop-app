@@ -1,0 +1,212 @@
+/// Wet, on every brush: it picks up the paint it meets, mixes with it and lays it back. What does that is the mixing brush (`dab.tool` 2, see dab.blood),
+/// so a plain line or stamp becomes a textured brush that draws as wide, and goes back to what it was when Wet goes off.
+namespace drawslop
+
+pub const T_WET: u64 = 610000
+
+/// was: 1 + the kind of brush it was before it became wet, 0 when it was textured already. thin: how much water is in the paint. blur: how much it softens what
+/// it meets. jit: how much the wetness differs from mark to mark.
+@derive(Copy, Eq, std.Json)
+pub struct Damp { was: u64 = 0, thin: f32 = 0.0, blur: f32 = 0.0, jit: f32 = 0.0 }
+pub fn Dab.dampness(d: Dab) -> Damp { d.damp ?? Damp {} }
+/// Nothing is kept of a brush without any of it, so it looks in a file as it always did.
+pub fn Dab.dampen(mut d: Dab, q: Damp) { d.damp = if q.was == 0 && q.thin <= 0.0 && q.blur <= 0.0 && q.jit <= 0.0 { .None } else { .Some(q) } }
+
+/// Whether the switch has a place on this brush at all: live water and oil mix by themselves, erasers and fingers lay no paint.
+pub fn has_wet(b: Brush) -> bool { b.mode != MODE_WATER && b.mode != MODE_OIL && !(b.mode == MODE_DAB && (b.dab.tool == 1 || b.dab.tool == 3)) }
+/// Why it can't be wet, or nothing when it can.
+pub fn dry_for(b: Brush) -> str {
+    if b.mode == MODE_DAB { return "" }
+    if b.mode == MODE_ART || b.mode == MODE_PATTERN || b.mode == MODE_STAMP && (b.tip >= 6 || b.own) { return "A brush made of artwork cannot mix." }
+    if b.look.mat > 6 || b.look.prints() { return "This material cannot mix." }
+    ""
+}
+pub fn is_damp(b: Brush) -> bool { b.mode == MODE_DAB && b.dab.tool == 2 }
+
+/// Hard round fills .94 of its picture, and a shape of our own .96: that much larger it is as wide as the line or the stamp was.
+const ROUND_FILLS: f32 = 0.94
+const SHAPE_FILLS: f32 = 0.96
+/// The textured brush that draws like a plain line or stamp, and mixes. `tip` is the picture of a stamp's shape, for those the app has no tip of.
+pub fn wet_twin(b: Brush, tip: u64) -> Brush {
+    let q = b
+    let soft = b.look.soft > 0.3
+    let m = Tip { tip: if soft { 0 } else { 1 }, size: if soft { 1.0 } else { 1.0 / ROUND_FILLS }, round: clampf(b.round, 0.05, 1.0), angle: b.angle, follow: 0.0 }
+    if b.mode == MODE_STAMP {
+        if b.tip == 1 {
+            m.tip = 22
+            m.size = 1.0
+        }
+        if b.tip > 1 {
+            m.tip = tip
+            m.size = 1.0 / SHAPE_FILLS
+        }
+        m.spacing = clampf(b.spacing / m.size, 0.015, 4.0)
+        m.side = b.scatter
+        m.run = b.scatter * 0.5
+        m.count = b.count
+        m.turn = b.turn
+        m.size_jit = b.size_jit
+        m.flow_jit = b.flow_jit
+        m.follow = if b.along > 0.5 { 1.0 } else { 0.0 }
+    } else {
+        // A flat nib that goes the way it is thin needs its marks closer, or the edge has teeth.
+        m.spacing = 0.05 * clampf(b.round, 0.25, 1.0)
+        if b.look.mat == 1 || b.look.rough > 0.5 {
+            m.tip = 3
+            m.size = 1.1
+            m.turn = 1.0
+            m.flip = 1.0
+        }
+    }
+    // The paper or the bristles that come nearest to the material.
+    m.grain = match b.look.mat {
+        2 => 6
+        3 => 3
+        4 | 6 => 5
+        5 => 1
+        _ => 0
+    }
+    if m.grain > 0 {
+        m.gscale = clampf(b.look.scale, 0.1, 6.0)
+        m.depth = if b.look.mat == 6 { 0.25 } else { 0.35 + 0.4 * clampf(b.look.amount, 0.0, 1.0) }
+        if m.grain == 5 { m.move_g = 0.05 }
+    }
+    // The pen turns it as it turned the nib or the stamp.
+    let d = Dab { main: m, p_size: 1.0, tool: 2, aim: if b.pen_turn > 1.5 { 1.0 } else { if b.pen_turn > 0.5 { 2.0 } else { 0.0 } } }
+    if b.press_op > 0.0 && b.mode == MODE_RIBBON {
+        // Many weak marks on top of each other, so that a light touch is paler.
+        m.flow = mixf(1.0, 0.2, clampf(b.press_op * 2.0, 0.0, 1.0))
+        d.main = m
+        d.p_flow = b.press_op
+    }
+    d.dampen(Damp { was: 1 + b.mode, thin: clampf(1.0 - b.opacity, 0.0, THIN_MOST) })
+    q.mode = MODE_DAB
+    q.dab = d
+    q
+}
+/// The brush with Wet off: the same as before it went on.
+pub fn dried(b: Brush) -> Brush {
+    let q = b
+    let w = b.dab.dampness()
+    if w.was > 0 {
+        q.mode = w.was - 1
+        q.dab = Dab {}
+        return q
+    }
+    q.dab.tool = 0
+    // How soft and how uneven it was is kept for the next time; it is not seen while the brush is dry.
+    q.dab.dampen(Damp { thin: 0.0, ..w })
+    q
+}
+/// The shape of a stamp as a tip: its own outline.
+fn shape_tip(tip: u64) -> Pic {
+    let side = 16000.0 * SHAPE_FILLS / 2.0
+    Pic { name: TIP_NAMES[tip].clone(), parts: [to_part([tip_ring(tip)], pt(-8000.0 / side, -8000.0 / side), side, 1.0)] }
+}
+pub fn App.wetted(mut a: App, b: Brush) -> Brush {
+    if b.mode == MODE_DAB {
+        let q = b
+        q.dab.tool = 2
+        q.dab.dampen(Damp { thin: clampf(1.0 - b.opacity, 0.0, THIN_MOST), ..b.dab.dampness() })
+        return q
+    }
+    wet_twin(b, if b.mode == MODE_STAMP && b.tip > 1 && b.tip < 6 { a.take_tip(shape_tip(b.tip)) } else { 1 })
+}
+/// How wet the brush is this far along the line, as a share of what it says. It goes up and down within about half a width: from one mark to the next it would leave rings.
+pub fn Damp.wet_here(d: Damp, s: f32, size: f32, seed: u64) -> f32 {
+    let x = fmax(s, 0.0) / fmax(size * 0.6, 0.01)
+    let i = std.f32.floor(x)
+    let u = x - i
+    let n = seed * 104729 + i.to_u64() * 257
+    1.0 - d.jit * mixf(rand01(n + 12), rand01(n + 269), u * u * (3.0 - 2.0 * u))
+}
+/// How many marks lie over each other at one place of the line, counted halfway between the long and the short side of the tip.
+pub fn lie_over(d: Dab) -> f32 {
+    let m = d.main
+    let n = clampf(m.count, 1.0, 16.0) / fmax(m.spacing, 0.01)
+    if d.ps is .Some(p) { return clampf(0.9 * n / (std.f32.sqrt(short_side(p.a, m.round)) * (1.0 + p.a.scat)), 1.0, 100.0) }
+    clampf(0.9 * n * std.f32.sqrt(clampf(m.round, 0.03, 1.0)) / (1.0 + m.side), 1.0, 100.0)
+}
+/// How see-through a wet brush is, is how much water is in its paint: one number with two names, so that it stays as it is when it dries.
+pub fn thinned_to(b: Brush, thin: f32) -> Brush {
+    let q = b
+    q.opacity = 1.0 - thin
+    q.dab.dampen(Damp { thin: thin, ..b.dab.dampness() })
+    q
+}
+/// The most water there can be: with nothing but water the brush would seem broken.
+const THIN_MOST: f32 = 0.95
+pub fn App.opacity_row(mut a: App, b: Brush, x: f32, y: f32, w: f32) -> Brush {
+    let now = a.slider(721, x, y, w, "Opacity", b.opacity, 0.02, 1.0, 1.0, 0)
+    if now == b.opacity { return b }
+    if is_damp(b) { thinned_to(b, clampf(1.0 - now, 0.0, THIN_MOST)) } else { Brush { opacity: now, ..b } }
+}
+/// The switch on the page Stroke. What it changes also changes which pages there are, so it says itself which one stays in view.
+pub fn App.wet_switch(mut a: App, b: Brush, x: f32, y: f32, w: f32) -> Brush {
+    if !has_wet(b) { return b }
+    let d = a.dpi
+    let t = a.theme()
+    let no = dry_for(b)
+    if !no.is_empty() {
+        let name = "Wet: mixes with paint below"
+        a.text(0, x, y + 15.0 * d, name, t.ink.fade(0.35))
+        a.box(x + w - 42.0 * d, y + 4.0 * d, 42.0 * d, 23.0 * d, 12.0 * d, t.field)
+        a.dot(pt(x + w - 30.0 * d, y + 15.5 * d), 9.0 * d, t.ink.fade(0.15))
+        a.text(3, x, y + 40.0 * d, no, t.dim)
+        if a.tap(T_WET, x, y, w, 34.0 * d) { a.say(no) }
+        a.reads(T_WET, name)
+        return b
+    }
+    if !a.switch(T_WET, x, y, w, "Wet: mixes with paint below", is_damp(b)) { return b }
+    let q = if is_damp(b) { dried(b) } else { a.wetted(b) }
+    // Stroke is the first page of a plain brush and the second of a textured one.
+    a.page = if q.mode == MODE_DAB { 1 } else { 0 }
+    a.scroll[2] = 0.0
+    if a.sel.len() == 0 && a.inp.layer && !can_inside(q) { a.say("Wet paint goes everywhere: it can't stay inside the layer's paint") }
+    q
+}
+pub const WET_SWITCH_H: f32 = 52.0
+/// The page Wet: how the brush mixes. Returns the brush and the height used. How well the paint sticks is the brush's Flow, and how the grain stands out its
+/// Contrast: the same settings as on the pages Stroke and Grain, for here one looks for them.
+pub fn App.wet_page(mut a: App, from: Brush, x: f32, y: f32, w: f32) -> (Brush, f32) {
+    let r = 50.0 * a.dpi
+    let b = from
+    let k = b.dab
+    let m = k.main
+    let p = k.dampness()
+    k.load = a.slider(1513, x, y, w, "Paint on the brush", k.load, 0.0, 1.0, 1.0, 0)
+    let thin = a.slider(T_WET + 1, x, y + r, w, "Thinned with water", p.thin, 0.0, THIN_MOST, 1.0, 0)
+    m.flow = a.slider(T_WET + 4, x, y + r * 2.0, w, "Sticks to the page", m.flow, 0.01, 1.0, 2.0, 0)
+    k.wetness = a.slider(1512, x, y + r * 3.0, w, "Picks up paint", k.wetness, 0.0, 1.0, 1.0, 0)
+    k.blendin = a.slider(1514, x, y + r * 4.0, w, "Gives it back", k.blendin, 0.0, 1.0, 1.0, 0)
+    let blur = a.slider(T_WET + 2, x, y + r * 5.0, w, "Softens what it meets", p.blur, 0.0, 1.0, 1.0, 0)
+    // Photoshop's brushes have that setting already.
+    let jit = if k.ps is .Some(q) { q.wet.jit } else { p.jit }
+    let now = a.slider(T_WET + 3, x, y + r * 6.0, w, "Random wetness", jit, 0.0, 1.0, 1.0, 0)
+    let used = r * 7.0
+    if m.grain > 0 {
+        m.contrast = a.slider(T_WET + 5, x, y + used, w, "Grain stands out", m.contrast, 0.0, 1.0, 1.0, 0)
+        used += r
+    }
+    if now != jit { if k.ps is .Some(q) {
+        let z = q
+        z.wet.jit = now
+        k.ps = .Some(z)
+    } else { p.jit = now } }
+    p.blur = blur
+    k.dampen(p)
+    k.main = m
+    b.dab = k
+    (if thin != p.thin { thinned_to(b, thin) } else { b }, used)
+}
+pub fn wet_words(id: u64) -> (str, str) {
+    match id - T_WET {
+        0 => said("", "The brush picks up paint that is already there and mixes it with your colour. It works on one layer.")
+        1 => said("", "More water makes the paint see-through, and lets the brush move more of what is there.")
+        2 => said("", "Blurs the paint under the brush while you go over it.")
+        3 => said("", "The brush picks up more paint at some places than at others.")
+        4 => said("", "How much paint every touch leaves. Lower lets more of what is below shine through.")
+        5 => said("", "How clearly the grain shows in wet paint.")
+        _ => said("", "")
+    }
+}

@@ -1,0 +1,376 @@
+namespace drawslop
+
+/// The screen of arrange_tests, in the large window: three sets of four, and one brush of one's own.
+fn manage_desk(name: str) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = shelf_screen("man-$name")
+    press_it(mut a, T_MANAGE)
+    assert a.pop == .Manage && a.group == 6
+    a
+}
+fn set_names(a: App) -> Vec<str> {
+    let v: Vec<str> = []
+    for q in a.man.sets { v.push(q.name.clone()) }
+    v
+}
+/// Where a control is now, by what lies under the pointer.
+fn where_is(mut a: App, id: u64) -> P needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let was = (a.hover, a.mouse)
+    let q = find_control(mut a, id)
+    a.hover = was.0
+    a.mouse = was.1
+    assert q.x > 0.0
+    q
+}
+fn carry_to(mut a: App, from: P, to: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    mouse_to(mut a, 1, from.x, from.y)
+    for k in 1..=4u64 { mouse_to(mut a, 2, from.x + (to.x - from.x) * k.to_f32() / 4.0, from.y + (to.y - from.y) * k.to_f32() / 4.0) }
+    mouse_to(mut a, 3, to.x, to.y)
+    a.build_ui()
+}
+fn group_sizes(a: App, g: u64) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for p in a.presets { if p.group == g { v.push(p.b.size.to_u64()) } }
+    v
+}
+test "the list of brushes has a button to the large window, in every size of window, and Done goes back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [pt(1280.0, 900.0), pt(1112.0, 834.0), pt(834.0, 1112.0), pt(584.0, 561.0), pt(960.0, 461.0)] {
+            let a = shelf_screen("man-sizes")
+            a.w = s.x
+            a.h = s.y
+            a.build_ui()
+            let _ = where_is(mut a, T_MANAGE)
+            press_it(mut a, T_MANAGE)
+            for k in 0..4u64 {
+                if k == 1 { a.to_set(7) }
+                if k == 2 {
+                    a.query = "b"
+                    a.build_ui()
+                    a.tidy.picks = [3, 7]
+                }
+                if k == 3 {
+                    a.query = ""
+                    a.tidy.picks = []
+                    a.to_set(5)
+                }
+                a.build_ui()
+                a.build_ui()
+                let z = a.lids_new[a.lids_new.len() - 1].z
+                assert z.x >= 1.9 && z.y >= a.top() && z.x + z.w <= s.x - 51.9 && z.y + z.h <= s.y
+            }
+            press_it(mut a, 632001)
+            assert a.pop == .Brushes
+        }
+    }
+}
+test "the sets are listed with how many brushes, where they came from and how many look different" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("man-lines")
+        // The third set says it itself; of the first the notes of an earlier version tell.
+        a.presets[10].from = .Some(Origin { app: "Procreate", by: "Ann", less: "Two brushes in one" })
+        a.presets[11].from = .Some(Origin { app: "Photoshop" })
+        a.presets[3].from = .Some(Origin { app: "Photoshop" })
+        let _ = try std.sys.write_text("${a.data}/Brushes/Inks - import notes.txt", "4 Photoshop brushes added, 2 not exactly as there\n\nBuild-up: paint (or not) stays (2)\n    A\n    C\nMixer without cleaning (1)\n    C\n")
+        press_it(mut a, T_MANAGE)
+        assert set_names(a) == ["Made by me", "Chalks", "Inks", "Oils", "Came with the app"]
+        let inks = a.man.sets[2].clone()
+        let oils = a.man.sets[3].clone()
+        assert inks.n == 4 && inks.less == 2 && inks.from == "Photoshop"
+        assert oils.n == 4 && oils.less == 1 && oils.from == "Procreate and Photoshop"
+        assert a.man.sets[0].n == 1 && a.man.sets[1].less == 0 && a.man.sets[1].from.is_empty()
+        assert less_of(a.presets[2]) == "Build-up: paint (or not) stays" && less_of(a.presets[5]) == "Build-up: paint (or not) stays; Mixer without cleaning"
+        // Only those.
+        press_it(mut a, 632014)
+        assert a.man.list == [2, 5]
+        press_it(mut a, 632014)
+        assert a.man.list.len() == 4
+        // It goes into the file with the set, and a brush that is the same says nothing there.
+        assert a.keep_group(6)
+        let b = App { data: a.data.clone() }
+        b.load_sets()
+        let n: u64 = 0
+        for p in b.presets { if !less_of(p).is_empty() { n += 1 } }
+        assert n == 2 && !std.json.encode(Origin { app: "Procreate" }).contains("less")
+    }
+}
+test "brushes are dragged to another set with the mouse, all that are picked together, and undo brings them back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("drag")
+        let was = on_disk(a)
+        press_it(mut a, 632200)
+        press_it(mut a, 632202)
+        assert a.tidy.picks == [2, 4]
+        // Chalks is the second line, after one's own.
+        let from = where_is(mut a, 632402)
+        let to = where_is(mut a, 632101)
+        carry_to(mut a, from, to)
+        assert group_sizes(a, 7).len() == 6 && group_sizes(a, 6) == [13, 15] && a.group == 6 && a.tidy.picks.len() == 0 && a.tidy.drag.is_none()
+        assert on_disk(a) == in_hand(a)
+        take_back(mut a)
+        a.build_ui()
+        assert on_disk(a) == was
+        // One that is not picked goes alone. On a set where it is already nothing happens.
+        let one = where_is(mut a, 632200)
+        carry_to(mut a, one, to)
+        assert group_sizes(a, 6).len() == 3 && group_sizes(a, 7).len() == 5
+        take_back(mut a)
+        a.build_ui()
+        carry_to(mut a, one, where_is(mut a, 632102))
+        assert on_disk(a) == was
+    }
+}
+test "brushes are put in another order by dragging, in one column and in two" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for w in [1200.0f32, 700.0] {
+            let a = manage_desk("order")
+            a.w = w
+            a.man.inside = true
+            a.build_ui()
+            a.build_ui()
+            let first = where_is(mut a, 632400)
+            // Past the end: behind the last one.
+            carry_to(mut a, first, pt(first.x - 30.0, a.h - 60.0))
+            assert group_sizes(a, 6) == [13, 14, 15, 12]
+            take_back(mut a)
+            assert group_sizes(a, 6) == [12, 13, 14, 15]
+        }
+    }
+}
+test "a finger on a brush scrolls, and holding it takes the brush" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("finger")
+        for i in 0..60u64 { a.presets.push(Preset { name: "More $i", group: 6, b: Brush { size: 100.0 } }) }
+        a.shelf_rev += 1
+        a.build_ui()
+        let p = where_is(mut a, 632204)
+        let to = where_is(mut a, 632101)
+        for hold in [false, true] {
+            a.scroll[0] = 0.0
+            a.now += 2000.0
+            drag_at(mut a, 1, 2, p.x, p.y)
+            a.now += if hold { 600.0 } else { 20.0 }
+            a.build_ui()
+            assert a.tidy.drag.is_some() == hold
+            for k in 1..=4u64 {
+                a.now += 20.0
+                drag_at(mut a, 2, 2, if hold { p.x + (to.x - p.x) * k.to_f32() / 4.0 } else { p.x }, if hold { p.y + (to.y - p.y) * k.to_f32() / 4.0 } else { p.y - k.to_f32() * 20.0 })
+            }
+            if hold { drag_at(mut a, 3, 2, to.x, to.y) } else {
+                assert a.scroll[0] > 30.0
+                drag_at(mut a, 3, 2, p.x, p.y - 80.0)
+            }
+            assert group_sizes(a, 7).len() == (if hold { 5 } else { 4 }) && a.tidy.picks.len() == 0
+        }
+    }
+}
+test "sets go in the order they are dragged to, also at the next start, and undo takes it back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("sets")
+        let oils = where_is(mut a, 632153)
+        let first = where_is(mut a, 632101)
+        carry_to(mut a, oils, pt(oils.x, first.y - 10.0))
+        assert set_names(a).slice(1, 4).clone() == ["Oils", "Chalks", "Inks"]
+        let b = App { data: a.data.clone() }
+        b.load_kept()
+        b.load_shelf()
+        b.grow_tree()
+        let v: Vec<str> = []
+        for q in b.tree { if q.kind == 0 && q.g >= 6 && q.g < G_FAV { v.push(q.label.clone()) } }
+        assert v == ["Oils", "Chalks", "Inks"]
+        // A new name keeps its place; a set that comes later stands first.
+        a.name_it(3, 7)
+        let _ = a.type_in(8)
+        for c in letters("Soft") { let _ = a.type_in(c) }
+        press_it(mut a, 7303)
+        a.make_set("Zebra")
+        a.build_ui()
+        assert set_names(a).slice(1, 5).clone() == ["Zebra", "Oils", "Soft", "Inks"]
+        let c = shelf_screen("man-sets2")
+        assert c.place_set(8, 0) && !c.place_set(8, 0) && !c.place_set(99, 0) && c.sets_in_order() == [8, 7, 6]
+        take_back(mut c)
+        assert c.sets_in_order() == [7, 6, 8] && c.shelf.order.len() == 0
+    }
+}
+test "sets of one file stay together in the list, also when they were put apart" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App { data: "" }
+        for s in ["Big - Ink", "Alone", "Big - Chalk"] { a.presets.push(Preset { name: "A", group: a.set_group(s) }) }
+        a.shelf.order = ["Big - Ink", "Alone", "Big - Chalk"]
+        a.lib_open = "Big"
+        a.grow_tree()
+        let v: Vec<str> = []
+        for q in a.tree { if q.kind < 3 && q.g >= 6 && q.g < G_FAV { v.push("${q.label} ${q.deep}") } }
+        assert v == ["Big 0", "Ink 1", "Chalk 1", "Alone 0"]
+    }
+}
+test "a set is made without brushes, lasts, and is filled, emptied by undo and deleted" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("bare")
+        press_it(mut a, 632003)
+        assert a.naming.what == BARE_SET
+        for c in letters("Mine") { let _ = a.type_in(c) }
+        press_it(mut a, 7303)
+        // That name is taken by one's own brushes.
+        assert a.sets.len() == 4 && a.sets[3] == "Mine 2" && a.group == 9 && there(a.set_file("Mine 2"))
+        let b = App { data: a.data.clone() }
+        b.load_kept()
+        assert b.sets.len() == 4 && b.tidy.empties == ["Mine 2"]
+        // Something else happens, and it is still there.
+        assert a.bring_to([2], 7, "", false) && a.sets.contains("Mine 2")
+        take_back(mut a)
+        assert a.sets.contains("Mine 2")
+        let g = a.group_called("Mine 2")
+        assert a.bring_to([2, 3], g, "", false) && a.tidy.empties.len() == 0 && group_sizes(a, a.group_called("Mine 2")).len() == 2
+        take_back(mut a)
+        assert a.sets.contains("Mine 2") && a.tidy.empties == ["Mine 2"] && there(a.set_file("Mine 2")) && group_sizes(a, 6).len() == 4
+        // Made after the change that is taken back.
+        assert a.bring_to([2], 7, "", false)
+        a.make_set("Later")
+        take_back(mut a)
+        assert a.sets.contains("Later") && a.sets.contains("Mine 2")
+        a.drop_set(a.group_called("Later"))
+        assert !a.sets.contains("Later") && !there(a.set_file("Later"))
+        take_back(mut a)
+        assert a.sets.contains("Later") && there(a.set_file("Later")) && a.tidy.empties.contains("Later")
+        a.drop_set(a.group_called("Later"))
+        a.brushes_back(0)
+        assert a.sets.contains("Later") && a.tidy.empties.contains("Later") && a.tidy.bin.len() == 0
+    }
+}
+test "a search finds brushes in all sets, and what is picked there is moved, copied and deleted in one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("find")
+        let was = on_disk(a)
+        a.write_here()
+        for c in letters("c") { let _ = a.type_in(c) }
+        a.build_ui()
+        // The three called C come first, then all of Chalks.
+        assert a.man.list.len() == 6 && a.man.list.slice(0, 3).clone() == [5, 9, 13]
+        // Return only ends the typing here.
+        let hand = a.preset
+        let _ = a.type_in(13)
+        assert !a.typing && a.preset == hand && a.pop == .Manage
+        press_it(mut a, 632200)
+        press_it(mut a, 632202)
+        press_it(mut a, 632023)
+        assert a.tidy.bin.len() == 2 && on_disk(a) == in_hand(a) && in_hand(a).len() == was.len() - 2
+        take_back(mut a)
+        a.build_ui()
+        assert on_disk(a) == was && a.tidy.bin.len() == 0
+        // Picked, and then another search: nothing is picked that one doesn't see.
+        press_it(mut a, 632200)
+        a.query = "a"
+        a.build_ui()
+        assert a.tidy.picks.len() == 0
+        a.query = "c"
+        a.build_ui()
+        press_it(mut a, 632013)
+        press_it(mut a, 632020)
+        // New set, made by me, then the sets.
+        press_it(mut a, 605201)
+        assert group_sizes(a, 5).len() == 7 && a.sets.len() == 2 && on_disk(a) == in_hand(a)
+        take_back(mut a)
+        assert on_disk(a) == was
+    }
+}
+test "brushes that came with the app can be copied, with the name and place they have, and nothing else" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("man-kit")
+        for p in presets() { a.presets.push(p.clone()) }
+        let k: u64 = 0
+        for i in 0..a.presets.len() { if a.presets[i].name == "Pencil" { k = i } }
+        let name = shown_name(a.presets[k])
+        a.place_brushes()
+        let med = a.placed[k]
+        press_it(mut a, T_MANAGE)
+        a.to_set(G_APP)
+        a.build_ui()
+        assert a.man.list.contains(k) && a.man.list.len() > 20
+        let n = a.presets.len()
+        press_it(mut a, 632200)
+        a.hover = true
+        assert find_control(mut a, 632021).x > 0.0 && find_control(mut a, 632023).x < 0.0 && find_control(mut a, 632020).x < 0.0
+        a.hover = false
+        assert !a.bring_to([k], 6, "", false) && a.presets.len() == n
+        assert a.bring_to([k, 2], 6, "", true) && a.presets.len() == n + 2 && group_sizes(a, 6).len() == 6
+        let p = a.presets[n].clone()
+        assert p.group == 6 && shown_name(p) == name && medium_of(p, "Inks") == med && on_disk(a).len() == in_hand(a).len()
+        take_back(mut a)
+        assert a.presets.len() == n && a.presets[k].group < 5
+        // Back in the list of brushes that page is not there: then where the brush in hand is.
+        a.group = G_APP
+        a.pop = .Brushes
+        a.build_ui()
+        assert a.group != G_APP
+    }
+}
+test "what was deleted can be deleted for good, after it was asked" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("empty")
+        a.star(2)
+        a.drop_set(6)
+        a.drop_brushes([2])
+        assert a.tidy.bin.len() == 2
+        a.build_ui()
+        a.to_set(G_BIN)
+        press_it(mut a, 632040)
+        press_it(mut a, 632042)
+        assert a.tidy.bin.len() == 2 && !a.tidy.sure
+        press_it(mut a, 632040)
+        press_it(mut a, 632041)
+        assert a.tidy.bin.len() == 0 && a.shelf.fav.len() == 0 && !a.gone.on && a.group != G_BIN && a.pop == .Manage
+        let files: u64 = 0
+        for dir in [a.removed_dir(), "${a.removed_dir()}/$BIN_LOOSE"] { for e in (try std.sys.Fs.list(dir)).ok() ?? [] { if e.name.ends_with(".slopbrush") { files += 1 } } }
+        assert files == 0
+    }
+}
+test "Escape goes back one step at a time" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = manage_desk("esc")
+        a.w = 600.0
+        press_it(mut a, 632101)
+        assert a.man.inside && a.group == 7
+        press_it(mut a, 632200)
+        press_it(mut a, 632021)
+        assert a.tidy.ask == 2
+        let esc = Ev { kind: 5, key: 27 }
+        let _ = a.event(esc)
+        assert a.tidy.ask == 0 && a.tidy.picks.len() == 1
+        let _ = a.event(esc)
+        assert a.tidy.picks.len() == 0 && a.man.inside
+        let _ = a.event(esc)
+        assert !a.man.inside && a.pop == .Manage
+        press_it(mut a, 632005)
+        assert a.backup.sheet == 1
+        let _ = a.event(Ev { kind: 5, key: K_BACK })
+        assert a.backup.sheet == 0 && a.pop == .Manage
+        let _ = a.event(esc)
+        assert a.pop == .Brushes
+    }
+}
+test "with two thousand brushes no more is drawn and worked out than with forty" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let size: Vec<u64> = []
+        for n in [40u64, 2000] {
+            let a = shelf_screen("man-many")
+            for i in 0..n { a.presets.push(Preset { name: "Brush", group: 6, b: Brush { size: 20.0 } }) }
+            a.shelf_rev += 1
+            press_it(mut a, T_MANAGE)
+            a.build_ui()
+            size.push(a.ui.len())
+            assert a.man.list.len() == n + 4
+            // Nothing changed, so nothing is listed again.
+            a.man.list.push(NO_ONE)
+            a.man.sets[0].name = "kept"
+            a.build_ui()
+            assert a.man.list.len() == n + 5 && a.man.sets[0].name == "kept"
+        }
+        assert size[1] < size[0] + 300
+    }
+}
+test "every button of the window for brushes is explained" {
+    let miss = ""
+    for i in [632000u64, 632001, 632002, 632003, 632004, 632005, 632010, 632011, 632012, 632013, 632014, 632020, 632021, 632022, 632023, 632040, 632041, 632042, 632100, 632150, 632200, 632400, 632600] { if explain(i, "x", .Brush).1.is_empty() { miss = "$miss $i" } }
+    for i in [632002u64, 632150, 632400, 632600] { if explain(i, "", .Brush).0.is_empty() { miss = "$miss $i" } }
+    assert miss == ""
+}

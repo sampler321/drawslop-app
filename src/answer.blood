@@ -1,0 +1,56 @@
+/// How a brush answers the pen, as a curve one can bend (see curve.blood). And how far the pen has to lean
+/// before a brush notices, and where it has all of it.
+namespace drawslop
+
+/// The power nearest to a curve, for apps from before brushes had one. The other way about is curve_like().
+pub fn nearest_power(q: Curve) -> f32 {
+    let best: f32 = 1.0
+    let off: f32 = 1.0e9
+    for k in 0..=60u64 {
+        let c = 0.25 * std.f32.pow(16.0, k.to_f32() / 60.0)
+        let e: f32 = 0.0
+        for i in 1..16u64 {
+            let x = i.to_f32() / 16.0
+            let d = std.f32.pow(x, c) - q.at(x)
+            e += d * d
+        }
+        if e < off {
+            off = e
+            best = c
+        }
+    }
+    best
+}
+/// What the brush makes of this much pressure, 0 .. 1.
+@inline pub fn Brush.press(b: Brush, f: f32) -> f32 {
+    let p = clampf(f, 0.0, 1.0)
+    if b.bend is .Some(q) { return clampf(q.at(p), 0.0, 1.0) }
+    if b.curve == 1.0 { p } else { std.f32.pow(p, b.curve) }
+}
+/// The line to show for this brush.
+pub fn Brush.answer(b: Brush) -> Curve { if b.bend is .Some(q) { q.fixed() } else { curve_like(b.curve) } }
+/// The brush with that answer to pressure.
+pub fn Brush.bent(b: Brush, q: Curve) -> Brush {
+    let v = q.fixed()
+    Brush { bend: .Some(v), curve: nearest_power(v), ..b }
+}
+/// Whether two brushes make another width of the same pressure.
+pub fn presses_apart(a: Brush, b: Brush) -> bool {
+    if a.min_size != b.min_size { return true }
+    // The power is only there for older apps once there is a graph.
+    if a.bend is .Some(p) { if b.bend is .Some(q) { return !p.same(q) } }
+    a.curve != b.curve || a.bend.is_some() != b.bend.is_some()
+}
+// ---- Lean
+/// What the pen's lean is counted from and to, in degrees from upright. 75 is as far as pens tell.
+pub const REACH: P = P { x: 22.5, y: 67.5 }
+/// How much of a lean counts, 0 .. 1, for a brush that says itself from where to where.
+@inline pub fn P.in_reach(r: P, lean: f32) -> f32 { clampf((lean * 75.0 - r.x) / fmax(r.y - r.x, 1.0), 0.0, 1.0) }
+/// The same for dabs, where brushes that say nothing have a range of their own.
+@inline pub fn Brush.flat(b: Brush, t: P) -> f32 { if b.reach is .Some(r) { r.in_reach(t.len()) } else { clampf((t.len() - 0.3) / 0.6, 0.0, 1.0) } }
+/// The lean as Photoshop's settings see it. Upright stays a little more than nothing: nothing would be a pen that can't tell.
+@inline pub fn Brush.leaned(b: Brush, t: P) -> P {
+    let .Some(r) = b.reach else { return t }
+    let l = t.len()
+    if l < 0.001 { t } else { t.mul(fmax(r.in_reach(l), 0.002) / l) }
+}

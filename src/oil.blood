@@ -60,6 +60,11 @@ pub fn oil_left(b: Brush, s: f32) -> f32 {
 }
 /// How much of the canvas's teeth this much pressure fills: 1 covers, less leaves dry gaps.
 pub fn oil_cover(b: Brush, force: f32, s: f32) -> f32 {
+    if b.head is .Some(h) { if h.kind > 0 {
+        // Hairs that stand apart close only when pressed, and a head that keeps to the top of the canvas never fills it.
+        let p = clampf(force / fmax(0.05 + 0.5 * b.look.rough + 0.5 * h.split, 0.02), 0.0, 1.0)
+        return fmin(0.3 + 0.7 * p * (2.0 - p), oil_left(b, s)) * (1.0 - 0.5 * clampf(h.grain, 0.0, 1.0))
+    } }
     let p = clampf(force / fmax(0.05 + 0.5 * b.look.rough, 0.02), 0.0, 1.0)
     fmin(0.3 + 0.7 * p * (2.0 - p), oil_left(b, s))
 }
@@ -69,12 +74,21 @@ pub struct Carry {
     // own: the brush's paint; deep: what each track holds; c: what its tip lays now, which follows a little later
     own: [f32; 3] = [0.0, 0.0, 0.0], deep: Vec<f32> = [], c: Vec<f32> = [], px: Vec<u8> = [], n: u64 = 0, step: f32 = 1.0, next: f32 = 0.0, met: bool = false
     last: R = R {}, laid: Vec<f32> = [], salt: u64 = 0
+    // With a head: its shape, the stroke's seed, and how much of each track holds paint just now
+    head: Option<Head> = .None, seed: f32 = 0.0, size: f32 = 1.0, full: f32 = 1.0, fill: Vec<f32> = []
+    // Loaded with two colours: what each track has of its own
+    each: Vec<f32> = []
+    // The stroke was turned over in a mirror: its tracks lie the other way round
+    flip: bool = false
 }
 pub fn Carry.start(b: Brush, col: Col, seed: f32) -> Carry {
     let o = Carry { own: to_pig(col), step: fmax(b.size * 0.07, 0.5 * b.unit()), salt: (seed * 1000.0).to_u64() * 131 }
     for _ in 0..TRACKS { for i in 0..3u64 { o.c.push(o.own[i]) } }
     o.deep = o.c.clone()
     o.laid = Vec.filled(TRACKS * 4, 0.0)
+    o.seed = seed
+    o.size = b.size
+    if b.head_kind() > 0 { o.head = b.head }
     o
 }
 fn track_v(j: u64) -> f32 { (j.to_f32() + 0.5) / TRACKS.to_f32() * 2.0 - 1.0 }
@@ -97,7 +111,7 @@ pub fn Carry.run(mut o: Carry, mut q: Bed, r: [R], b: Brush, end: bool) {
         }
         // The rounded end reaches half a brush further.
         let was = o.last
-        o.lay(mut q, was, R { p: was.p.add(was.d.mul(was.h * 0.8)), ..was })
+        o.lay_end(mut q, was, 1.0)
     }
 }
 fn Carry.dab(mut o: Carry, mut q: Bed, e: R, b: Brush) {
@@ -114,9 +128,12 @@ fn Carry.dab(mut o: Carry, mut q: Bed, e: R, b: Brush) {
     let begin = std.f32.exp(0.0 - e.s / fmax(b.size * 0.25, 0.1)) * 0.75
     share = share + (1.0 - share) * begin
     let laid: Vec<f32> = Vec.filled(TRACKS * 4, 0.0)
+    o.part(e.s / fmax(b.size, 0.01), cover)
     for j in 0..TRACKS {
         let at = q.place(e.p.add(side.mul(track_v(j) * 0.97)))
         let under = if at < q.w * q.h && (q.only.len() == 0 || q.only[at] != 0) { q.c[at * 4 + 3] } else { 0.0 }
+        // Where the hairs part, nothing touches the canvas.
+        if o.fill.len() > 0 && o.fill[j] < 0.05 { under = 0.0 }
         // No two bristles pick up alike: that is where streaks come from.
         let hair = 0.35 + 1.4 * rand01(o.salt + j * 7 + 3)
         // The outermost ones carry little paint of their own, so what they meet shows most.
@@ -124,7 +141,7 @@ fn Carry.dab(mut o: Carry, mut q: Bed, e: R, b: Brush) {
         let own = (1.0 - std.f32.exp(0.0 - w / m.back)) * left
         let follow = 1.0 - std.f32.exp(0.0 - w / fmin(2.5, m.back))
         for i in 0..3u64 {
-            o.deep[j * 3 + i] += (o.own[i] - o.deep[j * 3 + i]) * own
+            o.deep[j * 3 + i] += ((if o.each.len() > 0 { o.each[j * 3 + i] } else { o.own[i] }) - o.deep[j * 3 + i]) * own
             o.c[j * 3 + i] += (o.deep[j * 3 + i] - o.c[j * 3 + i]) * follow
         }
         if under > 0.0 {
@@ -146,19 +163,34 @@ fn Carry.dab(mut o: Carry, mut q: Bed, e: R, b: Brush) {
         o.px.push(oil_byte(laid[j * 4 + 3]))
     }
     o.n += 1
-    let from = if first { R { p: e.p.sub(e.d.mul(e.h * 0.8)), ..e } } else { o.last }
+    let from = o.last
     o.laid = move laid
     o.last = e
-    o.lay(mut q, from, e)
+    if first { o.lay_end(mut q, e, -1.0) } else { o.lay(mut q, from, e, 0.0) }
 }
-/// Leaves paint on the bed between two places of the brush.
-fn Carry.lay(o: Carry, mut q: Bed, a: R, b: R) {
+/// How much of each track holds paint at this place, when the head has hairs that stand apart.
+fn Carry.part(mut o: Carry, l: f32, full: f32) {
+    let .Some(h) = o.head else { return }
+    if h.split <= 0.0 { return }
+    o.full = full
+    o.fill.clear()
+    for j in 0..TRACKS { o.fill.push(h.fills(j, l, full, o.seed)) }
+}
+/// The paint past the start (side -1) or the end (1) of a stroke, as far as its head reaches.
+fn Carry.lay_end(o: Carry, mut q: Bed, e: R, side: f32) {
+    let far = e.h * (if o.head is .Some(_) { HEAD_FAR } else { 0.8 }) * side
+    let tip = R { p: e.p.add(e.d.mul(far)), s: e.s + far, ..e }
+    if side < 0.0 { o.lay(mut q, tip, e, -1.0) } else { o.lay(mut q, e, tip, 1.0) }
+}
+/// Leaves paint on the bed between two places of the brush. side: -1 or 1 when that is past the start or the end of the line, where a head has a shape of its own.
+fn Carry.lay(o: Carry, mut q: Bed, a: R, b: R, side: f32) {
     let d = b.p.sub(a.p)
     let run = d.len()
     if run < 0.0001 || q.w == 0 { return }
     let u = d.mul(1.0 / run)
     let v = u.perp()
     let big = fmax(a.h, b.h)
+    let per = 1.0 / fmax(o.size, 0.01)
     let x0 = clampf(std.f32.floor((fmin(a.p.x, b.p.x) - big - q.o.x) / q.cell), 0.0, (q.w - 1).to_f32()).to_u64()
     let x1 = clampf(std.f32.ceil((fmax(a.p.x, b.p.x) + big - q.o.x) / q.cell), 0.0, (q.w - 1).to_f32()).to_u64()
     let y0 = clampf(std.f32.floor((fmin(a.p.y, b.p.y) - big - q.o.y) / q.cell), 0.0, (q.h - 1).to_f32()).to_u64()
@@ -170,7 +202,11 @@ fn Carry.lay(o: Carry, mut q: Bed, a: R, b: R) {
         if t < 0.0 - q.cell * 0.5 || t > run + q.cell * 0.5 { continue }
         let g = p.dot(v) / fmax(mixf(a.h, b.h, clampf(t / run, 0.0, 1.0)), 0.01)
         if g < -1.0 || g > 1.0 { continue }
+        if o.flip { g = 0.0 - g }
         let j = clampf((g * 0.5 + 0.5) * TRACKS.to_f32(), 0.0, (TRACKS - 1).to_f32()).to_u64()
+        // A gap between hairs is finer than a track.
+        if o.fill.len() > 0 { if o.head is .Some(h) { if h.bundle(g, (a.s + t) * per, o.seed) <= h.parted(g, (a.s + t) * per, o.full, o.seed) { continue } } }
+        if side != 0.0 { if o.head is .Some(h) { if (if side < 0.0 { run - t } else { t }) > h.past(g, side, o.seed) * a.h { continue } } }
         let z = (y * q.w + x) * 4
         let k = o.laid[j * 4 + 3]
         let was = q.c[z + 3]
@@ -244,30 +280,31 @@ pub fn oil_mesh(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32, reach: f32
     let from = m.v.len()
     let v: Vec<Vtx> = []
     for e in r { v.push(Vtx { x: e.p.x, y: e.p.y, u: e.s, a: oil_cover(b, e.f, e.s), w: fmax(e.h, 0.05), t: if reach > 0.0 { fmin(e.s / reach, 1.0) } else { oil_share(b, e.s, len) }, s: id }) }
+    let past = b.past_ends()
     if !closed || n < 3 {
         let e = r[0]
-        let back = e.d.mul(0.0 - e.h)
-        oil_band(mut m, e.p.add(back), e.d.perp().mul(e.h), Vtx { u: e.s - e.h, t: -1.0, ..v[0] }, e.p, e.d.perp().mul(e.h), Vtx { t: 0.0, ..v[0] })
+        oil_band(mut m, e.p.add(e.d.mul(0.0 - e.h * past)), e.d.perp().mul(e.h), Vtx { u: e.s - e.h * past, t: 0.0 - past, ..v[0] }, e.p, e.d.perp().mul(e.h), Vtx { t: 0.0, ..v[0] })
     }
     let last = if closed && n > 2 { n } else { n - 1 }
     for k in 0..last {
         let z = (k + 1) % n
         let end = v[z]
         if z == 0 { end.u = len + r[k].p.dist(r[z].p) }
-        oil_slab(mut m, r[k], v[k], r[z], end, if z + 1 < n || closed { r[(z + 1) % n].p } else { r[z].p })
+        oil_slab(mut m, r[k], v[k], r[z], end, if z + 1 < n || closed { r[(z + 1) % n].p } else { r[z].p }, b.lag() > 0.0)
     }
     if !closed || n < 3 {
         let e = r[n - 1]
-        oil_band(mut m, e.p, e.d.perp().mul(e.h), Vtx { t: 4.0, ..v[n - 1] }, e.p.add(e.d.mul(e.h)), e.d.perp().mul(e.h), Vtx { u: e.s + e.h, t: 5.0, ..v[n - 1] })
+        oil_band(mut m, e.p, e.d.perp().mul(e.h), Vtx { t: 4.0, ..v[n - 1] }, e.p.add(e.d.mul(e.h * past)), e.d.perp().mul(e.h), Vtx { u: e.s + e.h * past, t: 4.0 + past, ..v[n - 1] })
     }
     m.close(K_STAMP, from)
 }
-/// One piece of the band, from a to c, and the turn at c towards `next`; nothing turns where that is c itself.
-fn oil_slab(mut m: Mesh, a: R, va: Vtx, c: R, vc: Vtx, next: P) {
+/// One piece of the band, from a to c, and the turn at c towards `next`; nothing turns where that is c itself. `bent`: its hairs trail, so they lie askew without a corner.
+fn oil_slab(mut m: Mesh, a: R, va: Vtx, c: R, vc: Vtx, next: P, bent: bool) {
     let run = c.p.sub(a.p).unit()
     if run.len() < 0.5 { return }
-    let sharp_a = a.d.dot(run) < 0.96
-    let sharp_c = c.d.dot(run) < 0.96
+    // Whether the line has a corner there is told by the line, not by hairs that lag behind.
+    let sharp_a = (if bent { a.way } else { a.d }).dot(run) < 0.96
+    let sharp_c = (if bent { c.way } else { c.d }).dot(run) < 0.96
     let na = (if sharp_a { run } else { a.d }).perp()
     let nc = (if sharp_c { run } else { c.d }).perp()
     oil_band(mut m, a.p, na.mul(a.h), va, c.p, nc.mul(c.h), vc)
@@ -287,13 +324,18 @@ fn oil_band(mut m: Mesh, p: P, a: P, v: Vtx, q: P, b: P, w: Vtx) {
 pub fn oil_row(c: Col, b: Brush, seed: f32, x: u64, y: u64, n: u64, tall: u64) -> GShape {
     GShape {
         r0: c.r, g0: c.g, b0: c.b, a0: c.a * b.opacity, r1: x.to_f32(), g1: y.to_f32(), b1: n.to_f32(), a1: b.size
-        mat: MAT_OIL, scale: b.look.scale, amount: b.look.amount, angle: tall.to_f32(), soft: b.look.soft, rough: b.look.rough, follow: OIL_SLOT.to_f32(), seed: seed
+        mat: MAT_OIL, scale: b.look.scale, amount: b.look.amount, angle: tall.to_f32()
+        // A head has its own ends; without any softness the rim would be made ragged as on a dry line.
+        soft: if b.head_kind() > 0 { fmax(b.look.soft, 0.01) } else { b.look.soft }
+        rough: b.look.rough, follow: OIL_SLOT.to_f32(), seed: seed
     }
 }
 
 // ---- In the app
 /// The picture of all strokes' colours, one shelf per stroke or several short ones.
-pub struct OilSheet { px: Vec<u8> = [], h: u64 = 0, x: u64 = 0, y: u64 = 0, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0, dirty: bool = false }
+pub struct OilSheet { px: Vec<u8> = [], h: u64 = 0, x: u64 = 0, y: u64 = 0, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0, dirty: bool = false
+    // See oil_room.blood: every how many colours one is kept, how often it was handed out anew, and the place of the samples in the interface
+    thin: u64 = 1, turn: u64 = 0, duo: OilAt = OilAt {}, duo_keys: Vec<u64> = [], duo_next: u64 = 0, most: u64 = OIL_MAX }
 /// Where a stroke's colours lie.
 @derive(Copy)
 pub struct OilAt { x: u64 = 0, y: u64 = 0, n: u64 = 0, room: u64 = 0 }
@@ -313,7 +355,7 @@ fn OilSheet.take(mut o: OilSheet, n: u64) -> OilAt {
         o.x = 0
         o.y += TRACKS
     }
-    if o.y + TRACKS > OIL_MAX { return OilAt {} }
+    if o.y + TRACKS > o.most { return OilAt {} }
     let at = OilAt { x: o.x, y: o.y, n: n, room: n }
     o.x += n
     at
@@ -346,14 +388,10 @@ pub fn App.oil_place(mut a: App, i: u64) {
         a.pool[i].oil = OilAt {}
         return
     }
-    let px = oil_px(a.pool[i].sh.oil)
-    let n = px.len() / (TRACKS * 4)
-    let at = a.pool[i].oil
-    if at.n != n || n == 0 {
-        at = a.oils.take(n)
-        a.pool[i].oil = at
-    }
-    if at.n > 0 { a.oils.put(at, px, 0, n) }
+    if a.oil_lay(i) { return }
+    // No room left: strokes that are gone give theirs back. This one asks for a place as well.
+    a.pool[i].oil = OilAt { n: oil_px(a.pool[i].sh.oil).len() / (TRACKS * 4) }
+    a.oil_sweep()
 }
 pub fn App.oil_shape_row(mut a: App, i: u64) {
     let at = a.pool[i].oil
@@ -364,7 +402,7 @@ pub fn App.oil_shape_row(mut a: App, i: u64) {
     a.put_row(SLOTS + i * ROWS + 1, oil_row(c, b, s, at.x, at.y, at.n, tall))
     // Also called when only the bed of paint changed. What was made a filled shape keeps its texture where it lies, as in table_row: until 1 January 2027 it moved on the screen, and was back
     // in its place when the drawing was opened again.
-    a.put_row(SLOTS + i * ROWS + ROWS - 1, if a.pool[i].sh.stroke { lie_row(a.pool[i].sh.lie, b, 1.0, false) } else { lie_row(a.pool[i].sh.lie, Brush {}, 1.0, true) })
+    a.put_row(SLOTS + i * ROWS + ROWS - 1, if a.pool[i].sh.stroke { b.head_row(lie_row(a.pool[i].sh.lie, b, 1.0, false)) } else { lie_row(a.pool[i].sh.lie, Brush {}, 1.0, true) })
 }
 pub fn App.oil_now(a: App) -> bool { a.drag == .Ink && a.brush.mode == MODE_OIL }
 /// Rows for the strokes under the pen: every mirrored copy meets other paint.
@@ -395,17 +433,19 @@ fn App.make_bed(mut a: App, most: u64) {
         let id = ids[a.bed.ids.len()]
         let s = a.pool[id].sh.clone()
         a.bed_limits(s.atop, s.area)
-        for q in s.paths { replay(mut a.bed, drawn_line(q, s.brush), drawn_brush(s.brush, q), s.sc, oil_px(s.oil), pt(q.missing().0, q.missing().1)) }
+        for q in s.paths { replay(mut a.bed, drawn_line(q, s.brush), drawn_brush(s.brush, q), s.sc, oil_px(s.oil), pt(q.missing().0, q.missing().1), s.seed, s.mir == MIR_H || s.mir == MIR_V) }
         a.bed.ids.push(id)
         a.bed.vers.push(a.pool[id].ver)
         a.bed.only.clear()
     }
 }
 /// Lays a finished stroke in the bed with the colours it has.
-pub fn replay(mut q: Bed, r: [R], b: Brush, col: Col, px: Vec<u8>, gone: P = P {}) {
+pub fn replay(mut q: Bed, r: [R], b: Brush, col: Col, px: Vec<u8>, gone: P = P {}, seed: f32 = 0.0, over: bool = false) {
     let n = r.len()
     if n == 0 { return }
     let o = Carry.start(b, col, 0.0)
+    o.seed = seed
+    o.flip = over
     let have = px.len() / (TRACKS * 4)
     let from = r[0].s
     let len = r[n - 1].s - from
@@ -416,9 +456,11 @@ pub fn replay(mut q: Bed, r: [R], b: Brush, col: Col, px: Vec<u8>, gone: P = P {
         let t = j.to_f32() / steps.to_f32()
         let e = along(r, from + t * len, mut k)
         let c = ((if b.cut is .Some(_) { oil_share(b, e.s, total) } else { t }) * (if have > 0 { have - 1 } else { 0 }).to_f32() + 0.5).to_u64()
+        let cover0 = oil_cover(b, e.f, e.s)
+        o.part(e.s / fmax(b.size, 0.01), cover0)
         for i in 0..TRACKS {
             let p = o.own
-            let cover = oil_cover(b, e.f, e.s)
+            let cover = cover0
             if have > 0 {
                 let z = (c * TRACKS + i) * 4
                 p = to_pig(Col { r: px[z].to_f32() / 255.0, g: px[z + 1].to_f32() / 255.0, b: px[z + 2].to_f32() / 255.0 })
@@ -427,10 +469,9 @@ pub fn replay(mut q: Bed, r: [R], b: Brush, col: Col, px: Vec<u8>, gone: P = P {
             for m in 0..3u64 { o.laid[i * 4 + m] = p[m] }
             o.laid[i * 4 + 3] = cover
         }
-        let was = if j == 0 { R { p: e.p.sub(e.d.mul(e.h * 0.8)), ..e } } else { o.last }
-        o.lay(mut q, was, e)
+        if j == 0 { o.lay_end(mut q, e, -1.0) } else { o.lay(mut q, o.last, e, 0.0) }
         o.last = e
-        if j == steps { o.lay(mut q, e, R { p: e.p.add(e.d.mul(e.h * 0.8)), ..e }) }
+        if j == steps { o.lay_end(mut q, e, 1.0) }
     }
 }
 /// Paints what is new of the stroke under the pen.
@@ -451,7 +492,14 @@ pub fn App.oil_on(mut a: App, end: bool) {
         a.bed_limits(top, v)
         let c = a.col
         let s = a.next_seed
-        for _ in ms { a.carry.push(Carry.start(b, c, s)) }
+        for m in ms {
+            let o = Carry.start(b.in_mirror(m), c, s)
+            if b.head is .Some(h) {
+                if h.two { o.load_two(a.col2, m.a * m.d - m.b * m.c < 0.0) }
+                if h.dirty { o.soil_with(a.oil_left_in) }
+            }
+            a.carry.push(move o)
+        }
         a.oil_live.clear()
         a.oil_new = true
     }
@@ -468,6 +516,7 @@ pub fn App.oil_on(mut a: App, end: bool) {
     for i in 0..ms.len() {
         let q: Vec<S> = []
         for k in a.oil_fed..a.ink.pts.len() { q.push(S { p: ms[i].apply(a.ink.pts[k].p), ..a.ink.pts[k] }) }
+        let plain = plain.in_mirror(ms[i])
         if one { a.carry[i].run(mut a.bed, spine(q, plain, false), plain, end) } else {
             let n = a.oil_line[i].line(q, [], plain)
             a.carry[i].run(mut a.bed, a.oil_line[i].r, plain, end)
@@ -491,6 +540,7 @@ pub fn App.ink_len(a: App) -> f32 {
 /// That stroke is shape `id` now, and already in the bed.
 pub fn App.oil_done(mut a: App, id: u64) {
     if a.carry.len() == 0 { return }
+    if a.carry[0].deep.len() == TRACKS * 3 { a.oil_left_in = a.carry[0].deep.clone() }
     a.bed.only.clear()
     a.bed.ids.push(id)
     a.bed.vers.push(a.pool[id].ver)
@@ -533,6 +583,7 @@ pub fn App.sync_oil(mut a: App) needs { Host } {
         let c = a.col
         let b = a.brush
         let s = a.next_seed
+        let ms = a.mirrors()
         for i in 0..a.carry.len() {
             if i >= OIL_LIVE { break }
             while a.oil_live.len() <= i { a.oil_live.push(OilAt {}) }
@@ -559,7 +610,7 @@ pub fn App.sync_oil(mut a: App) needs { Host } {
             let tall = a.oils.h
             a.put_row(oil_live_row(i), oil_row(c, b, s, at.x, at.y, if at.n > 0 { OIL_SPAN } else { 0 }, tall))
             let l = new_lie(b, if a.ink.pts.len() > 0 { a.ink.pts[0].p } else { P {} }, s)
-            a.put_row(oil_live_row(i) + ROWS - 2, lie_row(l, b, 1.0, false))
+            a.put_row(oil_live_row(i) + ROWS - 2, (if i < ms.len() { b.in_mirror(ms[i]) } else { b }).head_row(lie_row(l, b, 1.0, false)))
         }
     } else {
         if a.carry.len() > 0 {
