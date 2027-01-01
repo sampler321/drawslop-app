@@ -312,6 +312,8 @@ fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { H
         let live = a.hand.state == 4 || a.hand.state == 6 || a.hand.state == 7
         let from = ds.len()
         a.item_draws(q.0, mine, false, .None, mut ds)
+        // All of a part belongs in its picture: what is marked as painted apart from the layer would show nowhere.
+        for k in from..ds.len() { ds[k].src = 0 }
         // By itself it is plain paint; how it lies on the rest is said once, for all of it.
         if q.1 == 4 { for k in from..ds.len() {
             if ds[k].kind == K_MIX { ds[k].kind = K_DAB }
@@ -331,6 +333,7 @@ fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { H
         if !q.2 {
             let at = ds.len()
             a.item_draws(q.0, rest, false, .None, mut ds)
+            for k in at..ds.len() { ds[k].src = 0 }
             ls.push(GLayer { first: at.to_u32(), count: (ds.len() - at).to_u32(), dirty: other, tex: tex, part: 1 })
         }
         a.hand.shown = true

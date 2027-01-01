@@ -1,0 +1,56 @@
+namespace drawslop
+
+fn unpack_line(d: [u8], mut i: u64, n: u64) -> Vec<u8> {
+    let o: Vec<u8> = []
+    while o.len() < n {
+        let c = d[i].to_u64()
+        i += 1
+        if c < 128 {
+            for _ in 0..c + 1 {
+                o.push(d[i])
+                i += 1
+            }
+        } else {
+            for _ in 0..257 - c { o.push(d[i]) }
+            i += 1
+        }
+    }
+    o
+}
+fn dots_of(w: u64, h: u64, n: u64, seed: u64) -> Dots {
+    let p = Dots { w: w, h: h, n: n }
+    for i in 0..w * h * n { p.px.push(if rand01((i / 5) % 977 + seed) < 0.5 { (rand01(i % 9973 + seed) * 255.0).to_u8() } else { (i / 40 % 256).to_u8() }) }
+    p
+}
+test "lines are packed and come out the same, never much longer" {
+    for s in 0..300u64 {
+        let n = 1 + (rand01(s) * 400.0).to_u64()
+        let v: Vec<u8> = []
+        for i in 0..n { v.push(if s % 3 == 0 { 7 } else { (rand01(s * 1000 + i / (1 + s % 5)) * 4.0).to_u8() }) }
+        let d: Vec<u8> = []
+        pack_line(v, mut d)
+        let i: u64 = 0
+        assert unpack_line(d, mut i, n) == v && i == d.len() && d.len() <= n + n / 100 + 2
+    }
+}
+test "a layer of a Photoshop file is cut to its paint, and its colours come back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let p = dots_of(40, 30, 4, 5)
+        for y in 0..30u64 { for x in 0..40u64 { p.px[(y * 40 + x) * 4 + 3] = if x >= 7 && x < 33 && y >= 4 && y < 21 { 200 } else { 0 } } }
+        let l = PsdLayer { name: "Łąka 🌿", op: 0.5, blend: 1, clip: true, off: true }
+        l.take(p, false)
+        assert l.x == 7 && l.y == 4 && l.w == 26 && l.h == 17 && l.ch.len() == 4
+        // Green of the third line.
+        let i: u64 = 0
+        for k in 0..2u64 { i += l.ch[2].rows[k].to_u64() }
+        let g = unpack_line(l.ch[2].d, mut i, 26)
+        for x in 0..26u64 { assert g[x] == p.px[((4 + 2) * 40 + 7 + x) * 4 + 1] }
+        let none = PsdLayer {}
+        none.take(Dots { w: 3, h: 2, px: Vec.filled(24, 0) }, false)
+        assert none.w == 0 && none.h == 0 && none.ch[0].d.len() == 0
+        let all = PsdLayer {}
+        all.take(p, true)
+        let f = psd_file(40, 30, 300.0, [move l, move none], all, true)
+        assert f[0] == 56 && f[13] == 4 && f[17] == 30 && f[21] == 40
+    }
+}

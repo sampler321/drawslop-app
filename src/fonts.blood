@@ -1,0 +1,105 @@
+/// Which fonts there are: those of the system, and those that were brought in, which lie in the folder Fonts beside the drawings. Only the names are read, on the slow thread:
+/// a computer can have thousands.
+namespace drawslop
+
+/// file and which: see Said. tall: how heavy, to put the styles of a family in order.
+pub struct FontRow { file: str = "", which: u64 = 0, family: str = "", style: str = "" }
+const FONTS_MOST: u64 = 6000
+
+/// The places where systems keep them, wherever this runs: those that are not there are skipped.
+pub fn font_dirs(data: str) -> Vec<str> needs { std.sys.Env } {
+    let v: Vec<str> = ["$data/Fonts", "/usr/share/fonts", "/usr/local/share/fonts", "/run/host/fonts", "/System/Library/Fonts", "/Library/Fonts", "/system/fonts", "/product/fonts"]
+    if std.sys.Env.var("HOME") is .Some(h) { for q in [".fonts", ".local/share/fonts", "Library/Fonts"] { v.push("$h/$q") } }
+    if std.os.target() is .Windows {
+        v.push("${std.sys.Env.var("WINDIR") ?? "C:\\Windows"}\\Fonts")
+        if std.sys.Env.var("LOCALAPPDATA") is .Some(h) { v.push("$h\\Microsoft\\Windows\\Fonts") }
+    }
+    v
+}
+fn is_font(s: str) -> bool {
+    let q = s.lower()
+    q.ends_with(".ttf") || q.ends_with(".otf") || q.ends_with(".ttc") || q.ends_with(".otc")
+}
+fn font_files(dir: str, deep: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if deep > 6 || out.len() >= FONTS_MOST { return }
+    for e in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        if e.name.starts_with(".") { continue }
+        if is_font(e.name) { out.push("$dir/${e.name}") } else { if !e.name.contains(".") { font_files("$dir/${e.name}", deep + 1, mut out) } }
+    }
+}
+/// The start of the file with its lists, and the part with the names put where it says: enough for font_name.
+fn font_rows_in(path: str) -> Vec<FontRow> needs { std.sys.Fs } {
+    let o: Vec<FontRow> = []
+    let .Some(fd) = (try std.sys.Fs.open(path, .Read)).ok() else { return o }
+    let size = (try std.sys.Fs.size(fd)).ok() ?? 0
+    let n = std.num.min(size, 16384u64)
+    let b = (try std.sys.Fs.read_exact_at(fd, 0, n)).ok() ?? []
+    for k in 0..fonts_in(b) {
+        let from = font_start(b, k)
+        let head = b.clone()
+        let base = from
+        if from + 2000 > b.len() && from > 0 {
+            if from >= size { continue }
+            head = (try std.sys.Fs.read_exact_at(fd, from, std.num.min(size - from, 4096u64))).ok() ?? []
+            base = 0
+        }
+        // What cannot be drawn is not offered: pictures of emoji, and lists without letters.
+        let (at, len) = table_in(head, base, "name")
+        if at == 0 || len == 0 || len > 1000000 || at + len > size { continue }
+        if table_in(head, base, "glyf").0 == 0 && table_in(head, base, "CFF ").0 == 0 || table_in(head, base, "cmap").0 == 0 { continue }
+        let t = (try std.sys.Fs.read_exact_at(fd, at, len)).ok() ?? []
+        let q = names_at(t, 0)
+        // Names with a dot in front are for the system itself.
+        if q.0.is_empty() || q.0.starts_with(".") { continue }
+        o.push(FontRow { file: path.clone(), which: k, family: q.0.clone(), style: if q.1.is_empty() { "Regular" } else { q.1.clone() } })
+    }
+    let _ = try std.sys.Fs.close(move fd)
+    o
+}
+/// How a style is put in order: the plain one first, then light to heavy, each before its slanted one.
+fn style_rank(s: str) -> u64 {
+    let q = s.lower()
+    let w: u64 = if q.contains("thin") || q.contains("hairline") { 1 } else { if q.contains("extralight") || q.contains("extra light") || q.contains("ultralight") { 2 } else { if q.contains("light") { 3 } else { if q.contains("medium") { 5 } else { if q.contains("semi") || q.contains("demi") { 6 } else { if q.contains("extrabold") || q.contains("extra bold") || q.contains("heavy") { 8 } else { if q.contains("bold") { 7 } else { if q.contains("black") { 9 } else { 0 } } } } } } } }
+    w * 2 + (if q.contains("italic") || q.contains("oblique") { 1 } else { 0 })
+}
+pub fn all_fonts(dirs: Vec<str>) -> Vec<FontRow> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for d in dirs { font_files(d, 0, mut files) }
+    let v: Vec<FontRow> = []
+    let had: Map<str, bool> = Map.new()
+    for p in files { for r in font_rows_in(p) {
+        let k = "${r.family}|${r.style}"
+        if had.lookup(k).is_some() { continue }
+        had.insert(k, true)
+        v.push(r.clone())
+    } }
+    let keyed: Vec<(str, FontRow)> = []
+    for r in v { keyed.push(("${r.family.lower()}|${style_rank(r.style) + 10}|${r.style}", r.clone())) }
+    keyed.sort_by { x, y => if x.0 < y.0 { Ordering.Less } else { if x.0 > y.0 { Ordering.Greater } else { Ordering.Equal } } }
+    keyed.map { q => q.1.clone() }
+}
+/// Keeps a font for this app: it goes into the folder Fonts.
+pub fn App.bring_font(mut a: App, p: str) -> bool needs { std.sys.Fs } {
+    let b = (try std.sys.Fs.read(p)).ok() ?? []
+    if open_font(b.clone(), 0).is_none() {
+        a.say("That font can not be read")
+        return false
+    }
+    let v = p.replace("\\", "/").split("/")
+    let dir = "${a.data}/Fonts"
+    let _ = try std.sys.Fs.create_dir(dir)
+    let to = "$dir/${v[v.len() - 1]}"
+    if to != p && !(try std.sys.Fs.write_atomic(to, b)).is_ok() {
+        a.say("Could not keep that font")
+        return false
+    }
+    let rows = font_rows_in(to)
+    if rows.len() == 0 {
+        a.say("That font has no name")
+        return false
+    }
+    a.text_.fresh = .Some(rows[0].clone())
+    a.ask_fonts()
+    a.say("${rows[0].family} is here")
+    true
+}

@@ -59,6 +59,20 @@ static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RE
  p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==9||x.kind==GROUND)return false;if(x.kind==7){if(unknownMix(d,q,q+1))return false;continue;}/* a smudge that is worked out carries its paint along on a grid of the drawing: laid down it is like any other stroke. One in sight made every push of the page paint all of its layer */
   if(x.kind==4){if(x.row>>31)return false;p=std::max(p,16+(LONG)ceilf(std::max(0.f,shp[(x.row&RM)+2].c1[3])*sqrtf(fabsf(f->m[0]*f->m[4]-f->m[1]*f->m[3]))*.2f));}}
  p+=2;const LONG X=std::max<LONG>(0,r.left-p),Y=std::max<LONG>(0,r.top-p);const UINT w=std::min<UINT>(tw,(UINT)(std::min<LONG>(tw,r.right+p)-X+255)&~255u),h=std::min<UINT>(th,(UINT)(std::min<LONG>(th,r.bottom+p)-Y+255)&~255u);if((float)w*h>tw*(float)th*.5f)return false;if(oX){*oX=X;*oY=Y;*ow=w;*oh=h;}return true;}
+/// The water on top of a layer is painted apart from it again: until it is taken off the layer's picture it is not laid on that as well, or it would be seen twice. n: how many draws that
+/// picture `no` has on it, those of the water included.
+static struct{ID3D11Texture2D*at=0;uint64_t no=0;UINT n=0;}allIn[MAXL];static uint64_t layerNo(int t);
+static bool isWet(const DsDraw&x){if(x.kind!=2&&x.kind!=6)return false;const float m=shp[x.row&RM].mat;return m>15.5f&&m<16.5f;}
+/// Draws [a,c) are its own now, and [c,b) lie apart.
+static bool tailIn(const DsFrame*f,const DsDraw*d,UINT a,UINT c,UINT b,int t){auto&w=allIn[t];if(c>=b||!lyT[t]||memcmp(ls[t].m,f->m,24)){w.at=0;return false;}const LState&z=ls[t];
+ if(z.ok&&z.n==b-a&&items[t].size()==z.n){for(UINT q=c;q<b;q++)if(!isWet(d[q])||d[q].src!=2||itemOf(d,q).dry!=items[t][q-a].dry){w.at=0;return false;}w={lyT[t],layerNo(t),b-a};return true;}
+ return w.at==lyT[t]&&w.no==layerNo(t)&&w.n==b-a;}
+/// What was on the layer that is painted bit by bit (`job`) when that was begun, when there is wet paint on it. Running water changes the layer with every step: it was begun anew each time then, and on
+/// a slow chip never done before the water stood still; a coarse picture of what had just got another colour stayed that long. late: such a layer has water in it from before its last step.
+static std::vector<Item>jobWas;static bool late[MAXL];
+static void jobNotes(const DsDraw*d,UINT a,UINT c){jobWas.clear();bool wet=false;for(UINT q=a;q<c&&!wet;q++)wet=isWet(d[q]);if(wet)for(UINT q=a;q<c;q++)jobWas.push_back(itemOf(d,q));}
+/// Whether nothing but water moved since it was begun: then it goes on, and where that water is will be painted again afterwards.
+static bool jobGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t){if(job.t!=t||jobWas.empty()||jobWas.size()!=c-a||memcmp(job.m,f->m,24)||(ls[t].ok&&!memcmp(ls[t].m,f->m,24)))return false;for(UINT q=a;q<c;q++){const Item i=itemOf(d,q);const Item&w=jobWas[q-a];if(i.id!=w.id&&(i.pool<0||w.pool<0||i.dry!=w.dry))return false;}return true;}
 /// Every frame, before anything else is done to layer `t`. True: its picture has to be looked at again, as when the app says that it changed.
 static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dirty,bool all,float&left,bool&changed){Mini&w=mini;if(w.t!=t)return false;LState&z=ls[t];
  if(w.owed&&(all||dirty||!z.ok||w.on!=lyT[t]||c-a!=w.n||memcmp(w.m,f->m,24))){w.t=-1;return dirty;} // the strip is begun anew, where it lies then

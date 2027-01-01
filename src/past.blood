@@ -122,16 +122,21 @@ pub fn App.is_empty(a: App) -> bool {
 /// Keeps the drawing on the canvas in its own file. False when that failed: then nothing may take its place.
 pub fn App.set_aside(mut a: App) -> bool needs { Host, std.sys.Fs } {
     // An empty canvas is not a drawing, and never replaces one that was.
-    if a.data.is_empty() || a.is_empty() { return true }
+    if a.data.is_empty() { return true }
+    if a.is_empty() {
+        if a.kept_as.is_empty() { let _ = try std.sys.Fs.remove_tree(a.early_dir("", false)) }
+        return true
+    }
     if a.stale() || !there(a.file_of(a.kept_as, false)) {
         let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
         let had = a.kept_as.clone()
         if had.is_empty() { a.kept_as = a.next_name() }
-        if !keep_file(a.file_of(a.kept_as, false), a.encode(true)) {
+        if !keep_over(a.file_of(a.kept_as, false), a.early_dir(a.kept_as, false), a.wall, a.encode(true)) {
             a.kept_as = move had
             a.say("Could not keep this drawing, so it stays open")
             return false
         }
+        if had.is_empty() { move_early(a.early_dir("", false), a.early_dir(a.kept_as, false)) }
         a.kept_now()
         return true
     }
@@ -159,12 +164,16 @@ pub fn App.aside_soon(mut a: App) needs { Host, std.sys.Fs } {
     let q = a.save_begin(true)
     while a.save_next(mut q) {}
     a.save_end(mut q)
+    q.wall = a.wall
     a.arrive.keeping = true
-    a.arrive.jobs.push(.Keep { q: move q, to: a.file_of(a.kept_as, false) })
+    a.arrive.jobs.push(.Keep { q: move q, to: a.file_of(a.kept_as, false), dir: a.early_dir(a.kept_as, false) })
 }
 pub fn App.aside_done(mut a: App, ok: bool) needs { Host, std.sys.Fs } {
     a.arrive.keeping = false
-    if ok { a.kept_now() } else {
+    if ok {
+        if a.arrive.had.is_empty() { move_early(a.early_dir("", false), a.early_dir(a.kept_as, false)) }
+        a.kept_now()
+    } else {
         a.kept_as = a.arrive.had.clone()
         a.say("Could not keep this drawing, so it stays open")
     }
@@ -205,6 +214,7 @@ fn App.no_home(mut a: App) {
     a.kept_as = ""
     a.kept_mark = a.doc_mark()
     a.drawn = false
+    a.early_at = 0
 }
 /// Opens one of your drawings. The one on the canvas is kept first.
 pub fn App.open_past(mut a: App, name: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
@@ -272,6 +282,16 @@ pub fn App.take_file(mut a: App, p: str, copy: bool) needs { Host, std.sys.Fs, s
     if q.ends_with(".ai") || q.ends_with(".abr") || q.ends_with(".slopbrush") {
         a.leave_home()
         return a.load_brush_file(p, MODE_ART)
+    }
+    if is_swatches(p) {
+        a.leave_home()
+        if a.bring_palette(p) { a.pop = .Color }
+        return
+    }
+    if is_font(p) {
+        a.leave_home()
+        let _ = a.bring_font(p)
+        return
     }
     for e in [".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".jfif", ".gif", ".webp", ".heic", ".heif", ".avif"] { if q.ends_with(e) {
         a.leave_home()
@@ -414,6 +434,7 @@ pub fn App.rename_past(mut a: App, name: str, want: str) -> str needs { Host, st
         return name.clone()
     }
     a.move_preview(name, false, to, false)
+    move_early(a.early_dir(name, false), a.early_dir(to, false))
     let t = a.ties()
     for k in 0..t.links.len() { if t.links[k].name == name { t.links[k].name = to.clone() } }
     a.keep_ties(t)
@@ -451,6 +472,7 @@ pub fn App.bin_past(mut a: App, name: str) -> bool needs { Host, std.sys.Fs } {
         return false
     }
     a.move_preview(name, false, to, true)
+    move_early(a.early_dir(name, false), a.early_dir(to, true))
     let t = a.ties()
     let link: Option<Link> = .None
     for q in t.links { if q.name == name { link = .Some(q.clone()) } }
@@ -479,6 +501,7 @@ pub fn App.unbin_past(mut a: App, name: str) -> str needs { std.sys.Fs } {
         return ""
     }
     a.move_preview(name, true, to, false)
+    move_early(a.early_dir(name, true), a.early_dir(to, false))
     let t = a.ties()
     for q in t.gone { if q.name == name { if q.link is .Some(l) { t.links.push(Link { name: to.clone(), path: l.path.clone(), at: l.at, off: l.off }) } } }
     t.gone.retain { q => q.name != name }
@@ -508,6 +531,7 @@ pub fn App.empty_bin(mut a: App) needs { std.sys.Fs } {
     for n in out {
         let _ = try std.sys.Fs.remove(a.file_of(n, true))
         let _ = try std.sys.Fs.remove(a.preview_of(n, true))
+        let _ = try std.sys.Fs.remove_tree(a.early_dir(n, true))
         t.gone.retain { q => q.name != n }
         new = true
     }

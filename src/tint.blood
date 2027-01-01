@@ -1,0 +1,150 @@
+/// Another hue, strength or lightness for everything that is selected at once: every colour in it moves the same way, so what was different stays different.
+namespace drawslop
+
+/// on: the window has a selection in hand, `sel` as it is now and `old` as it was. base: the shapes before any change, the sliders always start from those. arts: brushes with colours
+/// of their own, each with its copy. hue: -0.5 to 0.5, a half turn to either side; the others -1 to 1. marks: so many steps to undo there were after its own.
+pub struct Tint { on: bool = false, made: bool = false, sel: Vec<u64> = [], old: Vec<u64> = [], redo: Vec<Doc> = [], base: Vec<Shape> = [], arts: Vec<(u64, u64)> = [], hue: f32 = 0.0, strength: f32 = 0.0, light: f32 = 0.0, marks: u64 = 0 }
+
+/// A colour moved that way. Grey stays grey: it has no hue to make stronger.
+pub fn hued(c: Col, hue: f32, strength: f32, light: f32) -> Col {
+    if hue == 0.0 && strength == 0.0 && light == 0.0 { return c }
+    let q = c.to_hsv()
+    let h = q.0 + hue
+    h = h - std.f32.floor(h)
+    // Stronger comes near to full without all colours getting there together.
+    let s = if strength < 0.0 { q.1 * (1.0 + strength) } else { 1.0 - std.f32.pow(1.0 - clampf(q.1, 0.0, 1.0), 1.0 + strength * 2.0) }
+    let o = hsv(h, clampf(s, 0.0, 1.0), q.2)
+    let k = std.f32.abs(light)
+    let to = if light > 0.0 { Col { r: 1.0, g: 1.0, b: 1.0 } } else { Col {} }
+    Col { r: mixf(o.r, to.r, k), g: mixf(o.g, to.g, k), b: mixf(o.b, to.b, k), a: c.a }
+}
+fn Tint.still(t: Tint) -> bool { t.hue == 0.0 && t.strength == 0.0 && t.light == 0.0 }
+/// A whole shape: fill, line, second colours, gradient, and what oil took along on its way.
+fn Tint.shape(t: Tint, from: Shape) -> Shape {
+    let s = from.clone()
+    s.fc = hued(s.fc, t.hue, t.strength, t.light)
+    s.fc2 = hued(s.fc2, t.hue, t.strength, t.light)
+    s.sc = hued(s.sc, t.hue, t.strength, t.light)
+    s.sc2 = hued(s.sc2, t.hue, t.strength, t.light)
+    for q in mut s.grad.stops { q.c = hued(q.c, t.hue, t.strength, t.light) }
+    if !s.oil.is_empty() {
+        let px = oil_px(s.oil)
+        for i in 0..px.len() / 4 {
+            let c = hued(Col { r: px[i * 4].to_f32() / 255.0, g: px[i * 4 + 1].to_f32() / 255.0, b: px[i * 4 + 2].to_f32() / 255.0 }, t.hue, t.strength, t.light)
+            px[i * 4] = (clampf(c.r, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+            px[i * 4 + 1] = (clampf(c.g, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+            px[i * 4 + 2] = (clampf(c.b, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+        }
+        s.oil = pack_px(px)
+    }
+    s
+}
+fn App.open_tint(mut a: App) {
+    let base: Vec<Shape> = []
+    for i in a.sel { base.push(a.pool[i].sh.clone()) }
+    a.tint = Tint { on: true, sel: a.sel.clone(), old: a.sel.clone(), redo: a.redo.clone(), base: move base }
+}
+/// Gives what is selected its colours by the sliders.
+fn App.run_tint(mut a: App) needs { Host, std.tasks.Tasks } {
+    if !a.tint.made {
+        if a.sel_shut() { return }
+        a.edit_sel_soon()
+        a.tint.made = true
+        a.tint.marks = a.marks
+        a.tint.sel = a.sel.clone()
+    }
+    let t = std.mem.replace(mut a.tint, Tint {})
+    for k in 0..a.sel.len() {
+        let id = a.sel[k]
+        let was: view Shape = t.base[k]
+        if erases(was) || smears(was) && was.brush.mode != MODE_OIL || is_gap(was) { continue }
+        let n = t.shape(was)
+        // A brush with colours of its own: its artwork gets them, in a copy that only this selection has.
+        if was.stroke && has_own(was.brush, a.art) {
+            let at = was.brush.tip - 6
+            let to: Option<u64> = .None
+            for q in t.arts { if q.0 == at { to = .Some(q.1) } }
+            if to is .None {
+                a.art.push(a.art[at].clone())
+                to = .Some(a.art.len() - 1)
+                t.arts.push((at, a.art.len() - 1))
+            }
+            n.brush.tip = (to ?? at) + 6
+            n.brush.own = true
+            n.brush.mine = false
+        }
+        a.pool[id].sh = move n
+    }
+    for q in t.arts {
+        let cols = if a.art[q.0].swap.len() > 0 { a.art[q.0].swap.clone() } else { kin_of(a.art[q.0]).all.clone() }
+        let swap: Vec<u32> = []
+        for c in cols { swap.push(hued(unpacked(c), t.hue, t.strength, t.light).pack()) }
+        a.art[q.1].swap = move swap
+        a.art[q.1].key = 0
+    }
+    a.tint = move t
+    a.refresh_sel()
+    a.nav_new = true
+    a.frames = 3
+}
+/// Ends it: the change is one step to undo, and there is none without `keep` or when every slider is back in the middle.
+pub fn App.end_tint(mut a: App, keep: bool) {
+    if !a.tint.on { return }
+    let t = std.mem.replace(mut a.tint, Tint {})
+    for q in t.arts {
+        let r = ready_art(a.art[q.1].clone())
+        a.art[q.1] = move r
+    }
+    if t.made && same_ids(a.sel, t.sel) && a.marks == t.marks && (!keep || t.still()) { if (try a.undo.pop()).ok() is .Some(d) {
+        a.doc = move d
+        a.marks -= 1
+        a.wake()
+        a.redo = t.redo.clone()
+        a.sel = t.old.clone()
+        a.nodes.clear()
+        a.sync_dirty()
+        a.touch()
+    } }
+    a.frames = 3
+}
+/// To a middle that holds on a little.
+fn mid_hold(v: f32, k: f32) -> f32 { if std.f32.abs(v) < k { 0.0 } else { v } }
+pub fn App.tint_window(mut a: App) needs { Host, std.tasks.Tasks } {
+    // Another selection, or a step back: this one is done, the next begins.
+    if a.tint.on && (!same_ids(a.sel, a.tint.sel) || a.tint.made && a.marks != a.tint.marks) { a.end_tint(true) }
+    if !a.tint.on && a.sel.len() > 0 && a.drag != .Move && a.drag != .Scale && a.drag != .Turn { a.open_tint() }
+    let d = a.dpi
+    let t = a.theme()
+    let w = 300.0 * d
+    let x = a.right_x(w)
+    let y = a.top() + 10.0 * d
+    let some = a.tint.on
+    a.panel(x, y, w, (if some { 262.0 } else { 92.0 }) * d)
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    a.text(2, ix, y + 26.0 * d, "Adjust colours", t.ink)
+    if !some {
+        a.text(3, ix, y + 58.0 * d, "Select what should get other colours.", t.dim)
+        return
+    }
+    let was = (a.tint.hue, a.tint.strength, a.tint.light)
+    let h = mid_hold(a.slider(3850, ix, y + 46.0 * d, iw, "Hue", was.0, -0.5, 0.5, 1.0, 6), 0.012)
+    let s = mid_hold(a.slider(3851, ix, y + 98.0 * d, iw, "Strength", was.1, -1.0, 1.0, 1.0, 0), 0.03)
+    let l = mid_hold(a.slider(3852, ix, y + 150.0 * d, iw, "Lightness", was.2, -1.0, 1.0, 1.0, 0), 0.03)
+    if h != was.0 || s != was.1 || l != was.2 {
+        a.tint.hue = h
+        a.tint.strength = s
+        a.tint.light = l
+        a.run_tint()
+    }
+    let bw = (iw - 8.0 * d) * 0.5
+    if a.btn(3853, ix, y + 206.0 * d, bw, 38.0 * d, "Cancel", false) {
+        a.end_tint(false)
+        a.pop = .None
+        return
+    }
+    if a.btn(3854, ix + bw + 8.0 * d, y + 206.0 * d, bw, 38.0 * d, "Done", true) {
+        a.end_tint(true)
+        a.pop = .None
+    }
+}

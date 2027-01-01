@@ -1,0 +1,116 @@
+/// Earlier versions of your drawings: what one was like before you worked on it again, and every ten minutes while you do. Kept for 30 days, each in a folder with the name of its drawing.
+namespace drawslop
+
+/// A version is named after the moment it is from, in nanoseconds. When it was put there is the date of the file: a drawing nobody touched for a year has an old version that is new here.
+pub const EARLY_NS: i64 = 600000000000
+/// What those of one drawing may take together. The newest three stay whatever they are.
+const EARLY_MOST: u64 = 150000000
+pub struct Early { file: str = "", at: i64 = 0, len: u64 = 0, put: i64 = 0 }
+
+/// A drawing with no name yet has a folder no name can have.
+pub fn App.early_dir(a: App, name: str, bin: bool) -> str { if name.is_empty() { "${a.data}/Earlier/.new" } else { if bin { "${a.data}/Earlier of deleted/$name" } else { "${a.data}/Earlier/$name" } } }
+/// Those there are, the oldest first.
+pub fn early_in(dir: str) -> Vec<Early> needs { std.sys.Fs } {
+    let o: Vec<Early> = []
+    for e in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        if !e.name.ends_with(".slop") { continue }
+        let .Some(at) = (try std.num.parse_i64(e.name.replace(".slop", ""))).ok() else { continue }
+        let .Some(s) = (try std.sys.Fs.stat("$dir/${e.name}")).ok() else { continue }
+        o.push(Early { file: e.name.clone(), at: at, len: s.len, put: s.modified.ns })
+    }
+    o.sort_by { x, y => if x.at < y.at { Ordering.Less } else { if x.at > y.at { Ordering.Greater } else { Ordering.Equal } } }
+    o
+}
+/// Which can go: of the last hour one every ten minutes stays, of the last day one every hour, before that one a day. The newest always stays.
+pub fn early_out(v: Vec<Early>, now: i64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(v.len(), false)
+    let last: i64 = 0
+    for i in 0..v.len() {
+        if now - v[i].put > BIN_DAYS * DAY_NS {
+            out[i] = true
+            continue
+        }
+        let old = now - v[i].at
+        let gap = if old < DAY_NS / 24 { EARLY_NS } else { if old < DAY_NS { DAY_NS / 24 } else { DAY_NS } }
+        // A few seconds short of ten minutes is ten minutes.
+        if last > 0 && v[i].at - last < gap - gap / 20 && i + 1 < v.len() { out[i] = true } else { last = v[i].at }
+    }
+    let sum: u64 = 0
+    let n: u64 = 0
+    for k in 0..v.len() {
+        let i = v.len() - 1 - k
+        if out[i] { continue }
+        n += 1
+        sum += v[i].len
+        if n > 3 && sum > EARLY_MOST { out[i] = true }
+    }
+    out
+}
+pub fn early_thin(dir: str, now: i64) needs { std.sys.Fs } {
+    let v = early_in(dir)
+    let out = early_out(v, now)
+    for i in 0..v.len() { if out[i] {
+        let _ = try std.sys.Fs.remove("$dir/${v[i].file}")
+        let _ = try std.sys.Fs.remove("$dir/${v[i].at}.png")
+    } }
+}
+/// Keeps what is in a file now as an earlier version, before something else is written there.
+/// Returns where, empty when there is none.
+pub fn lay_by(file: str, dir: str, now: i64) -> str needs { std.sys.Fs } {
+    let at = written(file)
+    if at <= 0 || now <= 0 || dir.is_empty() { return "" }
+    let .Some(b) = (try std.sys.Fs.read(file)).ok() else { return "" }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let to = "$dir/$at.slop"
+    if !(try std.sys.Fs.write_atomic(to, b)).is_ok() { to = "" }
+    early_thin(dir, now)
+    to
+}
+/// Writes a drawing to its file, with what was there as an earlier version. On a full disk the drawing itself goes first.
+pub fn keep_over(file: str, dir: str, now: i64, t: [u8]) -> bool needs { std.sys.Fs } {
+    let was = lay_by(file, dir, now)
+    if keep_file(file, t) { return true }
+    if was.is_empty() { return false }
+    let _ = try std.sys.Fs.remove(was)
+    keep_file(file, t)
+}
+/// They go along when a drawing gets another name, is deleted or put back. Where there are some already they come together.
+pub fn move_early(from: str, to: str) needs { std.sys.Fs } {
+    if !there(from) || from == to { return }
+    // Only the capitals are others: on many disks that is one and the same folder.
+    if std.text.ascii_lower_str(from) == std.text.ascii_lower_str(to) && (try std.sys.Fs.rename(from, to)).is_ok() { return }
+    let _ = try std.sys.Fs.make_dir_all(to)
+    for e in (try std.sys.Fs.list(from)).ok() ?? [] { let _ = try std.sys.Fs.rename("$from/${e.name}", "$to/${e.name}") }
+    // What could not be moved stays where it is.
+    if early_in(from).len() == 0 { let _ = try std.sys.Fs.remove_tree(from) }
+}
+/// Where the autosave leaves one as well, when it is time for that.
+pub fn App.early_due(mut a: App) -> str {
+    if a.wall <= 0 || !a.changed || a.is_empty() { return "" }
+    // From the first change on.
+    if a.early_at <= 0 || a.early_at > a.wall { a.early_at = a.wall }
+    if a.wall - a.early_at < EARLY_NS { return "" }
+    a.early_at = a.wall
+    "${a.early_dir(a.kept_as, false)}/${a.wall}.slop"
+}
+
+// ---- On the home page
+pub fn App.show_early(mut a: App, name: str) needs { std.sys.Fs } {
+    a.home.old = name.clone()
+    a.home.menu = ""
+    a.home.dead.clear()
+    a.scroll[HOME_SCROLL] = 0.0
+    a.list_cards()
+}
+/// Opens one as a drawing of its own: the one it is from stays as it is.
+pub fn App.open_early(mut a: App, at: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let dir = a.early_dir(a.home.old, false)
+    let .Some(b) = (try std.sys.Fs.read("$dir/$at.slop")).ok() else { return a.say("Could not read that drawing") }
+    let to = a.free_name("${a.home.old} earlier")
+    if !keep_file(a.file_of(to, false), b) { return a.say("Could not make a copy") }
+    if (try std.sys.Fs.read("$dir/$at.png")).ok() is .Some(p) { let _ = try std.sys.Fs.write_atomic(a.preview_of(to, false), p) }
+    a.open_past(to)
+    if a.kept_as != to { return }
+    a.leave_home()
+    a.say("Opened as $to")
+}

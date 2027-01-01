@@ -893,10 +893,9 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             let w = if mine && a.wet_live { a.wet_i } else { a.find_wet(ids, vers) }
             a.wets[w].used = a.stamp
             if !mine && a.wets[w].away {
-                // It runs on the other thread, without a pen: its last picture stays until the next is there.
+                // It runs on the other thread, without a pen: its last picture stays until the next is there, so nothing is painted for it.
                 a.frames = 3
-                if a.wet_top != l || k < n { a.soil(l) }
-                if l == a.cur && k == n && w == a.wet_hot && a.pop != .Layers { top = l }
+                if l == a.cur && k == n && w == a.wet_hot && a.wet_apart() { top = l }
                 for id in ids { a.water_row(SLOTS + id * ROWS + 1, w) }
                 ids.clear()
                 vers.clear()
@@ -913,7 +912,11 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 let id = ids[at]
                 if at + SNAPS > ids.len() { a.keep_snap(w) }
                 let s = a.pool[id].sh.clone()
-                for _ in 0..s.wait {
+                // How long it has run since the last stroke counts from that stroke on, whoever let it run. More than this one knows of, when it was begun and done within
+                // one frame or pasted: then it is told, so that it meets the same paint when it is opened again.
+                let ran = if at > 0 && a.wets[w].pool.w > 0 { SETTLE - std.num.min(a.wets[w].pool.left, SETTLE) } else { 0u64 }
+                if ran > s.wait && !a.opening { a.pool[id].sh.wait = ran }
+                for _ in ran..(if s.wait > ran { s.wait } else { ran }) {
                     a.wets[w].pool.tick()
                     if budget > 0 { budget -= 1 }
                 }
@@ -1000,7 +1003,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 }
                 if a.wet_top != l || k < n { a.soil(l) }
                 a.wet_hot = w
-                if a.pop != .Layers { top = l }
+                if a.wet_apart() { top = l }
                 for id in ids { a.water_row(SLOTS + id * ROWS + 1, w) }
                 a.water_row(2, w)
                 ids.clear()
@@ -1014,6 +1017,22 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 vers.clear()
                 continue
             }
+            // A drawing that opens shows the water at rest: nobody saw it flow, and every step had all smudges over it worked out anew, a minute and more on a tablet.
+            if a.opening && !mine && a.wets[w].pool.left > 0 {
+                Host.info(mut clock)
+                while a.wets[w].pool.left > 0 && clock.ms - began < 25.0 {
+                    for _ in 0..6u64 { a.wets[w].pool.tick() }
+                    Host.info(mut clock)
+                }
+                a.wets[w].owed = true
+                if a.wets[w].pool.left > 0 {
+                    a.wet_busy = true
+                    a.frames = 3
+                    ids.clear()
+                    vers.clear()
+                    continue
+                }
+            }
             // What is laid anew every frame would take the water that ran in between with it: it waits until that is over.
             if mine && a.spots_on { due = 0 }
             if a.wets[w].pool.left > 0 {
@@ -1021,16 +1040,20 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 // Its picture first, then it moves on: that shows in the next frame. Water moves every other frame of a fast screen, so
                 // the two seldom come together; what the pen just laid is in the picture at once.
                 let go = a.pond_on && !mine && !part && !a.opening
-                if !go || a.wets[w].fresh || a.wets[w].owed { a.send_water(w) }
+                // And only when there is a new one: a fast screen shows more pictures than the water makes, and for each of them all of the layer was painted.
+                let new = mine || a.wets[w].fresh || a.wets[w].owed
+                if new { a.send_water(w) }
                 if go && due > 0 {
-                    a.wet_send(w, [Drip { due: due }], false)
+                    // Under other paint it goes in six large steps: all that lies over it is painted again with each. Not in one, or the stroke under the pen would wait for its turn.
+                    let all = k < n || l != a.cur
+                    a.wet_send(w, [Drip { due: if all { std.num.min(a.wets[w].pool.left, SETTLE / 6) } else { due } }], false)
                 }
                 if !go && !part && due > 0 {
                     if mine { a.wet_log.push(Drip { due: due }) }
                     for _ in 0..due { a.wets[w].pool.tick() }
                     a.wets[w].owed = true
                 }
-                if a.wet_top != l || k < n { a.soil(l) }
+                if new && (a.wet_top != l || k < n) { a.soil(l) }
             } else { if a.wets[w].fresh || a.wets[w].owed {
                 a.frames = 3
                 a.send_water(w)
@@ -1038,7 +1061,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             } }
             if mine || (l == a.cur && (a.wets[w].away || a.wets[w].pool.left > 0)) { a.wet_hot = w }
             // The top group of the layer in use is painted live, on top of the kept picture of everything under it.
-            if l == a.cur && k == n && w == a.wet_hot && a.pop != .Layers { top = l }
+            if l == a.cur && k == n && w == a.wet_hot && a.wet_apart() { top = l }
             for id in ids { a.water_row(SLOTS + id * ROWS + 1, w) }
             if mine { a.water_row(2, w) }
             ids.clear()
@@ -1046,12 +1069,15 @@ pub fn App.sync_water(mut a: App) needs { Host } {
         }
     }
     if top != a.wet_top {
-        // What was live becomes part of the kept picture, or the other way round.
-        if a.wet_top < a.doc.layers.len() { a.soil(a.wet_top) }
+        // What was live becomes part of the kept picture: the host lays it on that by itself, as it does with a new stroke. With the layer painted again for it the water was gone until
+        // that was done. The other way round it has to come off.
         if top < a.doc.layers.len() { a.soil(top) }
         a.wet_top = top
     }
 }
+/// Whether the topmost water of the layer in use is painted apart from that. Not while the list shows the layer in small, nor with the tools that pick things up: what is in the
+/// hand, and what stays, are made of the layer's own picture, and all the water that was missing there was gone from the page until nothing was picked any more.
+fn App.wet_apart(a: App) -> bool { a.pop != .Layers && a.tool != .Select && a.tool != .Node && a.tool != .Width }
 /// Tells the material where the pool lies and which picture is its own.
 fn App.water_row(mut a: App, at: u64, w: u64) {
     let q = a.wets[w].cell
@@ -1395,7 +1421,57 @@ pub fn App.wet_back(mut a: App, move o: Pond) needs { Host } {
             a.show_seen(w, m)
         } else { a.show_water(w, b) }
         // A layer that is kept as one picture has to be made again with it.
-        if !a.wet_live { a.wets[w].owed = true }
+        if !a.wet_live || !o.mine { a.wets[w].owed = true }
         return
     } }
+}
+/// A copy of a layer, above it.
+pub fn App.copy_layer(mut a: App, c: u64) needs { Host, std.tasks.Tasks } {
+    // As many as there can be: it says so.
+    if a.doc.layers.len() >= MOST_LAYERS { return a.new_layer("") }
+    a.mark()
+    let k = a.doc.layers[c].clone()
+    a.new_layer("${k.name} copy")
+    // Ids may be shared: the first edit to either copy gives it its own geometry.
+    a.doc.layers[a.cur].items = k.items.clone()
+    a.groups_again(a.cur, k.groups)
+    a.doc.layers[a.cur].blend = k.blend
+    a.doc.layers[a.cur].opacity = k.opacity
+    a.doc.layers[a.cur].clip = k.clip
+    a.doc.layers[a.cur].grain = k.grain
+    a.doc.layers[a.cur].grain_size = k.grain_size
+    a.doc.layers[a.cur].grain_ink = k.grain_ink
+    a.doc.layers[a.cur].run = k.run
+    a.own_water(a.cur)
+}
+/// Gives the watercolour on a layer numbers of its own. Strokes say which pool they lie in, and with those of another layer there was one answer for two pools: what was painted on the
+/// one layer after that did not show.
+fn App.own_water(mut a: App, l: u64) needs { Host, std.tasks.Tasks } {
+    let old: Vec<u64> = []
+    let v: Vec<Shape> = []
+    for i in a.doc.layers[l].items { if is_wet(a.pool[i].sh) {
+        old.push(i)
+        v.push(a.pool[i].sh.clone())
+    } }
+    if old.len() == 0 { return }
+    let new = a.alloc_all(move v)
+    let to: Map<u64, u64> = Map.new()
+    for k in 0..old.len() { to.insert(old[k], new[k]) }
+    for i in mut a.doc.layers[l].items { if to.lookup(i) is .Some(n) { i = n } }
+    for g in mut a.doc.layers[l].groups { for i in mut g.items { if to.lookup(i) is .Some(n) { i = n } } }
+    // The water has run already: the copy begins with what it came to.
+    let out: Vec<Snap> = []
+    for w in a.wets {
+        if w.away || w.ids.len() == 0 || w.pool.w == 0 || out.len() >= 3 { continue }
+        let s = Snap { pool: w.pool.clone() }
+        for i in w.ids { if to.lookup(i) is .Some(n) {
+            s.ids.push(n)
+            s.vers.push(a.pool[n].ver)
+        } }
+        if s.ids.len() == w.ids.len() { out.push(move s) }
+    }
+    for s in out {
+        a.snaps.push(s.clone())
+        if a.snaps.len() > SNAPS { let _ = a.snaps.remove(0) ?? Snap {} }
+    }
 }

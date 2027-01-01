@@ -133,10 +133,16 @@ pub fn tip_shape(b: Brush, half: f32, rot: f32, h: Hold) -> Mat {
     let y = u.mul((m.c * u.x + m.d * u.y) * k)
     Mat { a: m.a + x.x, b: m.b + x.y, c: m.c + y.x, d: m.d + y.y, e: u.x * r * k, f: u.y * r * k }
 }
+/// The same as it is seen in this view. In a mirror everything that goes in is taken as without one, and what comes out is turned over.
+fn App.tip_seen(a: App, b: Brush, half: f32, h: Hold) -> Mat {
+    if !a.flipped { return tip_shape(b, half, a.rot, h) }
+    let m = tip_shape(b, half, 0.0 - a.rot, Hold { lean: pt(0.0 - h.lean.x, h.lean.y), went: pt(0.0 - h.went.x, h.went.y) })
+    Mat { a: 0.0 - m.a, c: 0.0 - m.c, e: 0.0 - m.e, ..m }
+}
 /// Draws the tip's outline around `at`: light with a dark rim, so it shows on any colour.
 fn App.tip_lines(mut a: App, b: Brush, at: P, h: Hold) needs { std.sys.Fs } {
     if a.drag != .Ink || a.edge.key == 0 { a.tip_edge(b) }
-    let m = tip_shape(b, b.size * a.zoom * 0.5, a.rot, h)
+    let m = a.tip_seen(b, b.size * a.zoom * 0.5, h)
     let all: Vec<Vec<P>> = []
     let left: u64 = 700
     for r in a.edge.rings {
@@ -234,10 +240,10 @@ pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
         let far = if q.mode == MODE_ART || q.mode == MODE_PATTERN || q.mode == MODE_OIL { q.size * 0.5 } else { 0.0 }
         let s: Vec<S> = [S { p: pt(0.0 - far, 0.0), f: 1.0 }]
         if far > 0.0 { s.push(S { p: pt(far, 0.0), f: 1.0 }) }
-        let turn = Mat.turn_at(pt(0.0, 0.0), a.rot)
+        let turn = Mat { e: 0.0, f: 0.0, ..a.view() }.then(Mat.scale_at(pt(0.0, 0.0), a.px(), a.px()))
         // The tap of a flat pen is a round dot; its nib is not.
         if q.mode == MODE_RIBBON && q.round < 1.0 {
-            turn = tip_shape(q, 1.0, a.rot, Hold {})
+            turn = a.tip_seen(q, 1.0, Hold {})
             q.round = 1.0
         }
         let m = Mesh {}
@@ -248,12 +254,16 @@ pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
             v.y = p.y + at.y
             // The two halves of a dot meet without a seam.
             if q.mode == MODE_RIBBON { v.v = std.f32.abs(v.v) }
-            if q.mode == MODE_DAB { v.u += a.rot }
+            if q.mode == MODE_DAB {
+                // A dab that is turned over has its other side to the left, and lies turned the other way.
+                v.u = if a.flipped { a.rot - v.u } else { v.u + a.rot }
+                if a.flipped { v.w = 0.0 - v.w }
+            }
         }
         mesh_ui(mut a, m)
         if far > 0.0 { return }
     }
-    a.tip_lines(b, at, Hold { went: pt(std.f32.cos(a.rot), std.f32.sin(a.rot)) })
+    a.tip_lines(b, at, Hold { went: pt(a.view().a, a.view().b).mul(a.px()) })
 }
 /// The colour that is seen at a place on the canvas: see-through paint with what shines through it, layers on each other with their strength
 /// and blend. On bare paper that of the paper, without its texture. Always solid, so painting with it gives that same tone.

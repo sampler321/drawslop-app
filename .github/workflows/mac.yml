@@ -59,7 +59,7 @@ jobs:
         with: { name: Drawslop-mac, path: in }
       - run: |
           mkdir out; ditto -x -k in/Drawslop-mac.zip out; python3 -m venv v; v/bin/pip -q install pillow; n=$((GITHUB_RUN_NUMBER * 20))
-          JOBS=1 STEPS=16 v/bin/python native/linux/random_try.py out/Drawslop.app/Contents/MacOS/Drawslop random 2087 2592 $(seq $n $((n + 14)))
+          JOBS=1 STEPS=16 v/bin/python native/linux/random_try.py out/Drawslop.app/Contents/MacOS/Drawslop random 2992 2087 2592 $(seq $n $((n + 14)))
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: random, path: random, if-no-files-found: ignore }

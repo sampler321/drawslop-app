@@ -312,7 +312,12 @@ static double clock_;
 /// DS_REAL=1: in a script time goes on within a frame as well, so what works for some milliseconds at a time (a fill) ends when it should.
 static double inFrame();
 static bool wholeDue(); // see win/whole.h
-API void ds_info(DsInfo*i){*i={(float)cw,(float)ch,dpi,script?(float)(clock_+inFrame()):(float)nowms(),cpums,pending?2.f:navOwes||wholeDue()?1.f:0.f,1,ms};} // 2: the screen itself is not finished, as on the iPad. With 1 the bar while a drawing opens, its last picture and a selection just put down left before the paint was there
+#ifdef __ANDROID__
+static const bool ownClock=false; // a script plays in real time there: with the clock of the other tests nothing ever moved on, so no water ran and no message went
+#else
+static const bool ownClock=true;
+#endif
+API void ds_info(DsInfo*i){*i={(float)cw,(float)ch,dpi,script&&ownClock?(float)(clock_+inFrame()):(float)nowms(),cpums,pending?2.f:navOwes||wholeDue()?1.f:0.f,1,ms};} // 2: the screen itself is not finished, as on the iPad. With 1 the bar while a drawing opens, its last picture and a selection just put down left before the paint was there
 API void ds_glyphs(DsGlyph*g,size_t n){memcpy(g,glyphs,sizeof(DsGlyph)*std::min<size_t>(n,FONTS*95));}
 static bool shown;static LARGE_INTEGER woke;static double screenWait,handed; // since the last frame, in ms
 #ifdef _WIN32
@@ -535,7 +540,9 @@ static const float REST=4e6f; // nobody waits for the next picture then, but for
 #else
 static const float REST=0;
 #endif
-static float mayDo(const DsDraw*d,size_t n){for(size_t i=0;i<n;i++)if(d[i].src==1)return share/6; return nowms()-touched>250?std::max(share,REST)*(REST>0?2.f:1.5f):share;}
+/// DS_SLOW=3, for tests: a chip that can do no more than so many millions a frame, whatever this one is. What is heavy is painted in many portions then, as on a tablet.
+static float slowest(){static const float most=script&&getenv("DS_SLOW")?(float)atof(getenv("DS_SLOW"))*1e6f:0;return most;}
+static float mayDo(const DsDraw*d,size_t n){if(slowest()>0)share=std::min(share,slowest());for(size_t i=0;i<n;i++)if(d[i].src==1)return share/6; return nowms()-touched>250?std::max(share,REST)*(REST>0?2.f:1.5f):share;}
 #ifdef __ANDROID__
 static const float LEAST=3e6f,IDLE=20; // a tablet's chip is slower than any of a PC
 #else
@@ -759,6 +766,8 @@ static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){aut
  if(few){C->fence.on=msT;C->fence.r=C->fence.from=r;grow(C->fence.from,4);partly=true;part=r;}drawRun(f,d,a,b);if(few){C->fence.on=0;partly=false;}tip.keep(d,a,b);
  C->OMSetRenderTargets(0,0,0);CALM const D3D11_BOX x={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(ex.liveT,0,x.left,x.top,0,msT,0,&x);w.box=now;w.live=marks(ex.liveT).no;return true;}
 static bool mixSpot(const D3D11_RECT&r){if(paintAll||!msT||SOFT||!msR||!dsV||!ex.liveV)return false;liveNew.n++;liveNew.r=r.right>r.left&&r.bottom>r.top?r:D3D11_RECT{};return true;}
+/// What kept it busy, for the log: how often a layer had to be painted anew, was begun, and was done; and what the last one that was not done waits for.
+static struct Busy{int n=0,anew=0,begun=0,done=0,owe=0;UINT at=0,of=0,kind=0;char why=' ';}busy;
 static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force){const float BUDGET=opening&&!inNav&&liveV.empty()?share*4:mayDo(d,nd);/* a drawing that is being opened may take more of each frame, as on the iPad */if(!canPaint())return 0;auto finish=[](ID3D11Texture2D*t,auto...more){if(t&&msT)::finish(t,more...);}; // for one of them there may have been no memory
  if(FAILED(D->GetDeviceRemovedReason()))return 0; // the card is gone: no texture can be made, and what is asked of one that is not there ends the app
  ID3D11ShaderResourceView*nul[8]={};C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->RSSetState(rs);ID3D11SamplerState*ss[2]={sW,sC};C->PSSetSamplers(0,2,ss);viewport(tw,th);cbuf(cbF,f,false);ID3D11Buffer*cb[2]={cbF,cbC};C->VSSetConstantBuffers(0,2,cb);C->PSSetConstantBuffers(0,2,cb);C->OMSetDepthStencilState(dOff,0);C->PSSetShaderResources(0,8,nul);
@@ -776,9 +785,10 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   if(hand.on)HandIn::at(t);
   if(!lyV[t]&&!inNav){widesGone();SAFE(lyT[t]);layerTex(t);} // what is shown now goes before what was put aside
   if(l[i].dirty&&!inNav)lendBack();
-  const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty||(!inNav&&stillNow(t));
+  if(!inNav&&!force)tailIn(f,d,a,c,b,t);
+  const bool late_=!inNav&&late[t]&&job.t!=t;if(late_)late[t]=false;const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty||(!inNav&&stillNow(t))||(late_&&z.ok&&!memcmp(z.m,f->m,24));
   const bool back=!force&&!inNav&&seenBefore(f,d,a,c,t,dirty_,left,changed);
-  bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav){items[t].clear();spotGone(t);}z.ok=false;same=false;if(job.t==t)job.t=-1;}
+  bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&!inNav&&!force&&!toFile&&jobGoes(f,d,a,c,t))late[t]=true;/* looked at again when it is done */else if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav){items[t].clear();spotGone(t);busy.anew++;}z.ok=false;same=false;if(job.t==t)job.t=-1;}
   if(!same&&!force&&!inNav&&!toFile&&!toCome&&!moving&&shifted(f,d,a,c,t))same=changed=true;
   const bool unknown=!force&&(!same||n>z.n)&&unknownMix(d,same?a+z.n:a,c);
   // A piece that goes on where the last one ended.
@@ -798,7 +808,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
     // Once, when the stroke has become part of the layer: while the pen still draws it would go on the layer again every frame. And the layer is not done with that.
     if(put_&&ex.liveT&&ex.liveV&&!memcmp(livedM,f->m,24)){std::swap(ex.liveT,lyT[t]);std::swap(ex.liveV,lyV[t]);memcpy(z.m,f->m,24);z.ok=false;z.due=true;changed=true;}
     if(job.t>=0&&memcmp(job.m,f->m,24))job.t=-1; // the view moved on: start over, the old picture keeps showing
-    if(job.t<0&&left>FIRST*.5f&&!hand.goes&&!(moving&&z.ok)){job.t=t;job.at=job.inTo=0;laying.key=0;memcpy(job.m,f->m,24);resolved(ex.backT,ex.backV);slow.swap();begin(0,0,0);slow.swap();}
+    if(job.t<0&&left>FIRST*.5f&&!hand.goes&&!(moving&&z.ok)){busy.begun+=!inNav;job.t=t;job.at=job.inTo=0;laying.key=0;memcpy(job.m,f->m,24);if(inNav)jobWas.clear();else{jobNotes(d,a,c);late[t]=false;}resolved(ex.backT,ex.backV);slow.swap();begin(0,0,0);slow.swap();}
     if(job.t==t&&left>0){bool on=false;auto up=[&]{if(!on)slow.swap();on=true;again(f);onward();};
      while(a+job.at<c&&(left>0||(on&&holdOn(d,a+job.at,c)))){UINT q=a+job.at,e=q;
       if(job.inTo){const UINT end=a+job.inTo;bool on_=true;
@@ -813,20 +823,21 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
       // Several with one mask, and too much for now: what is there is kept, they come one by one, and are cut once, when the last is there. As on the iPad.
       if(e<c&&e>q&&(d[e].more&2)){UINT to=e;int many=0;bool mix=false;float cost=0;while(to<c&&d[to].kind!=8&&d[to].kind!=GROUND&&(d[to].more&2)){many+=d[to].kind!=5;mix|=d[to].kind==7;cost+=drawCost(d[to],f->m);to++;}
        if(!mix&&many>1&&cost>left){up();if(loose)settle();if(slow.keep()){job.inAt=job.at=e-a;job.inTo=to-a;continue;}up();}}
-      if(e<c&&d[e].kind==7&&d[e].count){bool known=carryAhead(d,e,left);again(f);if(!known||left<=0)break;if(!(d[e].more&2)){up();if(loose)settle();/* lines before it and after it are not one picture, as in plain() */if(!mixAhead(f,d,e,left))break;job.at=e+1-a;continue;}}
+      if(e<c&&d[e].kind==7&&d[e].count){bool known=carryAhead(d,e,left);again(f);if(!known||left<=0){busy.why=known?'l':'c';break;}if(!(d[e].more&2)){up();if(loose)settle();/* lines before it and after it are not one picture, as in plain() */if(!mixAhead(f,d,e,left)){busy.why='m';break;}job.at=e+1-a;continue;}}
       // A heavy stroke of dabs, also one that is alone within an outline: its dabs a few a frame, then it is laid down as run() would.
       if(e<c&&d[e].kind==4&&d[e].count&&!d[e].src&&drawCost(d[e],f->m)>left*.4f){const DsDraw*y=e+1<c&&d[e+1].kind==5&&d[e+1].count?&d[e+1]:0;UINT to=e+(e+1<c&&d[e+1].kind==5?2:1);const bool in=d[e].more&2;if(in?e>q&&(to>=c||d[to].kind==8||d[to].kind==GROUND||!(d[to].more&2)):e==q){
        if(!fillAhead(f,d[e],y,left))break;up();if(loose)settle();Bef*o=in?before():0;fillDone(f,d[e],y);D3D11_RECT r;if(o&&screenBox(f->m,d[e].x0,d[e].y0,d[e].x1,d[e].y1,r)){outside(*o,d[maskAt(d,e)],r);loose=true;looseHow=-1;}job.at=to-a;continue;}}
       up();e=(UINT)portion(d,q,c,f->m,left);drawRun(f,d,q,e);job.at=e-a;}
-     if(a+job.at>=c){did.layer++;up();/* no memory for a spare one: straight into its own, and not away with that */const bool two=ex.backT&&ex.backV;finish(two?ex.backT:lyT[t]);if(two)putAside(d,a,c,t,f->m);changed=true;z.due=true;if(two){std::swap(ex.backT,lyT[t]);std::swap(ex.backV,lyV[t]);}z.n=n;memcpy(z.m,f->m,24);z.ok=true;job.t=-1;}
+     if(!inNav){busy.at=job.at;busy.of=n;busy.kind=a+job.at<c?d[a+job.at].kind:0;}
+     if(a+job.at>=c){busy.done+=!inNav;did.layer++;up();/* no memory for a spare one: straight into its own, and not away with that */const bool two=ex.backT&&ex.backV;finish(two?ex.backT:lyT[t]);if(two)putAside(d,a,c,t,f->m);changed=true;z.due=true;if(two){std::swap(ex.backT,lyT[t]);std::swap(ex.backV,lyV[t]);}z.n=n;memcpy(z.m,f->m,24);z.ok=true;job.t=-1;if(!inNav&&late[t]&&jobWas.size()==n){items[t]=std::move(jobWas);jobWas.clear();pending=true;}}
      if(on)slow.swap();}}}
   // A smudge that was just finished, or came back: it goes on what is there, a bit every frame, and until then its live picture stays.
-  else if(n>z.n&&unknown&&slow.ready()){pending=true;resolved(ex.backT,ex.backV);slow.swap();begin(lyV[t],f->m,f->m);slow.swap();job.t=t;job.at=z.n;job.inTo=0;laying.key=0;memcpy(job.m,f->m,24);z.ok=false;if(t==lifted&&ex.liveT&&ex.liveV&&!memcmp(livedM,f->m,24)){std::swap(ex.liveT,lyT[t]);std::swap(ex.liveV,lyV[t]);z.due=true;changed=true;}}
+  else if(n>z.n&&unknown&&slow.ready()){pending=true;resolved(ex.backT,ex.backV);slow.swap();begin(lyV[t],f->m,f->m);slow.swap();job.t=t;job.at=z.n;job.inTo=0;jobWas.clear();laying.key=0;memcpy(job.m,f->m,24);z.ok=false;if(t==lifted&&ex.liveT&&ex.liveV&&!memcmp(livedM,f->m,24)){std::swap(ex.liveT,lyT[t]);std::swap(ex.liveV,lyV[t]);z.due=true;changed=true;}}
   else if(n>z.n){if(memcmp(z.m,f->m,24))sharp(t);begin(lyV[t],z.m,f->m);drawRun(f,d,a+z.n,c);finish(lyT[t]);changed=true;z.due=true;z.n=n;}
   if(!inNav&&!force)oweStep(f,d,a,c,t,left,changed);
   if(!inNav&&!force&&z.ok&&z.n==n&&items[t].size()!=n)noteItems(d,a,c,t);
   if(c<b&&memcmp(z.m,f->m,24))sharp(t);
-  bool mixing=false;for(UINT q=c;q<b;q++)mixing|=d[q].kind==7;bool cut=false;for(UINT q=c;q<b;q++)cut|=(d[q].more&2)!=0;if(c<b&&!(mixing&&inNav)){Quick quick_(!mixing&&!cut&&!inNav);resolved(ex.liveT,ex.liveV);if(mixing){liveMixing=true;Bef*o=0;if(d[b-1].more&2){begin(lyV[t],z.m,f->m);o=before();}Hold held(o);
+  bool mixing=false;for(UINT q=c;q<b;q++)mixing|=d[q].kind==7;bool cut=false;for(UINT q=c;q<b;q++)cut|=(d[q].more&2)!=0;if(c<b&&!(mixing&&inNav)&&(inNav||force||!tailIn(f,d,a,c,b,t))){Quick quick_(!mixing&&!cut&&!inNav);resolved(ex.liveT,ex.liveV);if(mixing){liveMixing=true;Bef*o=0;if(d[b-1].more&2){begin(lyV[t],z.m,f->m);o=before();}Hold held(o);
    const bool spot=!cut&&!inNav;
    if(!spot)begin(0,0,0);if(liveMixes(f,d,c,b,z.m,lyV[t],z.n,spot)){liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}if(o){D3D11_RECT w={0,0,(LONG)tw,(LONG)th};outside(*o,d[maskAt(d,b-1)],w);}}else{
    if(!inNav&&!cut&&liveSpot(f,d,c,b,t)){liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}
@@ -835,7 +846,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
    lmWas.at=0;if(mixing&&!cut&&!inNav&&ex.liveT){lmWas.at=ex.liveT;lmWas.live=marks(ex.liveT).no;}
    if(ex.liveV){liveAt=t;if(!inNav){livedAt=t;memcpy(livedM,f->m,24);}}}}
  if(!force&&!pending)job.t=-1; // begun for a view that was left again, and nothing waits for it: later it would go on in a target that is new and empty by then
- (inNav?navSpent:spent)=FIRST-left;if(job.t<0&&growing[inNav].t)growing[inNav].drop();
+ busy.n+=!inNav&&left<FIRST;(inNav?navSpent:spent)=FIRST-left;if(job.t<0&&growing[inNav].t)growing[inNav].drop();
  if(!inNav&&job.t<0&&slow.t&&++slow.rest>120){slow.drop();filling.drop();}
  if(!inNav){static int quiet;quiet=job.t<0&&liveAt<0?quiet+1:0;if(quiet==600)basesGone(1);} // nothing to do for a while: only the last of what lies under smudges is kept
  if(!inNav&&!liveMixing&&!lm.empty()){lm.clear();lmA.drop();}
@@ -856,7 +867,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  const D3D11_RECT whole_={0,0,(LONG)tw,(LONG)th};D3D11_RECT dmg=whole_;
  static struct{uint64_t k=0;int t=-1;D3D11_RECT r={};ID3D11Texture2D*in=0;}lastLive;
  if(force&&!inNav)lastLive.k=0;
- if(!inNav&&!force){D3D11_RECT nb={(LONG)tw,(LONG)th,0,0},v;bool plain_=psly&&(from>0?from==keep:!keep&&!changed&&ex.artK==artK&&(int)(l[0].tex%MAXL)==liveAt/* it is the lowest: only the paper lies under it */)&&liveAt>=0&&ex.artT;for(size_t q=0;q<nd&&plain_;q++)if(d[q].src==1&&d[q].count){const DsDraw&x=d[q];if(x.kind==3||(x.kind>6&&(x.kind!=7||liveNew.n!=1)))plain_=false;else if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)){nb.left=std::min(nb.left,v.left-3);nb.top=std::min(nb.top,v.top-3);nb.right=std::max(nb.right,v.right+3);nb.bottom=std::max(nb.bottom,v.bottom+3);}}
+ if(!inNav&&!force){D3D11_RECT nb={(LONG)tw,(LONG)th,0,0},v;bool plain_=psly&&(from>0?from==keep:!keep&&!changed&&ex.artK==artK&&(int)(l[0].tex%MAXL)==liveAt/* it is the lowest: only the paper lies under it */)&&liveAt>=0&&ex.artT;for(size_t q=0;q<nd&&plain_;q++)if(d[q].src/* 2: what was just finished and is still apart from its layer. A wide wet line done within two pictures showed only as far as its first dab */&&d[q].count){const DsDraw&x=d[q];if(x.kind==3||(x.kind>6&&(x.kind!=7||liveNew.n!=1)))plain_=false;else if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)){nb.left=std::min(nb.left,v.left-3);nb.top=std::min(nb.top,v.top-3);nb.right=std::max(nb.right,v.right+3);nb.bottom=std::max(nb.bottom,v.bottom+3);}}
   uint32_t bg=0;for(size_t i=0;i<nl&&plain_;i++){if(!l[i].clip)bg=l[i].grain;if(i>=from&&l[i].visible&&l[i].visible!=2&&(l[i].blend||l[i].grain||(l[i].clip&&bg)))plain_=false;}
   if(plain_&&lastLive.k==stackK&&lastLive.t==liveAt&&lastLive.in==acT[0])dmg={std::max((LONG)0,std::min(nb.left,lastLive.r.left)),std::max((LONG)0,std::min(nb.top,lastLive.r.top)),std::min((LONG)tw,std::max(nb.right,lastLive.r.right)),std::min((LONG)th,std::max(nb.bottom,lastLive.r.bottom))};
   if(memcmp(&dmg,&whole_,sizeof dmg)&&liveNew.n==1)dmg=liveNew.r.right?liveNew.r:D3D11_RECT{0,0,1,1};
@@ -1050,7 +1061,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
 #ifdef _WIN32
  C->forget();
 #endif
- }else{logf("a frame was not finished and is not shown");pending=true;if(!bb||!msT||!msR||!acV[a])sized=true;}SAFE(bb);if(probe){C->End(q1);C->End(qd);qs=2;}QueryPerformanceCounter(&t1);{static LARGE_INTEGER lp;static double sc,si,mx;static int nf;double c=(t1.QuadPart-woke.QuadPart)*1000./qf.QuadPart,v=(t1.QuadPart-lp.QuadPart)*1000./qf.QuadPart;lp=t1;static double slowI,slowW,slowC,slowP;static int slowN;if(v>=60&&v<1000){slowI+=v;slowW+=screenWait;slowC+=c;slowP+=handed;if(++slowN==20){logf("20 slow frames: %.0f ms apart, of these %.0f waiting for the screen, %.0f handing the picture over, %.1f work",slowI/20,slowW/20,slowP/20,slowC/20);slowN=0;slowI=slowW=slowC=slowP=0;}}screenWait=0;if(v<60){sc+=c;si+=v;mx=std::max(mx,v);if(++nf==120){logf("120 frames: work %.2f ms, interval %.2f ms, worst %.2f ms",sc/nf,si/nf,mx);nf=0;sc=si=mx=0;}}}QueryPerformanceCounter(&t1);HRESULT pr=S&&full&&!(dark_&&backTest)?S->Present(1,0):D->GetDeviceRemovedReason();{LARGE_INTEGER t2;QueryPerformanceCounter(&t2);handed=(t2.QuadPart-t1.QuadPart)*1000./qf.QuadPart;}{static int told=0;if(told<2&&(told?paints&&!pending&&nd>0:true)){logf(told?"the drawing itself painted after %.0f ms":"first picture after %.0f ms",sinceStart());if(!told)logf("start, ms: %s",startNote.c_str());told++;}}if(!S)C->Flush();shown=true;{static bool was=false;bool now=pr==DXGI_STATUS_OCCLUDED;if(now!=was)logf(now?"nobody sees the window: covered, or the screen is off":"the window is seen again");was=now;}if(FAILED(pr)){logf("present %08x reason %08x",pr,D->GetDeviceRemovedReason());if(pr==DXGI_ERROR_DEVICE_REMOVED||pr==DXGI_ERROR_DEVICE_RESET||pr==DXGI_ERROR_DEVICE_HUNG)lost();}QueryPerformanceCounter(&t1);cpums=(float)((t1.QuadPart-t0.QuadPart)*1000./qf.QuadPart);}
+ }else{logf("a frame was not finished and is not shown");pending=true;if(!bb||!msT||!msR||!acV[a])sized=true;}SAFE(bb);if(probe){C->End(q1);C->End(qd);qs=2;}QueryPerformanceCounter(&t1);{static LARGE_INTEGER lp;static double sc,si,mx;static int nf;double c=(t1.QuadPart-woke.QuadPart)*1000./qf.QuadPart,v=(t1.QuadPart-lp.QuadPart)*1000./qf.QuadPart;lp=t1;static double slowI,slowW,slowC,slowP;static int slowN;if(v>=60&&v<1000){slowI+=v;slowW+=screenWait;slowC+=c;slowP+=handed;if(++slowN==20){logf("20 slow frames: %.0f ms apart, of these %.0f waiting for the screen, %.0f handing the picture over, %.1f work",slowI/20,slowW/20,slowP/20,slowC/20);slowN=0;slowI=slowW=slowC=slowP=0;}}screenWait=0;if(v<60){sc+=c;si+=v;mx=std::max(mx,v);if(++nf==120){logf("120 frames: work %.2f ms, interval %.2f ms, worst %.2f ms",sc/nf,si/nf,mx);if(busy.n>90)logf("painting in %d of them: layers anew %d, begun %d, done %d, now at %u of %u, a %u, waits %c",busy.n,busy.anew,busy.begun,busy.done,busy.at,busy.of,busy.kind,busy.why);busy=Busy{};nf=0;sc=si=mx=0;}}}QueryPerformanceCounter(&t1);HRESULT pr=S&&full&&!(dark_&&backTest)?S->Present(1,0):D->GetDeviceRemovedReason();{LARGE_INTEGER t2;QueryPerformanceCounter(&t2);handed=(t2.QuadPart-t1.QuadPart)*1000./qf.QuadPart;}{static int told=0;if(told<2&&(told?paints&&!pending&&nd>0:true)){logf(told?"the drawing itself painted after %.0f ms":"first picture after %.0f ms",sinceStart());if(!told)logf("start, ms: %s",startNote.c_str());told++;}}if(!S)C->Flush();shown=true;{static bool was=false;bool now=pr==DXGI_STATUS_OCCLUDED;if(now!=was)logf(now?"nobody sees the window: covered, or the screen is off":"the window is seen again");was=now;}if(FAILED(pr)){logf("present %08x reason %08x",pr,D->GetDeviceRemovedReason());if(pr==DXGI_ERROR_DEVICE_REMOVED||pr==DXGI_ERROR_DEVICE_RESET||pr==DXGI_ERROR_DEVICE_HUNG)lost();}QueryPerformanceCounter(&t1);cpums=(float)((t1.QuadPart-t0.QuadPart)*1000./qf.QuadPart);}
 #ifdef _WIN32
 static IWICImagingFactory*wic(){static IWICImagingFactory*f=0;if(!f)CoCreateInstance(CLSID_WICImagingFactory,0,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&f));return f;}
 #include "win/colours.h"
@@ -1086,7 +1097,7 @@ API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float
  if(glGone){fileStop();return 0;} // no graphics: an empty picture would be written, as if all went well
 #endif
  if(!w||!h||w>8192||h>8192||m9<9)return 0;if(m9>9&&o[9]>1)return screenTo(wide(p,n),w,h,o,o[7]);ready(true);struct File{File(){toFile=true;}~File(){toFile=false;}}file;auto path=wide(p,n);UINT ow=tw,oh=th,oms=ms;if((uint64_t)w*h>16000000ull)ms=std::min(ms,4u);DsFrame f=lf;float s=w/o[2],t=h/o[3];float m[6]={s,0,-o[0]*s,0,t,-o[1]*t};memcpy(f.m,m,24);f.w=(float)w;f.h=(float)h;f.grid=0;f.photo_a=0;f.bg[3]=1;if(o[4]>0)f.bg[3]=f.paper=0;if(o[8]>0)f.sheet[1]=0;
- std::vector<DsLayer>v(ll);if(o[5]>=0)for(size_t i=0,base=0;i<v.size();i++){if(!v[i].clip)base=i;if(i==(size_t)o[5]){v[i].visible=1;if(v[i].clip&&base<i)v[base].visible=2;}else v[i].visible=0;}
+ std::vector<DsLayer>v(ll);if(o[5]>=0)for(size_t i=0,base=0;i<v.size();i++){if(!v[i].clip)base=i;if(i==(size_t)o[5]){v[i].visible=1;if(v[i].clip&&base<i)v[base].visible=2;}else v[i].visible=0;}if(m9>11&&o[11]>0)for(auto&e:v){e.opacity=1;e.blend=0;if(o[11]<2){e.clip=0;if(e.visible==2)e.visible=0;}}/* a layer for a file with layers: that says itself how strong it is and what it stays within; 2: within the one below it here already */
  // In steps, as on the iPad. The app lays out its panel before it asks for a step and shows it after, so the panel is on the screen only when the first (2) has been answered
  // without painting: painting takes a while in one go. The (2) after that paints, and the file is written while the app goes on.
  const bool steps=m9>10&&o[10]>0;if(steps){static bool said;int at=2;if(o[10]>1){at=fileOn();if(at<0&&!said){said=true;at=2;}}else said=false;if(at>=0){ms=oms;tw=ow;th=oh;return at;}}
@@ -1153,8 +1164,8 @@ API int64_t ds_shader(const uint8_t*s,size_t n,uint8_t*e,size_t m){std::string e
 #ifdef _WIN32
 #include "win/previews.h"
 #endif
-API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){if(testCopy()){wchar_t e[MAX_PATH];if(GetEnvironmentVariableW(L"DS_DIALOG",e,MAX_PATH))return narrow(spelled(e).c_str(),o,n);if(script)return 0;}wchar_t b[MAX_PATH*2]=L"";static const wchar_t*F[]={L"Drawslop document\0*.slop\0",L"Drawslop document\0*.slop\0",L"SVG\0*.svg\0",L"PNG image\0*.png\0",L"SVG artwork\0*.svg\0",L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.jfif;*.gif;*.webp;*.heic;*.heif;*.avif\0",L"Drawslop brush\0*.slopbrush\0",L"Brushes and artwork\0*.abr;*.slopbrush;*.ai;*.svg\0",L"PDF\0*.pdf\0",L"JPG image\0*.jpg\0",L"Illustrator\0*.ai\0"};static const wchar_t*X[]={L"slop",L"slop",L"svg",L"png",L"svg",L"png",L"slopbrush",L"slopbrush",L"pdf",L"jpg",L"ai"};
- k=std::min(k,10u);bool save=k==0||k==2||k==3||k==6||k>=8;if(save){size_t z=0;while(z<n&&o[z])z++;std::wstring q=z?wide(o,z):L"Untitled";for(auto&c:q)if(wcschr(L"<>:\"/\\|?*",c)||c<32)c=L'-';if(q.size()>200)q.resize(q[199]>=0xD800&&q[199]<0xDC00?199:200);q+=L".";q+=X[k];/* said in full: of "v1.2" Windows takes the 2 for the ending */wcscpy_s(b,q.c_str());}lostHands();mouseHeld=false;/* the window hears nothing while the dialog is up: a finger that lifts then would count as down for good. The iPad takes touches away as well */OPENFILENAMEW f={sizeof f};f.hwndOwner=W;f.lpstrFilter=F[k];f.lpstrDefExt=X[k];f.lpstrFile=b;f.nMaxFile=MAX_PATH*2;f.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);if(!(save?GetSaveFileNameW(&f):GetOpenFileNameW(&f)))return 0;std::wstring q=b;
+API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){if(testCopy()){wchar_t e[MAX_PATH];if(GetEnvironmentVariableW(L"DS_DIALOG",e,MAX_PATH))return narrow(spelled(e).c_str(),o,n);if(script)return 0;}wchar_t b[MAX_PATH*2]=L"";static const wchar_t*F[]={L"Drawslop document\0*.slop\0",L"Drawslop document\0*.slop\0",L"SVG\0*.svg\0",L"PNG image\0*.png\0",L"SVG artwork\0*.svg\0",L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.jfif;*.gif;*.webp;*.heic;*.heif;*.avif\0",L"Drawslop brush\0*.slopbrush\0",L"Brushes and artwork\0*.abr;*.slopbrush;*.ai;*.svg\0",L"PDF\0*.pdf\0",L"JPG image\0*.jpg\0",L"Illustrator\0*.ai\0",L"Photoshop\0*.psd\0",L"Fonts\0*.ttf;*.otf;*.ttc;*.otc\0",L"Palettes\0*.ase;*.aco;*.act;*.gpl;*.swatches;*.hex;*.pal;*.txt\0"};static const wchar_t*X[]={L"slop",L"slop",L"svg",L"png",L"svg",L"png",L"slopbrush",L"slopbrush",L"pdf",L"jpg",L"ai",L"psd",L"ttf",L"ase"};
+ k=std::min(k,13u);bool save=k==0||k==2||k==3||k==6||(k>=8&&k<12);if(save){size_t z=0;while(z<n&&o[z])z++;std::wstring q=z?wide(o,z):L"Untitled";for(auto&c:q)if(wcschr(L"<>:\"/\\|?*",c)||c<32)c=L'-';if(q.size()>200)q.resize(q[199]>=0xD800&&q[199]<0xDC00?199:200);q+=L".";q+=X[k];/* said in full: of "v1.2" Windows takes the 2 for the ending */wcscpy_s(b,q.c_str());}lostHands();mouseHeld=false;/* the window hears nothing while the dialog is up: a finger that lifts then would count as down for good. The iPad takes touches away as well */OPENFILENAMEW f={sizeof f};f.hwndOwner=W;f.lpstrFilter=F[k];f.lpstrDefExt=X[k];f.lpstrFile=b;f.nMaxFile=MAX_PATH*2;f.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);if(!(save?GetSaveFileNameW(&f):GetOpenFileNameW(&f)))return 0;std::wstring q=b;
  // Another ending than what is in it: the right one goes behind it, as on the iPad. Nobody was asked about that name yet.
  if(save){size_t z=q.find_last_of(L".\\/");std::wstring e=z!=std::wstring::npos&&q[z]==L'.'?q.substr(z+1):L"";if(_wcsicmp(e.c_str(),X[k])&&!(k==9&&!_wcsicmp(e.c_str(),L"jpeg"))){q+=L".";q+=X[k];if(GetFileAttributesW(q.c_str())!=INVALID_FILE_ATTRIBUTES&&MessageBoxW(W,(q.substr(q.find_last_of(L"\\/")+1)+L" already exists.\nDo you want to replace it?").c_str(),L"Drawslop",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;}}
  return narrow(spelled(q).c_str(),o,n);}
@@ -1162,6 +1173,7 @@ API void ds_reveal(const uint8_t*p,size_t n){std::wstring a=L"\""+wide(p,n)+L"\"
 API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 0;std::wstring a=wide(p,n);for(auto&c:a)if(c==L'/')c=L'\\';a=L"/select,\""+a+L"\"";ShellExecuteW(W,L"open",L"explorer.exe",a.c_str(),0,SW_SHOW);return 0;}
 /// What a file brings is only painted in the round after something happened, so something does (14), as on Android.
 API int64_t ds_opened(uint8_t*o,size_t n){while(!asked.empty()){std::wstring a=asked.front();asked.erase(asked.begin());if(int64_t r=narrow(spelled(a).c_str(),o,n)){if(!script)push(14,0,0,0,0,0,0);return r;}}return 0;}
+#include "win/clip.h"
 #include "win/crash.h"
 #include "win/update.h"
 #include "win/left.h"

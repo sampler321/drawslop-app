@@ -1,0 +1,69 @@
+namespace drawslop
+
+/// A layer with a plain line and three strokes of live watercolour over it, the last one just painted: that water is painted apart from the layer.
+fn washed() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App { w: 2224.0, h: 1668.0, dpi: 2.0 }
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.now = 5000.0
+    a.hand.most = 64
+    for n in 0..4u64 {
+        a.brush = if n == 0 { Brush { size: 20.0 } } else { Brush { mode: MODE_WATER, size: 40.0, min_size: 0.4, at: 40.0, smooth: 0.25 } }
+        for k in 0..12u64 {
+            a.now += 16.0
+            a.stamp += 1
+            let _ = a.event(Ev { kind: if k == 0 { 1 } else { if k == 11 { 3 } else { 2 } }, dev: 1, id: 7, x: 900.0 + 20.0 * k.to_f32(), y: 700.0 + 60.0 * n.to_f32(), p: 0.6, t: a.now.to_u32() })
+            a.sync_water()
+        }
+    }
+    a
+}
+fn tick_water(mut a: App) needs { Host } {
+    a.now += 16.0
+    a.stamp += 1
+    a.sync_water()
+}
+test "with a tool that picks things up no water is painted apart from its layer" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = washed()
+    tick_water(mut a)
+    let l = a.doc.layers[a.cur].tex % 64
+    assert a.doc.layers[a.cur].items.len() == 4 && a.wet_top == a.cur
+    let brush = a.tool
+    for t in [Tool.Select, Tool.Node, Tool.Width] {
+        a.tool = t
+        // Running water changes the layer by itself: until it is still.
+        for _ in 0..400u64 { tick_water(mut a) }
+        assert a.wet_top != a.cur
+        a.tool = brush
+        a.dirty[l] = false
+        tick_water(mut a)
+        // Back to what is fast: that water has to come off the layer's picture.
+        assert a.wet_top == a.cur && a.dirty[l]
+        a.dirty[l] = false
+        a.tool = t
+        tick_water(mut a)
+        // It joins the layer without that being painted anew: the host adds it.
+        assert a.wet_top != a.cur && !a.dirty[l]
+        a.tool = brush
+        tick_water(mut a)
+    }
+} }
+test "what is in the hand and what stays have all their paint in their own pictures" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = washed()
+    tick_water(mut a)
+    a.tool = .Select
+    for pick in 1..4u64 {
+        a.sel = [a.doc.layers[a.cur].items[pick]]
+        a.look_at_hand()
+        assert a.hand.ok
+        a.hand.state = 1
+        // Even when the water was not told yet.
+        a.wet_top = a.cur
+        let ls: Vec<GLayer> = []
+        let ds: Vec<GDraw> = []
+        a.hand_parts(mut ls, mut ds)
+        assert ls.len() == 2 && ls[0].part == 2 && ls[1].part == 1 && ls[0].count > 0 && ls[1].count > ls[0].count
+        for d in ds { assert d.src == 0 }
+    }
+} }
