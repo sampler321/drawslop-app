@@ -1,0 +1,189 @@
+/// The quick menu: six round buttons around the pen. It comes by a squeeze, a button of the pen or a key, never by a finger on the page. Slide to one and let go, or
+/// tap one; hold one to give it something else to do. While it is there nothing reaches the drawing.
+namespace drawslop
+
+/// at: its middle. hand: the pointer that is down, and that alone counts. slid: that one opened the menu and came along without lifting. held: the button it went down on, and since when.
+/// from: where the pen was when it opened, squeezed: a squeeze opened it and is not over yet, see pencil.blood.
+pub struct Quick { on: bool = false, at: P = P {}, hand: Option<(u32, u32)> = .None, slid: bool = false, held: Option<u64> = .None, since: f32 = 0.0, mouse: P = P {}, from: P = P {}, squeezed: bool = false }
+
+const QUICK_FIRST: [u64; 6] = [JOB_UNDO, JOB_REDO, JOB_MIRROR, JOB_NEW_LAYER, JOB_MERGE, JOB_PICK]
+/// How far the buttons are from the middle, how large they are, and how long one is held to change it.
+const QUICK_FAR: f32 = 92.0
+const QUICK_R: f32 = 29.0
+const QUICK_HOLD: f32 = 550.0
+
+const I_LAST: str = "M10 5L4 11L10 17M4 11H15A5 5 0 0 1 20 16V19"
+const I_ALL: str = "M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15M9 9H15V15H9Z"
+
+/// What button `i` does. One that is not there, or a number of a later version, does what it came with.
+fn Gest.quick_job(g: Gest, i: u64) -> u64 { if i < g.quick.len() && is_job(g.quick[i]) && g.quick[i] != JOB_QUICK { g.quick[i] } else { QUICK_FIRST[i] } }
+fn Gest.put_quick(mut g: Gest, i: u64, n: u64) {
+    let v: Vec<u64> = []
+    for k in 0..6u64 { v.push(if k == i { n } else { g.quick_job(k) }) }
+    g.quick = move v
+}
+fn job_icon(n: u64) -> str {
+    match n {
+        JOB_PICK => I_PICK
+        JOB_ERASE_BACK | JOB_ERASER => I_ERASER
+        JOB_LAST => I_LAST
+        JOB_COLOURS => I_WHEEL
+        JOB_UNDO => I_UNDO
+        JOB_REDO => I_REDO
+        JOB_MIRROR => I_FLIPH
+        JOB_NEW_LAYER => I_PLUS
+        JOB_MERGE => I_JOIN
+        JOB_CLEAR => I_TRASH
+        1 => I_BRUSH
+        JOB_SMUDGE => I_SMUDGE
+        3 => I_PEN
+        4 => I_SELECT
+        7 => I_FILL
+        8 => I_SHAPE
+        9 => I_CUT
+        14 => I_SWAP
+        16 => I_FULL
+        17 => I_EYE_OFF
+        _ => I_ALL
+    }
+}
+/// Where button `i` lies: two at the top, two at the sides, two below.
+fn App.quick_spot(a: App, i: u64) -> P {
+    let g = (i.to_f32() * 60.0 - 120.0) * 0.0174532925
+    a.quick.at.add(pt(std.f32.cos(g), std.f32.sin(g)).mul(QUICK_FAR * a.dpi))
+}
+/// Which button is at a place. They reach a little further than they look.
+fn App.quick_at(a: App, p: P) -> Option<u64> {
+    for i in 0..6u64 { if a.quick_spot(i).dist(p) < (QUICK_R + 9.0) * a.dpi { return .Some(i) } }
+    .None
+}
+/// Opens it around the pen or the mouse, or in the middle when neither is there; all of it stays on the screen. Opened while it is there, it goes away.
+pub fn App.quick_open(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.quick.on { return a.quick_shut() }
+    if a.drag != .None || a.home.on || a.naming.what > 0 || a.help || a.merge.on { return }
+    a.hands_off()
+    let d = a.dpi
+    let p = if a.hover { a.mouse } else { pt(a.w * 0.5, a.h * 0.5) }
+    let (mx, my) = (fmin(142.0 * d, a.w * 0.5), fmin(142.0 * d, a.h * 0.5))
+    a.typing = false
+    a.quick = Quick { on: true, at: pt(clampf(p.x, mx, a.w - mx), clampf(p.y, my, a.h - my)), mouse: p, from: p }
+    a.frames = 3
+}
+pub fn App.quick_shut(mut a: App) {
+    a.quick = Quick {}
+    a.frames = 3
+}
+/// The squeeze is over, or the pen that opened it lifted: over a button that is done, in the middle the menu stays for a tap.
+pub fn App.quick_let_go(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.quick.on { return }
+    a.quick.hand = .None
+    a.quick.slid = false
+    a.quick.squeezed = false
+    // Near an edge the menu comes beside the pen, and a button may lie right under it: that one was not chosen.
+    if a.quick.mouse.dist(a.quick.from) < 12.0 * a.dpi { return }
+    if a.quick_at(a.quick.mouse) is .Some(i) { a.quick_do(i) }
+}
+fn App.quick_do(mut a: App, i: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let n = a.gst.quick_job(i)
+    a.quick_shut()
+    a.do_job(n)
+}
+/// Everything that comes in while the menu is there. Says whether it was for the menu.
+pub fn App.quick_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.quick.on { return false }
+    // The hand on the round button goes its own way.
+    if a.circ_on && e.dev == a.circ_dev && e.id == a.circ_id { return false }
+    if e.kind == 5 {
+        a.quick_shut()
+        // Escape only closes it; another key does what it always does as well.
+        return e.key == 27 || e.key == K_BACK
+    }
+    if e.kind == 4 || e.kind == 15 || e.kind == 13 { return true }
+    if e.kind != 1 && e.kind != 2 && e.kind != 3 && e.kind != 10 && e.kind != 11 {
+        if e.kind == 8 { a.quick_shut() }
+        return false
+    }
+    let who: Option<(u32, u32)> = .Some((e.dev, e.id))
+    let mine = a.quick.hand == who
+    // A hand that lies down beside the pen does not close it.
+    if e.dev == 2 && !mine && a.now - a.pen_t < 450.0 { return true }
+    if e.dev == 1 {
+        a.pen_t = a.now
+        if e.kind != 10 { a.pen_down_t = a.now }
+    }
+    let p = pt(e.x, e.y)
+    a.frames = 3
+    match e.kind {
+        1 => if a.quick.hand.is_none() {
+            a.quick.hand = who
+            a.quick.slid = false
+            a.quick.mouse = p
+            a.quick.held = a.quick_at(p)
+            a.quick.since = a.now
+        }
+        3 => if mine {
+            a.quick.mouse = p
+            a.mouse = p
+            a.hover = e.dev == 0
+            if a.quick.slid { a.quick_let_go() } else {
+                let on = a.quick_at(p)
+                let from = a.quick.held
+                a.quick.hand = .None
+                a.quick.held = .None
+                // Down beside it and up beside it: away with it.
+                if on is .Some(i) { if from == on { a.quick_do(i) } } else { if from.is_none() { a.quick_shut() } }
+            }
+        }
+        11 => if mine {
+            a.quick.hand = .None
+            a.quick.held = .None
+            a.quick.slid = false
+        }
+        _ => if mine || a.quick.hand.is_none() {
+            a.quick.mouse = p
+            a.mouse = p
+            a.hover = e.dev != 2
+            if a.quick_at(p) != a.quick.held { a.quick.held = .None }
+        }
+    }
+    true
+}
+/// Over everything else.
+pub fn App.quick_draw(mut a: App) {
+    if !a.quick.on { return }
+    if a.home.on || a.help || a.naming.what > 0 { return a.quick_shut() }
+    let d = a.dpi
+    let t = a.theme()
+    a.zone(0.0, 0.0, a.w, a.h)
+    let on = a.quick_at(a.quick.mouse)
+    if a.quick.held is .Some(i) { if a.quick.hand.is_some() {
+        a.frames = 3
+        // Held: what should it do instead?
+        if a.now - a.quick.since > QUICK_HOLD {
+            a.quick_shut()
+            a.zen = false
+            a.pop = .Gestures
+            a.gest_for = .Some(10 + i)
+            return
+        }
+    } }
+    let c = a.quick.at
+    let b = 17.0 * d
+    a.shadow(c.x - b, c.y - b, b * 2.0, b * 2.0, b)
+    a.dot(c, b, t.panel)
+    a.icon(I_CLOSE, c.x, c.y, 13.0 * d, t.dim)
+    for i in 0..6u64 {
+        let p = a.quick_spot(i)
+        let n = a.gst.quick_job(i)
+        let lit = on == .Some(i)
+        let r = QUICK_R * d
+        a.shadow(p.x - r, p.y - r, r * 2.0, r * 2.0, r)
+        a.dot(p, r, if lit { t.on } else { t.panel })
+        a.ring(p.x - r, p.y - r, r * 2.0, r * 2.0, r, if lit { t.on } else { t.line })
+        a.icon(job_icon(n), p.x, p.y, 23.0 * d, if lit { rgb(0xffffff) } else { t.ink })
+        let s = a.fitted(3, job_name(n), 76.0 * d)
+        let w = a.text_w(3, s) + 12.0 * d
+        a.box(p.x - w * 0.5, p.y + r + 3.0 * d, w, 17.0 * d, 8.0 * d, t.panel.fade(0.94))
+        a.text_mid(3, p.x, p.y + r + 11.5 * d, s, t.ink)
+    }
+}

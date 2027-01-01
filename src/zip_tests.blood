@@ -1,0 +1,299 @@
+/// Zips, Apple's settings files and PNGs of every kind, made here and read back; and all the ways in which a file can lie.
+namespace drawslop
+
+/// Little-endian writing into a list of bytes.
+fn put_le(mut b: Vec<u8>, v: u64, n: u64) { for i in 0..n { b.push(((v >> (i * 8)) & 255).to_u8()) } }
+fn put_all(mut b: Vec<u8>, v: [u8]) { for c in v { b.push(c) } }
+/// One thing for a zip. how: 0 as it is, 8 deflated. flag: 1 locked. says: what it claims to be unpacked, 0 the truth.
+struct Zipped { name: str = "", d: Vec<u8> = [], how: u64 = 8, flag: u64 = 0, says: u64 = 0 }
+fn zip_of(v: Vec<Zipped>) -> Vec<u8> {
+    let o: Vec<u8> = []
+    let list: Vec<u8> = []
+    for q in v {
+        let d = if q.how == 8 { std.compress.deflate.deflate(q.d) } else { q.d.clone() }
+        let full = if q.says > 0 { q.says } else { q.d.len() }
+        let at = o.len()
+        put_le(mut o, 0x04034b50, 4)
+        for k in [20u64, q.flag, q.how, 0, 0] { put_le(mut o, k, 2) }
+        for k in [0u64, d.len(), full] { put_le(mut o, k, 4) }
+        put_le(mut o, q.name.len(), 2)
+        put_le(mut o, 0, 2)
+        put_all(mut o, std.bytes.of_str(q.name))
+        put_all(mut o, d)
+        put_le(mut list, 0x02014b50, 4)
+        for k in [20u64, 20, q.flag, q.how, 0, 0] { put_le(mut list, k, 2) }
+        for k in [0u64, d.len(), full] { put_le(mut list, k, 4) }
+        for k in [q.name.len(), 0, 0, 0, 0] { put_le(mut list, k, 2) }
+        put_le(mut list, 0, 4)
+        put_le(mut list, at, 4)
+        put_all(mut list, std.bytes.of_str(q.name))
+    }
+    let from = o.len()
+    put_all(mut o, list)
+    put_le(mut o, 0x06054b50, 4)
+    for k in [0u64, 0, v.len(), v.len()] { put_le(mut o, k, 2) }
+    put_le(mut o, list.len(), 4)
+    put_le(mut o, from, 4)
+    put_le(mut o, 0, 2)
+    o
+}
+fn bytes_to(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// A value for a settings file, and the writing of the binary kind.
+enum Pv { Num { n: f64 }, Int { n: u64 }, Yes { on: bool }, Text { s: str }, Uid { n: u64 }, List { v: Vec<Pv> }, Dict { v: Vec<(str, Pv)> } }
+struct Binary { v: Vec<Vec<u8>> = [] }
+fn Binary.head(kind: u64, n: u64) -> Vec<u8> {
+    let b: Vec<u8> = []
+    if n < 15 { b.push((kind * 16 + n).to_u8()) } else {
+        b.push((kind * 16 + 15).to_u8())
+        b.push(0x12)
+        for i in 0..4u64 { b.push(((n >> ((3 - i) * 8)) & 255).to_u8()) }
+    }
+    b
+}
+fn put_be(mut b: Vec<u8>, v: u64, n: u64) { for i in 0..n { b.push(((v >> ((n - 1 - i) * 8)) & 255).to_u8()) } }
+fn Binary.add(mut w: Binary, p: Pv) -> u64 {
+    let b: Vec<u8> = []
+    match p {
+        .Num { n } => {
+            b.push(0x23)
+            put_be(mut b, std.f64.to_bits(n), 8)
+        }
+        .Int { n } => {
+            b.push(0x12)
+            put_be(mut b, n, 4)
+        }
+        .Yes { on } => b.push(if on { 9 } else { 8 })
+        .Uid { n } => {
+            b.push(0x81)
+            put_be(mut b, n, 2)
+        }
+        .Text { s } => {
+            b = Binary.head(5, s.len())
+            put_all(mut b, std.bytes.of_str(s))
+        }
+        .List { v } => {
+            b = Binary.head(10, v.len())
+            for q in v { put_be(mut b, w.add(q), 2) }
+        }
+        .Dict { v } => {
+            b = Binary.head(13, v.len())
+            for q in v { put_be(mut b, w.add(.Text { s: q.0.clone() }), 2) }
+            for q in v { put_be(mut b, w.add(q.1), 2) }
+        }
+    }
+    w.v.push(move b)
+    w.v.len() - 1
+}
+fn binary_plist(p: Pv) -> Vec<u8> {
+    let w = Binary {}
+    let top = w.add(p)
+    plist_of(w.v, top)
+}
+/// The pieces one after the other, where each is, and the end that says so.
+fn plist_of(v: Vec<Vec<u8>>, top: u64) -> Vec<u8> {
+    let o = bytes_to("bplist00")
+    let at: Vec<u64> = []
+    for q in v {
+        at.push(o.len())
+        put_all(mut o, q)
+    }
+    let table = o.len()
+    for k in at { put_be(mut o, k, 4) }
+    put_be(mut o, 0, 6)
+    put_be(mut o, 4, 1)
+    put_be(mut o, 2, 1)
+    put_be(mut o, v.len(), 8)
+    put_be(mut o, top, 8)
+    put_be(mut o, table, 8)
+    o
+}
+/// A PNG with the lines as they are given, each with the number of its filter in front.
+fn png_raw(w: u64, h: u64, deep: u64, kind: u64, lines: Vec<u8>, more: Vec<(str, Vec<u8>)>) -> Vec<u8> {
+    let o: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
+    let head: Vec<u8> = []
+    put_be(mut head, w, 4)
+    put_be(mut head, h, 4)
+    for k in [deep, kind, 0, 0, 0] { put_be(mut head, k, 1) }
+    let all: Vec<(str, Vec<u8>)> = [("IHDR", head)]
+    for q in more { all.push(q.clone()) }
+    all.push(("IDAT", std.compress.deflate.deflate_zlib(lines)))
+    all.push(("IEND", []))
+    for q in all {
+        put_be(mut o, q.1.len(), 4)
+        put_all(mut o, std.bytes.of_str(q.0))
+        put_all(mut o, q.1)
+        put_be(mut o, 0, 4)
+    }
+    o
+}
+/// A grey one of eight bits.
+fn grey_png(w: u64, h: u64, px: Vec<u8>) -> Vec<u8> {
+    let l: Vec<u8> = []
+    for y in 0..h {
+        l.push(0)
+        for x in 0..w { l.push(px[y * w + x]) }
+    }
+    png_raw(w, h, 8, 0, l, [])
+}
+fn png_px_of(b: Vec<u8>) -> Vec<u8> { if png_grey(b) is .Some(d) { d.px.clone() } else { [] } }
+
+test "a zip: what is in it, as it is and deflated, from memory and from the disk" {
+    provide { Host, std.sys.Host } {
+        let long: Vec<u8> = Vec.filled(70000, 7)
+        let b = zip_of([Zipped { name: "a/one.txt", d: bytes_to("one"), how: 0 }, Zipped { name: "a/", d: [], how: 0 }, Zipped { name: "b/long", d: long.clone() }])
+        let z = zip_inside(b.clone())
+        let l = zip_list(z)
+        assert l.len() == 2 && l[0].name == "a/one.txt" && l[1].name == "b/long"
+        assert zip_read(mut z, l[0], ZIP_ONE) == bytes_to("one")
+        assert zip_read(mut z, l[1], ZIP_ONE) == long
+        assert zip_read(mut z, l[1], 69999).len() == 0
+        let path = "${test_room()}/test-zip.zip"
+        let _ = try std.sys.Fs.write_atomic(path, b)
+        assert zip_file(path)
+        let d = zip_open(path) ?? ZipBox {}
+        let m = zip_list(d)
+        assert m.len() == 2 && zip_read(mut d, m[1], ZIP_ONE) == long
+        let _ = try std.sys.Fs.remove(path)
+        assert zip_open(path) is .None && !zip_file(path)
+    }
+}
+test "a zip: paths that lead out, locked things and lies about sizes are left alone" {
+    provide { Host, std.sys.Host } {
+        let d = bytes_to("x")
+        let bad = ["../x", "a/../../x", "/etc/x", "C:/x", "a\\x", "..", "a\nb"]
+        let v: Vec<Zipped> = []
+        for n in bad { v.push(Zipped { name: n.clone(), d: d.clone() }) }
+        v.push(Zipped { name: "locked", d: d.clone(), flag: 1 })
+        v.push(Zipped { name: "odd", d: d.clone(), how: 12 })
+        v.push(Zipped { name: "a..b/x", d: d.clone() })
+        let l = zip_list(zip_inside(zip_of(v)))
+        assert l.len() == 1 && l[0].name == "a..b/x"
+        // Says it is smaller or larger than it is.
+        let big: Vec<u8> = Vec.filled(5000, 1)
+        for says in [10u64, 4999, 5001, 60000000, 4294967295] {
+            let z = zip_inside(zip_of([Zipped { name: "a", d: big.clone(), says: says }, Zipped { name: "b", d: big.clone(), how: 0, says: says }]))
+            for e in zip_list(z) { assert zip_read(mut z, e, ZIP_ONE).len() == 0 }
+        }
+        // A bomb: small in the file, and more than one thing may be.
+        let z = zip_inside(zip_of([Zipped { name: "bomb", d: Vec.filled(3000000, 0) }]))
+        let e = zip_list(z)
+        assert z.size < 20000 && zip_read(mut z, e[0], 2000000).len() == 0
+        // And all together have an end as well.
+        z.left = 7000000
+        let n: u64 = 0
+        for _ in 0..10 { if zip_read(mut z, e[0], ZIP_ONE).len() > 0 { n += 1 } }
+        assert n == 2
+    }
+}
+test "a zip: cut off or changed anywhere, it is read or turned down" {
+    provide { Host, std.sys.Host } {
+        let whole = zip_of([Zipped { name: "a", d: Vec.filled(300, 5) }, Zipped { name: "b/c", d: bytes_to("hello"), how: 0 }])
+        for n in 0..whole.len() {
+            let z = zip_inside(whole[0..n].to_vec())
+            for e in zip_list(z) { let _ = zip_read(mut z, e, ZIP_ONE) }
+        }
+        for i in 0..whole.len() { for to in [0u8, 255, 127] {
+            let b = whole.clone()
+            b[i] = to
+            let z = zip_inside(move b)
+            for e in zip_list(z) { let _ = zip_read(mut z, e, 100000) }
+        } }
+        assert zip_list(zip_inside([])).len() == 0 && !is_zip([80, 75])
+    }
+}
+test "a settings file: both kinds say the same" {
+    let b = binary_plist(.Dict { v: [("name", .Text { s: "Inks & co" }), ("n", .Num { n: -0.25 }), ("many", .Int { n: 70000 }), ("on", .Yes { on: true }), ("list", .List { v: [.Text { s: "a" }, .Text { s: "bcdefghijklmnopqrstuvwxyz" }] })] })
+    let w = bytes_to("<?xml version=\"1.0\"?><!DOCTYPE plist PUBLIC \"x\" \"y\"><!-- <dict> --><plist version=\"1.0\"><dict><key>name</key><string>Inks &amp; co</string><key>n</key><real>-0.25</real><key>many</key><integer>70000</integer><key>on</key><true/><key>list</key><array><string>a</string><string>bcdefghijklmnopqrstuvwxyz</string></array></dict></plist>")
+    for f in [b, w] {
+        let p = plist_read(f) ?? Plist {}
+        let r = p.root()
+        assert p.text(p.get(r, "name")) == "Inks & co"
+        assert (p.num(r, "n") ?? 9.0) == -0.25 && (p.num(r, "many") ?? 9.0) == 70000.0 && (p.num(r, "on") ?? 9.0) == 1.0
+        let l = p.items(p.get(r, "list"))
+        assert l.len() == 2 && p.text(l[1]).len() == 25
+        assert p.get(r, "not there") == 0 && p.num(r, "name") is .None && p.text(p.get(r, "nothing")) == ""
+    }
+    // Letters that take two bytes, and a sign that takes four.
+    let p = plist_read(plist_of([[0x63, 0, 0xE9, 0xD8, 0x3C, 0xDF, 0x3F]], 0)) ?? Plist {}
+    assert p.text(p.top) == "é${std.text.from_scalar(0x1F33F)}"
+    let p = plist_read(plist_of([[0x62, 0xD8, 0x3C, 0, 0x41]], 0)) ?? Plist {}
+    assert p.text(p.top).len() > 0
+}
+test "a settings file: an archive points in circles, and out of itself" {
+    let arc = binary_plist(.Dict { v: [
+        ("$$top", .Dict { v: [("root", .Uid { n: 1 })] }),
+        ("$$objects", .List { v: [.Text { s: "$$null" }, .Dict { v: [("me", .Uid { n: 1 }), ("round", .Uid { n: 2 }), ("far", .Uid { n: 60000 }), ("none", .Uid { n: 0 }), ("words", .Uid { n: 4 }), ("inf", .Num { n: 1.0e300 })] }, .Uid { n: 3 }, .Uid { n: 2 }, .Dict { v: [("NS.string", .Text { s: "hello" })] }] })
+    ] })
+    let p = plist_read(arc) ?? Plist {}
+    let r = p.root()
+    assert r != 0 && p.get(r, "me") == r
+    assert p.get(r, "round") == 0 && p.get(r, "far") == 0 && p.get(r, "none") == 0
+    assert p.text(p.get(r, "words")) == "hello" && p.num(r, "inf") is .None
+    // A list that holds itself.
+    let p = plist_read(plist_of([[0xA1, 0, 0]], 0)) ?? Plist {}
+    assert p.items(p.top) == [p.top] && p.deep(p.top) == p.top
+    // Ten thousand lists that each are as long as all of the file: turned down before they fill the memory.
+    let v: Vec<Vec<u8>> = [Vec.filled(40000, 0)]
+    for _ in 0..3000 { v.push([0xAF, 0x11, 0x27, 0x10]) }
+    assert plist_read(plist_of(v, 0)) is .None
+    // More names in one dict than can be searched in a moment.
+    let wide: Vec<(str, Pv)> = []
+    for _ in 0..6000 { wide.push(("a", .Yes { on: true })) }
+    assert plist_read(binary_plist(.Dict { v: wide })) is .None
+    // Folded deeper than anybody does.
+    let deep = "<plist>"
+    for _ in 0..5000 { deep.push("<array>") }
+    assert plist_read(bytes_to(deep)) is .None
+    for bad in ["", "<plist>", "<plist><dict><key>a</key></dict></plist>", "<plist><dict>", "<plist></dict></plist>", "<plist><string>a", "<plist><what/></plist>", "no", "<plist"] { assert plist_read(bytes_to(bad)) is .None }
+}
+test "a settings file: cut off or changed anywhere, it is read or turned down" {
+    let whole = binary_plist(.Dict { v: [("$$top", .Dict { v: [("root", .Uid { n: 1 })] }), ("$$objects", .List { v: [.Text { s: "$$null" }, .Dict { v: [("a", .Num { n: 2.0 }), ("b", .Text { s: "something longer than that" })] }] })] })
+    let sum: u64 = 0
+    for n in 0..whole.len() { if plist_read(whole[0..n].to_vec()) is .Some(p) { sum += p.items(p.root()).len() } }
+    for i in 0..whole.len() { for to in [0u8, 255, 127, 0xA1, 0xDF] {
+        let b = whole.clone()
+        b[i] = to
+        if plist_read(b) is .Some(p) {
+            let r = p.root()
+            sum += p.text(p.get(r, "b")).len() + p.items(r).len() + (if p.num(r, "a") is .Some(_) { 1 } else { 0 })
+        }
+    } }
+    assert sum > 0
+}
+test "a PNG: every kind becomes the same grey" {
+    // Grey of 1, 2, 4, 8 and 16 bits.
+    assert png_px_of(png_raw(3, 1, 1, 0, [0, 0xA0], [])) == [255, 0, 255]
+    assert png_px_of(png_raw(3, 1, 2, 0, [0, 0x1B], [])) == [0, 85, 170]
+    assert png_px_of(png_raw(3, 1, 4, 0, [0, 0x0F, 0x80], [])) == [0, 255, 136]
+    assert png_px_of(grey_png(2, 2, [1, 2, 3, 4])) == [1, 2, 3, 4]
+    assert png_px_of(png_raw(2, 1, 16, 0, [0, 9, 99, 200, 1], [])) == [9, 200]
+    // One tone of it clear.
+    assert png_px_of(png_raw(2, 1, 8, 0, [0, 9, 200], [("tRNS", [0, 200])])) == [9, 0]
+    // By palette, one colour half clear, and one that is not in it.
+    assert png_px_of(png_raw(3, 1, 8, 3, [0, 0, 1, 9], [("PLTE", [255, 255, 255, 255, 0, 0]), ("tRNS", [128])])) == [128, 76, 0]
+    // Grey and clear, in colour, both, and the last with 16 bits.
+    assert png_px_of(png_raw(2, 1, 8, 4, [0, 200, 255, 200, 0], [])) == [200, 0]
+    assert png_px_of(png_raw(2, 1, 8, 2, [0, 255, 0, 0, 255, 255, 255], [])) == [76, 255]
+    assert png_px_of(png_raw(1, 1, 8, 6, [0, 255, 255, 255, 51], [])) == [51]
+    assert png_px_of(png_raw(1, 1, 16, 6, [0, 255, 1, 255, 2, 255, 3, 51, 4], [])) == [51]
+    assert png_px_of(png_raw(1, 1, 16, 2, [0, 0, 1, 255, 2, 0, 3], [])) == [150]
+}
+test "a PNG: the five ways a line is written, and what is no PNG" {
+    // The same picture, every line another way: 10 20 30 / 11 21 31 / ...
+    let l: Vec<u8> = [0, 10, 20, 30, 1, 11, 10, 10, 2, 1, 1, 1, 3, 7, 7, 8, 4, 1, 1, 1]
+    assert png_px_of(png_raw(3, 5, 8, 0, l, [])) == [10, 20, 30, 11, 21, 31, 12, 22, 32, 13, 24, 36, 14, 25, 37]
+    assert png_grey(png_raw(1, 1, 8, 0, [5, 1], [])) is .None
+    // Too few lines, sizes that can not be, kinds that do not exist.
+    assert png_grey(png_raw(3, 9, 8, 0, [0, 1, 2, 3], [])) is .None
+    for q in [(0u64, 1u64, 8u64, 0u64), (1, 0, 8, 0), (70000, 1, 8, 0), (16000, 16000, 16, 6), (1, 1, 3, 0), (1, 1, 16, 3), (1, 1, 8, 5), (1, 1, 4, 2)] { assert png_grey(png_raw(q.0, q.1, q.2, q.3, [0, 0, 0, 0, 0, 0, 0, 0, 0], [])) is .None }
+    let whole = grey_png(4, 4, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+    for n in 0..whole.len() { let _ = png_grey(whole[0..n].to_vec()) }
+    for i in 0..whole.len() { for to in [0u8, 255, 127] {
+        let b = whole.clone()
+        b[i] = to
+        if png_grey(b) is .Some(d) { assert d.px.len() == d.w * d.h }
+    } }
+    // The app's own pictures are read as they were.
+    assert (png_dots(png_raw(1, 2, 8, 2, [0, 1, 2, 3, 2, 1, 1, 1], [])) ?? Dots {}).px == [1, 2, 3, 2, 3, 4]
+}

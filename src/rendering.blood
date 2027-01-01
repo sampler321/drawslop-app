@@ -1,0 +1,159 @@
+/// How the marks of one stroke add up where they lie on each other, the way Procreate's six rendering modes do it, and three more settings of its page
+/// Rendering: a rim that burns what lies under it, colours that mix as light does, and a hard edge. They work on every brush made of marks (MODE_DAB),
+/// Photoshop's too. A brush that has none of it is drawn, and looks in a file, as it always did.
+///
+/// What the modes do was worked out from Procreate's handbook and from how ProCraft, an open-source app that was measured against it, describes them:
+///   Light glaze      the strongest mark counts, going over it again adds nothing
+///   Uniform glaze    marks add up, but never past how hard the pen pressed (or the opacity of a Photoshop brush): as Photoshop does
+///   Intense glaze    marks add up all the way; a light touch lays weaker marks, and going over it again fills it
+///   Heavy glaze      as intense, but a mark adds the less the more is there, so tones stay apart longer
+///   Uniform blending, Intense blending    as Heavy and Intense, and the brush's opacity weakens every mark instead of holding back the stroke
+/// A brush that picks up paint (dab.tool 2) mixes with its own stroke as it goes, which is what the two last ones do in Procreate: see lays_marks().
+namespace drawslop
+
+/// For who reads Procreate's brushes (Brush.archive), which field is which value there:
+///   mode   renderingRecursiveMixing / renderingMaxTransfer / renderingModulatedTransfer:
+///          0/1/0 = 1 Light, 0/1/1 = 2 Uniform glaze, 0/0/0 = 3 Intense, 0/0/1 = 4 Heavy, 1/0/1 = 5 Uniform blending, 1/0/0 = 6 Intense blending.
+///          Older files have dynamicsRenderType, or else dynamicsGlazeType: 1 = 3, 2 = 1, 0 and 3 = 6. procreate_mode() and procreate_old_mode() do this.
+///   rim    1 + the blend mode (our number, see blends.blood) of burntEdgesBlendModeExtended, or else burntEdgesBlendMode; multiply, so 2, when there is none.
+///          How strong goes in dab.burnt: burntEdgesAmount as it is. Leave rim 0 when that is 0.
+///   light  blendGammaCorrect
+///   cut    alphaThresholdAmount when alphaThreshold is on, but at least 0.01; else 0
+/// And beside it: dab.main.flow = dynamicsGlazedFlow to the power 2.5, dab.wet = wetEdgesAmount, dab.blend = the blend mode of the brush.
+/// mode: 0 none of the six, dab.main.build counts as before. cut: where paint is less than this there is none, and above it is full; 0 off.
+@derive(Copy, Eq, std.Json)
+pub struct Lays { mode: u64 = 0, rim: u64 = 0, light: bool = false, cut: f32 = 0.0 }
+
+pub const LIGHT_GLAZE: u64 = 1
+pub const UNIFORM_GLAZE: u64 = 2
+pub const INTENSE_GLAZE: u64 = 3
+pub const HEAVY_GLAZE: u64 = 4
+pub const UNIFORM_BLENDING: u64 = 5
+pub const INTENSE_BLENDING: u64 = 6
+pub const RENDER_NAMES: [str; 6] = ["Light glaze", "Uniform glaze", "Intense glaze", "Heavy glaze", "Uniform blending", "Intense blending"]
+
+pub fn procreate_mode(recursive: bool, most: bool, modulated: bool) -> u64 {
+    if recursive { return if modulated { UNIFORM_BLENDING } else { INTENSE_BLENDING } }
+    if most { return if modulated { UNIFORM_GLAZE } else { LIGHT_GLAZE } }
+    if modulated { HEAVY_GLAZE } else { INTENSE_GLAZE }
+}
+pub fn procreate_old_mode(kind: u64) -> u64 {
+    match kind {
+        1 => INTENSE_GLAZE
+        2 => LIGHT_GLAZE
+        _ => INTENSE_BLENDING
+    }
+}
+
+/// Only paint and erasers lay marks that add up. One that smudges or mixes works out every mark from what it meets.
+fn lays_marks(b: Brush) -> bool { b.mode == MODE_DAB && (b.dab.tool == 0 || b.dab.tool == 3) }
+pub fn Brush.lays(b: Brush) -> Lays { if lays_marks(b) { b.dab.lays ?? Lays {} } else { Lays {} } }
+/// Keeps nothing of settings that do nothing, so such a brush looks in a file as it always did.
+pub fn Dab.set_lays(mut d: Dab, q: Lays) { d.lays = if q.mode == 0 && q.rim == 0 && !q.light && q.cut <= 0.0 { .None } else { .Some(q) } }
+/// Whether its look hangs on the paint under it, besides by its blend mode. An eraser lays no colour.
+pub fn Brush.minds_under(b: Brush) -> bool {
+    let q = b.lays()
+    b.mode == MODE_DAB && b.dab.tool == 0 && (q.light || q.rim > 0 && b.dab.burnt > 0.0)
+}
+/// The mark on a stroke's row for the hosts that says it has to see what lies under it.
+pub fn Brush.under_flag(b: Brush) -> u32 { if b.minds_under() { 0x40000000 } else { 0 } }
+/// How far marks add up (0 the strongest counts, 1 all of them): the brush's own setting, or what the mode says.
+pub fn Brush.adds_up(b: Brush, own: f32) -> f32 {
+    match b.lays().mode {
+        0 => own
+        LIGHT_GLAZE => 0.0
+        _ => 1.0
+    }
+}
+/// Whether the opacity of the brush goes into every mark.
+pub fn Brush.thins_marks(b: Brush) -> bool { b.lays().mode >= UNIFORM_BLENDING }
+/// How strong the whole stroke is at most.
+pub fn Brush.holds_back(b: Brush) -> f32 { if b.thins_marks() { 1.0 } else { b.opacity } }
+/// Solid marks of a brush stay solid in every mode, but not when its opacity or the pen makes them weaker.
+pub fn Brush.stays_solid(b: Brush) -> bool { b.lays().mode < INTENSE_GLAZE || b.press_op <= 0.0 && (!b.thins_marks() || b.opacity >= 0.999) }
+/// Whether "Pressure to opacity" does something: on a textured brush only with one of the six, for older brushes have it without showing it.
+pub fn Brush.minds_press(b: Brush) -> bool { b.mode != MODE_DAB || b.dab.ps.is_none() && b.lays().mode > 0 && !b.pales() }
+
+/// Whether a plain line or stamp can have one of the six: then it is drawn with marks close together, as it is for Wet, see wet.blood. Artwork has no marks, and
+/// dashes, arrowheads and the like need a line.
+pub fn can_lay(b: Brush) -> bool { (b.mode == MODE_RIBBON || b.mode == MODE_STAMP) && b.line.is_none() && dry_for(b).is_empty() }
+/// A plain brush as one with marks, that draws as wide. What it was is kept, for the way back.
+pub fn App.with_marks(mut a: App, b: Brush) -> Brush {
+    let q = a.wetted(b)
+    q.dab.tool = 0
+    q.dab.blend = b.blend ?? 0
+    // Pressure to opacity does this by itself here.
+    q.dab.p_flow = 0.0
+    q.dab.main.flow = 1.0
+    q
+}
+/// And back: a brush that only has marks for one of the six is a plain one without.
+pub fn sans_marks(b: Brush) -> Brush {
+    if b.mode != MODE_DAB || b.dab.tool != 0 || b.dab.dampness().was == 0 || b.lays().mode > 0 { return b }
+    let m = b.dab.blend
+    let q = dried(b)
+    q.set_mode(m)
+    q
+}
+
+/// The settings for the shader, in places of the row `more` that only mixing brushes use otherwise (see covv() in native/shaders.hlsl.h). angle is 0 or 1
+/// for all other brushes: 2 and more says these are here, 1 more that marks add less the more is there, 2 more that colours mix as light.
+fn lays_row(mut more: GShape, b: Brush) {
+    let q = b.lays()
+    if q.mode == 0 && q.rim == 0 && !q.light && q.cut <= 0.0 { return }
+    let heavy = q.mode == HEAVY_GLAZE || q.mode == UNIFORM_BLENDING
+    more.angle = 2.0 + (if heavy { 1.0 } else { 0.0 }) + (if q.light && b.minds_under() { 2.0 } else { 0.0 })
+    // The pen holds back the whole stroke: Photoshop's brushes always have that, for ours it has to be said.
+    if b.dab.ps.is_none() && (q.mode == LIGHT_GLAZE || q.mode == UNIFORM_GLAZE) { more.g0 = 1.0 }
+    more.scale = if b.minds_under() && b.dab.burnt > 0.0 { q.rim.to_f32() } else { 0.0 }
+    more.amount = clampf(q.cut, 0.0, 0.98)
+}
+
+/// What the marks of a heavy glaze come to where all of them together would come to `all` and the strongest alone is `most`: each adds its share of what is
+/// left, squared, which comes to n / (1 + n) for n full marks. The same as heavy() in the shader. Near full it runs up to full, for there the
+/// paint of the graphics card has too few steps to tell the marks apart.
+pub fn heavy(most: f32, all: f32) -> f32 {
+    if all >= 0.9999 { return 1.0 }
+    let n = 0.0 - std.f32.ln(1.0 - clampf(all, 0.0, 1.0))
+    let u = clampf((all - 0.97) / 0.03, 0.0, 1.0)
+    fmax(most, mixf(n / (1.0 + n), 1.0, u * u * (3.0 - 2.0 * u)))
+}
+/// How strong one mark must be for a stroke that goes by once to come to `op` of what it would have: over a spot lie `n` of them.
+fn weaker_mark(flow: f32, op: f32, n: f32) -> f32 {
+    if op >= 0.998 { return flow }
+    let once = 1.0 - std.f32.pow(1.0 - clampf(flow, 0.0, 1.0), n)
+    1.0 - std.f32.pow(1.0 - clampf(op * once, 0.0, 1.0), 1.0 / n)
+}
+/// Of the marks from `from` on: what the pen and the opacity take away goes from the stroke into every mark, or the other way round, as the mode says.
+fn Mesh.as_mode(mut m: Mesh, from: u64, b: Brush, t: Tip) {
+    let mode = b.lays().mode
+    // The first two are all done by what holds back the stroke: lay_as() in dab.blood sees to that.
+    if mode < INTENSE_GLAZE { return }
+    let ps = b.dab.ps.is_some()
+    let all = if b.thins_marks() { clampf(b.opacity, 0.0, 1.0) } else { 1.0 }
+    let n = clampf(clampf(t.count, 1.0, 16.0) / fmax(t.spacing, 0.005), 1.0, 60.0)
+    for i in from..m.v.len() {
+        let v = m.v[i]
+        let k = v.a.to_u64()
+        let flow = ((k >> 16) & 255).to_f32() / 255.0
+        let op = ((k >> 8) & 255).to_f32() / 255.0
+        let f = (k & 255).to_f32() / 255.0
+        // A line of ours that fades by itself does so as a whole, however often it crosses itself.
+        let fades = if !ps && b.pales() { op } else { 1.0 }
+        if fades < 1.0 { op = 1.0 }
+        let want = weaker_mark(flow, op * all, n) * 255.0
+        // There are only 255 strengths, and weak marks close together would all be rounded the same way: where one lies says which way it goes.
+        let low = std.f32.floor(want)
+        let up = if rand01((std.f32.abs(v.x) * 16.0).to_u64() * 7919 + (std.f32.abs(v.y) * 16.0).to_u64()) < want - low { 1.0 } else { 0.0 }
+        m.v[i].a = pack3((low + up) / 255.0, fades, f)
+    }
+}
+/// What a file of live brushes or flat shapes leaves out: there the paint of a stroke is the same wherever it lies. All others show it as it is.
+fn App.rims_lost(a: App) -> str {
+    let k: view ExportSet = a.job.set
+    if k.kind != OUT_AI && !(k.kind == OUT_SVG && k.how == 3) { return "" }
+    for l in a.doc.layers { if l.visible { for i in l.items { if a.pool[i].sh.stroke && a.pool[i].sh.brush.minds_under() {
+        return ". Burning rims and colours that mix like light became plain, such a file can't have them"
+    } } } }
+    ""
+}

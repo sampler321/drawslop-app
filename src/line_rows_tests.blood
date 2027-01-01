@@ -1,0 +1,68 @@
+/// The line in Brush Studio.
+namespace drawslop
+
+priv fn line_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.h = 1300.0
+    a.tool = .Brush
+    a.brush = Brush { size: 10.0, min_size: 1.0, at: 10.0 }
+    a.studio = true
+    a.page = 0
+    a.build_ui()
+    a
+}
+/// Taps a button by its number.
+priv fn poke_line(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.tell.poke = id
+    a.build_ui()
+    a.build_ui()
+}
+
+test "whole, dashed and dotted, and back to a brush that says nothing of it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = line_desk()
+        let was = std.json.encode(a.brush)
+        poke_line(mut a, 621001)
+        assert style_of(a.brush).sort() == 1 && a.brush.line.is_some()
+        poke_line(mut a, 621002)
+        assert style_of(a.brush).sort() == 2
+        poke_line(mut a, 621000)
+        assert std.json.encode(a.brush) == was
+        poke_line(mut a, 621003)
+        assert a.line_more
+        poke_line(mut a, 621051)
+        poke_line(mut a, 621031)
+        let l = style_of(a.brush)
+        assert l.head == 1 && l.join == 1 && l.tail == 0
+        // Dots always have ends that can be seen.
+        poke_line(mut a, 621021)
+        assert style_of(a.brush).cap == 1
+        poke_line(mut a, 621002)
+        assert style_of(a.brush).cap == 2
+    }
+}
+test "it restyles what is selected, as one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = line_desk()
+        a.sel = [a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 300.0)), corner_at(pt(900.0, 300.0))] }], brush: a.brush })]
+        a.build_ui()
+        let n = a.undo.len()
+        poke_line(mut a, 621001)
+        assert a.pool[a.sel[0]].sh.brush.line.is_some() && a.undo.len() == n + 1
+    }
+}
+test "brushes that are no ribbon do not have it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = line_desk()
+        a.brush.mode = MODE_STAMP
+        poke_line(mut a, 621001)
+        assert a.brush.line.is_none()
+    }
+}
+test "an arrowhead can be tapped beside its line, and a gap belongs to the line" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = line_desk()
+        let id = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 300.0)), corner_at(pt(500.0, 300.0))] }], brush: Brush { size: 10.0, min_size: 1.0, line: .Some(LineStyle { dash: 2.0, gap: 5.0, head: 1, head_size: 6.0 }) } })
+        assert on_line_any(a, id, [pt(445.0, 322.0)], 0.5) && !on_line_any(a, id, [pt(300.0, 322.0)], 0.5) && on_line_any(a, id, [pt(150.0, 300.0)], 0.5)
+    }
+}

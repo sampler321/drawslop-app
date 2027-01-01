@@ -19,7 +19,14 @@ test "the others are not told about the iPad, and the iPad reads what it always 
         }
     } }
     assert !explain_on(ON_ANDROID, 4, "", .Brush).1.contains("Windows")
-    assert explain_on(ON_MAC, 2, "", .Brush).1.contains("Command") && explain_on(ON_LINUX, 2, "", .Brush).1.contains("Ctrl")
+    // The key stands behind the name, as it is now.
+    let mac = App { data: "/Users/me/Drawslop" }
+    let tux = App { data: "/home/me/.local/share/drawslop" }
+    let pad = App {}
+    assert mac.named_key(2, "Undo") == "Undo  Cmd Z" && tux.named_key(2, "Undo") == "Undo  Ctrl Z" && pad.named_key(2, "Undo") == "Undo"
+    assert pad.named_key(10, "Brush") == "Brush  B" && tux.named_key(45, "Clip") == "Clip"
+    tux.keys.put(0, false, Chord {})
+    assert tux.named_key(10, "Brush") == "Brush"
     assert explain_on(ON_WINDOWS, T_CANVAS, "", .Brush).1.contains("wheel") && !explain_on(ON_ANDROID, T_CANVAS, "", .Brush).1.contains("wheel")
 }
 test "what an export says fits the system" {

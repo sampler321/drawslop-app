@@ -54,7 +54,7 @@ fn App.draws_of(a: App, ids: [u64], strokes: bool) -> Vec<GDraw> {
     for id in ids {
         if own.len() > 0 { if own[id] != open {
             if wet.len() > 0 {
-                wet_draws(a, wet, false, false, mut ds)
+                a.pool_draws(wet, false, false, mut ds)
                 wet.clear()
             }
             if open > 0 { a.ground_ends(mut ds, begun) }
@@ -64,20 +64,29 @@ fn App.draws_of(a: App, ids: [u64], strokes: bool) -> Vec<GDraw> {
         } }
         // Wet strokes that follow each other are one pool of paint, as on the canvas: laid over one another they would count twice.
         if is_wet(a.pool[id].sh) {
+            // Another way to mix is another pool.
+            if wet.len() > 0 && !a.one_pool(wet[0], id) {
+                a.pool_draws(wet, false, false, mut ds)
+                wet.clear()
+            }
             wet.push(id)
             continue
         }
         if wet.len() > 0 {
-            wet_draws(a, wet, false, false, mut ds)
+            a.pool_draws(wet, false, false, mut ds)
             wet.clear()
         }
+        let mix = a.pool[id].sh.sheet_mode()
+        let sheet = ds.len()
+        if mix > 0 { let _ = sheet_opens(mut ds, mix, a.pool[id].sh.atop, 0) }
         a.mask_draw(a.pool[id].mask, 0, a.pool[id].lo, a.pool[id].hi, mut ds)
         for g in a.pool[id].segs {
             if strokes && (g.kind == K_FAN || g.kind == K_COVER) { continue }
             ds.push(GDraw { kind: g.kind, start: (a.pool[id].start + g.start).to_u32(), count: g.count.to_u32(), row: g.row, cost: g.cost, ver: a.pool[id].ver, more: a.pool[id].sh.inside_code(), x0: a.pool[id].lo.x, y0: a.pool[id].lo.y, x1: a.pool[id].hi.x, y1: a.pool[id].hi.y })
         }
+        if mix > 0 { a.sheet_ends(mut ds, sheet) }
     }
-    if wet.len() > 0 { wet_draws(a, wet, false, false, mut ds) }
+    if wet.len() > 0 { a.pool_draws(wet, false, false, mut ds) }
     if open > 0 { a.ground_ends(mut ds, begun) }
     ds
 }
@@ -102,6 +111,8 @@ fn whole_at(ds: Vec<GDraw>, at: u64) -> bool {
     let p = ds[at - 1]
     let q = ds[at]
     if p.kind == 8 { return false }
+    // What is painted by itself begins anew, and bit_end() goes past all of it.
+    if q.kind == K_GROUND { return true }
     if q.kind != 8 && p.more / 2 % 2 == 1 && q.more / 2 % 2 == 1 { return false }
     let lines = (p.kind < 4 || p.kind == 6) && (q.kind < 4 || q.kind == 6)
     !lines && !(p.x0 == q.x0 && p.y0 == q.y0 && p.x1 == q.x1 && p.y1 == q.y1 && p.ver == q.ver)
@@ -113,6 +124,10 @@ fn bit_end(ds: Vec<GDraw>, at: u64, lo: P, hi: P, k: f32) -> u64 {
     while end < ds.len() && sum < BIT_WORK {
         let next = end + 1
         let more = work_of([ds[end]], lo, hi, k)
+        if ds[end].kind == K_GROUND { while next < ds.len() && next <= end + ds[end].count.to_u64() {
+            more += work_of([ds[next]], lo, hi, k)
+            next += 1
+        } }
         while !whole_at(ds, next) {
             more += work_of([ds[next]], lo, hi, k)
             next += 1

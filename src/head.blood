@@ -1,0 +1,176 @@
+/// The heads of live brushes: what shape a wet or an oily brush has where it touches the canvas. Round, a tongue, a straight edge, a fan, a comb.
+/// A brush without one (every brush from before 2027) paints as it always did; `kind` is the shape and the rest are its few measures.
+/// Oil (oil.blood, material 17 in native/shaders.hlsl.h) and live water read the same settings.
+namespace drawslop
+
+// The kinds, as they stand in files: a number never gets another meaning. 0 is a head that says nothing about its shape.
+pub const HEAD_ROUND: u64 = 1
+pub const HEAD_FILBERT: u64 = 2
+pub const HEAD_FLAT: u64 = 3
+pub const HEAD_BRIGHT: u64 = 4
+pub const HEAD_ANGLED: u64 = 5
+pub const HEAD_FAN: u64 = 6
+pub const HEAD_RAKE: u64 = 7
+pub const HEAD_MOP: u64 = 8
+pub const HEAD_HAKE: u64 = 9
+pub const HEAD_RIGGER: u64 = 10
+pub const HEAD_NAMES: [str; 11] = ["As it is", "Round", "Filbert", "Flat", "Bright", "Angled", "Fan", "Rake", "Mop", "Hake", "Rigger"]
+
+/// long: how far its ends reach, in half widths. slant: how much further one side reaches than the other, below 0 the other way round.
+/// split: how far the hairs stand apart, 0 closed. hairs: how many bundles they fall into, 0 as is usual for the kind.
+/// hold: 0 held still on the canvas, 1 turns with the line, 2 points where the pen leans. trail: how far the hairs lag behind in a turn.
+/// edge: the darker rim of water that dried. grain: how much of the canvas stays bare.
+/// two: loaded with both colours, one on each side. dirty: starts with what the last stroke left in it.
+@derive(Copy, Eq, std.Json)
+pub struct Head { kind: u64 = 0, long: f32 = 0.0, slant: f32 = 0.0, split: f32 = 0.0, hairs: f32 = 0.0, hold: u64 = 0, trail: f32 = 0.0, edge: f32 = 0.0, grain: f32 = 0.0, two: bool = false, dirty: bool = false }
+
+/// The kind of head a brush has, 0 for none.
+pub fn Brush.head_kind(b: Brush) -> u64 { if b.head is .Some(h) { h.kind } else { 0 } }
+/// The brush for a mirror image of the stroke at hand, which `m` puts in its place: its head is held the other way round there, or turned along.
+/// Brushes without a head hold theirs the same way in every image, as they always did.
+pub fn Brush.in_mirror(b: Brush, m: Mat) -> Brush {
+    let .Some(h) = b.head else { return b }
+    if b.mode == MODE_WATER { return headed_by(b, m) }
+    // What turns the nib turns along with the image already; only its own angle to that is the other way round.
+    if b.nib_turns() && m.a * m.d - m.b * m.c >= 0.0 { return b }
+    let c = std.f32.cos(b.angle)
+    let s = std.f32.sin(b.angle)
+    if m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 { return b }
+    Brush { angle: if b.nib_turns() { 0.0 - b.angle } else { std.f32.atan2(m.b * c + m.d * s, m.a * c + m.c * s) }, head: .Some(Head { slant: if m.a * m.d - m.b * m.c < 0.0 { 0.0 - h.slant } else { h.slant }, ..h }), ..b }
+}
+
+// ---- On oil. The same sums stand in native/shaders.hlsl.h (bundle, parted, headed): what the brush picks up and what one sees has to agree.
+/// The furthest an end may reach, in half widths; the band of the stroke has to have that much room.
+const HEAD_FAR: f32 = 2.0
+/// Heads made for water hold oil like their nearest kin.
+fn Head.oily(h: Head) -> u64 {
+    match h.kind {
+        8 | 10 => HEAD_ROUND
+        9 => HEAD_FLAT
+        _ => if h.kind > 10 { HEAD_ROUND } else { h.kind }
+    }
+}
+fn Head.bundles(h: Head) -> f32 { if h.hairs > 0.5 { clampf(h.hairs, 2.0, 24.0) } else { match h.oily() { HEAD_FAN => 15.0, HEAD_RAKE => 7.0, _ => 10.0 } } }
+fn Head.reach(h: Head) -> f32 { clampf(if h.long > 0.0 { h.long } else { if h.kind == HEAD_FILBERT { 1.55 } else { 1.0 } }, 0.2, 1.9) }
+fn Head.lean_of(h: Head) -> f32 { clampf(h.slant, -0.9, 0.9) }
+/// How near the middle of a bundle of hairs the spot v (-1..1 across) is: 1 in it, 0 half way to the next. l: along, in brush widths.
+fn Head.bundle(h: Head, v: f32, l: f32, seed: f32) -> f32 {
+    let k = h.oily()
+    let q = (v * 0.5 + 0.5) * h.bundles()
+    if k >= HEAD_FAN {
+        let w: f32 = if k == HEAD_RAKE { 0.1 } else { 0.55 }
+        q += w * (0.5 * std.f32.sin(v * 5.3 + seed * 40.0) + 0.24 * std.f32.sin(v * 13.7 + seed * 91.0)) + 0.05 * (1.0 + w) * std.f32.sin(l * 1.3 + v * 3.0 + seed * 17.0)
+        return 0.5 - 0.5 * std.f32.cos(6.2831853 * q)
+    }
+    // Hairs that part here and there: three waves that never fall together twice.
+    q = q * 6.2831853 + 0.5 * std.f32.sin(l * 0.8 + v * 5.0 + seed * 17.0)
+    0.5 + 0.24 * std.f32.sin(q + seed * 40.0) + 0.16 * std.f32.sin(q * 0.437 + seed * 91.0) + 0.1 * std.f32.sin(q * 1.71 + seed * 23.0)
+}
+/// Below this a spot of a bundle stays dry. `full`: how much paint there is, as oil_cover() says; less paint or pressure, wider gaps.
+fn Head.parted(h: Head, v: f32, l: f32, full: f32, seed: f32) -> f32 {
+    let dry = 1.0 - full
+    match h.oily() {
+        HEAD_RAKE => h.split * (0.7 + 0.3 * dry) + 0.08 * std.f32.sin(v * 17.0 + seed * 50.0)
+        HEAD_FAN => h.split * (0.3 + 1.05 * dry + 0.3 * v * v + 0.2 * std.f32.sin(v * 7.1 + seed * 60.0))
+        _ => h.split * (0.35 + 0.9 * dry + 0.3 * (std.f32.sin(l * 1.1 + v * 9.0 + seed * 33.0) + std.f32.sin(l * 0.47 - v * 14.0 + seed * 71.0)))
+    }
+}
+/// How far the paint reaches past the end of the line at v, in half widths. side: 1 at the end, -1 at the start.
+fn Head.past(h: Head, v: f32, side: f32, seed: f32) -> f32 {
+    match h.oily() {
+        HEAD_FLAT => 0.33
+        HEAD_BRIGHT => 0.26 + 0.06 * std.f32.sin(v * 11.0 + seed * 40.0)
+        HEAD_ANGLED => 0.1 + std.f32.abs(h.lean_of()) + v * side * h.lean_of()
+        HEAD_FAN => 0.2 + 1.1 * std.f32.sqrt(1.0 - 0.75 * v * v) + 0.16 * std.f32.sin(v * 19.0 + seed * 70.0)
+        HEAD_RAKE => 0.3 + 0.16 * std.f32.sin(v * 15.0 + seed * 70.0)
+        _ => h.reach() * std.f32.sqrt(fmax(1.0 - v * v, 0.0))
+    }
+}
+/// How much of a bristle track, which is wider than a hair, holds paint: 0 none of it, 1 all.
+fn Head.fills(h: Head, track: u64, l: f32, full: f32, seed: f32) -> f32 {
+    if h.split <= 0.0 { return 1.0 }
+    let n: f32 = 0.0
+    for i in 0..4u64 {
+        let v = (track.to_f32() + (i.to_f32() + 0.5) * 0.25) / TRACKS.to_f32() * 2.0 - 1.0
+        if h.bundle(v, l, seed) > h.parted(v, l, full, seed) { n += 0.25 }
+    }
+    n
+}
+/// How much room the band needs past its ends, in half widths.
+fn Brush.past_ends(b: Brush) -> f32 {
+    let .Some(h) = b.head else { return 1.0 }
+    match h.oily() {
+        0 | HEAD_FLAT | HEAD_BRIGHT | HEAD_RAKE => 1.0
+        HEAD_ANGLED => fmin(0.2 + 2.0 * std.f32.abs(h.lean_of()), HEAD_FAR)
+        HEAD_FAN => 1.6
+        _ => fmin(h.reach() * 1.05, HEAD_FAR)
+    }
+}
+/// The head goes along in the last row of its stroke, in places that row leaves free.
+pub fn Brush.head_row(b: Brush, g: GShape) -> GShape {
+    let .Some(h) = b.head else { return g }
+    if h.oily() == 0 { return g }
+    GShape { follow: h.oily().to_f32(), rough: clampf(h.split, 0.0, 1.0), angle: h.lean_of(), scale: h.bundles(), amount: clampf(h.grain, 0.0, 1.0), seed: h.reach(), ..g }
+}
+
+// ---- Hairs that trail
+/// Which way the hairs point after the pen went on by `run` in the direction `to`: they lag behind, at most 35 degrees.
+fn lagging(was: P, to: P, run: f32, far: f32) -> P {
+    if was.len() < 0.5 || far <= 0.0 { return to }
+    let g = std.f32.atan2(was.cross(to), was.dot(to))
+    let left = clampf(g * std.f32.exp(0.0 - run / far), -0.61, 0.61)
+    let c = std.f32.cos(left)
+    let s = std.f32.sin(left)
+    pt(to.x * c + to.y * s, to.y * c - to.x * s)
+}
+/// Heads in water trail by themselves, see head_ways().
+fn Brush.lag(b: Brush) -> f32 { if b.mode == MODE_WATER { 0.0 } else { if b.head is .Some(h) { clampf(h.trail, 0.0, 2.0) * b.size } else { 0.0 } } }
+/// Lets the hairs trail over a line, from point `from` on.
+pub fn trail_on(mut r: Vec<R>, b: Brush, from: u64, closed: bool) {
+    let far = b.lag()
+    if far <= 0.0 { return }
+    // The way the line itself goes is still wanted, for its corners.
+    if b.mode == MODE_OIL { for k in from..r.len() { r[k].way = r[k].d } }
+    if r.len() < 2 { return }
+    if closed { r[0].d = lagging(r[r.len() - 1].d, r[0].d, r[0].p.dist(r[r.len() - 1].p), far) }
+    for k in (if from > 0 { from } else { 1 })..r.len() { r[k].d = lagging(r[k - 1].d, r[k].d, r[k].s - r[k - 1].s, far) }
+}
+
+// ---- What is on the brush when it comes down
+/// Loads it with two colours side by side: its own on one side, `c` on the other, and a few hairs in between that have some of both.
+pub fn Carry.load_two(mut o: Carry, c: Col, over: bool) {
+    let two = to_pig(c)
+    o.each.clear()
+    for j in 0..TRACKS {
+        let v = track_v(if over { TRACKS - 1 - j } else { j })
+        let t = smoother(clampf((v + 0.5 * (rand01(o.salt + j * 7 + 5) - 0.5)) / 0.7 + 0.5, 0.0, 1.0))
+        for i in 0..3u64 {
+            o.each.push(mixf(two[i], o.own[i], t))
+            o.deep[j * 3 + i] = o.each[j * 3 + i]
+            o.c[j * 3 + i] = o.each[j * 3 + i]
+        }
+    }
+    // Its colours are kept with the stroke, whatever it meets.
+    o.met = true
+}
+fn smoother(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+/// A brush that was not washed: it begins with what the last stroke left in its hairs, and paints itself clean.
+pub fn Carry.soil_with(mut o: Carry, left: Vec<f32>) {
+    if left.len() != TRACKS * 3 { return }
+    for i in 0..left.len() {
+        o.deep[i] += (left[i] - o.deep[i]) * 0.85
+        o.c[i] = o.deep[i]
+    }
+    o.met = true
+}
+/// Whether one sees the canvas between the hairs all along. In Illustrator colour that changes along a line lies in closed bands, which would fill those gaps: such a
+/// stroke goes there as its own artwork in the one colour it has on the whole. With two colours on the brush those count more than the gaps.
+pub fn Brush.gappy(b: Brush) -> bool {
+    let .Some(h) = b.head else { return false }
+    b.mode == MODE_OIL && !h.two && (h.oily() >= HEAD_FAN && h.split > 0.25 || h.oily() > 0 && (h.split > 0.6 || h.grain > 0.5))
+}
+/// Whether there are such strokes that did pick up other colours: what the file can't show is told.
+pub fn App.fans_in_one(a: App) -> bool {
+    for l in a.doc.layers { if l.visible { for i in l.items { if a.pool[i].sh.stroke && a.pool[i].sh.brush.gappy() && !a.pool[i].sh.oil.is_empty() { return true } } } }
+    false
+}

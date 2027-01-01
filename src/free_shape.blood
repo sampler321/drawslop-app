@@ -1,0 +1,72 @@
+/// A shape drawn by hand: the way of the pen closes by itself and is filled, as a lasso that pours. What comes of it is a shape like any other.
+namespace drawslop
+
+/// Its number among the kinds of shapes.
+pub const FREE_SHAPE: u64 = 5
+pub const I_FREE: str = "M6 18C1.5 13 4.5 4.5 11 4.5C14.5 4.5 14 8 17 8.5C22 9.5 21 17.5 15.5 18C12 18.4 9 21 6 18Z"
+
+/// The closed shape along a way; none when it is no more than a dot or a straight line. `px`: one dot of the screen.
+/// Where the way crosses itself, or its end goes past its beginning, it is solid all the same: every format counts a place that is gone round twice as a hole.
+pub fn loop_shape(t: [P], px: f32) -> Vec<Path> {
+    if t.len() < 4 { return [] }
+    let v: Vec<P> = []
+    for p in t { v.push(p) }
+    let b = bounds([v.clone()])
+    if fmin(b.1.x - b.0.x, b.1.y - b.0.y) < 3.0 * px && fmax(b.1.x - b.0.x, b.1.y - b.0.y) < 12.0 * px { return [] }
+    let s: Vec<S> = []
+    for p in v { s.push(S { p: p }) }
+    if v[0].dist(v[v.len() - 1]) > 0.0 { s.push(S { p: v[0] }) }
+    let q = fit(s, true, px, 9.0)
+    if q.a.len() < 2 { return [] }
+    let out: Vec<Path> = []
+    for z in combine_paths([q], [], .Unite, false) {
+        // Specks where two lines meet, and a way there and back over itself.
+        let e: Vec<P> = []
+        let way: f32 = 0.0
+        for k in flatten(z, px * 0.5, 2) {
+            if e.len() > 0 { way += k.p.dist(e[e.len() - 1]) }
+            e.push(k.p)
+        }
+        if std.f32.abs(area(e)) > fmax(4.0 * px, way * 0.6) * px { out.push(z.clone()) }
+    }
+    out
+}
+/// The pen lifted.
+fn App.loop_done(mut a: App, p: P) needs { Host } {
+    a.trail.push(p)
+    let t = std.mem.replace(mut a.trail, [])
+    a.from = t[0]
+    let v = loop_shape(t, a.px() * a.dpi)
+    if v.len() > 0 { a.lay_shape(move v, false) }
+}
+/// Lays a clean shape in the drawing with what was chosen in the menu: filled, with an outline, a gradient, and only inside a layer or an area.
+fn App.lay_shape(mut a: App, move v: Vec<Path>, line: bool) needs { Host } {
+    let s = a.new_shape(move v)
+    s.fill = a.shape_fill && !line
+    s.stroke = a.shape_stroke || !s.fill
+    s.fc = a.col
+    s.fc2 = a.col2
+    s.flook = a.fill_look
+    if s.fill && s.stroke { s.sc = a.col2 }
+    if s.fill && a.mixing.fill > 0 { s.set_mode(a.mixing.fill) }
+    a.grad_fresh(mut s)
+    s.atop = a.inp.layer && (!s.stroke || can_inside(s.brush))
+    if a.inp.area && (!s.stroke || can_area(s.brush)) {
+        a.fence.asked = true
+        a.fence.from = a.from
+        if !a.find_area(-1.0) { return }
+        a.keep_within(mut s)
+    }
+    let from = a.pool.len()
+    commit(mut a, s)
+    a.mix_look(from)
+}
+/// The way so far, and how it will close.
+fn App.loop_draw(mut a: App) {
+    let d = a.dpi
+    let n = a.trail.len()
+    let m = a.view()
+    let c = a.theme().on
+    for k in 1..n { a.line(m.apply(a.trail[k - 1]), m.apply(a.trail[k]), 2.0 * d, c) }
+    if n > 2 { a.line(m.apply(a.trail[n - 1]), m.apply(a.trail[0]), 1.6 * d, c.fade(0.4)) }
+}

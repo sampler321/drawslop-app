@@ -1,0 +1,35 @@
+namespace drawslop
+
+fn raw(s: str) -> Vec<u8> { (try std.enc.base64_decode_vec(s, .Standard)).ok() ?? [] }
+fn codes(p: Palette) -> str {
+    let o = ""
+    for c in p.cols { o = if o.is_empty() { code_of(c) } else { "$o ${code_of(c)}" } }
+    o
+}
+test "palettes of other apps come in with their names and colours" {
+    let a = palettes_in(raw("QVNFRgABAAAAAAAGwAEAAAAMAAUBQQEFAGsAYQAAAAEAAAAYAAIAcgAAUkdCID+AAAA/AAAAAAAAAAAAAAEAAAAcAAIAawAAQ01ZSwAAAAA/gAAAP4AAAAAAAAAAAAABAAAAEAACAGcAAEdyYXk/AAAAAAAAAQAAABgAAgBsAABMQUIgP4AAAAAAAAAAAAAAAADAAgAAAAA="))
+    assert a.len() == 1 && a[0].name == "Łąka"
+    assert codes(a[0]) == "FF8000 FF0000 808080 FFFFFF"
+    let b = palettes_in(raw("AAEAAwAA//8AAIAAAAAAAVVV/////wAAAAL//wAAAAD//w=="))
+    assert b.len() == 1 && codes(b[0]) == "FF0080 00FF00 FF0000"
+    let c = palettes_in(raw("UEsDBBQAAAAIAIcoIV4Q3QxfbQAAAL8AAAANAAAAU3dhdGNoZXMuanNvbn3MvQqAIBiF4VuRb5awoKXbcJSGL5EUTMMfGqJ7TyMaHNoO74FHnOBwUzAR4AqBEogHJqlVLEmcoHP9WDfWB1MOmIx3JfUlLMGsOjkV4xvQ7hrfLb31ge8oH+CixGVrKfnIFmQtyLrhn5yv+QZQSwECFAMUAAAACACHKCFeEN0MX20AAAC/AAAADQAAAAAAAAAAAAAAgAEAAAAAU3dhdGNoZXMuanNvblBLBQYAAAAAAQABADsAAACYAAAAAAA="))
+    assert c.len() == 1 && c[0].name == "Sea" && codes(c[0]) == "00FFFF 333333"
+    let d = palettes_in(std.bytes.of_str("GIMP Palette\nName: Dusk\nColumns: 4\n# a note\n255 128   0\tOrange\n  0  16 255 Blue\n"))
+    assert d.len() == 1 && d[0].name == "Dusk" && codes(d[0]) == "FF8000 0010FF"
+    let e = palettes_in(std.bytes.of_str("; paint.net\nFFff8800\n#123456, abcdef\nno colour\n"))
+    assert e.len() == 1 && codes(e[0]) == "FF8800 123456 ABCDEF"
+    let f = palettes_in(std.bytes.of_str("JASC-PAL\r\n0100\r\n2\r\n255 128 0\r\n0 16 255\r\n"))
+    assert f.len() == 1 && codes(f[0]) == "FF8000 0010FF"
+    assert palettes_in(std.bytes.of_str("Dear friend, how are you?")).len() == 0 && palettes_in([]).len() == 0
+}
+test "a damaged palette never ends the app" {
+    for s in ["QVNFRgABAAAAAAAGwAEAAAAMAAUBQQEFAGsAYQAAAAEAAAAYAAIAcgAAUkdCID+AAAA/AAAAAAAAAAAAAAEAAAAcAAIAawAAQ01ZSwAAAAA/gAAAP4AAAAAAAAAAAAABAAAAEAACAGcAAEdyYXk/AAAAAAAAAQAAABgAAgBsAABMQUIgP4AAAAAAAAAAAAAAAADAAgAAAAA=", "AAEAAwAA//8AAIAAAAAAAVVV/////wAAAAL//wAAAAD//w==", "UEsDBBQAAAAIAIcoIV4Q3QxfbQAAAL8AAAANAAAAU3dhdGNoZXMuanNvbn3MvQqAIBiF4VuRb5awoKXbcJSGL5EUTMMfGqJ7TyMaHNoO74FHnOBwUzAR4AqBEogHJqlVLEmcoHP9WDfWB1MOmIx3JfUlLMGsOjkV4xvQ7hrfLb31ge8oH+CixGVrKfnIFmQtyLrhn5yv+QZQSwECFAMUAAAACACHKCFeEN0MX20AAAC/AAAADQAAAAAAAAAAAAAAgAEAAAAAU3dhdGNoZXMuanNvblBLBQYAAAAAAQABADsAAACYAAAAAAA="] {
+        let b = raw(s)
+        for k in 0..400u64 {
+            let v = b.clone()
+            for i in 0..3u64 { v[(rand01(k * 7 + i) * (v.len().to_f32() - 1.0)).to_u64()] = (rand01(k * 11 + i * 3) * 255.0).to_u8() }
+            if k % 4 == 0 { v.truncate((rand01(k + 9) * v.len().to_f32()).to_u64()) }
+            let _ = palettes_in(v)
+        }
+    }
+}

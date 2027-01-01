@@ -1,0 +1,90 @@
+namespace drawslop
+
+/// Whatever is in the menu: where each row is, scrolled to the top and to the end.
+fn menu_desk(w: f32, h: f32, notes: bool, state: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.w = w
+    a.h = h
+    a.mishap.notes = notes
+    a.newer.state = state
+    a.pop = .File
+    a.build_ui()
+    a.build_ui()
+    a
+}
+/// How far below the top of the menu a row begins.
+fn menu_at(a: App, id: u64) -> f32 needs { Host } {
+    let y: f32 = 8.0
+    for q in a.menu_rows() {
+        if q.id == id { return y }
+        y += q.tall()
+    }
+    -1.0
+}
+test "a script presses a button by its number, also one that has just appeared" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        for q in [(5u32, Pop.File), (605, Pop.Export), (5, Pop.File), (5, Pop.None)] {
+            assert a.event(Ev { kind: BY_NUMBER, key: q.0 })
+            a.build_ui()
+            a.build_ui()
+            assert a.pop == q.1 && a.tell.poke == 0
+        }
+    }
+}
+test "every row of the share menu lies within the menu, whatever is in it and however low the window is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for s in [pt(1280.0, 900.0), pt(1280.0, 800.0), pt(1112.0, 834.0), pt(960.0, 461.0), pt(600.0, 561.0)] { for notes in [false, true] { for state in [0u64, 7] {
+            let a = menu_desk(s.x, s.y, notes, state)
+            let z = a.lids_new[a.lids_new.len() - 1].z
+            assert z.y + z.h <= a.h && z.x + z.w <= a.w - 51.9
+            let rows = a.menu_rows()
+            let tall = menu_tall(rows)
+            if z.h < tall { a.scroll[5] = 9999.0 }
+            a.build_ui()
+            // The last row, 8 above the edge at the end of the list.
+            let last = rows[rows.len() - 1].clone()
+            a.hover = true
+            a.mouse = pt(z.x + 60.0, z.y + z.h - 18.0)
+            a.build_ui()
+            assert a.tell.id == last.id
+            // And the first at the top.
+            a.scroll[5] = 0.0
+            a.mouse = pt(z.x + 60.0, z.y + 12.0)
+            a.build_ui()
+            assert a.tell.id == 602
+        } } }
+    }
+}
+test "the share menu needs no scrolling in a window of 800 high, and each row does something" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = menu_desk(1280.0, 800.0, false, 0)
+        assert !a.nested && menu_tall(a.menu_rows()) <= 732.0
+        let miss = ""
+        for q in a.menu_rows() { if q.kind != 3 && (explain(q.id, q.s, .Brush).1.is_empty() || q.id != 614 && q.s.is_empty()) { miss = "$miss ${q.id}" } }
+        assert miss == ""
+        for q in [(605u64, Pop.Export), (609000, Pop.MyPen), (619, Pop.Keys), (625020, Pop.Gestures), (601040, Pop.History)] {
+            a.pop = .File
+            a.build_ui()
+            press_it(mut a, q.0)
+            assert a.pop == q.1
+        }
+        a.pop = .File
+        let was = a.light
+        press_it(mut a, 607)
+        assert a.light != was && a.pop == .File
+    }
+}
+/// Two places that are tapped from outside the app, where a number can't be given: native/android/emu_smoke.sh sends the crash notes, and native/android/update_try.sh looks
+/// for updates, both on a tablet of 2560x1800 with 2.39 dots to one of the interface. When this fails, correct them there.
+test "the rows that are tapped on the Android tablet are where it taps" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for q in [(true, 616u64, 1477.0f32), (false, 617, 1597.0)] {
+            let a = menu_desk(2560.0 / 2.39, 1800.0 / 2.39, q.0, 0)
+            a.hover = true
+            a.mouse = pt(2090.0 / 2.39, q.2 / 2.39)
+            a.build_ui()
+            assert a.tell.id == q.1
+        }
+    }
+}

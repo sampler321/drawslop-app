@@ -1,0 +1,229 @@
+/// Dashes, ends, corners and arrowheads in files for other programs. SVG, PDF and Illustrator have dashed lines themselves, so an even line goes out as a line that can
+/// be changed there; its arrowheads lie at its ends as shapes of their own. A line that is not even goes out as its outline, in Illustrator with its widths.
+namespace drawslop
+
+/// A line as other programs can draw it. q: the path, that stops where an arrowhead begins. dash: dashes and gaps in turn, off: how far into them it begins.
+/// wide: how wide it is at the most and even: whether it is that everywhere; r: the same line with its widths, its lengths from 0 on.
+struct LineOut { q: Path = Path {}, dash: Vec<f32> = [], off: f32 = 0.0, l: LineStyle = LineStyle {}, wide: f32 = 0.0, even: bool = true, heads: Vec<Path> = [], tail: bool = false, r: Vec<R> = [] }
+
+/// Where length `s` of a flattened path lies, as segment number plus part.
+priv fn place_along(v: Vec<S>, s: f32) -> f64 {
+    let left = s
+    for k in 1..v.len() {
+        let e = v[k].p.dist(v[k - 1].p)
+        if left <= e && e > 0.0 { return mixf(v[k - 1].g, v[k].g, left / e).to_f64() }
+        left -= e
+    }
+    if v.len() > 0 { v[v.len() - 1].g.to_f64() } else { 0.0 }
+}
+/// `.None` for a tap, for one so short that it is all arrowhead, and where the outline is the only exact way.
+fn line_out(q: Path, b: Brush) -> Option<LineOut> {
+    let .Some(l) = b.lined() else { return .None }
+    let tol = clampf(b.size * 0.001, 0.0005, 0.012)
+    let d = drawn_brush(b, q)
+    let all = spine(samples(q, tol, 6), d, q.closed)
+    let n = all.len()
+    if n < 2 || all[n - 1].s - all[0].s < 0.01 { return .None }
+    let y = line_laid(all, d, l, q.closed)
+    let m = y.r.len()
+    if m < 2 || y.hi - y.lo < 0.01 { return .None }
+    let o = LineOut { l: LineStyle { cap: if l.cap == 1 && l.dash + l.dash2 + l.dash3 <= 0.001 && l.broken() { 2 } else { l.cap }, ..l }, heads: end_shapes(y, l), tail: y.tail > 0 }
+    let first = y.r[0].s
+    o.q = Path { a: q.a.clone(), closed: q.closed, ws: q.ws.clone(), fs: q.fs.clone() }
+    if y.lo > first || y.hi < y.r[m - 1].s {
+        let v = flatten(q, tol, 6)
+        o.q = cut_line(q.a, false, q.ws, q.fs, place_along(v, y.lo - first), if y.hi < y.r[m - 1].s { place_along(v, y.hi - first) } else { q.segs().to_f64() })
+    }
+    let at: u64 = 0
+    o.r = stretch_of(y.r, y.lo, y.hi, turn_limit(l), mut at)
+    let least: f32 = 1.0e9
+    for k in 0..o.r.len() {
+        o.r[k].s -= y.lo
+        o.wide = fmax(o.wide, o.r[k].h * 2.0)
+        least = fmin(least, o.r[k].h * 2.0)
+    }
+    // 10, not 10.000001.
+    if std.f32.abs(o.wide - b.size) < b.size * 0.0001 { o.wide = b.size }
+    o.even = o.wide - least <= o.wide * 0.005
+    let round = l.round_of() * b.size * y.grow
+    if y.dashed(b, l) {
+        let e = b.size * y.grow
+        for p in [(l.dash, l.gap), (l.dash2, l.gap2), (l.dash3, l.gap3)] { if p.0 + p.1 > 0.0 {
+            o.dash.push(p.0 * e)
+            o.dash.push(p.1 * e)
+        } }
+        let w = y.lo + l.off * e
+        o.off = w - std.f32.floor(w / round) * round
+        // A dash over a corner where a closed line ends would be two that do not join there.
+        if q.closed && way_in(q, 0).dot(way_out(q, 0)) < 0.97 && o.in_dash(o.off) && o.in_dash(o.off + y.whole) { return .None }
+    }
+    .Some(o)
+}
+/// Whether there is paint this far into its dashes.
+priv fn LineOut.in_dash(o: LineOut, at: f32) -> bool {
+    let round: f32 = 0.0
+    for v in o.dash { round += v }
+    let w = at - std.f32.floor(at / round) * round
+    for k in 0..o.dash.len() {
+        if w < o.dash[k] { return k % 2 == 0 }
+        w -= o.dash[k]
+    }
+    false
+}
+/// The arrowheads of a line as outlines with few nodes.
+priv fn end_shapes(y: LineLaid, l: LineStyle) -> Vec<Path> {
+    let v: Vec<Path> = []
+    for k in [y.tail, y.head] {
+        let first = v.len()
+        if k == 0 { continue }
+        let o = Bits {}
+        o.ends(LineLaid { tail: if k == y.tail && first == 0 && y.tail > 0 { k } else { 0 }, head: if k == y.tail && first == 0 && y.tail > 0 { 0 } else { k }, ..y.clone() }, l, 0.0, Laying {})
+        if k == 3 {
+            v.push(ellipse_path(pt(o.v[0].x, o.v[0].y), o.v[0].w, o.v[0].w))
+            continue
+        }
+        for r in resolve(o.rings()) { v.push(poly_path(r)) }
+    }
+    v
+}
+/// The line of a shape, when a program that knows even lines can draw it just as it is here; else .None.
+fn lines_out(s: Shape) -> Option<Vec<LineOut>> {
+    if !s.stroke || s.brush.lined().is_none() { return .None }
+    let v: Vec<LineOut> = []
+    for q in s.paths {
+        if q.a.len() == 0 { continue }
+        let .Some(o) = line_out(q, s.brush) else { return .None }
+        if !o.even { return .None }
+        v.push(move o)
+    }
+    // What is see-through may not lie on itself.
+    if s.sc.a * s.brush.opacity < 0.999 && (v.len() > 1 || v.len() == 1 && v[0].heads.len() > 0) { return .None }
+    .Some(v)
+}
+
+// ---- SVG
+const SVG_CAPS: [str; 3] = ["round", "butt", "square"]
+const SVG_JOINS: [str; 3] = ["round", "miter", "bevel"]
+fn put_even_lines(mut o: std.bytes.Bytes, s: Shape, v: Vec<LineOut>) {
+    let u = [0u64, 0, 0]
+    let c = [s.sc.r, s.sc.g, s.sc.b]
+    for k in 0..3u64 { u[k] = clampf(c[k] * 255.0 + 0.5, 0.0, 255.0).to_u64() }
+    for e in v {
+        o.push_str("<path fill=\"none\" stroke=\"rgb(${u[0]},${u[1]},${u[2]})\" stroke-opacity=\"${fine_num((s.sc.a * s.brush.opacity).to_f64())}\" stroke-width=\"${fine_num(e.wide.to_f64())}\" stroke-linecap=\"${SVG_CAPS[e.l.cap]}\" stroke-linejoin=\"${SVG_JOINS[e.l.join]}\"")
+        if e.l.join == 1 { o.push_str(" stroke-miterlimit=\"${fine_num(e.l.miter.to_f64())}\"") }
+        if e.dash.len() > 0 {
+            o.push_str(" stroke-dasharray=\"")
+            for k in 0..e.dash.len() { o.push_str("${if k > 0 { " " } else { "" }}${fine_num(e.dash[k].to_f64())}") }
+            o.push_str("\"")
+            if e.off > 0.0001 { o.push_str(" stroke-dashoffset=\"${fine_num(e.off.to_f64())}\"") }
+        }
+        o.push_str(" d=\"")
+        put_path(mut o, e.q)
+        o.push_str("\"/>\n")
+        for h in e.heads {
+            o.push_str("<path fill-rule=\"evenodd\" d=\"")
+            put_path(mut o, h)
+            paint(mut o, s.sc, s.brush.opacity)
+        }
+    }
+}
+
+// ---- PDF
+/// Draws a path of the SVG that is a line, in the colour it has there or in white. gs: what sets how strong it is.
+fn put_line_pdf(mut o: std.bytes.Bytes, b: Vec<u8>, i: u64, e: u64, white: bool, gs: str) {
+    o.push_str("q $gs")
+    let c = std.bytes.Bytes.new()
+    if pdf_attr(b, i, e, "stroke") is .Some(q) { put_fill(mut c, b, q) }
+    // The same colour, for lines.
+    o.push_str(if white { "1 G\n" } else { (c.to_str() ?? "0 0 0 rg").replace("rg", "RG") })
+    put_fine(mut o, pdf_num(b, i, e, "stroke-width", 1.0))
+    o.push_str("w ")
+    for k in 0..3u64 {
+        if said_as(b, i, e, "stroke-linecap", SVG_CAPS[k]) { o.push_str(PS_CAPS[k]) }
+        if said_as(b, i, e, "stroke-linejoin", SVG_JOINS[k]) { o.push_str(PS_JOINS[k]) }
+    }
+    put_fine(mut o, pdf_num(b, i, e, "stroke-miterlimit", 10.0))
+    o.push_str("M [")
+    if pdf_attr(b, i, e, "stroke-dasharray") is .Some(q) {
+        let at = q.0
+        while at < q.1 { put_fine(mut o, next_num(b, mut at, q.1)) }
+    }
+    o.push_str("] ")
+    put_fine(mut o, pdf_num(b, i, e, "stroke-dashoffset", 0.0))
+    o.push_str("d\n")
+    if pdf_attr(b, i, e, "d") is .Some(q) { put_way(mut o, b, q) }
+    o.push_str("S Q\n")
+}
+priv fn said_as(b: Vec<u8>, i: u64, e: u64, name: str, what: str) -> bool { if pdf_attr(b, i, e, name) is .Some(q) { finds(b, q.0, q.1, what).is_some() } else { false } }
+
+// ---- Illustrator
+const PS_CAPS: [str; 3] = ["1 J ", "0 J ", "2 J "]
+const PS_JOINS: [str; 3] = ["1 j ", "0 j ", "2 j "]
+/// The ends and corners of a line for Illustrator.
+fn LineOut.turns(e: LineOut) -> str { "${PS_CAPS[e.l.cap]}${PS_JOINS[e.l.join]}" }
+/// What comes after the width: how long corners may be, and the dashes. k: how many points to a unit.
+fn LineOut.breaks(e: LineOut, k: f64) -> str {
+    let o = std.bytes.Bytes.new()
+    o.push_str("w ")
+    put_fine(mut o, if e.l.join == 1 { e.l.miter.to_f64() } else { 10.0 })
+    o.push_str("M [")
+    for v in e.dash { put_fine(mut o, v.to_f64() * k) }
+    o.push_str("]")
+    put_fine(mut o, e.off.to_f64() * k)
+    o.push_str("d\n")
+    o.to_str() ?? "w 10 M []0 d\n"
+}
+/// Whether Illustrator can have this stroke as a line: paper and pencil it knows only as artwork on a brush, and that has no dashes.
+fn plain_enough(b: Brush) -> bool { !inky(b) && (plain_mat(b.look) || gradient_look(b.look)) }
+/// A line with a style in the file for other programs: a line with dashes, or its outline.
+fn AiFile.put_line_out(mut w: AiFile, q: Path, b: Brush, c: Col, name: str) {
+    let u = ai_unit(c)
+    let op = clampf(c.a * b.opacity, 0.0, 1.0).to_f64()
+    let s = AiWay {}
+    let e = lines_out(Shape { paths: [q.clone()], brush: b, sc: c })
+    if e is .Some(v) { if v.len() == 1 {
+        w.o.push_str("0 R\n")
+        ai_col(mut w.o, u.0, u.1, u.2, true)
+        ai_state(mut w.o, 0, op, false)
+        w.o.push_str(v[0].turns())
+        put_n(mut w.o, v[0].wide.to_f64() * w.k)
+        w.o.push_str(v[0].breaks(w.k))
+        w.o.push_str("0 XR\n")
+        w.path_on(mut s, v[0].q)
+        w.o.push_bytes(s.o.view_of())
+        w.o.push_str(if v[0].q.closed { "s\n" } else { "S\n" })
+        put_name(mut w.o, name)
+        for h in v[0].heads {
+            let z = AiWay {}
+            w.path_on(mut z, h)
+            w.put_way(mut z, u, op, true)
+            put_name(mut w.o, "$name end")
+        }
+        return w.turn(AI_CHUNK)
+    } }
+    for z in solid_paths(Shape { paths: [q.clone()], brush: b }) { w.path_on(mut s, z) }
+    w.put_way(mut s, u, op, true)
+    put_name(mut w.o, name)
+}
+/// The ends of a stroke that is in the file as a line: in the colours it has there.
+fn AiFile.put_ends(mut w: AiFile, p: AiPen, e: LineOut, pre: str) {
+    for k in 0..e.heads.len() {
+        let c = p.c
+        if p.grad is .Some(g) { if g.0.stops.len() > 0 {
+            let n = g.0.stops.len() - 1
+            let to = if g.1 == 1 { if k == 0 && e.tail { g.0.stops[0].c } else { g.0.stops[n].c } } else { g.0.stops[0].c.mix(g.0.stops[n].c, 0.5) }
+            c = Col { a: p.c.a, ..to }
+        } }
+        let z = AiWay { pre: pre.clone() }
+        w.path_on(mut z, e.heads[k])
+        w.put_way(mut z, ai_unit(c), p.op, true)
+        put_name(mut w.o, "${p.name} end")
+    }
+}
+/// A stroke that Illustrator can not have as a line: its outline, in one tone.
+fn AiFile.put_band(mut w: AiFile, q: Path, b: Brush, c: Col, op: f64, name: str, pre: str) {
+    let z = AiWay { pre: pre.clone() }
+    for e in solid_paths(Shape { paths: [q.clone()], brush: b }) { w.path_on(mut z, no_finer(e, 0.01)) }
+    w.put_way(mut z, ai_unit(c), op, true)
+    put_name(mut w.o, name)
+}

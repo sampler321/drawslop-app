@@ -195,13 +195,13 @@ fn stroke_mode(s: str) -> u64 {
         "multiply" | "Mltp" => 1
         "screen" | "Scrn" => 2
         "overlay" | "Ovrl" => 3
-        "darken" | "Drkn" | "darkerColor" => 4
-        "lighten" | "Lghn" | "lighterColor" => 5
+        "darken" | "Drkn" => 4
+        "lighten" | "Lghn" => 5
         "colorDodge" | "CDdg" => 6
         "colorBurn" | "CBrn" => 7
-        "softLight" | "SftL" => 8
+        "softLight" | "SftL" => 29
         "difference" | "Dfrn" => 9
-        "color" | "Clr " | "hue" | "H   " => 10
+        "color" | "Clr " => 10
         "luminosity" | "Lmns" => 11
         "hardLight" | "HrdL" => 12
         "linearBurn" => 13
@@ -209,6 +209,17 @@ fn stroke_mode(s: str) -> u64 {
         "dissolve" | "Dslv" => 15
         "behind" | "Bhnd" | "behindEnum" => 16
         "clearEnum" | "clear" | "Clar" => 17
+        "darkerColor" => 18
+        "lighterColor" => 19
+        "vividLight" => 20
+        "linearLight" => 21
+        "pinLight" => 22
+        "hardMix" => 23
+        "exclusion" | "Xclu" => 24
+        "blendSubtraction" => 25
+        "blendDivide" => 26
+        "hue" | "H   " => 27
+        "saturation" | "Strt" => 28
         _ => 0
     }
 }
@@ -571,7 +582,7 @@ fn put_away(data: str, name: str, px: Vec<u8>, w: u64, h: u64, nw: u64, nh: u64)
     (h >> 12) | 1
 }
 pub struct AbrSet { name: str = "", presets: Vec<Preset> = [] }
-pub struct AbrKit { sets: Vec<AbrSet> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], lost: u64 = 0, same: u64 = 0, other: u64 = 0, partly: u64 = 0, notes: str = "", why: str = "" }
+pub struct AbrKit { sets: Vec<AbrSet> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], lost: u64 = 0, same: u64 = 0, other: u64 = 0, partly: u64 = 0, notes: str = "", why: str = "", app: str = "Photoshop" }
 fn chunk(fd: std.os.Fd, at: u64, n: u64) -> Cut needs { std.sys.Fs } {
     // What a damaged file says about lengths can be more than there is memory.
     let size = (try std.sys.Fs.size(fd)).ok() ?? 0
@@ -585,10 +596,11 @@ fn long_at(fd: std.os.Fd, at: u64) -> u64 needs { std.sys.Fs } {
     c.num(4)
 }
 /// Reads a library. Pictures go into `data`'s brush folder; with no folder they stay inside the brushes.
-/// A tip or paper as it came out of the file, still to be made smaller and packed. made: one that is drawn from a description. few: fewer tones will do.
-struct Loose { name: str = "", made: str = "", px: Vec<u8> = [], w: u64 = 0, h: u64 = 0, most: u64 = 1600, few: bool = false }
+/// A tip or paper as it came out of the file, still to be made smaller and packed. made: one that is drawn from a description. few: fewer tones will do. tiled: a grain for our own model, see procreate.blood.
+struct Loose { name: str = "", made: str = "", px: Vec<u8> = [], w: u64 = 0, h: u64 = 0, most: u64 = 1600, few: bool = false, tiled: bool = false }
 fn put_loose(data: str, q: Loose) -> Pic needs { std.sys.Fs } {
     if !q.made.is_empty() { return put_away(data, "", draw_made(q.made), TILE, TILE, TILE, TILE) }
+    if q.tiled { return put_paper(data, q) }
     let r = fit_px(q.px, q.w, q.h, q.most, q.few)
     // Sixty-four tones are plenty for paper, and take a quarter less room.
     if q.few { for i in 0..r.0.len() { r.0[i] = (((r.0[i].to_u64() * 63 + 127) / 255 * 255 + 31) / 63).to_u8() } }
@@ -829,7 +841,7 @@ pub fn abr_import(path: str, data: str) -> AbrKit needs { std.sys.Fs, std.tasks.
         let k: u64 = kit.sets.len()
         for j in 0..kit.sets.len() { if kit.sets[j].name == place { k = j } }
         if k == kit.sets.len() { kit.sets.push(AbrSet { name: move place }) }
-        kit.sets[k].presets.push(Preset { name: raws[i].name.clone(), group: 5, b: b, ink: raws[i].ink })
+        kit.sets[k].presets.push(Preset { name: raws[i].name.clone(), group: 5, b: b, ink: raws[i].ink, from: .Some(Origin { app: "Photoshop", less: in_one(raws[i].miss) }) })
     }
     for j in 0..what.len() {
         kit.notes = "${kit.notes}${what[j]} (${who[j].len()})\n"

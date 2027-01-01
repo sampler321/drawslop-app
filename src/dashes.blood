@@ -1,0 +1,471 @@
+/// Ends, corners, dashes and arrowheads of plain lines. The finished spine of a stroke, with its width, tapers and place in the grain, is split by its length;
+/// so all of that runs on through the gaps. Everything that wants to know what such a line covers gets it from `line_bits`: the screen, the outline for the
+/// exports, masks and what rubs out. Lines without a style never come here.
+namespace drawslop
+
+/// How a line is finished. cap: 0 round, 1 flat, 2 square. join: 0 round, 1 sharp, 2 cut; miter: how long a sharp corner may get, in line widths, before it is cut.
+/// Dashes and gaps are in line widths, up to three pairs; off: how far into them the line begins. Around a closed line they are stretched a little so that they
+/// meet, unless `exact`. head is what is at the end and tail what is at the start, see END_NAMES; head_size: how wide that is, in line widths.
+@derive(Copy, Eq, std.Json)
+pub struct LineStyle {
+    cap: u64 = 0, join: u64 = 0, miter: f32 = 4.0
+    dash: f32 = 0.0, gap: f32 = 0.0, dash2: f32 = 0.0, gap2: f32 = 0.0, dash3: f32 = 0.0, gap3: f32 = 0.0, off: f32 = 0.0, exact: bool = false
+    head: u64 = 0, tail: u64 = 0, head_size: f32 = 4.0
+}
+pub const END_NAMES: [str; 5] = ["None", "Arrow", "Open", "Dot", "Bar"]
+/// More dashes than this in one line, and it is drawn whole.
+const MOST_DASHES: f32 = 5000.0
+
+// ---- What is asked for
+priv fn known(v: f32, lo: f32, hi: f32, no: f32) -> f32 { if v >= lo && v <= hi { v } else { if v > hi { hi } else { no } } }
+/// The style of a brush that can have one, with every number in its bounds: only ribbons can.
+pub fn Brush.lined(b: Brush) -> Option<LineStyle> {
+    if b.mode != MODE_RIBBON { return .None }
+    let .Some(l) = b.line else { return .None }
+    .Some(LineStyle {
+        cap: if l.cap < 3 { l.cap } else { 0 }, join: if l.join < 3 { l.join } else { 0 }, miter: known(l.miter, 1.0, 100.0, 1.0)
+        dash: known(l.dash, 0.0, 100000.0, 0.0), gap: known(l.gap, 0.0, 100000.0, 0.0), dash2: known(l.dash2, 0.0, 100000.0, 0.0), gap2: known(l.gap2, 0.0, 100000.0, 0.0)
+        dash3: known(l.dash3, 0.0, 100000.0, 0.0), gap3: known(l.gap3, 0.0, 100000.0, 0.0), off: if l.off > -1000000.0 && l.off < 1000000.0 { l.off } else { 0.0 }, exact: l.exact
+        head: if l.head < 5 { l.head } else { 0 }, tail: if l.tail < 5 { l.tail } else { 0 }, head_size: known(l.head_size, 1.5, 20.0, 1.5)
+    })
+}
+/// Whether there are gaps in it.
+pub fn LineStyle.broken(l: LineStyle) -> bool { l.gap + l.gap2 + l.gap3 > 0.001 }
+/// How long its dashes and gaps are together, in line widths.
+pub fn LineStyle.round_of(l: LineStyle) -> f32 { l.dash + l.gap + l.dash2 + l.gap2 + l.dash3 + l.gap3 }
+/// The line without its gaps: Fill and "keep inside" stop at a dashed line as at a whole one.
+pub fn unbroken(s: Shape) -> Shape {
+    let .Some(l) = s.brush.line else { return s.clone() }
+    if erases(s) { return s.clone() }
+    let q = s.clone()
+    q.brush.line = .Some(LineStyle { gap: 0.0, gap2: 0.0, gap3: 0.0, ..l })
+    q
+}
+/// The style without arrowheads, for a line that has no ends any more.
+pub fn headless(b: Brush) -> Brush {
+    let .Some(l) = b.line else { return b }
+    Brush { line: .Some(LineStyle { head: 0, tail: 0, ..l }), ..b }
+}
+
+// ---- Where the line runs
+/// A line laid out by length. r: what shows of it, its lengths only going up; whole: the length of all of it, with what was cut off. big: its full width.
+struct LineLaid { r: Vec<R> = [], whole: f32 = 0.0, ring: bool = false, big: f32 = 0.0, lo: f32 = 0.0, hi: f32 = 0.0, head: u64 = 0, tail: u64 = 0, k: f32 = 1.0, grow: f32 = 1.0 }
+/// A stretch of it that is painted. a and z: whether the ends get the cap of the style, or are cut off under an arrowhead.
+struct LinePart { r: Vec<R> = [], ring: bool = false, a: bool = true, z: bool = true }
+
+/// How much of the line an end piece takes up, in full widths of the line.
+fn neck_of(kind: u64, size: f32) -> f32 {
+    match kind {
+        1 => size * 0.9
+        // Inside the notch of an open arrow, whose legs are as thick as the line.
+        2 => 1.18 * 1.25
+        3 => size * 0.35
+        _ => 0.0
+    }
+}
+/// How long an end piece is.
+fn head_len(kind: u64, size: f32) -> f32 {
+    match kind {
+        1 => size
+        2 => size * 0.625
+        3 => size * 0.5
+        4 => 0.5
+        _ => 0.0
+    }
+}
+/// How far out from under it a dash has to come to be worth drawing. Between the legs of an open arrow it would touch both.
+fn spare_of(kind: u64) -> f32 { if kind == 2 { 1.3 } else { 0.6 } }
+fn line_laid(all: Vec<R>, b: Brush, l: LineStyle, closed: bool) -> LineLaid {
+    let n = all.len()
+    let cut = b.cut ?? Window {}
+    let o = LineLaid { ring: closed && !cut.win, r: shown_run(all, b) }
+    for e in all { o.big = fmax(o.big, e.h * 2.0) }
+    o.whole = all[n - 1].s + cut.rest + (if closed || cut.round { all[n - 1].p.dist(all[0].p) } else { 0.0 })
+    let up: f32 = 0.0
+    for k in 1..o.r.len() {
+        if o.r[k].s + up < o.r[k - 1].s { up += o.whole }
+        o.r[k].s += up
+    }
+    if o.ring {
+        // A closed line ends on the very point it began on: that is one corner.
+        let m = o.r.len()
+        if m > 2 && o.r[m - 1].p.dist(o.r[0].p) < 0.0005 {
+            o.r.truncate(m - 1)
+            m -= 1
+        }
+        if m > 2 {
+            let was = o.r[0].p.sub(o.r[m - 1].p).unit()
+            let on = o.r[1].p.sub(o.r[0].p).unit()
+            let d = was.add(on).unit()
+            if d.len() > 0.5 { o.r[0].d = d }
+            o.r[m - 1].d = o.r[m - 1].p.sub(o.r[m - 2].p).unit().add(was).unit()
+            if o.r[m - 1].d.len() < 0.5 { o.r[m - 1].d = was }
+        }
+        o.r.push(R { s: o.whole, ..o.r[0] })
+    }
+    let last = o.r.len() - 1
+    o.lo = o.r[0].s
+    o.hi = o.r[last].s
+    let near = fmax(o.whole * 0.0001, 0.002)
+    if !closed && !cut.round {
+        // Only the true ends of a line have arrowheads, not where it was cut.
+        if o.lo <= near { o.tail = l.tail }
+        if o.hi >= o.whole - near { o.head = l.head }
+        let need = (head_len(o.head, l.head_size) + head_len(o.tail, l.head_size)) * o.big
+        if need > o.hi - o.lo { o.k = fmax(o.hi - o.lo, 0.0001) / need }
+        o.lo += neck_of(o.tail, l.head_size) * o.big * o.k
+        o.hi -= neck_of(o.head, l.head_size) * o.big * o.k
+    }
+    // Lengths a float can not tell apart would never end.
+    let round = l.round_of() * b.size
+    if (closed || cut.round) && !l.exact && l.broken() && round > 0.0 { o.grow = o.whole / (round * fmax(std.f32.round(o.whole / round), 1.0)) }
+    if !l.exact && o.hi > o.lo && o.dashed(b, l) {
+        // A dash of which only a stub would stick out from under an arrowhead is left out: the line stops in the gap before it.
+        if o.head > 0 && o.head < 4 { if o.dash_at(b, l, o.hi, false) is .Some(e) { if o.hi - e.0 < (head_len(o.head, l.head_size) - neck_of(o.head, l.head_size)) * o.big * o.k + o.big * spare_of(o.head) { o.hi = fmax(e.0 - 0.3 * e.2, o.lo) } } }
+        if o.tail > 0 && o.tail < 4 { if o.dash_at(b, l, o.lo, true) is .Some(e) { if e.1 - o.lo < (head_len(o.tail, l.head_size) - neck_of(o.tail, l.head_size)) * o.big * o.k + o.big * spare_of(o.tail) { o.lo = fmin(e.1 + 0.3 * e.3, o.hi) } } }
+    }
+    o
+}
+/// From which turn on a corner counts as one: with round corners as it always was, for the others soon, as those follow a curve just as well.
+fn turn_limit(l: LineStyle) -> f32 { if l.join == 0 { 0.86 } else { 0.995 } }
+/// The line at length `s`, between points `k` and `k + 1`, as the ribbon runs there.
+fn between_at(r: [R], k: u64, s: f32, lim: f32) -> R {
+    let a = r[k]
+    let c = r[k + 1]
+    let t = clampf((s - a.s) / fmax(c.s - a.s, 0.0000001), 0.0, 1.0)
+    let run = c.p.sub(a.p).unit()
+    if run.len() < 0.5 { return R { s: s, ..a } }
+    let u = (if a.d.dot(run) < lim { run } else { a.d }).mul(a.h)
+    let v = (if c.d.dot(run) < lim { run } else { c.d }).mul(c.h)
+    let o = u.mix(v, t)
+    let d = if o.len() > 0.000001 { o.unit() } else { run }
+    R { p: a.p.mix(c.p, t), d: d, h: o.len(), s: s, a: mixf(a.a, c.a, t), f: mixf(a.f, c.f, t), t: a.t.mix(c.t, t), v: mixf(a.v, c.v, t), g: mixf(a.g, c.g, t)
+        big: mixf(a.big, c.big, t), small: mixf(a.small, c.small, t), way: if t < 0.5 { a.way } else { c.way }, pale: mixf(a.pale, c.pale, t) }
+}
+/// The stretch from length s0 to s1. `k` is where to look from, and only goes up.
+fn stretch_of(r: [R], s0: f32, s1: f32, lim: f32, mut k: u64) -> Vec<R> {
+    let n = r.len()
+    while k + 2 < n && r[k + 1].s <= s0 + 0.0005 { k += 1 }
+    let out: Vec<R> = [between_at(r, k, s0, lim)]
+    if s1 - s0 < 0.001 { return out }
+    let j = k
+    while j + 2 < n && r[j + 1].s < s1 - 0.0005 {
+        j += 1
+        if r[j].s > s0 + 0.0005 { out.push(r[j]) }
+    }
+    out.push(between_at(r, j, s1, lim))
+    out
+}
+/// Whether it has gaps, and not too many to tell apart.
+fn LineLaid.dashed(o: LineLaid, b: Brush, l: LineStyle) -> bool {
+    let round = l.round_of() * b.size * o.grow
+    l.broken() && round >= 0.01 && o.whole / round * 3.0 < MOST_DASHES
+}
+/// The dash at length `s`, or the dot close to it, after it with `on` and else before it: where it begins and ends, and how long the gaps before and after it are. `.None` when `s` is well within a gap.
+fn LineLaid.dash_at(o: LineLaid, b: Brush, l: LineStyle, s: f32, on: bool) -> Option<(f32, f32, f32, f32)> {
+    let e = b.size * o.grow
+    let round = l.round_of() * e
+    let v: Vec<(f32, f32)> = []
+    for p in [(l.dash, l.gap), (l.dash2, l.gap2), (l.dash3, l.gap3)] { if p.0 + p.1 > 0.0 { v.push((p.0 * e, p.1 * e)) } }
+    let at = std.f32.floor((s + l.off * e) / round) * round - l.off * e - round
+    let before = v[v.len() - 1].1
+    for _ in 0..3u64 { for p in v {
+        if s >= at - 0.0005 && s <= at + p.0 + 0.0005 || p.0 <= 0.0 && (if on { at - s } else { s - at }) >= 0.0 && std.f32.abs(s - at) < o.big * 1.3 { return .Some((at, at + p.0, before, p.1)) }
+        at += p.0 + p.1
+        before = p.1
+    } }
+    .None
+}
+/// The painted parts of a line.
+fn stretches(o: LineLaid, b: Brush, l: LineStyle) -> Vec<LinePart> {
+    let n = o.r.len()
+    let v: Vec<LinePart> = []
+    let lim = turn_limit(l)
+    let round = l.round_of() * b.size * o.grow
+    let whole = !o.dashed(b, l)
+    let a_cap = o.tail == 0 || o.tail == 4
+    let z_cap = o.head == 0 || o.head == 4
+    if whole && o.ring {
+        v.push(LinePart { r: o.r.clone(), ring: true })
+        return v
+    }
+    if o.hi <= o.lo { return v }
+    let at: u64 = 0
+    if whole {
+        v.push(LinePart { r: stretch_of(o.r, o.lo, o.hi, lim, mut at), a: a_cap, z: z_cap })
+        return v
+    }
+    let d: [f32; 6] = [l.dash, l.gap, l.dash2, l.gap2, l.dash3, l.gap3]
+    let e = b.size * o.grow
+    // In whole rounds, so that a long line does not gather small errors.
+    let first = std.f32.floor(o.lo / round + l.off * e / round)
+    let parts: Vec<(f32, f32)> = []
+    for i in 0..(std.f32.ceil((o.hi - o.lo) / round).to_u64() + 2) {
+        let s = (first + i.to_f32()) * round - l.off * e
+        for j in 0..3u64 {
+            let s0 = s
+            let s1 = s + d[j * 2] * e
+            s = s1 + d[j * 2 + 1] * e
+            if d[j * 2] + d[j * 2 + 1] <= 0.0 || s1 < o.lo || s0 > o.hi { continue }
+            // Of a dash that only just touches an end nothing is left.
+            if s1 > s0 && (s1 - o.lo < 0.0005 || o.hi - s0 < 0.0005) { continue }
+            // What begins where a closed line ends is there already, at its start.
+            if s1 <= s0 && o.ring && s0 > o.hi - 0.0005 { continue }
+            let p = (fmax(s0, o.lo), fmin(s1, o.hi))
+            let m = parts.len()
+            // Dashes without a gap between them are one.
+            if m > 0 && p.0 <= parts[m - 1].1 + 0.0005 && p.1 > p.0 { parts[m - 1].1 = p.1 } else { parts.push(p) }
+        }
+    }
+    let m = parts.len()
+    if m == 0 { return v }
+    let r = o.r.clone()
+    if o.ring {
+        if m == 1 && parts[0].0 <= o.lo + 0.0005 && parts[0].1 >= o.hi - 0.0005 {
+            v.push(LinePart { r: o.r.clone(), ring: true })
+            return v
+        }
+        if m > 1 && parts[0].0 <= o.lo + 0.0005 && parts[m - 1].1 >= o.hi - 0.0005 && parts[0].1 > parts[0].0 {
+            // One dash lies over the place where the line closes.
+            for k in 1..n { r.push(R { s: o.r[k].s + o.whole, ..o.r[k] }) }
+            parts[m - 1].1 = o.whole + parts[0].1
+            for k in 1..m { parts[k - 1] = parts[k] }
+            parts.truncate(m - 1)
+        }
+    }
+    for p in parts { v.push(LinePart { r: stretch_of(r, p.0, p.1, lim, mut at), a: a_cap || p.0 > o.lo + 0.0005, z: z_cap || p.1 < o.hi - 0.0005 }) }
+    v
+}
+
+// ---- What it covers
+/// Pieces of paint, each a fan from its first point. hub: that point lies inside, not on the edge.
+struct Bits { v: Vec<Vtx> = [], from: Vec<u64> = [], hub: Vec<bool> = [] }
+/// How a piece is put down: the whole length, the slot, how fine ends are made and whether the corners of a flat nib stay open.
+@derive(Copy)
+struct Laying { len: f32 = 1.0, id: u32 = 0, few: bool = false, open: bool = false }
+fn Bits.begin(mut o: Bits, hub: bool) {
+    o.from.push(o.v.len())
+    o.hub.push(hub)
+}
+/// A point on the edge beside `r`, `e` away from it. side: 1 left, -1 right; on: how far along the line it lies from there.
+@inline fn edge_at(r: R, e: P, side: f32, on: f32, d: P, q: Laying) -> Vtx { Vtx { x: r.p.x + e.x, y: r.p.y + e.y, u: r.s + on, v: side, a: r.a * (1.0 - side * r.fade(d)), w: r.h, t: if q.len > 0.0 { r.s / q.len } else { 0.0 }, s: q.id } }
+/// A round end or joint at `r`, looking along `d`; back: -1 at the start of a line.
+fn Bits.disc(mut o: Bits, r: R, d: P, full: bool, back: f32, q: Laying) {
+    let span: f32 = if full { 6.2831853 } else { 3.1415927 }
+    let n: u64 = if q.few { 12 } else { 26 }
+    let far = r.far(d)
+    let need = round_steps(fmax(r.h, far), span)
+    if need > n { n = need }
+    let side = r.side(d).mul(back)
+    let on = d.mul(back)
+    o.begin(full)
+    o.v.push(edge_at(r, P {}, 0.0, 0.0, d, q))
+    for k in 0..=n {
+        let g = k.to_f32() / n.to_f32() * span
+        let c = if !full && k == n { -1.0 } else { std.f32.cos(g) }
+        let s = if !full && k == n { 0.0 } else { std.f32.sin(g) }
+        let v = Vtx { a: r.a * (1.0 - c * back * r.fade(d)), ..edge_at(r, side.mul(c).add(on.mul(s * far)), if c < 0.0 { 0.0 - back } else { back }, s * far * back, d, q) }
+        o.v.push(v)
+    }
+}
+/// The ribbon between two points, each with the direction its edge is square to.
+fn Bits.strip(mut o: Bits, a: R, da: P, c: R, dc: P, q: Laying) {
+    let u = a.side(da)
+    let v = c.side(dc)
+    o.begin(false)
+    o.v.push(edge_at(a, u, 1.0, 0.0, da, q))
+    o.v.push(edge_at(a, u.mul(-1.0), -1.0, 0.0, da, q))
+    o.v.push(edge_at(c, v.mul(-1.0), -1.0, 0.0, dc, q))
+    o.v.push(edge_at(c, v, 1.0, 0.0, dc, q))
+}
+/// The end of a stretch at `r`, that goes on along `d`.
+fn Bits.end(mut o: Bits, r: R, d: P, back: f32, cap: u64, q: Laying) {
+    if cap == 0 { return o.disc(r, d, false, back, q) }
+    if cap == 2 {
+        let e = R { p: r.p.add(d.mul(back * r.far(d))), s: r.s + back * r.far(d), ..r }
+        if back > 0.0 { o.strip(r, d, e, d, q) } else { o.strip(e, d, r, d, q) }
+    }
+}
+/// The outside of a corner at `r`, that comes along `a` and goes on along `b`.
+fn Bits.joint(mut o: Bits, r: R, a: P, b: P, l: LineStyle, q: Laying) {
+    if l.join == 0 {
+        if !q.open { o.disc(r, r.d, true, 1.0, q) }
+        return
+    }
+    let side: f32 = if a.cross(b) > 0.0 { -1.0 } else { 1.0 }
+    let u = r.side(a).mul(side)
+    let v = r.side(b).mul(side)
+    o.begin(false)
+    o.v.push(edge_at(r, P {}, 0.0, 0.0, r.d, q))
+    o.v.push(edge_at(r, u, side, 0.0, a, q))
+    let m = u.add(v)
+    let long = m.len()
+    if l.join == 1 && long > 0.0001 && 2.0 * r.h <= l.miter * long { o.v.push(edge_at(r, m.mul(2.0 * u.dot(u) / (long * long)), side, 0.0, r.d, q)) }
+    o.v.push(edge_at(r, v, side, 0.0, b, q))
+}
+fn Bits.stretch(mut o: Bits, z: LinePart, l: LineStyle, q: Laying) {
+    let r: view Vec<R> = z.r
+    let n = r.len()
+    let lim = turn_limit(l)
+    if n == 1 {
+        if l.cap == 0 { return o.disc(r[0], r[0].d, true, 1.0, q) }
+        o.end(r[0], r[0].d, -1.0, 2, q)
+        return o.end(r[0], r[0].d, 1.0, 2, q)
+    }
+    let way: Vec<P> = []
+    for k in 1..n {
+        let d = r[k].p.sub(r[k - 1].p).unit()
+        way.push(if d.len() > 0.5 { d } else { if k > 1 { way[k - 2] } else { r[k].d } })
+    }
+    let m = way.len()
+    for k in 0..m {
+        let sa = r[k].d.dot(way[k]) < lim
+        let sc = r[k + 1].d.dot(way[k]) < lim
+        if k == 0 && !z.ring && z.a { o.end(r[0], if sa { way[0] } else { r[0].d }, -1.0, l.cap, q) }
+        if sc && (k + 1 < m || z.ring) { o.joint(r[k + 1], way[k], way[(k + 1) % m], l, q) }
+        o.strip(r[k], if sa { way[k] } else { r[k].d }, r[k + 1], if sc { way[k] } else { r[k + 1].d }, q)
+        if k + 1 == m && !z.ring && z.z { o.end(r[n - 1], if sc { way[k] } else { r[n - 1].d }, 1.0, l.cap, q) }
+    }
+}
+/// What is at one end. tip: the end itself, neck: where the line stops under it, wide: the width of the line there.
+fn Bits.head(mut o: Bits, kind: u64, tip: R, neck: P, out: P, wide: f32, size: f32, q: Laying) {
+    let d = if tip.p.dist(neck) > 0.0001 { tip.p.sub(neck).unit() } else { out }
+    let w = wide * size * 0.5
+    let side = d.perp()
+    let at = R { h: w, big: 0.0, ..tip }
+    if kind == 1 {
+        let len = w * 2.0
+        let mid = R { p: at.p.sub(d.mul(len * 0.64)), ..at }
+        o.begin(true)
+        o.v.push(edge_at(mid, P {}, 0.0, 0.0, d, q))
+        for e in [d.mul(len * 0.64), d.mul(len * -0.36).add(side.mul(w)), d.mul(len * -0.36).sub(side.mul(w)), d.mul(len * 0.64)] { o.v.push(edge_at(mid, e, 1.0, 0.0, d, q)) }
+    }
+    if kind == 2 {
+        let len = w * 1.25
+        for s in [1.0f32, -1.0] {
+            let far = side.mul(w * s).sub(d.mul(len))
+            let leg = far.unit()
+            let inner = leg.perp()
+            if inner.dot(d) > 0.0 { inner = inner.mul(-1.0) }
+            // Where the two legs meet on the inside.
+            let notch = d.mul(0.0 - wide / fmax(std.f32.abs(leg.cross(d)), 0.01))
+            let z = R { h: wide * 0.5, ..at }
+            o.begin(false)
+            o.v.push(edge_at(z, P {}, 1.0, 0.0, d, q))
+            o.v.push(edge_at(z, far, 1.0, 0.0, d, q))
+            o.v.push(edge_at(z, far.add(inner.mul(wide)), -1.0, 0.0, d, q))
+            o.v.push(edge_at(z, notch, -1.0, 0.0, d, q))
+        }
+    }
+    if kind == 3 { o.disc(at, d, true, 1.0, Laying { few: false, ..q }) }
+    if kind == 4 {
+        let x = R { h: wide * 0.5, d: side, ..at }
+        o.strip(R { p: x.p.sub(side.mul(w)), ..x }, side, R { p: x.p.add(side.mul(w)), ..x }, side, q)
+    }
+}
+/// What is at the two ends of a line.
+fn Bits.ends(mut o: Bits, y: LineLaid, l: LineStyle, more: f32, q: Laying) {
+    let m = y.r.len()
+    let k: u64 = 0
+    let lim = turn_limit(l)
+    for end in [(y.tail, 0u64, y.r[0].s), (y.head, m - 1, y.r[m - 1].s)] {
+        if end.0 == 0 { continue }
+        let first = end.1 == 0
+        let len = fmax(neck_of(end.0, l.head_size), 0.5) * y.big * y.k
+        k = 0
+        let neck = stretch_of(y.r, fmin(fmax(if first { end.2 + len } else { end.2 - len }, y.r[0].s), y.r[m - 1].s), 0.0, lim, mut k)[0].p
+        let tip = y.r[end.1]
+        o.head(end.0, tip, neck, if first { tip.d.mul(-1.0) } else { tip.d }, y.big * y.k + more * 2.0, l.head_size, q)
+    }
+}
+/// The edges of all pieces, turned the same way.
+fn Bits.rings(o: Bits) -> Vec<Vec<P>> {
+    let out: Vec<Vec<P>> = []
+    for i in 0..o.from.len() {
+        let z = if i + 1 < o.from.len() { o.from[i + 1] } else { o.v.len() }
+        let v: Vec<P> = []
+        for k in o.from[i] + (if o.hub[i] { 1u64 } else { 0u64 })..z { v.push(pt(o.v[k].x, o.v[k].y)) }
+        if o.hub[i] && v.len() > 1 { v.truncate(v.len() - 1) }
+        let s = area(v)
+        if s < 0.0 { v.reverse() }
+        if s != 0.0 { out.push(move v) }
+    }
+    out
+}
+/// Everything a line with a style covers. `all` is the spine of the whole line it is or was cut out of; `more` widens it on each side.
+fn line_bits(all: Vec<R>, b: Brush, l: LineStyle, closed: bool, more: f32, id: u32) -> Bits {
+    let o = Bits {}
+    let n = all.len()
+    if n == 0 { return o }
+    if n == 1 || all[n - 1].s - all[0].s < 0.001 {
+        // A tap is a dot, whatever the style.
+        o.disc(R { h: all[0].h + more, big: 0.0, ..all[0] }, pt(1.0, 0.0), true, 1.0, Laying { id: id })
+        return o
+    }
+    let y = line_laid(all, b, l, closed)
+    let m = y.r.len()
+    if m < 2 {
+        o.disc(R { h: y.r[0].h + more, ..y.r[0] }, pt(1.0, 0.0), true, 1.0, Laying { id: id })
+        return o
+    }
+    // Widened, it is for what has to stay on it or stop at it: then everything about it is round.
+    let l = if more > 0.0 { LineStyle { cap: 0, join: 0, ..l } } else { l }
+    // Dashes of no length need an end that can be seen.
+    if l.cap == 1 && l.dash + l.dash2 + l.dash3 <= 0.001 && l.broken() { l.cap = 2 }
+    let v = stretches(y, b, l)
+    let q = Laying { len: y.whole, id: id, few: v.len() > 200, open: b.round < 0.6 && more == 0.0 }
+    for z in v {
+        // Past the seam of a closed line its length, and with it the grain, begins anew.
+        let back = if z.r[0].s >= y.whole && !z.ring { y.whole } else { 0.0 }
+        let e = LinePart { r: z.r.clone(), ring: z.ring, a: z.a, z: z.z }
+        if more > 0.0 || back > 0.0 { for k in 0..e.r.len() {
+            e.r[k].h += more
+            e.r[k].s -= back
+        } }
+        o.stretch(e, l, q)
+    }
+    o.ends(y, l, more, q)
+    o
+}
+/// For the screen.
+pub fn lined_mesh(mut m: Mesh, q: [S], b: Brush, l: LineStyle, closed: bool, id: u32) {
+    let o = line_bits(spine(q, b, closed), b, l, closed, 0.0, id)
+    let from = m.v.len()
+    for i in 0..o.from.len() {
+        let a = o.from[i]
+        let z = if i + 1 < o.from.len() { o.from[i + 1] } else { o.v.len() }
+        for k in a + 2..z { m.tri(o.v[a], o.v[k - 1], o.v[k]) }
+    }
+    ribbon_ends(mut m.v, b, from)
+    if !b.under { newest_first(mut m.v, from) }
+    m.close(K_RIBBON, from)
+}
+/// As outlines, all turned the same way; they overlap and share edges.
+pub fn lined_rings(q: Path, b: Brush, l: LineStyle, more: f32, tol: f32, steps: u64) -> Vec<Vec<P>> {
+    let d = drawn_brush(b, q)
+    line_bits(spine(samples(q, tol, steps), d, q.closed), d, l, q.closed, more, 0).rings()
+}
+/// How far beside its path a line with an arrowhead can be hit, in half widths.
+pub fn head_reach(b: Brush) -> f32 {
+    let .Some(l) = b.lined() else { return 1.0 }
+    if l.head + l.tail == 0 { 1.0 } else { l.head_size }
+}
+/// The arrowheads of a shape as outlines, to see whether one is hit.
+pub fn head_rings(s: Shape) -> Vec<Vec<P>> {
+    let out: Vec<Vec<P>> = []
+    let .Some(l) = s.brush.lined() else { return out }
+    for q in s.paths {
+        let d = drawn_brush(s.brush, q)
+        let all = spine(samples(q, 0.1, 4), d, q.closed)
+        if all.len() < 2 || all[all.len() - 1].s - all[0].s < 0.001 { continue }
+        let o = Bits {}
+        o.ends(line_laid(all, d, l, q.closed), l, 0.0, Laying {})
+        for r in o.rings() { out.push(r.clone()) }
+    }
+    out
+}
+/// Whether the edge of an outline is that close to a place.
+pub fn rim_near(r: [P], p: P, slack: f32) -> bool {
+    for k in 0..r.len() { if seg_dist(p, r[k], r[(k + 1) % r.len()]) <= slack { return true } }
+    false
+}

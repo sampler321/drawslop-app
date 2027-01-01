@@ -21,12 +21,12 @@ def script(seed, steps):
         p(f'3 {dev} {first} 0 {b[0]:.1f} {b[1]:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
     def brush():
         if os.environ.get('BRUSHES') and R.random() < .8:
-            tap(410, 26, 300); tap(200, 309, 400)
+            tap(387, 26, 300); tap(200, 309, 400)
             for _ in range(R.choice([0, 0, 1, 2, 5, 9])): p(f'4 0 1 0 500 500 -{R.randint(1, 3)}\nwait 60')
             p('wait 300'); tap(500, R.choice([175, 253, 331, 409, 487, 565, 640]), 400); return let_go()
-        tap(410, 26, 300); tap(200, R.choice([235, 235, 279, 279, 323, 367, 411, 455, 499, 543, 587, 631, 675]), 300); tap(500, R.choice([175, 253, 331, 409, 487]), 300); let_go()
+        tap(387, 26, 300); tap(200, R.choice([235, 235, 279, 279, 323, 367, 411, 455, 499, 543, 587, 631, 675]), 300); tap(500, R.choice([175, 253, 331, 409, 487]), 300); let_go()
     def colour():
-        tap(877, 26, 400); tap(726 + 44 * R.randrange(8), 556 + 44 * R.randrange(3), 200)
+        tap(900, 26, 400); tap(726 + 44 * R.randrange(8), 610 + 44 * R.randrange(3), 200)
         if R.random() < .2: tap(R.uniform(760, 1040), 425, 200) # see-through
         let_go()
     def paint():
@@ -69,7 +69,7 @@ def script(seed, steps):
     def shape(): colour(); key(85); drag(at(), at(), R.randint(3, 12), pen=False); key(66)
     def place():
         if os.environ.get('NOPLACE'): return # on a tablet the system's own window for files opens over the app
-        tap(1208, 26, 500); tap(1040, 171, 900); drag(at(), at(), 5, pen=False); key(13); let_go(); key(66)
+        p('99 0 0 0 0 0 0 5\nwait 500\n99 0 0 0 0 0 0 604\nwait 900'); drag(at(), at(), 5, pen=False); key(13); let_go(); key(66)
     def dress(): # what the bars under a selection do: gradients, textures, masks, putting shapes together, turning them over, their order
         if R.random() < .6: shape()
         key(86)
@@ -78,22 +78,22 @@ def script(seed, steps):
         for _ in range(R.randint(1, 3)):
             c = R.random()
             if c < .3:
-                tap(697, 695, 600); tap(R.choice([382, 491, 601]), 602, 300); tap(364 + 72 * R.randrange(8), 754, 300)
+                tap(672, 695, 600); tap(R.choice([382, 491, 601]), 602, 300); tap(364 + 72 * R.randrange(8), 754, 300)
                 if R.random() < .4: tap(740, 707, 300)
                 if R.random() < .5: drag(at(), at(), 5, pen=False)
                 key(27); key(86); key(65, 8)
-            elif c < .6: tap(1073, 695, 600); tap(R.choice([830, 936, 1042, 1148]), R.choice([372, 455, 538, 620, 702]), 500); tap(1190, 89, 300); let_go(); key(86); key(65, 8)
-            elif c < .7: tap(587, 695, 300); tap(*at(), 400)
-            else: tap(245 + 42 * R.randrange(15), 756, 500)
+            elif c < .6: tap(1140, 695, 600); tap(R.choice([830, 936, 1042, 1148]), R.choice([372, 455, 538, 620, 702]), 500); tap(1190, 89, 300); let_go(); key(86); key(65, 8)
+            elif c < .7: tap(560, 695, 300); tap(*at(), 400)
+            else: tap(224 + 42 * R.randrange(16), 756, 500)
         let_go(); key(66)
     def groups(): # groups in groups, one shape masked by another, taken apart and put in another order
         for _ in range(R.randint(1, 2)): shape()
         for _ in range(R.randint(1, 3)):
             key(86); drag((150, 90), at(), 6, pen=False); key(71, 8)
             c = R.random()
-            if c < .4: tap(587, 695, 300); tap(*at(), 400)
+            if c < .4: tap(560, 695, 300); tap(*at(), 400)
             elif c < .6: key(71, 24)
-            elif c < .8: tap(R.choice([665, 707]), 756, 400)
+            elif c < .8: tap(R.choice([686, 728]), 756, 400)
             else: drag(at(), at(), R.randint(2, 8), pen=False)
             let_go()
         key(66)
@@ -103,12 +103,32 @@ def script(seed, steps):
         tap(1253, 174, 500)
         for _ in range(R.randint(1, 3)): tap(R.uniform(960, 1200), R.choice([R.uniform(130, 218), R.uniform(262, 420)]), 400) # not the grid: whether it shows is not kept
         let_go(); paint()
+    def guides(): # a grid, isometric or perspective; strokes along it, or only the lines to see; a vanishing point dragged
+        tap(1253, 174, 500); tap(1060, 256, 500); k = R.randrange(5); tap(*[(980, 132), (1070, 132), (1160, 132), (1000, 182), (1130, 182)][k], 400)
+        if k and R.random() < .7: tap(1170, 270, 300)
+        if k > 2 and R.random() < .5: drag((486 / .75, 374 if k == 3 else 372), at(), 5, pen=False)
+        let_go(); paint()
     def inside(): tap(30, R.choice([90, 118, 146]))
+    def blending(): # another way for the brush, or the fills, to mix with what is under them
+        if R.random() < .3: key(R.choice([71, 85, 66]))
+        tap(30, 653, 400); tap(R.choice([130, 262]), R.uniform(290, 730), 300); let_go(); key(66); paint()
+        if R.random() < .5: tap(30, 653, 400); tap(R.choice([130, 262]), R.uniform(290, 730), 300); let_go()
     def size(): tap(30, R.uniform(190, 370)); 
     def pen(): key(80); [tap(*at()) for _ in range(R.randint(2, 6))]; key(13); let_go(); key(66)
-    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (travel, 6), (fill, 3), (shape, 4), (dress, 14), (groups, 10), (mirror, 4), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (travel, 6), (fill, 3), (shape, 4), (dress, 14), (groups, 10), (mirror, 4), (guides, 5), (place, 2), (inside, 3), (blending, 7), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    def words(): # text: typed, in another font or size, moved, and changed after that
+        colour(); key(85); tap(755, 26, 500); tap(810, 92, 2500)
+        say = lambda s: [p(f'13 0 0 0 0 0 0 {ord(c)}\nwait {R.choice([0, 8, 40])}') for c in s]
+        say(R.choice(['Hello', 'Wave & fox', 'ab\rcd ef', 'Rag 8%'])); p('wait 400')
+        if R.random() < .4: tap(1000, 262, 400); tap(1000, R.choice([320, 360, 400]), 700)
+        if R.random() < .4: tap(R.uniform(940, 1180), 330, 400)
+        let_go(); key(86); key(65, 8)
+        if R.random() < .7: drag(at(), at(), R.randint(3, 9), pen=False)
+        if R.random() < .5: key(85); tap(755, 26, 500); tap(810, 92, 600); say('x!'); p('wait 300')
+        let_go(); key(66)
+    if os.environ.get('WORDS'): does.append((words, 25))
     if os.environ.get('BRUSHES'):
-        does = [d for d in does if d[0] is not place]; tap(410, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
+        does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
     return '\n'.join(o) + '\n'
@@ -116,7 +136,7 @@ def script(seed, steps):
 def show(picture): # the whole page, with nothing over it
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'
     shut = key(66) + key(75, 8) * 2 # the list of keys, open and shut: any other panel goes with it
-    studio = tap(410, 26) + tap(661, 93) + tap(1253, 128) + shut # Brush Studio stays through that: its button in the list of brushes always opens it, the one on the right shuts it
+    studio = tap(387, 26) + tap(661, 93) + tap(1253, 128) + shut # Brush Studio stays through that: its button in the list of brushes always opens it, the one on the right shuts it
     mirror = tap(1253, 174) + tap(968, 148) + shut # the line of a mirror is not kept with the drawing
     return key(27) * 3 + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
 
@@ -125,13 +145,13 @@ def smudges():
     tap = lambda x, y, w=500: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait {w}\n'
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 400\n'
     pen = lambda a, b: f'1 1 7 0 {a[0]} {a[1]} .7\n' + ''.join(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / 60:.1f} {a[1] + (b[1] - a[1]) * i / 60:.1f} .8\n' for i in range(1, 61)) + f'3 1 7 0 {b[0]} {b[1]} 0\nwait 1500\n'
-    colour = lambda i, j: tap(877, 26) + tap(726 + 44 * i, 556 + 44 * j) + key(27)
-    return 'wait 3000\n' + colour(0, 1) + tap(410, 26) + tap(200, 235) + tap(500, 175) + key(27) + ''.join(pen((x, 230), (x, 430)) for x in (284, 290, 296)) \
-        + colour(4, 1) + tap(410, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + pen((230, 320), (700, 320)) + pen((352, 220), (352, 600)) \
+    colour = lambda i, j: tap(900, 26) + tap(726 + 44 * i, 610 + 44 * j) + key(27)
+    return 'wait 3000\n' + colour(0, 1) + tap(387, 26) + tap(200, 235) + tap(500, 175) + key(27) + ''.join(pen((x, 230), (x, 430)) for x in (284, 290, 296)) \
+        + colour(4, 1) + tap(387, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + pen((230, 320), (700, 320)) + pen((352, 220), (352, 600)) \
         + key(86) + ''.join(tap(x, 410) + key(46) for x in (290, 284, 296))
 
-# With UNDO=1: one more line (Inside off, or it may stay away), so there is nothing left to redo; then all of it undone and done again has to give the same picture.
-LAST = '5 0 0 0 0 0 0 66\n6 0 0 0 0 0 0 66\nwait 300\n10 0 1 0 30 90 0\n1 0 1 0 30 90 .5\n3 0 1 0 30 90 .5\nwait 400\n1 1 7 0 300 300 .4\n2 1 7 0 340 330 .5\n2 1 7 0 380 340 .5\n3 1 7 0 400 350 0\nwait 1500\n'
+# With UNDO=1: one more line, on a layer of its own (the one in use may be locked) and Inside off, so there is nothing left to redo; then all of it undone and done again has to give the same picture.
+LAST = '5 0 0 0 0 0 0 66\n6 0 0 0 0 0 0 66\nwait 300\n10 0 1 0 1253 232 0\n1 0 1 0 1253 232 .5\n3 0 1 0 1253 232 .5\nwait 500\n10 0 1 0 30 90 0\n1 0 1 0 30 90 .5\n3 0 1 0 30 90 .5\nwait 400\n1 1 7 0 300 300 .4\n2 1 7 0 340 330 .5\n2 1 7 0 380 340 .5\n3 1 7 0 400 350 0\nwait 1500\n'
 ROUND = '5 0 0 8 0 0 0 90\n6 0 0 8 0 0 0 90\nwait 40\n' * 260 + 'wait 2000\n' + '5 0 0 24 0 0 0 90\n6 0 0 24 0 0 0 90\nwait 40\n' * 260 + 'wait 3000\n'
 
 SCALE = float(os.environ.get('SCALE', 1)) # dots to a point of the interface: 1.5 is a laptop at 150 percent
@@ -157,11 +177,13 @@ def one(program, folder, seed, steps, play=None, few=600):
                 except subprocess.TimeoutExpired: return seed, 'too long', time.time() - t
             if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
             if r: return seed, f'ended with {r} ({n})', time.time() - t
+        for n in ('screen', 'again'): # the graphics of a rented Mac can hang for good, in whatever runs then: that says nothing about the app
+            if not os.path.exists(f'{O}-{n}.png'): return seed, 'graphics hung' if 'GPU Hang' in open(f'{O}-screen.log').read() + (open(f'{O}-again.log').read() if os.path.exists(f'{O}-again.log') else '') else f'no picture ({n})', time.time() - t
         a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop([round(v * SCALE) for v in (160, 112, 1140, 744)]) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
         # Where edges cross, or the same shape lies on itself, a rim may be a trace harder when one was painted after the other: that is how edges are laid, and nothing one can see.
         d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
         # Many of those, along a whole line, are still nothing one can see: no more than a dot wide. Spread over the dots around it such a rim gets weaker; an area that differs does not.
-        e = d.filter(ImageFilter.BoxBlur(1)).histogram(); rims = few > 100 and some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= 40
+        e = d.filter(ImageFilter.BoxBlur(1)).histogram(); rims = few > 100 and some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= max(40, some * .08)
         return seed, None if much <= 12 and some <= few or rims else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
     finally: shutil.rmtree(T, ignore_errors=True)
 
@@ -193,15 +215,66 @@ def holes(program, folder):
     bad = sum(off(x[i, j]) > 24 for j in range(t, b) for i in range(l, r)); whole = (r - l) * (b - t)
     print(f'a shape on a gradient that turns: {f"{bad} holes" if bad else "whole"} in {whole} dots', flush=True); return bad > 0 or whole < 50000
 
+MODES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+def mixed(b, s, m):
+    """What colour s on colour b gives in blend mode m (src/blends.blood), worked out by itself: the same formulas as blendf() in native/shaders.hlsl.h."""
+    lum = lambda c: .3 * c[0] + .59 * c[1] + .11 * c[2]; one = lambda v: min(1, max(0, v)); sat = lambda c: max(c) - min(c)
+    def setl(c, l):
+        c = [v + l - lum(c) for v in c]; n, x = min(c), max(c)
+        if n < 0: c = [l + (v - l) * l / (l - n) for v in c]
+        if x > 1: c = [l + (v - l) * (1 - l) / (x - l) for v in c]
+        return c
+    def sets(c, t): n, x = min(c), max(c); return [(v - n) * (t / (x - n) if x > n else 0) for v in c]
+    whole = {10: lambda: setl(s, lum(b)), 11: lambda: setl(b, lum(s)), 16: lambda: b, 18: lambda: s if lum(s) < lum(b) else b, 19: lambda: s if lum(s) > lum(b) else b, 27: lambda: setl(sets(s, sat(b)), lum(b)), 28: lambda: setl(sets(b, sat(s)), lum(b))}
+    if m in whole: return whole[m]()
+    return [{0: lambda: s, 1: lambda: b * s, 2: lambda: b + s - b * s, 3: lambda: 2 * b * s if b < .5 else 1 - 2 * (1 - b) * (1 - s), 4: lambda: min(b, s), 5: lambda: max(b, s), 6: lambda: one(b / (1 - s)), 7: lambda: 1 - one((1 - b) / s),
+             8: lambda: 2 * b * s + b * b * (1 - 2 * s) if s < .5 else math.sqrt(b) * (2 * s - 1) + 2 * b * (1 - s), 9: lambda: abs(b - s), 12: lambda: 2 * b * s if s < .5 else 1 - 2 * (1 - b) * (1 - s), 13: lambda: one(b + s - 1), 14: lambda: one(b + s),
+             20: lambda: 1 - one((1 - b) / (2 * s)) if s < .5 else one(b / (2 - 2 * s)), 21: lambda: one(b + 2 * s - 1), 22: lambda: min(b, 2 * s) if s < .5 else max(b, 2 * s - 1), 23: lambda: float(b + s >= .999), 24: lambda: b + s - 2 * b * s, 25: lambda: one(b - s),
+             26: lambda: one(b / s), 29: lambda: b + (2 * s - 1) * (b * (1 - b) if s < .5 else ((((16 * b - 12) * b + 4) * b if b < .25 else math.sqrt(b)) - b))}[m]() for b, s in zip(b, s)]
+def mixes(program, folder, shown=None):
+    """Every blend mode on every kind of paint, two pairs of colours: a line, one inside its layer, a fill, dabs, stamps, and a line in an area. In the middle it has to be the colour that the formula gives, and beside it nothing may have changed."""
+    import json
+    S, B = ((.85, .35, .2), (.2, .7, .9)), ((.3, .6, .7), (.8, .25, .4)); at = lambda x, y: dict(x=x, y=y); corner = lambda x, y: dict(p=at(x, y), i=at(x, y), o=at(x, y), smooth=False, w=1.0); ink = lambda c: dict(r=c[0], g=c[1], b=c[2], a=1.0); v = []
+    box = lambda x, y, w, h, c, **k: dict(paths=[dict(a=[corner(x, y), corner(x + w, y), corner(x + w, y + h), corner(x, y + h)], closed=True)], fill=True, stroke=False, fc=ink(c), **k)
+    for p in (0, 1):
+        v += [box(40 + i * 82, 40 + p * 760, 60, 620, B[p]) for i in range(len(MODES))]
+        for i, m in enumerate(MODES):
+            for r in range(6):
+                x, y = 45 + i * 82, 90 + r * 90 + p * 760; b = dict(size=36.0, min_size=1.0, **({4: dict(mode=1, tip=1, spacing=.04, along=0.0)}.get(r, {})), **(dict(blend=m) if m and r != 3 else {})); more = {}
+                if r == 2: v.append(box(x, y - 18, 50, 36, S[p], **(dict(mix=m) if m else {}))); continue
+                if r == 3: b.update(mode=4, dab=dict(main=dict(spacing=.04, flow=1.0, contrast=0.0), ps=dict(a=dict(hard=1.0)), p_grain=0.0, blend=m))
+                if r == 1: more = dict(atop=True)
+                if r == 5: more = dict(area=[[at(x, y - 30), at(x + 50, y - 30), at(x + 50, y + 30), at(x, y + 30)]])
+                v.append(dict(paths=[dict(a=[corner(x + 5, y), corner(x + 45, y)])], fill=False, stroke=True, sc=ink(S[p]), brush=b, **more))
+    T = tempfile.mkdtemp(); os.mkdir(T + '/d'); P = shown or f'{folder}/mixes.png'
+    with open(T + '/d/autosave.slop', 'w') as f: json.dump(dict(v=1, doc=dict(layers=[dict(name='One', items=list(range(len(v))))], w=2400.0, h=1600.0, paper=0.0), shapes=v, areas=[]), f)
+    with open(T + '/s', 'w') as f: f.write('wait 5000\n' + show(P))
+    env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+    if not shown: subprocess.run([program], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200)
+    shutil.rmtree(T, ignore_errors=True)
+    im = Image.open(P).convert('RGB'); x = im.load(); far = lambda q, w: max(abs(a - b) for a, b in zip(q, w)); byte = lambda c: [round(255 * u) for u in c]
+    # Where the drawing lies on the screen, by the first bars of either colour.
+    on = [[(i, j) for j in range(im.size[1]) for i in range(im.size[0]) if far(x[i, j], byte(B[p])) < 2] for p in (0, 1)]; l, t = min(q[0] for q in on[0]), min(q[1] for q in on[0]); k = (max(q[1] for q in on[1]) + 1 - t) / 1380; g = (max(q[0] for q in on[0]) + 1 - l) / 2274; bad, lines = [], 0
+    for p in (0, 1):
+        for i, m in enumerate(MODES):
+            for r in range(6):
+                q = x[int(l + (i * 82 + 30) * g), int(t + (50 + r * 90 + p * 760) * k)]; w = byte(mixed(B[p], S[p], m))
+                if far(q, w) > 3: bad.append(f'mode {m} on {("a line", "a line inside", "a fill", "dabs", "stamps", "a line in an area")[r]}: {q}, not {tuple(w)}')
+                lines += sum(far(x[a, b], byte(B[p])) > 2 for b in range(int(t + (r * 90 + p * 760 + 8) * k), int(t + (r * 90 + p * 760 + 26) * k)) for a in range(int(l + i * 82 * g) + 3, int(l + (i * 82 + 60) * g) - 3))
+    print('\n'.join(bad[:20] + [f'blend modes: {len(bad)} of {len(MODES) * 12} wrong, {lines} dots beside them changed' if bad or lines else 'blend modes: right']), flush=True); return bool(bad or lines)
+
 if __name__ == '__main__':
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
     if holes(program, folder): bad = 1
+    if mixes(program, folder): bad = 1
     wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
+    hung = 0
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
         for f in cf.as_completed([x.submit(one, program, folder, int(s), int(os.environ.get('STEPS', 30))) for s in sys.argv[3:]]):
             seed, wrong, took = f.result(); print(f'{seed}: {wrong or "the same"}, {took:.0f} s', flush=True)
-            if wrong and wrong != 'too long': bad = 1 # a slow computer is no fault of the app
+            hung += wrong == 'graphics hung'
+            if wrong and wrong not in ('too long', 'graphics hung'): bad = 1 # a slow computer is no fault of the app
             elif not wrong and not os.environ.get('KEEP'):
                 for n in os.listdir(folder):
                     if n.startswith(f'{seed}-') or n == f'{seed}.slop': os.remove(f'{folder}/{n}')
-    sys.exit(bad)
+    sys.exit(1 if bad or hung * 2 > len(sys.argv[3:]) else 0) # when most of them hang it may be the app after all

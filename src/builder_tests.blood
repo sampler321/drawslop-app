@@ -1,0 +1,236 @@
+/// Shapes as areas under the pen, see builder.blood.
+namespace drawslop
+
+/// Presses, goes along these places of the page and lifts.
+fn build_way(mut a: App, way: Vec<P>) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for k in 0..way.len() {
+        let p = a.screen(way[k])
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { 2 }, dev: 1, id: 7, x: p.x, y: p.y, p: 0.5 })
+    }
+    let p = a.screen(way[way.len() - 1])
+    let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: p.x, y: p.y })
+    a.build_ui()
+}
+fn build_room(v: Vec<Shape>) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = lined_up_room()
+    let ids: Vec<u64> = []
+    for s in v { ids.push(a.add(s.clone())) }
+    a.sel = move ids
+    a.build_ui()
+    a.build_open()
+    a.build_ui()
+    a
+}
+fn red_disc(x: f32, c: u32) -> Shape { Shape { fc: rgb(c), ..disc_at(x, 300.0, 100.0) } }
+/// What two circles of radius 100 with their middles 100 apart have in common.
+const DISC_BOTH: f32 = 12283.7
+const DISC_ALL: f32 = 31415.9
+fn all_of(a: App) -> f32 {
+    let sum: f32 = 0.0
+    for i in a.doc.layers[0].items { sum += cover_sum(a.pool[i].sh.paths) }
+    sum
+}
+test "two circles have three areas, and none outside of them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = build_room([red_disc(300.0, 0xff0000), red_disc(400.0, 0x0000ff)])
+        assert a.build.on
+        let l = a.build.cell_at(pt(220.0, 300.0)) ?? 99
+        let m = a.build.cell_at(pt(350.0, 300.0)) ?? 99
+        let r = a.build.cell_at(pt(480.0, 300.0)) ?? 99
+        assert l != m && m != r && l != r && a.build.cells.len() == 3 && a.build.cell_at(pt(350.0, 100.0)).is_none() && a.build.cell_at(pt(-9000.0, 0.0)).is_none()
+        assert within_by(cover_sum(a.build.cells[m].v), DISC_BOTH, 15.0) && within_by(cover_sum(a.build.cells[l].v), DISC_ALL - DISC_BOTH, 25.0)
+        // Another place in the same area is the same area, with nothing worked out again.
+        assert a.build.cell_at(pt(350.0, 330.0)) == .Some(m)
+    }
+}
+test "a drag across areas makes them one shape in the first one's colour, one step each, and undo and redo go on with what was selected then" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = build_room([red_disc(300.0, 0xff0000), red_disc(400.0, 0x0000ff)])
+        let was = step_told(a)
+        let n = a.undo.len()
+        build_way(mut a, [pt(220.0, 300.0), pt(350.0, 300.0)])
+        assert a.build.on && a.undo.len() == n + 1 && a.sel.len() == 2 && a.doc.layers[0].items.len() == 2
+        assert within_by(all_of(a), 2.0 * DISC_ALL - DISC_BOTH, 40.0)
+        let one = a.sel[1]
+        assert a.pool[one].sh.fc.pack() == rgb(0xff0000).pack() && within_by(cover_sum(a.pool[one].sh.paths), DISC_ALL, 25.0) && a.pool[one].sh.paths.len() == 1
+        // On with what came of it: all of it one.
+        let then = step_told(a)
+        build_way(mut a, [pt(480.0, 300.0), pt(300.0, 300.0)])
+        assert a.undo.len() == n + 2 && a.sel.len() == 1 && a.pool[a.sel[0]].sh.fc.pack() == rgb(0x0000ff).pack() && a.pool[a.sel[0]].sh.paths.len() == 1
+        a.do_undo()
+        a.build_ui()
+        assert a.build.on && a.sel.len() == 2 && step_told(a) == then
+        a.do_undo()
+        a.build_ui()
+        assert a.build.on && a.sel.len() == 2 && step_told(a) == was && a.build.cell_at(pt(350.0, 300.0)).is_some()
+        a.do_redo()
+        a.build_ui()
+        assert a.sel.len() == 2 && step_told(a) == then
+        // One more undo than there were drags ends it.
+        a.build_close()
+        assert !a.build.on && a.sel.len() == 2
+    }
+}
+test "Remove takes areas out of every shape that has them, in one step, and all of it gone ends it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = build_room([red_disc(300.0, 0xff0000), red_disc(400.0, 0x0000ff)])
+        let n = a.undo.len()
+        a.build.remove = true
+        build_way(mut a, [pt(350.0, 300.0)])
+        assert a.undo.len() == n + 1 && a.sel.len() == 2 && within_by(all_of(a), 2.0 * (DISC_ALL - DISC_BOTH), 40.0)
+        for i in a.sel { assert !has_at(a, i, pt(350.0, 300.0)) }
+        build_way(mut a, [pt(220.0, 300.0), pt(480.0, 300.0)])
+        assert a.undo.len() == n + 2 && !a.build.on && a.doc.layers[0].items.len() == 0
+        a.do_undo()
+        assert a.doc.layers[0].items.len() == 2
+    }
+}
+test "an area with a hole keeps it, parts with the same cover stay apart, and a closed hole can be filled" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // A bar across a ring: the ring falls in two, and so does what the ring and the bar share.
+        let ring = Shape { paths: [disc_at(300.0, 300.0, 100.0).paths[0].clone(), disc_at(300.0, 300.0, 60.0).paths[0].clone()], fill: true, stroke: false, fc: rgb(0xff0000) }
+        let a = build_room([ring, tinted_box(180.0, 290.0, 240.0, 20.0, rgb(0x0000ff))])
+        let left = a.build.cell_at(pt(220.0, 300.0)) ?? 99
+        let right = a.build.cell_at(pt(380.0, 300.0)) ?? 99
+        let high = a.build.cell_at(pt(300.0, 220.0)) ?? 99
+        let low = a.build.cell_at(pt(300.0, 380.0)) ?? 99
+        assert left != right && high != low && left < 99 && right < 99 && high < 99 && low < 99
+        // In the hole above the bar lies no shape at all.
+        let n = a.undo.len()
+        a.col = rgb(0x00ff00)
+        build_way(mut a, [pt(300.0, 270.0)])
+        assert a.undo.len() == n + 1 && a.sel.len() == 3 && a.pool[a.sel[2]].sh.fc.pack() == rgb(0x00ff00).pack() && has_at(a, a.sel[2], pt(300.0, 270.0)) && !has_at(a, a.sel[2], pt(300.0, 330.0))
+        // A small disc in a large one leaves a ring.
+        let b = build_room([red_disc(300.0, 0xff0000), disc_at(300.0, 300.0, 40.0)])
+        let k = b.build.cell_at(pt(300.0, 220.0)) ?? 99
+        assert b.build.cells[k].v.len() == 2 && b.build.cell_at(pt(300.0, 300.0)) != .Some(k)
+    }
+}
+test "a quick drag skips no narrow area, and a tap on a shape that lies alone changes nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let v: Vec<Shape> = [flat_box(100.0, 100.0, 800.0, 100.0)]
+        for k in 0..6u64 { v.push(tinted_box(200.0 + k.to_f32() * 100.0, 80.0, 12.0, 140.0, rgb(0x0000ff))) }
+        v.push(flat_box(100.0, 400.0, 50.0, 50.0))
+        let a = build_room(v)
+        let n = a.undo.len()
+        build_way(mut a, [pt(120.0, 430.0)])
+        build_way(mut a, [pt(30.0, 30.0)])
+        assert a.undo.len() == n && a.sel.len() == 8
+        build_way(mut a, [pt(120.0, 150.0), pt(880.0, 150.0)])
+        assert a.undo.len() == n + 1
+        let one: Option<u64> = .None
+        for i in a.sel { if has_at(a, i, pt(120.0, 150.0)) { one = .Some(i) } }
+        let id = one ?? 0
+        assert a.pool[id].sh.paths.len() == 1 && within_by(cover_sum(a.pool[id].sh.paths), 80000.0, 3.0)
+        // Each of the upright ones is in two parts now.
+        for i in a.sel { if i != id && !has_at(a, i, pt(120.0, 430.0)) { assert loose_parts(a.pool[i].sh.paths).len() == 2 } }
+    }
+}
+test "Build works in a turned and mirrored view, leaves other shapes alone, and ends with another tool" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = build_room([red_disc(300.0, 0xff0000), red_disc(400.0, 0x0000ff)])
+        let other = a.add(disc_at(350.0, 300.0, 300.0))
+        a.flipped = true
+        a.rot = 0.6
+        a.build_ui()
+        build_way(mut a, [pt(220.0, 300.0), pt(350.0, 300.0)])
+        assert a.sel.len() == 2 && a.doc.layers[0].items.len() == 3 && a.doc.layers[0].items.contains(other) && within_by(cover_sum(a.pool[a.sel[1]].sh.paths), DISC_ALL, 25.0)
+        a.tool = .Brush
+        a.build_ui()
+        assert !a.build.on
+        a.tool = .Select
+        a.sel = [other]
+        a.build_open()
+        assert !a.build.on
+    }
+}
+test "a second finger takes the drag back, and Back leaves Build before anything else" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = build_room([red_disc(300.0, 0xff0000), red_disc(400.0, 0x0000ff)])
+        let n = a.undo.len()
+        let p = a.screen(pt(350.0, 300.0))
+        a.now += 3000.0
+        let _ = a.event(Ev { kind: 1, dev: 2, id: 1, x: p.x, y: p.y, p: 0.5 })
+        assert a.drag == .Build && a.build.hit.len() == 1
+        let _ = a.event(Ev { kind: 1, dev: 2, id: 2, x: p.x + 90.0, y: p.y, p: 0.5 })
+        assert a.drag != .Build
+        let _ = a.event(Ev { kind: 3, dev: 2, id: 1, x: p.x, y: p.y })
+        let _ = a.event(Ev { kind: 3, dev: 2, id: 2, x: p.x + 90.0, y: p.y })
+        a.build_ui()
+        assert a.undo.len() == n && a.build.on
+        let _ = a.event(Ev { kind: 5, key: K_BACK })
+        assert !a.build.on && a.sel.len() == 2
+    }
+}
+test "a plain line in Build becomes a shape only where the pen went across it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let l = Shape { paths: [Path { a: [corner_at(pt(150.0, 300.0)), corner_at(pt(450.0, 300.0))] }], sc: rgb(0x00ff00), brush: Brush { size: 10.0, min_size: 1.0 } }
+        let a = build_room([red_disc(300.0, 0xff0000), l])
+        build_way(mut a, [pt(300.0, 250.0), pt(300.0, 250.5)])
+        // The upper half of the disc is a piece of its own; the line is still a line.
+        assert a.sel.len() == 3 && a.pool[a.sel[2]].sh.stroke
+        build_way(mut a, [pt(430.0, 300.0), pt(300.0, 300.0)])
+        for i in a.sel { assert a.pool[i].sh.fill && !a.pool[i].sh.stroke }
+    }
+}
+test "the buttons of Build and the window of Offset are found and fit, also in a low window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for s in [pt(1280.0, 800.0), pt(600.0, 560.0)] {
+        let a = lined_up_room()
+        a.w = s.x
+        a.h = s.y
+        a.fit_view()
+        a.sel = [a.add(red_disc(300.0, 0xff0000)), a.add(red_disc(400.0, 0x0000ff))]
+        a.build_open()
+        a.build_ui()
+        for z in a.lids_new { assert z.z.x >= 0.0 && z.z.y >= a.top() && z.z.x + z.z.w <= s.x - 51.9 && z.z.y + z.z.h <= s.y }
+        let p = find_control(mut a, R_REMOVE)
+        click(mut a, p.x, p.y)
+        assert a.build.remove
+        let q = find_control(mut a, R_BUILT)
+        click(mut a, q.x, q.y)
+        assert !a.build.on && a.sel.len() == 2
+        a.offset_open()
+        a.build_ui()
+        for z in a.lids_new { assert z.z.x >= 0.0 && z.z.y >= a.top() && z.z.x + z.z.w <= s.x - 51.9 && z.z.y + z.z.h <= s.y }
+        // The bars of the selection make room: what changes stays in sight.
+        assert a.bar_new == 0.0
+        let o = find_control(mut a, R_OFF_NO)
+        click(mut a, o.x, o.y)
+        assert a.pop == .None && !a.offs.on
+    } }
+}
+/// How often a border turns right round and runs back along itself.
+fn hairs_in(v: Vec<Path>) -> u64 {
+    let sum: u64 = 0
+    for q in v {
+        let r = cut_ring(q)
+        let w: Vec<P> = []
+        for p in r { if w.len() == 0 || w[w.len() - 1].dist(p) > 0.01 { w.push(p) } }
+        let n = w.len()
+        for k in 0..n {
+            let (u, p, e) = (w[(k + n - 1) % n], w[k], w[(k + 1) % n])
+            if p.sub(u).unit().dot(e.sub(p).unit()) < -0.98 { sum += 1 }
+        }
+    }
+    sum
+}
+test "what is left after joining has no hairs along the borders it shared" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // Three discs over the same three further out, as Offset makes them.
+        let v: Vec<Shape> = []
+        for far in [260.0f32, 0.0] { for p in [pt(1000.0, 700.0), pt(1400.0, 700.0), pt(1200.0, 1020.0)] { v.push(disc_at(p.x, p.y, 330.0 + far)) } }
+        let a = build_room(v)
+        for w in [[pt(840.0, 675.0), pt(1010.0, 675.0), pt(1200.0, 590.0)], [pt(1480.0, 640.0), pt(1480.0, 642.0), pt(1480.0, 644.0)], [pt(1200.0, 1000.0), pt(1200.0, 800.0), pt(1300.0, 1000.0)]] {
+            build_way(mut a, [w[0], w[1], w[2]])
+            for i in a.sel { assert hairs_in(a.pool[i].sh.paths) == 0 }
+        }
+        assert a.undo.len() >= 3
+    }
+}
+test "a hair is taken off a path, and a real point stays" {
+    let q = poly_path([pt(0.0, 0.0), pt(100.0, 0.0), pt(100.0, 50.0), pt(160.0, 50.0), pt(100.0, 50.01), pt(100.0, 100.0), pt(0.0, 100.0)])
+    let r = hairless_path(q)
+    assert within_by(bounds([cut_ring(r)]).1.x, 100.0, 0.1) && within_by(cover_sum([r]), 10000.0, 1.0)
+    let star = poly_path([pt(0.0, 0.0), pt(100.0, 2.0), pt(0.0, 4.0)])
+    assert hairless_path(star).a.len() == 3 && hairless_path(Path { closed: true }).a.len() == 0
+}

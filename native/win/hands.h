@@ -13,7 +13,7 @@ static std::wstring home; // the folder of the app, as ds_datadir spells it
 /// A path the way the app knows it. Files in its own folder begin with exactly what ds_datadir said, or a drawing of its own is taken for one from elsewhere and copied. A file has one spelling, however it came in.
 static std::wstring spelled(std::wstring p){for(auto&c:p)if(c==L'\\')c=L'/';size_t k=home.size();if(k&&p.size()>k&&p[k]==L'/'&&CompareStringOrdinal(p.c_str(),(int)k,home.c_str(),(int)k,TRUE)==CSTR_EQUAL)return home+p.substr(k);
  if(p.compare(0,2,L"//")==0)for(auto&c:p)if(c==L'/')c=L'\\'; /* a folder on the network keeps the two backslashes it begins with */ return p;}
-static bool known(const std::wstring&p){size_t d=p.find_last_of(L'.');if(d==std::wstring::npos)return false;std::wstring e=p.substr(d+1);static const wchar_t*K[]={L"slop",L"svg",L"ai",L"abr",L"slopbrush",L"png",L"jpg",L"jpeg",L"bmp",L"tif",L"tiff",L"jfif",L"gif",L"webp",L"heic",L"heif",L"avif"};for(auto k:K)if(!_wcsicmp(e.c_str(),k))return true;return false;}
+static bool known(const std::wstring&p){size_t d=p.find_last_of(L'.');if(d==std::wstring::npos)return false;std::wstring e=p.substr(d+1);static const wchar_t*K[]={L"slop",L"svg",L"ai",L"abr",L"slopbrush",L"brush",L"brushset",L"brushlibrary",L"png",L"jpg",L"jpeg",L"bmp",L"tif",L"tiff",L"jfif",L"gif",L"webp",L"heic",L"heif",L"avif"};for(auto k:K)if(!_wcsicmp(e.c_str(),k))return true;return false;}
 static void ask(std::wstring p){if(p.empty()||p.size()>1000||!known(p)||asked.size()>63)return;DWORD a=GetFileAttributesW(p.c_str());if(a==INVALID_FILE_ATTRIBUTES||(a&FILE_ATTRIBUTE_DIRECTORY))return;asked.push_back(spelled(p));}
 /// The files this program was started with, with their whole path: the one that is running has another folder at hand.
 static std::vector<std::wstring>given(){std::vector<std::wstring>o;int c=0;LPWSTR*v=CommandLineToArgvW(GetCommandLineW(),&c);if(!v)return o;for(int i=1;i<c;i++){wchar_t b[1024];DWORD k=GetFullPathNameW(v[i],1024,b,0);if(k&&k<1024&&known(b))o.push_back(b);}LocalFree(v);return o;}
@@ -73,7 +73,9 @@ static void lostHands(uint32_t how=0){auto v=downs;downs.clear();for(auto&d:v)pu
 /// The two that make a brush smaller and larger are [ and ]. Where a keyboard has other letters there, it is still the two keys right of P: by their names they would be apart, or the wrong way round.
 static uint32_t keyOf(WPARAM w,LPARAM l){uint32_t k=(uint32_t)w,at=l>>16&0x1ff;HKL b=GetKeyboardLayout(0);auto letter=[&](UINT place){UINT v=MapVirtualKeyExW(place,MAPVK_VSC_TO_VK,b);return v>='A'&&v<='Z';};
  if(at&&k!=VK_PACKET&&k!=VK_PROCESSKEY&&MapVirtualKeyExW(VK_OEM_4,MAPVK_VK_TO_CHAR,b)!=L'['&&!letter(0x1a)&&!letter(0x1b)){if(at==0x1a)k=VK_OEM_4;else if(at==0x1b)k=VK_OEM_6;else if(k==VK_OEM_4||k==VK_OEM_6)k=0;}
- if((k>='A'&&k<='Z')||(k>='0'&&k<='9')||(k>=VK_F1&&k<=VK_F12)||(k>=VK_END&&k<=VK_DOWN))return k;switch(k){case VK_BACK:case VK_TAB:case VK_RETURN:case VK_SHIFT:case VK_CONTROL:case VK_MENU:case VK_ESCAPE:case VK_SPACE:case VK_DELETE:case VK_OEM_PLUS:case VK_OEM_COMMA:case VK_OEM_MINUS:case VK_OEM_PERIOD:case VK_OEM_4:case VK_OEM_6:return k;}return 0;}
+ if((k>='A'&&k<='Z')||(k>='0'&&k<='9')||(k>=VK_F1&&k<=VK_F12)||(k>=VK_PRIOR&&k<=VK_DOWN)||(k>=VK_NUMPAD0&&k<=VK_NUMPAD9))return k;switch(k){case VK_BACK:case VK_TAB:case VK_RETURN:case VK_SHIFT:case VK_CONTROL:case VK_MENU:case VK_ESCAPE:case VK_SPACE:case VK_DELETE:case VK_OEM_PLUS:case VK_OEM_COMMA:case VK_OEM_MINUS:case VK_OEM_PERIOD:case VK_OEM_4:case VK_OEM_6:case VK_OEM_1:case VK_OEM_2:case VK_OEM_3:case VK_OEM_5:case VK_OEM_7:case VK_ADD:case VK_SUBTRACT:return k;}return 0;}
+/// What is printed on a key with a sign. The two right of P are asked for by their place, as above.
+static wchar_t signOn(uint32_t k){HKL b=GetKeyboardLayout(0);if((k==VK_OEM_4||k==VK_OEM_6)&&MapVirtualKeyExW(VK_OEM_4,MAPVK_VK_TO_CHAR,b)!=L'['){UINT v=MapVirtualKeyExW(k==VK_OEM_4?0x1a:0x1b,MAPVK_VSC_TO_VK,b);if(v&&!(v>='A'&&v<='Z'))k=v;}return(wchar_t)(MapVirtualKeyExW(k,MAPVK_VK_TO_CHAR,b)&0x7fff);}
 /// Chinese, Japanese and Korean are written through a window that puts letters together, and it takes every key. It is there only while the app wants text; else B is the brush.
 static void letters(bool on){if(on)ImmAssociateContextEx(W,0,IACE_DEFAULT);else ImmAssociateContext(W,0);}
 
@@ -91,8 +93,8 @@ static bool hands(HWND h,UINT m,WPARAM w,LPARAM l,LRESULT&r){r=0;switch(m){
  case WM_POINTERLEAVE:if(!IS_POINTER_INCONTACT_WPARAM(w))offGlass(GET_POINTERID_WPARAM(w));return false;
  // Plain moves are only posted ones: the mouse itself comes as a pointer (EnableMouseInPointer), see pointer().
  case WM_MOUSEMOVE:return !(w&(MK_LBUTTON|MK_RBUTTON|MK_MBUTTON))&&glassHeld();
- // The keyboard went to another window: nobody will tell that the space bar was let go.
- case WM_KILLFOCUS:push(6,0,0,0,0,0,0);Q.back().key=VK_SPACE;return false;
+ // The keyboard went to another window: nobody will tell that the space bar, or a key that borrows a tool, was let go. Key 0 is all of them.
+ case WM_KILLFOCUS:push(6,0,0,0,0,0,0);return false;
  // Put away: saved, as a tablet does when the app goes to the background. Shutting down is in host_win.cpp.
  case WM_DISPLAYCHANGE:hzOf=0;fill(h);return false; // it may show more or fewer pictures a second now, see pace.h
  case WM_SIZE:if(w==SIZE_MINIMIZED)push(12,0,0,0,0,0,0);return false;

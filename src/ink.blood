@@ -4,10 +4,10 @@
 namespace drawslop
 
 @derive(Copy)
-pub struct Raw { p: P = P {}, w: f32 = 0.5, t: f32 = 0.0, lean: P = P {} }
+pub struct Raw { p: P = P {}, w: f32 = 0.5, t: f32 = 0.0, lean: P = P {}, k: P = P {} }
 /// A pen sample as kept for smoothing: `gain` scales the width (speed and tilt), `s` is how far to smooth in milliseconds.
 @derive(Copy)
-struct Nib { p: P = P {}, w: f32 = 0.0, t: f32 = 0.0, lean: P = P {}, gain: f32 = 1.0, v: f32 = 0.0, s: f32 = 0.0 }
+struct Nib { p: P = P {}, w: f32 = 0.0, t: f32 = 0.0, lean: P = P {}, gain: f32 = 1.0, v: f32 = 0.0, s: f32 = 0.0, k: P = P {} }
 
 pub struct Ink {
     on: bool = false
@@ -21,6 +21,7 @@ pub struct Ink {
     pr: f32 = 0.0          // pressure made up from speed, for a mouse or a finger
     lean: P = P {}         // how the pen leans, freed of tremor; and the last way it leaned that could be told for sure
     aim: P = P {}
+    turn: P = P {}         // how the pen is turned; nothing when it does not say
     t0: f32 = 0.0          // when the pen came down
     top: f32 = 0.0         // recent pressure peak: well below it, the pen is on its way up
     pace: f32 = 0.0        // slowly averaged speed, so the smoothing itself never jitters
@@ -50,6 +51,7 @@ pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.pace = 0.0
     k.lean = r.lean
     k.aim = pt(0.0, 0.0)
+    k.turn = r.k
     k.t0 = r.t
     k.last = r
     k.still = r.t
@@ -58,8 +60,8 @@ pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.bunch_t = r.t
     k.bunch_n = 1
     k.bunch_at = 0
-    k.nibs.push(Nib { p: r.p, w: k.pr, t: r.t, lean: r.lean, s: smooth_ms(b, 0.0) })
-    k.pts.push(S { p: r.p, w: b.width_at(k.pr), f: k.pr, t: r.lean })
+    k.nibs.push(Nib { p: r.p, w: k.pr, t: r.t, lean: r.lean, s: smooth_ms(b, 0.0), k: r.k })
+    k.pts.push(S { p: r.p, w: b.width_at(k.pr), f: k.pr, t: r.lean, k: r.k })
 }
 /// The faster the pen, the less smoothing it needs.
 /// From the middle of the slider on, a part is added that speed does not take away: at the very top even a shaking hand draws a calm line.
@@ -96,10 +98,11 @@ pub fn Ink.add(mut k: Ink, got: Raw, b: Brush, real: bool, lean: f32, px: f32) {
     k.top = fmax(r.w, mixf(k.top, r.w, 1.0 - std.f32.exp(0.0 - dt / 60.0)))
     let gain = (1.0 - b.speed * clampf(fast * 0.18, 0.0, 0.85)) * (1.0 + b.tilt * lean * 3.0)
     k.steady_lean(r, dt)
-    k.nibs.push(Nib { p: k.anchor, w: k.pr, t: r.t, lean: k.lean, gain: gain, v: clampf(fast * 0.14, 0.0, 1.0), s: smooth_ms(b, fast) })
+    k.steady_turn(r, r.t - k.t0 >= LEARN_MS)
+    k.nibs.push(Nib { p: k.anchor, w: k.pr, t: r.t, lean: k.lean, gain: gain, v: clampf(fast * 0.14, 0.0, 1.0), s: smooth_ms(b, fast), k: k.turn })
     k.last = r
     // How the pen is held is only a guess at first: the start of the ink waits for it.
-    while (k.lean.len() < 0.02 || r.t - k.t0 >= LEARN_MS) && k.done < k.nibs.len() && r.t - k.nibs[k.done].t >= fmax(k.nibs[k.done].s, PRESS_MS) * 2.0 {
+    while (k.lean.len() < 0.02 && k.turn.len() < 0.5 || r.t - k.t0 >= LEARN_MS) && k.done < k.nibs.len() && r.t - k.nibs[k.done].t >= fmax(k.nibs[k.done].s, press_ms(b)) * 2.0 {
         if k.done == 1 && k.pts.len() == 1 { k.pts[0].p = k.start(b) }
         let e = eased(k.nibs, k.done, b)
         k.way = lay_ink(mut k.pts, k.way, k.way_t, e.0, e.1, k.nibs[k.done].t, px)
@@ -155,6 +158,8 @@ fn Ink.steady_lean(mut k: Ink, r: Raw, dt: f32) {
 priv fn Ink.start(k: Ink, b: Brush) -> P { k.nibs[0].p.mix(eased(k.nibs, 0, b).0.p, clampf((b.smooth - 0.5) * 2.0, 0.0, 1.0)) }
 /// Pressure is noisier than position and is always smoothed a little.
 const PRESS_MS: f32 = 7.0
+/// Some hands press unevenly: a brush can calm that further, up to a sixth of a second.
+fn press_ms(b: Brush) -> f32 { if b.small is .Some(x) { PRESS_MS + x.calm * x.calm * 150.0 } else { PRESS_MS } }
 /// Longer than this without a sample, and the pen was resting: a mouse or a finger says nothing while it is still.
 const REST_MS: f32 = 24.0
 /// Time from the sample before `i` to `i`, as far as smoothing is concerned. A rest counts as one slow step, so the ink before it and
@@ -166,12 +171,12 @@ priv fn eased(n: [Nib], i: u64, b: Brush) -> (S, P) {
     let c = n[i]
     let gap = fmax(if i > 0 { step_ms(n, i) } else { 0.0 }, if i + 1 < n.len() { step_ms(n, i + 1) } else { 0.0 })
     let sp = fmax(c.s, gap * 0.45)
-    let sw = fmax(sp, PRESS_MS)
+    let sw = fmax(sp, press_ms(b))
     let lo = i
     while lo > 0 && c.t - n[lo - 1].t <= sw * 2.5 && n[lo].t - n[lo - 1].t < REST_MS * 2.5 { lo -= 1 }
     let hi = i
     while hi + 1 < n.len() && n[hi + 1].t - c.t <= sw * 2.5 && n[hi + 1].t - n[hi].t < REST_MS * 2.5 { hi += 1 }
-    if lo == hi { return (S { p: c.p, w: b.width_at(c.w) * c.gain, f: c.w, t: c.lean, v: c.v }, pt(0.0, 0.0)) }
+    if lo == hi { return (S { p: c.p, w: b.width_at(c.w) * c.gain, f: c.w, t: c.lean, v: c.v, k: c.k }, pt(0.0, 0.0)) }
     let a0: f32 = 0.0
     let a1: f32 = 0.0
     let a2: f32 = 0.0
@@ -185,6 +190,7 @@ priv fn eased(n: [Nib], i: u64, b: Brush) -> (S, P) {
     let g: f32 = 0.0
     let v: f32 = 0.0
     let l = pt(0.0, 0.0)
+    let o = pt(0.0, 0.0)
     for j in lo..=hi {
         // A sample speaks for the time around it, so uneven sampling leaves no bumps.
         let span = step_ms(n, if j > 0 { j } else { 1 }) + step_ms(n, if j + 1 < n.len() { j + 1 } else { j })
@@ -205,13 +211,14 @@ priv fn eased(n: [Nib], i: u64, b: Brush) -> (S, P) {
         g += u * n[j].gain
         v += u * n[j].v
         l = l.add(n[j].lean.mul(u))
+        o = o.add(n[j].k.mul(u))
     }
     let da = a0 * a2 - a1 * a1
     let db = b0 * b2 - b1 * b1
     let f = clampf((w0 * b2 - w1 * b1) / db, 0.0, 1.0)
     let p = if da > a0 * a0 * 0.0001 { c.p.add(p0.mul(a2).sub(p1.mul(a1)).mul(1.0 / da)) } else { c.p }
     let way = if da > a0 * a0 * 0.0001 { p1.mul(a0).sub(p0.mul(a1)).mul(1.0 / da) } else { pt(0.0, 0.0) }
-    (S { p: p, w: b.width_at(f) * g / b0, f: f, t: l.mul(1.0 / b0), v: v / b0 }, way)
+    (S { p: p, w: b.width_at(f) * g / b0, f: f, t: l.mul(1.0 / b0), v: v / b0, k: o.unit() }, way)
 }
 /// Adds a point, with a curve of small steps towards it when the pen was fast. Gives back the speed at the last point laid.
 priv fn lay_ink(mut o: Vec<S>, way: P, way_t: f32, s: S, to: P, t: f32, px: f32) -> P {
@@ -233,7 +240,7 @@ priv fn lay_ink(mut o: Vec<S>, way: P, way_t: f32, s: S, to: P, t: f32, px: f32)
         let h1 = r1.mul(fmin(1.0, d * 1.2 / fmax(r1.len(), 0.0001)) / 3.0)
         for j in 1..m {
             let u = j.to_f32() / m.to_f32()
-            o.push(S { p: cubic(e.p, e.p.add(h0), s.p.sub(h1), s.p, u), w: mixf(e.w, s.w, u), f: mixf(e.f, s.f, u), t: e.t.mix(s.t, u), v: mixf(e.v, s.v, u) })
+            o.push(S { p: cubic(e.p, e.p.add(h0), s.p.sub(h1), s.p, u), w: mixf(e.w, s.w, u), f: mixf(e.f, s.f, u), t: e.t.mix(s.t, u), v: mixf(e.v, s.v, u), k: e.k.mix(s.k, u) })
         }
     }
     o.push(s)

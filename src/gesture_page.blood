@@ -1,0 +1,154 @@
+/// The page "Pen and gestures": what fingers do besides drawing, what the buttons of the pen are for, and on which side the round button is. Short on purpose:
+/// every row is one thing the hand does, so no two of them can get in each other's way.
+namespace drawslop
+
+/// What a job is being chosen for: 0 to 3 as in Gest.job, from 10 on a place in the quick menu.
+const PEN_ROWS: [str; 4] = ["Side button", "Second button", "Double tap", "Squeeze"]
+
+/// Whether the pens of this system have such a thing and tell of it. An Apple Pencil has no buttons, other pens have nothing else.
+fn pen_has(sys: u64, k: u64) -> bool {
+    match k {
+        0 => sys != ON_IPAD
+        1 => sys == ON_LINUX || sys == ON_ANDROID
+        _ => sys == ON_IPAD
+    }
+}
+/// What is written behind a row.
+fn App.pen_says(a: App, k: u64) -> str {
+    let n = a.gst.job(k)
+    if n == 0 { "As on this iPad" } else { job_name(n) }
+}
+pub fn App.gestures_window(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.gest_for is .Some(k) { return a.job_window(k) }
+    let d = a.dpi
+    let t = a.theme()
+    let sys = system_of(a.data)
+    let w = fmin(360.0 * d, a.w - 20.0 * d)
+    let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
+    let touch = sys != ON_MAC
+    let pens: u64 = 0
+    for k in 0..4u64 { if pen_has(sys, k) { pens += 1 } }
+    let h = 50.0 + (if touch { 188.0 } else { 0.0 }) + 44.0 + 42.0 * (pens + 1).to_f32() + 96.0
+    let y = a.tall_panel(x, a.top() + 8.0 * d, w, h * d)
+    let ix = x + 20.0 * d
+    let iw = w - 40.0 * d
+    a.text(2, ix, y + 28.0 * d, "Pen and gestures", t.ink)
+    let q = y + 50.0 * d
+    if touch {
+        a.text(1, ix, q + 14.0 * d, "Fingers", t.dim)
+        let g = a.gst.clone()
+        if a.switch(625001, ix, q + 32.0 * d, iw, "Tap with two to undo, three to redo", g.taps) { a.gst.taps = !g.taps }
+        // Without the tap there is nothing to go on with.
+        if g.taps && a.switch(625002, ix, q + 68.0 * d, iw, "Hold them to go on", g.again) { a.gst.again = !g.again }
+        if !g.taps { a.text(0, ix, q + 83.0 * d, "Hold them to go on", t.ink.fade(0.35)) }
+        if a.switch(625003, ix, q + 104.0 * d, iw, "Hold one to take a colour", g.pick) { a.gst.pick = !g.pick }
+        if a.switch(625004, ix, q + 140.0 * d, iw, "Quick pinch shows the whole page", g.fit) { a.gst.fit = !g.fit }
+        if g.taps != a.gst.taps || g.again != a.gst.again || g.pick != a.gst.pick || g.fit != a.gst.fit { a.gest_keep() }
+        q += 188.0 * d
+    }
+    a.text(1, ix, q + 14.0 * d, "Pen", t.dim)
+    q += 34.0 * d
+    for k in 0..4u64 { if pen_has(sys, k) {
+        if a.pen_choice(625010 + k, ix, q, iw, PEN_ROWS[k], a.pen_says(k)) { a.gest_for = .Some(k) }
+        q += 42.0 * d
+    } }
+    if a.pen_choice(625014, ix, q, iw, "Quick menu", "Show") {
+        a.pop = .None
+        a.hover = false
+        return a.quick_open()
+    }
+    q += 42.0 * d
+    q += 10.0 * d
+    a.text(1, ix, q + 14.0 * d, "The round button", t.dim)
+    let bw = (iw - 8.0 * d) * 0.5
+    for i in 0..2u64 { if a.btn(625005 + i, ix + i.to_f32() * (bw + 8.0 * d), q + 32.0 * d, bw, 36.0 * d, ["Left", "Right"][i], a.gst.right == (i == 1)) {
+        a.gst.right = i == 1
+        a.gest_keep()
+    } }
+}
+/// A row with a name, what is chosen, and an arrow: a tap opens the choice.
+fn App.pen_choice(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, now: str) -> bool {
+    let d = a.dpi
+    let t = a.theme()
+    let h = 36.0 * d
+    a.box(x, y, w, h, 8.0 * d, if a.over(x, y, w, h) { t.field.mix(t.ink, 0.12) } else { t.field })
+    a.text(0, x + 12.0 * d, y + h * 0.5, s, t.ink)
+    let v = a.fitted(1, now, w - a.text_w(0, s) - 56.0 * d)
+    a.text(1, x + w - 32.0 * d - a.text_w(1, v), y + h * 0.5, v, t.ink)
+    a.icon(I_NEXT, x + w - 17.0 * d, y + h * 0.5, 14.0 * d, t.dim)
+    let hit = a.tap(id, x, y, w, h)
+    a.reads(id, s)
+    hit
+}
+/// All jobs, to choose one from.
+fn App.job_window(mut a: App, k: u64) needs { std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(360.0 * d, a.w - 20.0 * d)
+    let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
+    let now = if k >= 10 { a.gst.quick_job(k - 10) } else { a.gst.job(k) }
+    // What the iPad says comes first, and only a tap or a squeeze has that.
+    let list: Vec<u64> = if k == 2 || k == 3 { [0] } else { [] }
+    for n in JOBS { if k < 10 || n != JOB_QUICK { list.push(n) } }
+    if k < 10 { list.push(JOB_NONE) }
+    let rows = (list.len() + 1) / 2
+    let y = a.tall_panel(x, a.top() + 8.0 * d, w, (72.0 + 40.0 * rows.to_f32()) * d)
+    if a.icon_btn(625000, I_BACKWARD, x + 30.0 * d, y + 30.0 * d, 44.0 * d, false, true) {
+        a.gest_for = .None
+        return
+    }
+    a.text(2, x + 58.0 * d, y + 30.0 * d, if k >= 10 { "Quick menu" } else { PEN_ROWS[k] }, t.ink)
+    let bw = (w - 44.0 * d) * 0.5
+    for i in 0..list.len() {
+        let n = list[i]
+        let cx = x + 18.0 * d + (i / rows).to_f32() * (bw + 8.0 * d)
+        if a.btn(625100 + i, cx, y + 58.0 * d + (i % rows).to_f32() * 40.0 * d, bw, 35.0 * d, if n == 0 { "As on this iPad" } else { job_name(n) }, n == now) {
+            if k >= 10 {
+                a.gst.put_quick(k - 10, n)
+                a.pop = .None
+                a.say("In the quick menu now: ${job_name(n)}")
+            } else { a.gst.put_job(k, n) }
+            a.gest_keep()
+            a.gest_for = .None
+            return
+        }
+    }
+}
+/// What the side button of the pen does to a press: 0 when it is not held, or has nothing to do.
+pub fn App.side_job(a: App, flags: u32) -> u64 {
+    if (flags & 2) == 0 { return 0 }
+    let n = if (flags & 512) != 0 { a.gst.side2 } else { a.gst.side }
+    if n == JOB_NONE { 0 } else { n }
+}
+/// Does what the button of the pen is for, when that is no drawing. A pen that opened the quick menu slides on to one of its buttons.
+fn App.side_run(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.side_due == 0 { return }
+    let n = std.mem.replace(mut a.side_due, 0)
+    a.do_job(n)
+    if a.quick.on {
+        a.quick.hand = .Some((e.dev, e.id))
+        a.quick.slid = true
+    }
+}
+/// What the page and the quick menu are, in words.
+fn gesture_words(id: u64, label: str) -> (str, str) {
+    match id {
+        625000 => said("Back", "Goes back to the page before this one.")
+        625001 => said("", "A tap with two fingers takes back the last thing you did, and one with three puts it back again.")
+        625002 => said("", "Keep two fingers still and undo goes on, step by step, until you lift them. With three it is redo.")
+        625003 => said("", "Keep one finger still until a ring comes, slide to a colour and lift.")
+        625004 => said("", "Pinch fast to see the whole page. Spread your fingers fast to go back to where you were.")
+        625005 => said("", "Puts the round button that erases at the left.")
+        625006 => said("", "Puts the round button that erases at the right, handy when you draw with your left hand.")
+        625010 | 625011 => said("", "Choose what happens when you draw or tap with this button of the pen held down.")
+        625012 => said("", "Choose what two quick taps on the side of the Apple Pencil do.")
+        625013 => said("", "Choose what a squeeze of the Apple Pencil Pro does.")
+        625014 => said("", "Shows the six round buttons that come around your pen. Tap one to use it, or hold it to choose another job for it. A button of the pen, a squeeze or a key opens them.")
+        625020 => said("", "What fingers and the buttons of your pen do.")
+        625300 => said("Free shape", "Draw any outline with the pen or a finger: it closes by itself and is filled.")
+        625200 => said("Lock or unlock", "Keeps this layer as it is. Tap it again to unlock it.")
+        625201 => said("Copy", "Makes a copy of this layer, above it.")
+        625202 => said("Delete", "Throws this layer away. Undo brings it back.")
+        _ => if id >= 625100 && id < 625200 { said("", "Does this from now on: $label.") } else { said("", "") }
+    }
+}

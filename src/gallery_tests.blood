@@ -1,0 +1,252 @@
+namespace drawslop
+
+/// The home page with these drawings on it, each with one stroke more than the one before.
+fn shelf_with(name: str, names: [str]) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = desk_of(name)
+    a.w = 1200.0
+    a.h = 800.0
+    a.now = 10000.0
+    a.presets = presets()
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    for i in 0..names.len() {
+        for k in 0..=i { daub(mut a, 20.0 + k.to_f32() * 15.0) }
+        a.kept_as = names[i].clone()
+        let _ = a.set_aside()
+        a.start_new()
+    }
+    a.go_home()
+    a.build_ui()
+    a
+}
+fn shown_names(a: App) -> str {
+    let o = std.bytes.Bytes.new()
+    for c in a.home.cards { o.push_str("${c.name};") }
+    o.to_str() ?? ""
+}
+fn all_names(a: App, bin: bool) -> str needs { std.sys.Fs } {
+    let v = a.names_in(bin)
+    v.sort_by { x, y => if x < y { Ordering.Less } else { if x == y { Ordering.Equal } else { Ordering.Greater } } }
+    let o = std.bytes.Bytes.new()
+    for n in v { o.push_str("$n;") }
+    o.to_str() ?? ""
+}
+/// Taps whatever has this number, found by asking what lies where.
+fn tap_id(mut a: App, id: u64) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.hover = true
+    let y: f32 = 6.0
+    while y < a.h {
+        let x: f32 = 6.0
+        while x < a.w {
+            a.mouse = pt(x, y)
+            a.build_ui()
+            if a.tell.id == id {
+                let b = a.tell.box
+                for kind in [1u32, 3u32] {
+                    a.now += 60.0
+                    let _ = a.event(Ev { kind: kind, x: b.x + b.w * 0.5, y: b.y + b.h * 0.5, id: 3 })
+                    a.build_ui()
+                    a.press = false
+                    a.rel = false
+                }
+                a.hot = 0
+                a.build_ui()
+                return true
+            }
+            x += 14.0
+        }
+        y += 14.0
+    }
+    false
+}
+fn type_word(mut a: App, s: str) needs { Host, std.sys.Fs, std.tasks.Tasks } { for c in letters(s) { let _ = a.event(Ev { kind: 13, key: c }) } }
+
+test "names are put in order as a person does" {
+    assert name_first("Drawing 9", "Drawing 10") && !name_first("Drawing 10", "Drawing 9") && name_first("apple", "Banana") && name_first("Sea", "Sea 2")
+    assert name_first("a 007", "a 8") && name_first("a", "b") && !name_first("b", "a") && !name_first("x", "x")
+    // One of two that differ only in capitals or in noughts always comes first, whichever way round they are asked.
+    assert name_first("Sea", "sea") != name_first("sea", "Sea") && name_first("a 01", "a 1") != name_first("a 1", "a 01")
+    assert name_has("Łąka w lesie", "laka") && name_has("Sunny Sea", " SEA ") && !name_has("Sunny Sea", "moon") && name_has("anything", "  ") && !name_has("Sea", "?")
+}
+test "looking for a drawing and the order change no file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("find", ["Sea 10", "Harbour", "Sea 9", "Łąka"])
+        let was = all_names(a, false)
+        assert a.home.cards.len() == 4
+        let _ = a.event(Ev { kind: 5, key: 'F', flags: 8 })
+        assert a.home.finding && a.typing
+        type_word(mut a, "se")
+        assert a.home.cards.len() == 2
+        a.sort_as(BY_NAME)
+        assert shown_names(a) == "Sea 9;Sea 10;"
+        let _ = a.event(Ev { kind: 13, key: 8 })
+        let _ = a.event(Ev { kind: 13, key: 8 })
+        assert a.home.cards.len() == 4
+        type_word(mut a, "laka")
+        assert shown_names(a) == "Łąka;"
+        type_word(mut a, "q")
+        a.build_ui()
+        assert a.home.cards.len() == 0
+        // Escape: the field, then the search, then the page itself.
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert !a.typing && a.home.finding
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert !a.home.finding && a.home.on && shown_names(a) == "Harbour;Sea 9;Sea 10;Łąka;"
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert !a.home.on && all_names(a, false) == was
+        // The order is kept.
+        let b = App { data: a.data.clone() }
+        assert b.gallery().sort == BY_NAME
+    }
+}
+test "many drawings go to the bin at once, the open one too, and all come back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let names: Vec<str> = []
+        for i in 0..50u64 { names.push("Leaf $i") }
+        let a = desk_of("fifty")
+        for n in names {
+            let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+            let _ = try std.sys.write_text("${a.data}/Drawings/$n.slop", "$n")
+        }
+        daub(mut a, 20.0)
+        a.kept_as = "Open"
+        a.go_home()
+        daub(mut a, 40.0)
+        names.push("Open")
+        assert a.bin_all(names) == 51 && a.is_empty() && a.kept_as.is_empty()
+        assert a.names_in(false).len() == 0 && a.names_in(true).len() == 51 && a.ties().gone.len() == 51
+        assert a.unbin_all(names).len() == 51 && a.names_in(true).len() == 0 && a.ties().gone.len() == 0
+        for n in names { if n != "Open" { assert ((try std.sys.Fs.read_text(a.file_of(n, false))).ok() ?? "") == n } }
+        // With its latest strokes.
+        a.leave_home()
+        a.open_past("Open")
+        assert strokes(a) == 2
+    }
+}
+test "choosing by hand: some are deleted, the rest stays, and Escape lets go of them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("choose", ["A", "B", "C"])
+        a.sort_as(BY_NAME)
+        assert tap_id(mut a, G_SELECT) && a.home.choose
+        // Without anything chosen the buttons do nothing.
+        assert tap_id(mut a, G_LOW + 1) && a.home.asks == 0
+        assert tap_id(mut a, 6000) && tap_id(mut a, 6002) && tap_id(mut a, 6004) && tap_id(mut a, 6002)
+        assert a.home.picked.len() == 2 && a.home.on
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert !a.home.choose && a.home.picked.len() == 0 && a.home.on
+        assert tap_id(mut a, G_SELECT) && tap_id(mut a, 6000) && tap_id(mut a, 6004) && tap_id(mut a, G_LOW + 1)
+        assert a.home.asks == ASK_MANY
+        // The first answer keeps them.
+        assert tap_id(mut a, G_SURE + 1) && a.home.asks == 0 && all_names(a, false) == "A;B;C;" && a.home.picked.len() == 2
+        assert tap_id(mut a, G_LOW + 1) && tap_id(mut a, G_SURE + 2)
+        assert all_names(a, false) == "B;" && all_names(a, true) == "A;C;" && !a.home.choose && shown_names(a) == "B;"
+        // In the bin: one back, and the other for good, after a question.
+        a.show_bin(true)
+        assert tap_id(mut a, G_SELECT) && tap_id(mut a, 6000) && tap_id(mut a, G_LOW + 4)
+        assert a.names_in(false).len() == 2 && a.names_in(true).len() == 1
+        assert tap_id(mut a, G_EMPTY) && a.home.asks == ASK_EMPTY && a.names_in(true).len() == 1
+        assert tap_id(mut a, G_SURE + 2) && a.names_in(true).len() == 0 && a.names_in(false).len() == 2 && a.ties().gone.len() == 0
+    }
+}
+test "several are copied, one in every frame, each to a name of its own" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("twins", ["A", "B", "A copy"])
+        let _ = a.event(Ev { kind: 5, key: 'A', flags: 8 })
+        assert a.home.choose && a.home.picked.len() == 3 && tap_id(mut a, G_LOW)
+        for _ in 0..5u64 { a.build_ui() }
+        assert a.home.twins.len() == 0 && a.names_in(false).len() == 6 && a.toast == "3 drawings copied"
+        a.leave_home()
+        for q in [("A", 1u64), ("B", 2), ("A copy", 3)] {
+            a.open_past(q.0)
+            assert strokes(a) == q.1
+        }
+        let sum: u64 = 0
+        for n in a.names_in(false) {
+            a.open_past(n)
+            sum += strokes(a)
+        }
+        assert sum == 12
+    }
+}
+test "with a full disk nothing is lost: copying stops, deleting and putting back still work" {
+    provide { Host, std.sim.SimDisk, std.sys.SimFs, std.tasks.PoolTasks } {
+        let a = shelf_with("fulldisk", ["A", "B", "C"])
+        a.sort_as(BY_NAME)
+        let was: Vec<str> = []
+        for n in ["A", "B", "C"] { was.push((try std.sys.Fs.read_text(a.file_of(n, false))).ok() ?? "") }
+        assert was[2].len() > 100
+        // From here on not one byte more fits.
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1 })
+        let _ = a.event(Ev { kind: 5, key: 'A', flags: 8 })
+        assert tap_id(mut a, G_LOW)
+        for _ in 0..5u64 { a.build_ui() }
+        assert a.home.twins.len() == 0 && a.toast.starts_with("0 of 3 copied") && a.toast.contains("space")
+        assert all_names(a, false) == "A;B;C;"
+        assert !a.keep_gallery(Gallery { sort: BY_HAND }) && a.gallery().sort == BY_NAME
+        assert a.bin_all(["A", "B"]) == 2 && all_names(a, true) == "A;B;"
+        assert a.unbin_all(["A", "B"]).len() == 2
+        for i in 0..3u64 { assert ((try std.sys.Fs.read_text(a.file_of(["A", "B", "C"][i], false))).ok() ?? "") == was[i] }
+        // The open drawing has strokes the disk does not have: it is not deleted without them.
+        a.leave_home()
+        a.open_past("C")
+        daub(mut a, 90.0)
+        let n = strokes(a)
+        assert a.bin_all(["B", "C"]) == 1 && a.kept_as == "C" && strokes(a) == n && all_names(a, false) == "A;C;"
+    }
+}
+test "drawings with the same name, also but for capitals, never take each other's place in the bin" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("clash", ["Sea"])
+        assert a.bin_past("Sea")
+        for i in 0..3u64 {
+            let _ = try std.sys.write_text(a.file_of("Sea", false), "sea $i")
+            let _ = try std.sys.write_text(a.file_of("sea", false), "small $i")
+            assert a.bin_all(["Sea", "sea", "not there"]) == 2
+        }
+        assert a.names_in(true).len() == 7
+        let v = a.names_in(true)
+        assert a.unbin_all(v).len() == 7 && a.names_in(false).len() == 7 && a.names_in(true).len() == 0
+        let told: Vec<str> = []
+        for n in a.names_in(false) {
+            let t = (try std.sys.Fs.read_text(a.file_of(n, false))).ok() ?? ""
+            assert !told.contains(t)
+            told.push(t)
+        }
+    }
+}
+test "one that can not be removed for good stays in the list with its days" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("stuck", ["A", "B"])
+        assert a.bin_all(["A", "B"]) == 2
+        // A folder with something in it where the file was: that can't be removed as a file.
+        let _ = try std.sys.Fs.remove(a.file_of("A", true))
+        let _ = try std.sys.Fs.make_dir_all("${a.file_of("A", true)}/in it")
+        assert a.gone_for_good(["A", "B", ""]) == 1 && there(a.file_of("A", true)) && !there(a.file_of("B", true))
+        assert a.ties().gone.len() == 1 && a.ties().gone[0].name == "A"
+    }
+}
+test "on every size of window all buttons of the home page are in sight and have words" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("narrow", ["A", "B"])
+        for w in [320.0f32, 507.0, 700.0, 810.0, 1200.0] {
+            a.w = w
+            a.h = 380.0
+            a.build_ui()
+            if w > 690.0 { assert tap_id(mut a, G_SELECT) && a.home.choose } else {
+                assert tap_id(mut a, G_MENU) && a.home.more
+                assert tap_id(mut a, G_ROWS + 1) && a.home.choose && !a.home.more
+            }
+            a.home.picked = ["A", "B"]
+            assert tap_id(mut a, G_LOW + 1) && a.home.asks == ASK_MANY
+            a.home.asks = 0
+            assert tap_id(mut a, G_DONE) && !a.home.choose && a.home.on
+            if w < 800.0 {
+                assert tap_id(mut a, G_MENU) && tap_id(mut a, G_ROWS + 5) && a.home.bin
+                a.show_bin(false)
+            }
+        }
+        for id in [G_MENU, G_FIND, G_SELECT, G_DONE, G_ALL, G_FIELD, G_CLEAR, G_EMPTY] { assert !explain(id, "x", .Brush).1.is_empty() }
+        for id in [G_MENU, G_FIND, G_DONE, G_CLEAR] { assert !explain(id, "", .Brush).0.is_empty() }
+    }
+}

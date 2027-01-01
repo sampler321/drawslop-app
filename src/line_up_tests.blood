@@ -1,0 +1,206 @@
+/// What is selected in line with each other or with the page, see line_up.blood.
+namespace drawslop
+
+fn lined_up_room() -> App needs { Host } {
+    let a = App { w: 1280.0, h: 800.0, dpi: 1.0 }
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.doc.w = 1000.0
+    a.doc.h = 600.0
+    a.tool = .Select
+    a.fit_view()
+    a
+}
+fn lined_block(mut a: App, x: f32, y: f32, w: f32, h: f32) -> u64 needs { Host, std.tasks.Tasks } {
+    a.add(Shape { paths: [poly_path([pt(x, y), pt(x + w, y), pt(x + w, y + h), pt(x, y + h)])], fill: true, stroke: false })
+}
+fn is_at(a: App, k: u64, x: f32, y: f32) -> bool { a.pool[a.sel[k]].lo.dist(pt(x, y)) < 0.02 }
+fn click(mut a: App, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for kind in [1u32, 3u32] {
+        let _ = a.event(Ev { kind: kind, x: x, y: y, p: 0.5, id: 1 })
+        a.build_ui()
+        a.press = false
+        a.rel = false
+    }
+    a.hot = 0
+    a.build_ui()
+}
+/// Where a control is, found by asking what lies where.
+fn find_control(mut a: App, id: u64) -> P needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let y = a.top() + 10.0
+    a.hover = true
+    while y < a.h {
+        let x: f32 = 10.0
+        while x < a.w {
+            a.mouse = pt(x, y)
+            a.build_ui()
+            if a.tell.id == id { return pt(x + 8.0, y + 6.0) }
+            x += 24.0
+        }
+        y += 14.0
+    }
+    pt(-1.0, -1.0)
+}
+test "six ways to line up, each one step to undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // Where the two blocks begin after each.
+        let want: [(P, P); 6] = [(pt(100.0, 50.0), pt(100.0, 200.0)), (pt(180.0, 50.0), pt(150.0, 200.0)), (pt(260.0, 50.0), pt(200.0, 200.0)), (pt(100.0, 50.0), pt(200.0, 50.0)), (pt(100.0, 145.0), pt(200.0, 125.0)), (pt(100.0, 240.0), pt(200.0, 200.0))]
+        for how in 0..6u64 {
+            let a = lined_up_room()
+            let p = lined_block(mut a, 100.0, 50.0, 40.0, 20.0)
+            let q = lined_block(mut a, 200.0, 200.0, 100.0, 60.0)
+            a.sel = [p, q]
+            let n = a.undo.len()
+            a.line_up(how)
+            assert a.undo.len() == n + 1 && a.sel.len() == 2
+            assert is_at(a, 0, want[how].0.x, want[how].0.y) && is_at(a, 1, want[how].1.x, want[how].1.y)
+            // Again: nothing to do, and no step for it.
+            a.line_up(how)
+            assert a.undo.len() == n + 1
+            a.do_undo()
+            a.sel = a.doc.layers[0].items.clone()
+            assert is_at(a, 0, 100.0, 50.0) && is_at(a, 1, 200.0, 200.0)
+        }
+    }
+}
+test "the space between three things becomes the same, whatever the order they were picked in" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = lined_block(mut a, 100.0, 10.0, 40.0, 20.0)
+        let q = lined_block(mut a, 160.0, 90.0, 100.0, 20.0)
+        let r = lined_block(mut a, 400.0, 300.0, 60.0, 20.0)
+        a.sel = [r, p]
+        let n = a.undo.len()
+        a.line_up(SPACE_ACROSS)
+        assert a.undo.len() == n
+        a.sel = [r, p, q]
+        a.line_up(SPACE_ACROSS)
+        assert a.undo.len() == n + 1
+        // 260 is free between 140 and 400, less the 100 of the middle one: 80 on both sides.
+        assert is_at(a, 0, 400.0, 300.0) && is_at(a, 1, 100.0, 10.0) && is_at(a, 2, 220.0, 90.0)
+        a.line_up(SPACE_DOWN)
+        assert is_at(a, 2, 220.0, 155.0) && is_at(a, 1, 100.0, 10.0)
+        // To the page: from edge to edge.
+        a.lined.page = true
+        a.line_up(SPACE_ACROSS)
+        assert is_at(a, 1, 0.0, 10.0) && is_at(a, 0, 940.0, 300.0) && is_at(a, 2, 440.0, 155.0)
+    }
+}
+test "to the page works for one thing, also on a canvas that does not begin at nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        a.doc.x = -50.0
+        let p = lined_block(mut a, 100.0, 50.0, 40.0, 20.0)
+        a.sel = [p]
+        let n = a.undo.len()
+        a.line_up(LINE_LEFT)
+        assert a.undo.len() == n
+        a.lined.page = true
+        a.line_up(LINE_LEFT)
+        assert is_at(a, 0, -50.0, 50.0)
+        a.line_up(1)
+        a.line_up(4)
+        assert is_at(a, 0, 430.0, 290.0)
+        a.line_up(LINE_RIGHT)
+        a.line_up(5)
+        assert is_at(a, 0, 910.0, 580.0)
+    }
+}
+test "a group is one thing, and inside it every line is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = lined_block(mut a, 100.0, 50.0, 40.0, 20.0)
+        let q = lined_block(mut a, 200.0, 50.0, 40.0, 20.0)
+        let r = lined_block(mut a, 400.0, 300.0, 40.0, 20.0)
+        a.sel = [p, q]
+        a.group_sel()
+        let g = a.doc.layers[0].groups[0].id
+        a.sel = [p, q, r]
+        assert a.line_things().len() == 2
+        a.line_up(LINE_LEFT)
+        assert is_at(a, 0, 100.0, 50.0) && is_at(a, 1, 200.0, 50.0) && is_at(a, 2, 100.0, 300.0)
+        assert a.doc.layers[0].groups.len() == 1 && a.doc.layers[0].groups[0].items == [a.sel[0], a.sel[1]]
+        a.sel = [a.sel[0], a.sel[1]]
+        a.within = .Some(g)
+        a.line_up(LINE_LEFT)
+        assert is_at(a, 0, 100.0, 50.0) && is_at(a, 1, 100.0, 50.0)
+    }
+}
+test "strokes line up by their paint, and an eraser goes along with what it took from" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let thin = a.add(Shape { paths: [poly_path([pt(100.0, 100.0), pt(200.0, 100.0)])], brush: Brush { size: 4.0 } })
+        let fat = a.add(Shape { paths: [poly_path([pt(300.0, 200.0), pt(400.0, 200.0)])], brush: Brush { size: 60.0 } })
+        let rub = a.add(Shape { paths: [poly_path([pt(340.0, 180.0), pt(350.0, 220.0)])], brush: Brush { size: 10.0, mode: MODE_DAB, dab: Dab { tool: 3 } } })
+        assert erases(a.pool[rub].sh)
+        let hole = a.pool[rub].lo.sub(a.pool[fat].lo)
+        a.sel = [thin, fat, rub]
+        assert a.line_boxes().len() == 2
+        a.line_up(LINE_LEFT)
+        assert near(a.pool[a.sel[0]].lo.x, a.pool[a.sel[1]].lo.x, 0.02)
+        assert a.pool[a.sel[2]].lo.sub(a.pool[a.sel[1]].lo).dist(hole) < 0.02
+    }
+}
+test "nothing moves when some of it is locked or hidden" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for k in 0..3u64 {
+        let a = lined_up_room()
+        let p = lined_block(mut a, 100.0, 50.0, 40.0, 20.0)
+        let q = lined_block(mut a, 200.0, 200.0, 100.0, 60.0)
+        if k == 2 { a.doc.layers[0].groups.push(Group { id: 1, name: "One", items: [q], lock: true }) }
+        a.sel = [p, q]
+        if k == 0 { a.doc.layers[0].locked = true }
+        if k == 1 { a.doc.layers[0].visible = false }
+        let n = a.undo.len()
+        a.line_up(LINE_LEFT)
+        assert a.undo.len() == n && is_at(a, 0, 100.0, 50.0) && is_at(a, 1, 200.0, 200.0)
+    } }
+}
+test "things on different layers line up and stay on their layers" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = lined_up_room()
+        let p = lined_block(mut a, 100.0, 50.0, 40.0, 20.0)
+        a.new_layer("Two")
+        let q = lined_block(mut a, 200.0, 200.0, 100.0, 60.0)
+        a.sel = [p, q]
+        let n = a.undo.len()
+        a.line_up(3)
+        assert a.undo.len() == n + 1 && is_at(a, 1, 200.0, 50.0)
+        assert a.doc.layers[0].items == [a.sel[0]] && a.doc.layers[1].items == [a.sel[1]]
+    }
+}
+test "the button opens the panel, its buttons work, and the panel lies over nothing else" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for s in [pt(1280.0, 800.0), pt(1024.0, 768.0), pt(768.0, 1024.0)] {
+        let a = lined_up_room()
+        a.w = s.x
+        a.h = s.y
+        a.fit_view()
+        let p = lined_block(mut a, 100.0, 50.0, 40.0, 20.0)
+        let q = lined_block(mut a, 200.0, 200.0, 100.0, 60.0)
+        a.sel = [p, q]
+        a.build_ui()
+        a.build_ui()
+        let b = find_control(mut a, 916)
+        assert b.x > 0.0
+        click(mut a, b.x, b.y)
+        assert a.lined.ask
+        let z = a.lids_new[a.lids_new.len() - 1].z
+        for k in 0..a.lids_new.len() - 1 {
+            let o = a.lids_new[k].z
+            assert o.x + o.w <= z.x || z.x + z.w <= o.x || o.y + o.h <= z.y || z.y + z.h <= o.y
+        }
+        let l = find_control(mut a, 3840)
+        click(mut a, l.x, l.y)
+        assert is_at(a, 1, 100.0, 200.0)
+        // In the mirrored view the button on the left still means left as it is seen.
+        a.mirror_view()
+        a.do_undo()
+        a.sel = a.doc.layers[0].items.clone()
+        a.lined.ask = true
+        a.build_ui()
+        let m = find_control(mut a, 3840)
+        click(mut a, m.x, m.y)
+        assert near(a.pool[a.sel[0]].hi.x, a.pool[a.sel[1]].hi.x, 0.02) && is_at(a, 1, 200.0, 200.0)
+    } }
+}
