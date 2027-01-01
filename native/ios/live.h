@@ -5,13 +5,13 @@ static bool runsOnly(const DsDraw*d,size_t k,size_t b){
 #if TARGET_OS_SIMULATOR
  return false;
 #endif
- size_t mask=~(size_t)0;bool any=false;for(size_t q=k;q<b;q++){if(d[q].kind==8){if(mask!=~(size_t)0&&(d[q].start!=d[mask].start||d[q].count!=d[mask].count||d[q].ver!=d[mask].ver))return false;mask=q;continue;}if((d[q].kind!=4&&d[q].kind!=5&&d[q].kind!=0&&d[q].kind!=3)||(d[q].count&&!runOf(d[q])))return false;if((d[q].kind==0||d[q].kind==3)&&(d[q].kind!=d[b-1].kind||(d[q].more&2)))return false;if(d[q].more!=d[k+(d[k].kind==8)].more)return false;any=true;}return any;}
+ size_t mask=~(size_t)0;bool any=false;for(size_t q=k;q<b;q++){if(d[q].kind==GROUND){/* lines and stamps that mix with what is under them */if(q!=k||(d[b-1].kind!=0&&d[b-1].kind!=3))return false;continue;}if(d[q].kind==8){if(mask!=~(size_t)0&&(d[q].start!=d[mask].start||d[q].count!=d[mask].count||d[q].ver!=d[mask].ver))return false;mask=q;continue;}if((d[q].kind!=4&&d[q].kind!=5&&d[q].kind!=0&&d[q].kind!=3)||(d[q].count&&!runOf(d[q])))return false;if((d[q].kind==0||d[q].kind==3)&&(d[q].kind!=d[b-1].kind||(d[q].more&2)))return false;if(d[q].more!=d[k+(d[k].kind==8||d[k].kind==GROUND)].more)return false;any=true;}return any;}
 /// Boxes that touch become one: what lies in two of them would be painted twice.
 static void apart(std::vector<Box>&v){for(bool more=true;more;){more=false;for(size_t i=0;i<v.size()&&!more;i++)for(size_t j=i+1;j<v.size();j++)if(!meet(v[i],v[j]).empty()){v[i]=join(v[i],v[j]);v.erase(v.begin()+j);more=true;break;}}}
 static Box farOf(const std::vector<Box>&v){Box o={0,0,0,0};for(const Box&b:v)o=join(o,b);return o;}
 static struct{uint64_t at=0;int t=-1;bool over=false;size_t n=0;uint32_t gen=0;float m[6];}lvWas; // what s.live shows, and since which frame
 /// Lines and stamps: they are triangles, drawn anew where something changed. Of a ribbon the newest part goes first, what is drawn first stays.
-static bool lineRuns(Set&s,const Con&c,const DsFrame&f,const DsDraw*d,size_t k,size_t b,int t,bool over,bool whole,std::vector<Box>&bits){const float*m=f.m;Box scr={0,0,s.w,s.h};const LState&z=s.ls[t];
+static bool lineRuns(Set&s,const Con&c,const DsFrame&f,const DsDraw*d,size_t k,size_t b,int t,bool over,bool whole,std::vector<Box>&bits){const float*m=f.m;const uint32_t how=d[k].kind==GROUND?d[k].ver:0;if(d[k].kind==GROUND)k++;Box scr={0,0,s.w,s.h};const LState&z=s.ls[t];
  auto onto_=[&](const Spot&p){Box q;return p.c>=p.a&&worldBox(m,p.a,p.b,p.c,p.d,0,s,q)?meet(grown(q,3),scr):Box{0,0,0,0};};
  for(size_t q=k;q<b;q++){if(!d[q].count)continue;Run&r=*runOf(d[q]);size_t n=d[q].count;uint64_t look=hash(&rows()[d[q].row&0x3fffffff],sizeof(DsShape)*7,tileGen);if(look!=r.look){r.look=look;whole=true;}
   Spot now=r.tail,end;size_t a=std::min(r.same,n);now.add(r.v.data()+a,n-a);r.same=n;end.add(r.v.data()+r.sure,n-r.sure);r.tail=end;Box q_=onto_(now);if(!q_.empty())bits.push_back(q_);
@@ -25,7 +25,7 @@ static bool lineRuns(Set&s,const Con&c,const DsFrame&f,const DsDraw*d,size_t k,s
    size_t at=0;id<MTLBuffer>vb=lend(v.data(),v.size(),at);[e setVertexBuffer:vb offset:at*sizeof(DsVtx)atIndex:0];[e setScissorRect:rect(bit)];[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:v.size()];}}
  [e endEncoding];
  float wk[16]={1};wk[3]=memcmp(z.m,f.m,24)?s.mip[t]?2:1:0;warp(z.m,f.m,wk+4);bool zap=clears(d[b-1]);e=onto(s.live,!whole,far);
- for(const Box&q:bits){[e setScissorRect:rect(q)];if(over){[e setFragmentBytes:wk length:64 atIndex:2];[e setFragmentTexture:s.ly[t]atIndex:0];quad(e,pWarp[0]);}else quad(e,pZero);[e setFragmentTexture:s.tmp atIndex:0];quad(e,zap?pZap:d[b-1].more&1?pAtop:pOver);}
+ for(const Box&q:bits){[e setScissorRect:rect(q)];if(over){[e setFragmentBytes:wk length:64 atIndex:2];[e setFragmentTexture:s.ly[t]atIndex:0];quad(e,pWarp[0]);}else quad(e,pZero);[e setFragmentTexture:s.tmp atIndex:0];if(how){const float w[16]={1,(float)how};[e setFragmentBytes:w length:64 atIndex:2];quad(e,pMixed);}else quad(e,zap?pZap:d[b-1].more&1?pAtop:pOver);}
  [e endEncoding];return true;}
 #include "turns.h"
 /// The ordinary way to paint what is under the pen, for what liveRuns() can't: lines and stamps that came as runs get their corners back in one row first, as when they stay in an area.

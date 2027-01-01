@@ -385,7 +385,7 @@ pub fn dab_share(b: Brush, e: R) -> f32 {
     let d = b.dab
     let w = d.main.size
     let f = if e.f < 0.0 { 1.0 } else { clampf(e.f, 0.0, 1.0) }
-    let .Some(p) = d.ps else { return fmax(w * (1.0 + d.t_size * clampf((e.t.len() - 0.3) / 0.6, 0.0, 1.0) * 3.0), 0.02) }
+    let .Some(p) = d.ps else { return fmax(w * (1.0 + d.t_size * b.flat(e.t) * 3.0) * b.size_steered(e), 0.02) }
     let ctl = match p.size.c {
         0 => 1.0
         2 | 3 => if p.own { 1.0 } else { mixf(p.size.min, 1.0, f) }
@@ -399,6 +399,11 @@ pub fn ink_rings(s: Shape) -> Vec<Vec<P>> { ink_rings_wide(s, 0.0) }
 pub fn ink_rings_wide(s: Shape, more: f32) -> Vec<Vec<P>> { ink_rings_by(s, more, 0.03, 8) }
 /// The same, as coarse as is asked for.
 pub fn ink_rings_by(s: Shape, more: f32, tol: f32, steps: u64) -> Vec<Vec<P>> {
+    if s.brush.lined() is .Some(l) {
+        let v: Vec<Vec<P>> = []
+        for q in s.paths { for r in lined_rings(q, s.brush, l, more, tol, steps) { v.push(r.clone()) } }
+        return resolve(v)
+    }
     let all = Weld {}
     let flat = s.brush.round < 0.6
     for q in s.paths {

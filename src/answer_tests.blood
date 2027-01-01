@@ -1,0 +1,196 @@
+/// The graph of pressure and the range of the lean, per brush.
+namespace drawslop
+
+priv fn answer_line(n: u64) -> Vec<S> {
+    let s: Vec<S> = []
+    for i in 0..n {
+        let u = i.to_f32() / (n - 1).to_f32()
+        s.push(S { p: pt(u * 400.0, std.f32.sin(u * 5.0) * 30.0), w: 1.0, f: u, t: pt(u * 0.9, 0.2), v: 0.3 })
+    }
+    s
+}
+priv fn answer_bits(b: Brush) -> u64 {
+    let v = answer_line(60)
+    for k in 0..v.len() { v[k].w = b.width_at(v[k].f) }
+    let m = Mesh {}
+    stroke_mesh(mut m, v, b, false, 0, 7, [])
+    let h: u64 = 5381 + m.v.len()
+    for e in m.v { for x in [e.x, e.y, e.u, e.v, e.a, e.w, e.t, e.s.to_f32()] { h = stir(h, x) } }
+    h
+}
+test "brushes without a graph answer to the last bit as they did, and their file says nothing new" {
+    for c in [1.0f32, 0.25, 1.2, 4.0] {
+        let b = Brush { curve: c, min_size: 0.2 }
+        for i in 0..=3000u64 {
+            let p = i.to_f32() / 3000.0
+            assert b.press(p).to_bits() == std.f32.pow(p, c).to_bits()
+            assert b.width_at(p).to_bits() == mixf(0.2, 1.0, std.f32.pow(clampf(p, 0.0, 1.0), c)).to_bits()
+        }
+    }
+    let t = std.json.encode(Brush {})
+    assert !t.contains("bend") && !t.contains("reach")
+    for i in 0..=100u64 {
+        let l = pt(i.to_f32() / 100.0, 0.0)
+        assert Brush {}.flat(l).to_bits() == clampf((l.len() - 0.3) / 0.6, 0.0, 1.0).to_bits()
+        assert Brush {}.leaned(l).x.to_bits() == l.x.to_bits()
+    }
+}
+test "a graph goes along in the file and older apps find the nearest power" {
+    let b = Brush { curve: 2.2 }.bent(curve_like(2.2))
+    assert std.f32.abs(b.curve - 2.2) < 0.3
+    let c = std.json.decode<Brush>(std.json.encode(b)) ?? Brush {}
+    assert c.bend is .Some(_)
+    for i in 0..=100u64 { assert c.press(i.to_f32() / 100.0) == b.press(i.to_f32() / 100.0) }
+    // The graph shown for a brush without one lies on its curve.
+    for p in [0.5f32, 1.3, 2.5] { for i in 2..=20u64 { assert std.f32.abs(curve_like(p).at(i.to_f32() / 20.0) - std.f32.pow(i.to_f32() / 20.0, p)) < 0.06 } }
+}
+test "the graph steers how wide, how strong and how grainy a stroke is, of every kind" {
+    let hard = Curve { a: pt(0.3, 0.02), b: pt(0.7, 0.1) }
+    let ps = Dab { ps: .Some(Ps { size: Ctl { c: 2 } }) }
+    for b in [Brush { press_op: 0.8 }, Brush { mode: MODE_STAMP }, Brush { mode: MODE_DAB }, Brush { mode: MODE_DAB, dab: ps }, Brush { mode: MODE_DAB, min_size: 1.0, dab: Dab { p_flow: 1.0 } }] {
+        assert answer_bits(b) != answer_bits(b.bent(hard))
+        assert answer_bits(Brush { bend: .None, curve: b.curve, ..b.bent(hard) }) == answer_bits(b)
+    }
+}
+test "a kept stroke gets new widths from a new graph, and its own back" {
+    let b = Brush { min_size: 0.1 }
+    let q = Path { a: [] }
+    for i in 0..9u64 { q.a.push(Anchor { w: b.width_at(i.to_f32() / 8.0) * 0.9, f: i.to_f32() / 8.0, ..corner_at(pt(i.to_f32() * 10.0, 0.0)) }) }
+    let was = q.clone()
+    let c = b.bent(Curve { a: pt(0.2, 0.7), b: pt(0.6, 0.9) })
+    assert presses_apart(b, c) && !presses_apart(c, c) && !presses_apart(b, b)
+    press_anew(mut q, b, c)
+    assert q.a[3].w > was.a[3].w * 1.3
+    press_anew(mut q, c, b)
+    for i in 0..9u64 { assert std.f32.abs(q.a[i].w - was.a[i].w) < 0.0001 }
+}
+test "the lean counts from and to where the brush says" {
+    let t = pt(40.0 / 75.0, 0.0)
+    assert Brush { reach: .Some(pt(20.0, 60.0)) }.flat(t) > 0.499 && Brush { reach: .Some(pt(20.0, 60.0)) }.flat(t) < 0.501
+    assert Brush { lead: 0.9 }.side(t).long > 1.0
+    assert Brush { lead: 0.9, reach: .Some(pt(45.0, 70.0)) }.side(t).long == 1.0
+    assert Brush { lead: 0.9, reach: .Some(pt(5.0, 40.0)) }.side(t).long > 8.9
+    // Upright is upright whatever the range, and a range of nothing is no division by it.
+    assert Brush { lead: 0.9, reach: .Some(pt(0.0, 0.0)) }.side(pt(0.0, 0.0)).long == 1.0
+    assert Brush { reach: .Some(pt(30.0, 30.0)) }.flat(pt(1.0, 0.0)) == 1.0
+    // Photoshop's settings take an upright pen for one that can't tell: upright by the range is not that.
+    let b = Brush { reach: .Some(pt(30.0, 60.0)) }
+    assert b.leaned(pt(0.2, 0.0)).len() > 0.001 && b.leaned(pt(0.0, 0.9)).y > 0.999 && b.leaned(pt(0.0, 0.0)).len() == 0.0
+}
+/// The panel with the page for pressure open, and where a control with this number lies.
+fn studio_at(page: u64, b: Brush) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.brush = homed(b)
+    a.studio = true
+    a.page = page
+    a.build_ui()
+    a.build_ui()
+    a
+}
+/// Presses a button by its number, as the help mode can. False when it is not there.
+fn poke_nr(mut a: App, id: u64) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.tell.poke = id
+    a.build_ui()
+    let hit = a.tell.poke == 0
+    a.tell.poke = 0
+    hit
+}
+fn control_at(mut a: App, id: u64) -> Zone needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for y in 0..100u64 { for x in [1u64, 3, 7, 12, 20] {
+        a.mouse = pt(a.w - 12.0 - x.to_f32() * 16.0, y.to_f32() * 8.0)
+        a.hover = true
+        a.build_ui()
+        if a.tell.id == id { return a.tell.box }
+    } }
+    Zone {}
+}
+test "the graph on the page bends the brush, the opened page alone changes nothing, and Even puts it straight" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_at(1, Brush { size: 20.0, curve: 1.6 })
+        let was = std.json.encode(a.brush)
+        let z = control_at(mut a, 611000)
+        assert z.w > 200.0 && z.h > 140.0
+        assert std.json.encode(a.brush) == was
+        // The second point, pulled up.
+        let e = 12.0
+        let c = a.brush.answer().b
+        let at = pt(z.x + e + c.x * (z.w - e * 2.0), z.y + z.h - e - c.y * (z.h - e * 2.0))
+        drag_at(mut a, 1, 0, at.x, at.y)
+        drag_at(mut a, 2, 0, at.x - 10.0, at.y - 30.0)
+        drag_at(mut a, 3, 0, at.x - 10.0, at.y - 30.0)
+        assert a.brush.bend is .Some(_)
+        assert a.brush.answer().b.y > c.y + 0.1 && a.brush.curve < 1.6
+        assert a.brush.press(0.6) > std.f32.pow(0.6, 1.6) + 0.05
+        let q = control_at(mut a, 611100)
+        assert q.w > 0.0 && q.h >= 34.0
+        drag_at(mut a, 1, 0, q.x + 20.0, q.y + 10.0)
+        drag_at(mut a, 3, 0, q.x + 20.0, q.y + 10.0)
+        assert a.brush.bend.is_none() && a.brush.curve == 1.0
+    }
+}
+test "a graph bent for a stroke that is there widens it, in one step back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_at(1, Brush { size: 20.0, min_size: 0.1 })
+        let q = Path { a: [] }
+        for i in 0..5u64 { q.a.push(Anchor { w: 0.1 + 0.9 * i.to_f32() / 4.0, f: i.to_f32() / 4.0, ..corner_at(pt(40.0 + i.to_f32() * 60.0, 80.0)) }) }
+        let id = a.alloc(Shape { paths: [q], stroke: true, brush: a.brush })
+        a.doc.layers[a.cur].items.push(id)
+        a.sel = [id]
+        a.build_ui()
+        let before = step_told(a)
+        let undo = a.undo.len()
+        let z = control_at(mut a, 611000)
+        let at = pt(z.x + 12.0 + (z.w - 24.0) / 3.0, z.y + z.h - 12.0 - (z.h - 24.0) / 3.0)
+        drag_at(mut a, 1, 0, at.x, at.y)
+        for i in 1..6u64 { drag_at(mut a, 2, 0, at.x, at.y - i.to_f32() * 10.0) }
+        drag_at(mut a, 3, 0, at.x, at.y - 50.0)
+        for _ in 0..3u64 { a.build_ui() }
+        let s: view Shape = a.pool[a.sel[0]].sh
+        assert s.brush.bend is .Some(_)
+        assert s.paths[0].a[1].w > 0.5
+        assert a.undo.len() == undo + 1
+        a.do_undo()
+        assert step_told(a) == before
+    }
+}
+test "the range of the lean is shown where a lean does something, and its grips move it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_at(1, Brush { size: 20.0 })
+        assert !a.brush.reaches(false)
+        a.brush.tilt = 0.5
+        assert a.brush.reaches(false) && !a.brush.reaches(true)
+        a.build_ui()
+        a.scroll[2] = 900.0
+        for _ in 0..4u64 { a.build_ui() }
+        let z = control_at(mut a, 611001)
+        assert z.w > 200.0
+        let x = z.x + 8.0 + 9.0
+        let w = z.w - 16.0 - 18.0
+        drag_at(mut a, 1, 0, x + w / 3.0, z.y + 19.0)
+        drag_at(mut a, 2, 0, x + w * 45.0 / 75.0, z.y + 19.0)
+        drag_at(mut a, 3, 0, x + w * 45.0 / 75.0, z.y + 19.0)
+        let r = a.brush.reach ?? P {}
+        assert r.x == 45.0 && r.y == 75.0
+        // The grips never cross.
+        drag_at(mut a, 1, 0, x + w, z.y + 19.0)
+        drag_at(mut a, 2, 0, x, z.y + 19.0)
+        drag_at(mut a, 3, 0, x, z.y + 19.0)
+        let n = a.brush.reach ?? P {}
+        assert n.x == 45.0 && n.y == 50.0
+    }
+}
+test "every control of these pages is explained" {
+    for i in [611000u64, 611001, 611100] { assert !explain(i, "", .Brush).1.is_empty() }
+}
+test "a tap on a point of the graph that moves nothing leaves the brush as it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_at(1, Brush { size: 20.0, curve: 1.3 })
+        let was = std.json.encode(a.brush)
+        let z = control_at(mut a, 611000)
+        for u in [0.15f32, 0.31, 0.5, 0.85] {
+            drag_at(mut a, 1, 0, z.x + z.w * u, z.y + 29.0)
+            drag_at(mut a, 3, 0, z.x + z.w * u, z.y + 29.0)
+            assert std.json.encode(a.brush) == was
+        }
+    }
+}

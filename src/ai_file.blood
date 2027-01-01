@@ -22,8 +22,6 @@ struct AiFile {
 }
 /// Outlines that are painted as one. `pre` stands before every line: inside a mask they are remarks.
 struct AiWay { o: std.bytes.Bytes = std.bytes.Bytes.new(), n: u64 = 0, sx: f64 = 0.0, sy: f64 = 0.0, x: f64 = 0.0, y: f64 = 0.0, open: bool = false, pre: str = "" }
-/// Blend modes as Illustrator numbers them, in the order of CSS_BLENDS.
-const AI_BLENDS: [u64; 13] = [0, 1, 2, 3, 8, 9, 6, 7, 4, 10, 14, 15, 5]
 const AI_CHUNK: u64 = 2000000
 
 fn ai_size(mut o: std.bytes.Bytes, w: f32, h: f32) {
@@ -76,7 +74,7 @@ fn ai_col(mut o: std.bytes.Bytes, r: f64, g: f64, b: f64, line: bool) {
 }
 fn ai_unit(c: Col) -> (f64, f64, f64) { (clampf(c.r, 0.0, 1.0).to_f64(), clampf(c.g, 0.0, 1.0).to_f64(), clampf(c.b, 0.0, 1.0).to_f64()) }
 fn ai_state(mut o: std.bytes.Bytes, blend: u64, op: f64, alone: bool) {
-    o.push_u64(AI_BLENDS[if blend < 13 { blend } else { 0 }])
+    o.push_u64(AI_BLENDS[near_blend(blend)])
     o.push_byte(' ')
     put_fine(mut o, op)
     o.push_str(if alone { "1 0 0 Xy\n" } else { "0 0 0 Xy\n" })
@@ -356,7 +354,7 @@ fn AiFile.mask_open_as(mut w: AiFile, clips: bool) {
 fn AiFile.mask_shut(mut w: AiFile, name: str) { w.mask_shut_as(name, 0) }
 /// The same for a group that blends with what lies below it: what is in it is closed off from that, so the group has to do it.
 fn AiFile.mask_shut_as(mut w: AiFile, name: str, blend: u64) {
-    w.o.push_str("%_U\n%_9 () XW\n%_X+\n%_ (Art) ,\n%_1 /Bool (Linked) ,\n%_; (AI9_Mask) ,\n%_/XMLUID : (${ai_name(name)}) ; (AI10_ArtUID) ,\n%_;\n%_\n${AI_BLENDS[if blend < 13 { blend } else { 0 }]} 1 1 0 0 Xy\n0 0 Xd\n6 () XW\n")
+    w.o.push_str("%_U\n%_9 () XW\n%_X+\n%_ (Art) ,\n%_1 /Bool (Linked) ,\n%_; (AI9_Mask) ,\n%_/XMLUID : (${ai_name(name)}) ; (AI10_ArtUID) ,\n%_;\n%_\n${AI_BLENDS[near_blend(blend)]} 1 1 0 0 Xy\n0 0 Xd\n6 () XW\n")
 }
 
 // ---- Lines
@@ -407,6 +405,7 @@ fn put_reals(mut o: std.bytes.Bytes, v: [f32], name: str) {
 }
 /// One stroke that Illustrator can go on with: the line itself with its nodes, and its width as the Width tool knows it.
 fn AiFile.put_line(mut w: AiFile, q: Path, b: Brush, c: Col, name: str) {
+    if b.lined().is_some() { return w.put_line_out(q, b, c, name) }
     let v = width_stops(q, b)
     let u = ai_unit(c)
     let op = clampf(c.a * b.opacity, 0.0, 1.0).to_f64()
@@ -509,7 +508,7 @@ fn AiFile.put_shape_of(mut w: AiFile, s: Shape, name: str) {
 
 // ---- Names
 /// What brushes have in common that were only made larger, lighter or smoother.
-fn bare_brush(b: Brush) -> str { std.json.encode(Brush { size: 1.0, opacity: 1.0, smooth: 0.0, stab: 0.0, ..b }) }
+fn bare_brush(b: Brush) -> str { std.json.encode(Brush { size: 1.0, opacity: 1.0, smooth: 0.0, stab: 0.0, small: b.small_laid().small, ..b }) }
 struct BrushNames { keys: Vec<str> = [], rough: Vec<(u64, u64, u64, u64)> = [], names: Vec<str> = [] }
 @inline fn rough_brush(b: Brush) -> (u64, u64, u64, u64) { (b.mode, if b.mode == MODE_DAB { b.dab.main.tip } else { b.tip }, if b.mode == MODE_DAB { b.dab.main.grain } else { b.look.mat }, b.dab.tool) }
 fn App.brush_names(a: App) -> BrushNames {
@@ -722,7 +721,7 @@ fn ai_layer(mut o: std.bytes.Bytes, name: str, shown: bool, locked: bool) { o.pu
 /// alone: strokes in it blend with each other, not with the layers below, as in the app.
 fn ai_layer_end(mut o: std.bytes.Bytes, blend: u64, op: f64, alone: bool) {
     if blend > 0 || op < 0.9985 || alone {
-        o.push_u64(AI_BLENDS[if blend < 13 { blend } else { 0 }])
+        o.push_u64(AI_BLENDS[near_blend(blend)])
         o.push_byte(' ')
         put_fine(mut o, op)
         o.push_str(if alone { "1 2 0 Xy\n0 0 Xd\n7 () XW\n" } else { "0 2 0 Xy\n0 0 Xd\n7 () XW\n" })

@@ -63,3 +63,24 @@ test "the small tiles for the brush lists are made on the other thread, the same
     // Nothing of the drawing is painted anew for them.
     assert a.arrive.trays.len() == 0 && !a.dirty[0]
 } }
+test "a paper or tip that only a list asks for is made on the other thread, and the drawing is not painted again for it" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = with_paper()
+    a.ready_brush()
+    a.make_tiles(4)
+    while a.arrive.jobs.len() > 0 { a.took(do_job(a.arrive.jobs.remove(0) ?? .Read { path: "" })) }
+    a.arrive_step(1.0e9)
+    // Some place of the lists, full size.
+    a.want.clear()
+    for k in [5u64, 9, 12] {
+        let slot = a.grain_at.len()
+        a.grain_at.push(Slot { key: k, used: 5 })
+        a.want.push(Want { kind: 1, slot: slot, key: k })
+    }
+    for k in 0..a.dirty.len() { a.dirty[k] = false }
+    a.make_tiles(1)
+    assert a.want.len() == 0 && a.arrive.small.len() == 3 && a.arrive.jobs.len() == 1
+    a.took(do_job(a.arrive.jobs.remove(0) ?? .Read { path: "" }))
+    a.arrive_step(1.0e9)
+    for q in a.dirty { assert !q }
+    assert a.arrive.small.len() == 0
+} }

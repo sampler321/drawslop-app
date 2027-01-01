@@ -1,0 +1,11 @@
+K=${1##*x}; W=$((${1%%x*}/K)); P=$((W/2-520)); [ $P -gt 62 ] || P=62
+at() { tap $(($1*K)) $(($2*K)); }
+at $((W/2-253)) 25
+at $((P+100)) 236; pause 3000; snap live
+at $((P+100)) 312; pause 2500; snap simple
+at $((P+100)) 400; pause 2500; snap charcoal
+at $((P+100)) 444; pause 2500; snap ink
+at $((P+100)) 532; pause 2500; snap water
+at $((P+100)) 576; pause 2500; snap oil
+at $((P+360)) 300; at $((W/2-253)) 25; pause 1500; snap picked
+at $((W/2-253)) 25

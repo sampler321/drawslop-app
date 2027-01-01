@@ -1,0 +1,198 @@
+/// Turning the pen between the fingers, as a broad nib or a chisel is turned while it writes. How a pen is turned is kept with the ink as a direction on
+/// the page, one long, the way its lean is: so it mixes from one place to the next without a jump after a whole turn, and turns and mirrors with the
+/// drawing. No length at all means that the pen did not say. What no pen said is in no file.
+namespace drawslop
+
+/// Brush.pen_turn, for tips that are no textured ones: 0 not turned by the pen, 1 by turning it, 2 by leaning it.
+pub const NIB_TURN: f32 = 1.0
+pub const NIB_LEAN: f32 = 2.0
+
+pub fn turn_kept(k: P) -> Option<P> { if k.len() > 0.01 { .Some(k) } else { .None } }
+@inline pub fn kept_turn(k: Option<P>) -> P { k ?? P {} }
+/// The same halfway between two places.
+pub fn turn_mix(a: Option<P>, b: Option<P>, t: f32) -> Option<P> {
+    if a.is_none() && b.is_none() { return .None }
+    turn_kept(kept_turn(a).mix(kept_turn(b), t))
+}
+/// How far apart two turns are, as a share of a radian or so; 0 where one of them is not known.
+fn turned_apart(a: P, b: P) -> f32 { if a.len() < 0.01 || b.len() < 0.01 { 0.0 } else { a.unit().dist(b.unit()) } }
+
+// ---- What the pen says
+/// What a system calls unturned, in degrees, and 1 where clockwise counts up, -1 where it counts down. The app holds: unturned is how the tip lies in its
+/// picture, and clockwise counts up. To be measured with a real pen on each system; until then it is what their makers write about them.
+fn turn_fit(sys: u64) -> (f32, f32) {
+    match sys {
+        ON_MAC => (0.0, -1.0)
+        ON_WINDOWS => (0.0, 1.0)
+        ON_LINUX => (0.0, 1.0)
+        ON_ANDROID => (0.0, 1.0)
+        _ => (0.0, 1.0)
+    }
+}
+/// A pen that can not tell always says 0. One that can hardly ever says exactly that, so the first other answer shows that it can, and a whole stroke of
+/// nothing but 0 that there is another pen now.
+fn App.hear_turn(mut a: App, e: Ev) {
+    if e.dev != 1 { return }
+    if e.kind == 1 { a.roll_heard = false }
+    // What it said itself, before the settings of My pen: with a zero of its own there even nothing would look like something.
+    if a.mypen.turn != 0.0 {
+        a.rolls = true
+        a.roll_heard = true
+    }
+    if e.kind == 3 && !a.roll_heard {
+        a.rolls = false
+        a.mypen.turns = false
+    }
+}
+/// Which way the pen is turned as seen on the screen; no length when it does not say.
+fn App.turn_told(a: App, e: Ev) -> P {
+    if !a.rolls || e.dev != 1 || !a.mypen.box.pens[a.mypen.box.at].roll { return P {} }
+    let fit = turn_fit(system_of(a.data))
+    let g = (e.tw - fit.0) * fit.1 * 0.0174532925
+    pt(std.f32.cos(g), std.f32.sin(g))
+}
+/// Its tremor goes where all of the ink is smoothed, with what came before and after: an average of what was would lag behind a nib that is turned quickly.
+/// The first answers may be guesses. A jump shows that they were, and then what is known now holds from the beginning.
+fn Ink.steady_turn(mut k: Ink, r: Raw, sure: bool) {
+    if r.k.len() < 0.5 { return }
+    let wrong = k.turn.len() < 0.5 || turned_apart(k.turn, r.k) > 0.35
+    k.turn = r.k
+    if sure || !wrong { return }
+    for n in mut k.nibs { n.k = k.turn }
+    if k.pts.len() == 1 { k.pts[0].k = k.turn }
+}
+
+// ---- What it does to a tip
+/// A tip that is no textured one and is turned by the pen.
+@inline fn Brush.held_turns(b: Brush) -> bool { b.pen_turn > 0.5 }
+/// A flat nib that is.
+@inline fn Brush.nib_turns(b: Brush) -> bool { b.pen_turn > 0.5 && b.round < 0.995 && !water_head(b) && (b.mode == MODE_RIBBON || b.mode == MODE_WATER || b.mode == MODE_OIL) }
+/// Which way the pen turns such a tip: as it is turned, or as it leans where it does not say that. No length: it says neither, and the tip stays as it is.
+@inline fn Brush.held_way(b: Brush, t: P, k: P) -> P { if b.pen_turn < 1.5 && k.len() > 0.01 { k } else { if t.len() > 0.01 { t } else { P {} } } }
+/// The direction a nib lies in, when `c` is that of the brush by itself.
+@inline fn Brush.nib_lies(b: Brush, c: P, t: P, k: P) -> P {
+    let u = b.held_way(t, k)
+    if u.len() == 0.0 { return c }
+    let w = u.unit()
+    pt(c.x * w.x - c.y * w.y, c.x * w.y + c.y * w.x)
+}
+/// How far the pen turns a stamp, before its own angle; `d` is the way the line runs, `against`: it turns the other way round than that.
+fn Brush.stamp_way(b: Brush, d: P, t: P, k: P, against: bool) -> f32 {
+    if b.held_turns() {
+        let u = b.held_way(t, k)
+        if u.len() > 0.0 { return std.f32.atan2(u.y, u.x) }
+    }
+    let way = if b.along > 0.5 { std.f32.atan2(d.y, d.x) } else { 0.0 }
+    if against { 0.0 - way } else { way }
+}
+/// In how many steps to go from one place to the next, for what changes unevenly with how the pen is held: a lead on its side, and a nib that is turned.
+fn hold_steps(a: R, z: R, b: Brush) -> u64 {
+    let m: f32 = 1.0
+    if b.lead > 0.0 { m = std.f32.ceil(a.t.dist(z.t) / 0.02) }
+    if b.nib_turns() { m = fmax(m, std.f32.ceil(turned_apart(b.held_way(a.t, a.k), b.held_way(z.t, z.k)) / 0.06)) }
+    clampf(m, 1.0, 100.0).to_u64()
+}
+/// How much of a size a turned pen gives where a brush of Photoshop's kind says "Rotation": all of it across the line, the least along it. So nothing jumps
+/// after a whole turn, and the stroke keeps its look when the drawing is turned.
+fn across_by(d: P, k: P) -> f32 {
+    let l = d.len() * k.len()
+    if k.len() < 0.01 || l < 0.000001 { 1.0 } else { fmin(std.f32.abs(d.cross(k)) / l, 1.0) }
+}
+/// A head of live water that is held the way the pen is: by its turning, or by its lean.
+fn Brush.held_head(b: Brush) -> u64 { if water_head(b) { if b.head is .Some(h) { return h.hold } }
+    0 }
+/// Does the look of this brush depend on how the pen is turned?
+pub fn Brush.turns(b: Brush) -> bool {
+    if b.mode == MODE_STAMP { return b.pen_turn > 0.5 && b.pen_turn < 1.5 }
+    if b.mode != MODE_DAB { return b.nib_turns() && b.pen_turn < 1.5 || b.held_head() == HOLD_TURN }
+    let .Some(p) = b.dab.ps else { return b.dab.aim > 1.5 || b.dab.feels(BY_TURN) }
+    p.by_turn()
+}
+fn Ps.by_turn(p: Ps) -> bool {
+    for c in [p.size, p.ang, p.rnd, p.op, p.fl, p.dep, p.fgbg, p.wet, p.mix, p.a.sc, p.a.cnt] { if c.c == 5 { return true } }
+    false
+}
+/// How closely the finished line follows the turning and the leaning; 9 is not at all.
+pub fn Brush.hold_tol(b: Brush) -> (f32, f32) { (if b.leans() { 0.04 } else { 9.0 }, if b.turns() { 0.05 } else { 9.0 }) }
+/// A clean shape has one width all along, and is drawn with the pen turned one way: that of most of the stroke it came from.
+fn Ink.mean_turn(k: Ink) -> P {
+    let sum = P {}
+    for n in k.nibs { sum = sum.add(n.k) }
+    sum.unit()
+}
+
+// ---- The exports
+/// Which way separate marks are turned by the pen: as it is turned or as it leans.
+fn marks_way(b: Brush, t: P, k: P) -> P {
+    if b.mode != MODE_DAB { return b.held_way(t, k) }
+    let by = if b.dab.ps is .Some(p) { p.ang.c == 5 } else { b.dab.aim > 1.5 }
+    if by && k.len() > 0.01 { k } else { t }
+}
+/// Whether a nib is turned in this stroke. Those of Illustrator keep their angle all along.
+fn nib_moves(b: Brush, r: [R]) -> bool {
+    if b.mode == MODE_DAB && !(b.dab.aim > 1.5) || b.mode != MODE_DAB && !b.nib_turns() { return false }
+    for e in r { if e.k.len() > 0.01 || b.mode != MODE_DAB && b.held_way(e.t, e.k).len() > 0.0 { return true } }
+    false
+}
+
+// ---- Choosing it
+pub const ROLL_IDS: u64 = 608000
+pub const TIP_WAYS: [str; 4] = ["Page", "Stroke", "Lean", "Turn"]
+/// How much room the row takes, for a screen of one dot a unit.
+pub const TIP_WAY_H: f32 = 82.0
+/// Which of TIP_WAYS turns the tip of this brush; 9 something else.
+pub fn Brush.tip_way(b: Brush) -> u64 {
+    if b.mode == MODE_DAB {
+        if b.dab.ps is .Some(p) { return match p.ang.c {
+            0 => 0
+            7 => 1
+            3 => 2
+            5 => 3
+            _ => 9
+        } }
+        return if b.dab.aim > 1.5 { 3 } else { if b.dab.aim > 0.5 { 2 } else { if b.dab.main.follow > 0.5 { 1 } else { 0 } } }
+    }
+    if b.pen_turn > 1.5 { 2 } else { if b.pen_turn > 0.5 { 3 } else { if b.mode == MODE_STAMP && b.along > 0.5 { 1 } else { 0 } } }
+}
+/// The same brush with its tip turned another way. What it did before stays underneath: a pen that says neither how it is turned nor how it leans gets that.
+pub fn Brush.with_tip_way(b: Brush, i: u64) -> Brush {
+    let q = b
+    if b.mode == MODE_DAB {
+        if b.dab.ps is .Some(p) {
+            let c: u64 = [0u64, 7, 3, 5][i]
+            q.dab.ps = .Some(Ps { ang: Ctl { c: c, ..p.ang }, ..p })
+            return q
+        }
+        q.dab.aim = if i > 1 { (i - 1).to_f32() } else { 0.0 }
+        if i < 2 { q.dab.main.follow = i.to_f32() }
+        return q
+    }
+    q.pen_turn = if i == 3 { NIB_TURN } else { if i == 2 { NIB_LEAN } else { 0.0 } }
+    if b.mode == MODE_STAMP && i < 2 { q.along = i.to_f32() }
+    q
+}
+/// The row on the Tip page. A nib that turns with the stroke would only draw a line of one width, so it is not offered that.
+pub fn App.tip_way_row(mut a: App, b: Brush, x: f32, y: f32, w: f32) -> Brush {
+    let d = a.dpi
+    let t = a.theme()
+    let nib = b.mode != MODE_DAB && b.mode != MODE_STAMP
+    let now = b.tip_way()
+    a.text(0, x, y + 10.0 * d, "Tip direction", t.ink)
+    let n: f32 = if nib { 3.0 } else { 4.0 }
+    let q = b
+    let at: f32 = 0.0
+    for i in 0..4u64 {
+        if nib && i == 1 { continue }
+        if a.btn(ROLL_IDS + i, x + at * (w + 6.0 * d) / n, y + 22.0 * d, (w + 6.0 * d) / n - 6.0 * d, 34.0 * d, TIP_WAYS[i], now == i) { q = b.with_tip_way(i) }
+        at += 1.0
+    }
+    if now == 3 { a.text(3, x, y + 70.0 * d, a.fitted(3, if a.rolls { "Turn the pen between your fingers." } else { "Pens that cannot feel this use how they lean." }, w), t.dim) }
+    q
+}
+/// What the help says about each.
+pub const TIP_WAY_WORDS: [str; 4] = [
+    "The tip stays as it lies on the page, however you hold the pen."
+    "The tip turns along with the line."
+    "The tip turns the way the pen leans."
+    "The tip turns when you turn the pen between your fingers. A pen that cannot tell uses how it leans."
+]

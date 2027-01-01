@@ -1,0 +1,168 @@
+/// How the lines of an SVG are finished: their ends and corners, dashes that stay live, and the markers at their ends. A marker that is an arrow as the app makes
+/// them becomes one; any other comes in as the drawing it is, in its place.
+namespace drawslop
+
+/// What a line in the file asks for, as a style of its own. cap: 0 flat, 1 round, 2 square; join: 0 sharp, 1 round, 2 cut. d: how far into the dashes it begins and then
+/// their lengths, in the units of the file, where the line is `w` wide. `.None` when it is as lines are without a style.
+fn svg_style(ps: Vec<Path>, cap: u8, join: u8, miter: f32, d: Vec<f32>, w: f32) -> Option<LineStyle> {
+    let l = LineStyle { cap: if cap == 1 { 0 } else { if cap == 2 { 2 } else { 1 } }, join: if join == 1 { 0 } else { if join == 2 { 2 } else { 1 } }, miter: miter }
+    let open = false
+    let bent = false
+    for q in ps {
+        if !q.closed { open = true }
+        if bends(q) { bent = true }
+    }
+    let n = d.len()
+    if n > 2 {
+        let v: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for i in 0..(if n < 7 { n } else { 7 }) { v[i] = d[i] / fmax(w, 0.000001) }
+        l = LineStyle { off: v[0], dash: v[1], gap: v[2], dash2: v[3], gap2: v[4], dash3: v[5], gap3: v[6], exact: true, ..l }
+    } else {
+        // What can not be seen is not told: a circle has no ends and no corners.
+        if !open { l.cap = 0 }
+        if !bent { l.join = 0 }
+        if l.join != 1 { l.miter = 4.0 }
+        if l.cap == 0 && l.join == 0 { return .None }
+    }
+    .Some(l)
+}
+/// Whether a line has a corner anywhere.
+priv fn bends(q: Path) -> bool {
+    let n = q.a.len()
+    if n < 3 { return q.closed && n == 2 }
+    for k in (if q.closed { 0u64 } else { 1u64 })..(if q.closed { n } else { n - 1 }) { if way_in(q, k).dot(way_out(q, k)) < 0.97 { return true } }
+    false
+}
+/// Which way a path comes to node `k`, and which way it goes on from there.
+fn way_in(q: Path, k: u64) -> P {
+    let n = q.a.len()
+    if n < 2 || k == 0 && !q.closed { return pt(0.0, 0.0) }
+    let a = q.a[(k + n - 1) % n]
+    let b = q.a[k]
+    for p in [b.i, a.o, a.p] { if b.p.dist(p) > 0.0001 { return b.p.sub(p).unit() } }
+    pt(0.0, 0.0)
+}
+fn way_out(q: Path, k: u64) -> P {
+    let n = q.a.len()
+    if n < 2 || k + 1 == n && !q.closed { return pt(0.0, 0.0) }
+    let a = q.a[k]
+    let b = q.a[(k + 1) % n]
+    for p in [a.o, b.i, b.p] { if a.p.dist(p) > 0.0001 { return p.sub(a.p).unit() } }
+    pt(0.0, 0.0)
+}
+/// A place for a marker: where, which way the line goes there, and which of the three it is.
+@derive(Copy)
+struct MarkAt { p: P = P {}, d: P = P {}, which: u64 = 0 }
+/// Where the markers of a shape go: one at its very first node, one at its very last, and one at all others.
+fn mark_places(ps: Vec<Path>) -> Vec<MarkAt> {
+    let v: Vec<MarkAt> = []
+    for i in 0..ps.len() {
+        let q: view Path = ps[i]
+        let n = q.a.len()
+        let m = if q.closed { n + 1 } else { n }
+        for j in 0..m {
+            let k = j % fmax_u(n, 1)
+            let d = way_in(q, k).add(way_out(q, k)).unit()
+            if d.len() < 0.5 { d = way_out(q, k) }
+            v.push(MarkAt { p: q.a[k].p, d: d, which: if i == 0 && j == 0 { 0 } else { if i + 1 == ps.len() && j + 1 == m { 2 } else { 1 } } })
+        }
+    }
+    v
+}
+@inline priv fn fmax_u(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+/// How wide an arrow of the app would be, in widths of the line, that is the same as these shapes: one filled triangle in the colour of the line, as long as it is
+/// wide, its tip on `at` and pointing along `d`. `.None` when it is anything else.
+fn plain_arrow(v: Vec<Shape>, at: P, d: P, c: Col, size: f32) -> Option<f32> {
+    if v.len() != 1 || !v[0].fill || v[0].stroke || v[0].paths.len() != 1 || v[0].grad.kind > 0 || v[0].area.len() > 0 { return .None }
+    let f = v[0].fc
+    if std.f32.abs(f.r - c.r) + std.f32.abs(f.g - c.g) + std.f32.abs(f.b - c.b) + std.f32.abs(f.a - c.a) > 0.02 { return .None }
+    let ps: Vec<P> = []
+    for e in v[0].paths[0].a {
+        if e.i.dist(e.p) + e.o.dist(e.p) > size * 0.02 { return .None }
+        if ps.len() == 0 || ps[ps.len() - 1].dist(e.p) > size * 0.001 { ps.push(e.p) }
+    }
+    if ps.len() == 4 && ps[3].dist(ps[0]) < size * 0.001 { ps.truncate(3) }
+    if ps.len() != 3 { return .None }
+    for k in 0..3u64 { if ps[k].dist(at) < size * 0.05 {
+        let a = ps[(k + 1) % 3].sub(at)
+        let b = ps[(k + 2) % 3].sub(at)
+        let wide = a.dist(b)
+        let long = 0.0 - a.add(b).dot(d) * 0.5
+        let big = wide / fmax(size, 0.0001)
+        if std.f32.abs(long - wide) < wide * 0.03 && std.f32.abs(a.dot(d) - b.dot(d)) < wide * 0.03 && std.f32.abs(a.cross(d) + b.cross(d)) < wide * 0.03 && big >= 1.5 && big <= 20.0 { return .Some(big) }
+    } }
+    .None
+}
+/// What the marker that begins at `at` draws on this place of a line in `c`, that is `w` wide in the units of the file.
+fn SvgBook.marker_on(mut b: SvgBook, s: str, at: u64, e: MarkAt, c: Ctx, w: f32, deep: u64) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    let tag = by_rules(s[at + 1..(s.find_from(">", at) ?? s.len())].clone(), b.rules)
+    if !is_tag(tag, "marker") { return out }
+    let k = if (attr(tag, "markerUnits") ?? "") == "userSpaceOnUse" { 1.0 } else { w }
+    let wide = num_attr(tag, "markerWidth", 3.0)
+    let high = num_attr(tag, "markerHeight", 3.0)
+    if !(wide > 0.0 && high > 0.0 && k > 0.0 && wide * k < 1.0e6 && high * k < 1.0e6) { return out }
+    let box = numbers_of(attr(tag, "viewBox") ?? "")
+    let z: f32 = 1.0
+    if box.len() == 4 && box[2] > 0.0 && box[3] > 0.0 { z = fmin(wide / box[2], high / box[3]) }
+    let way = attr(tag, "orient") ?? "0"
+    let d = pt(1.0, 0.0)
+    if way.starts_with("auto") {
+        if e.d.len() > 0.5 { d = e.d }
+        if e.which == 0 && way.contains("reverse") { d = d.mul(-1.0) }
+    } else {
+        let g = num_attr(tag, "orient", 0.0) * 0.017453293
+        d = pt(std.f32.cos(g), std.f32.sin(g))
+    }
+    let r = z * k
+    let ref = pt(num_attr(tag, "refX", 0.0), num_attr(tag, "refY", 0.0))
+    let m = Mat { a: d.x * r, b: d.y * r, c: 0.0 - d.y * r, d: d.x * r }
+    let o = m.apply(ref)
+    m.e = e.p.x - o.x
+    m.f = e.p.y - o.y
+    let here = Ctx { m: m.then(c.m), op: c.op, clip: c.clip, line_c: c.stroke, fill_c: c.fill }
+    // Only what lies in its own frame is seen.
+    if (attr(tag, "overflow") ?? "hidden") == "hidden" {
+        let lo = pt(0.0, 0.0)
+        let hi = pt(wide, high)
+        if box.len() == 4 && box[2] > 0.0 && box[3] > 0.0 {
+            // In the middle of it when it has other sides.
+            lo = pt(box[0] - (wide / z - box[2]) * 0.5, box[1] - (high / z - box[3]) * 0.5)
+            hi = pt(lo.x + wide / z, lo.y + high / z)
+        }
+        let edge: Vec<Path> = [poly_path([here.m.apply(lo), here.m.apply(pt(hi.x, lo.y)), here.m.apply(hi), here.m.apply(pt(lo.x, hi.y))])]
+        if here.clip is .Some(j) { edge = combine_paths(edge, b.clips[j], .Intersect, true) }
+        here.clip = .Some(b.clips.len())
+        b.clips.push(move edge)
+        b.dims.push(1.0)
+    }
+    here = b.enter(here, tag)
+    b.walk(s, at, end_of(s, at), here, deep + 1, mut out)
+    out
+}
+/// The markers of a shape: those that are plain arrows go into its line, the others are returned as what they draw.
+fn SvgBook.markers(mut b: SvgBook, s: str, ps: Vec<Path>, c: Ctx, size: f32, mut line: Option<LineStyle>, deep: u64) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    let n: u64 = 0
+    for e in mark_places(ps) {
+        let .Some(at) = (match e.which { 0 => c.first, 1 => c.mid, _ => c.last }) else { continue }
+        n += 1
+        if n > 2000 { break }
+        let v = b.marker_on(s, at, e, c, c.w, deep)
+        let way = pt(c.m.a * e.d.x + c.m.c * e.d.y, c.m.b * e.d.x + c.m.d * e.d.y).unit()
+        if e.which != 1 && ps.len() == 1 && !ps[0].closed && c.stroke.is_some() && c.line.is_none() {
+            if plain_arrow(v, c.m.apply(e.p), if e.which == 0 { way.mul(-1.0) } else { way }, (c.stroke ?? Col {}).fade(c.op * c.sop), size) is .Some(big) {
+                let l = line ?? LineStyle {}
+                // Both ends have arrows of one size.
+                if l.head + l.tail == 0 || std.f32.abs(l.head_size - big) < 0.05 {
+                    l.head_size = big
+                    if e.which == 0 { l.tail = 1 } else { l.head = 1 }
+                    line = .Some(l)
+                    continue
+                }
+            }
+        }
+        for q in v { out.push(q.clone()) }
+    }
+    out
+}

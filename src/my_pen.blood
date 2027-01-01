@@ -1,0 +1,416 @@
+/// My pen: how the pen in this hand presses, leans and turns, put right before anything is made of it. Every pen has its own settings under a name, in
+/// pens.json on this device; they are in no drawing. Where the system tells which pen it is, the right one comes along by itself.
+namespace drawslop
+
+@derive(std.Json)
+pub struct PenKind {
+    name: str = "My pen", feel: f32 = 0.0
+    @std.Json(omit_empty) curve: Option<Curve> = .None
+    // What this pen says when it stands straight up, in degrees both ways; how far it leans before that counts, and where it counts as flat
+    up: P = P {}, lean_lo: f32 = 0.0, lean_hi: f32 = 75.0
+    roll0: f32 = 0.0, roll: bool = true, key: u64 = 0
+}
+@derive(std.Json)
+pub struct PenBox { v: u64 = 1, at: u64 = 0, pens: Vec<PenKind> = [PenKind {}] }
+/// The pens, and what the one in the hand says right now, before it is put right. setting: 0 no, 1 waits for the first line, 2 the hand is being measured.
+pub struct MyPen {
+    box: PenBox = PenBox {}, was: str = "", page: u64 = 0, hold: u64 = 0, sure: f32 = -9999.0
+    p: f32 = -1.0, tilt: P = P {}, turn: f32 = 0.0, turns: bool = false, key: u64 = 0
+    setting: u64 = 0, from: f32 = 0.0, force: Vec<f32> = []
+}
+const PENS_MOST: u64 = 8
+const LEAN_FLAT: f32 = 75.0
+const LEAN_GAP: f32 = 10.0
+const SET_MS: f32 = 5000.0
+const RAD: f32 = 0.0174532925
+
+// ---- What is made of the pen
+/// The lean as it is meant: 0 where this pen counts as upright, 75 degrees where it counts as flat. The way it leans stays.
+pub fn PenKind.leaned(k: PenKind, t: P) -> P {
+    if k.up.x == 0.0 && k.up.y == 0.0 && k.lean_lo == 0.0 && k.lean_hi == LEAN_FLAT { return t }
+    let x = std.f32.tan(clampf(t.x - k.up.x, -89.0, 89.0) * RAD)
+    let y = std.f32.tan(clampf(t.y - k.up.y, -89.0, 89.0) * RAD)
+    let l = std.f32.sqrt(x * x + y * y)
+    let deg = clampf((std.f32.atan(l) / RAD - k.lean_lo) / fmax(k.lean_hi - k.lean_lo, 1.0), 0.0, 1.0) * LEAN_FLAT
+    if l < 0.0001 || deg <= 0.0 { return P {} }
+    let q = std.f32.tan(deg * RAD) / l
+    pt(std.f32.atan(x * q) / RAD, std.f32.atan(y * q) / RAD)
+}
+/// The turn counted from this pen's own zero. Exactly 0 means "not told" to whoever reads it, so a pen that does tell says 360 there.
+pub fn PenKind.turned(k: PenKind, v: f32, tells: bool) -> f32 {
+    if !k.roll { return 0.0 }
+    if k.roll0 == 0.0 || v == 0.0 && !tells { return v }
+    let r = v - k.roll0
+    r = r - std.f32.floor(r / 360.0) * 360.0
+    if r <= 0.0 { 360.0 } else { r }
+}
+pub fn PenKind.pressed(k: PenKind, v: f32, feel: f32) -> f32 {
+    if v <= 0.0 { return v }
+    if k.curve is .Some(c) { felt(c.at(v), feel) } else { felt(v, feel) }
+}
+/// Every event of a pen goes through here first. A pen nobody set up comes out as it went in.
+pub fn App.tuned(mut a: App, e: Ev) -> Ev {
+    if e.dev != 1 || !(e.kind >= 1 && e.kind <= 3 || e.kind == 10) { return e }
+    if e.key != 0 && e.key.to_u64() != a.mypen.key && (e.kind == 1 || e.kind == 10) { a.pen_met(e.key.to_u64()) }
+    a.mypen.p = if e.kind == 1 || e.kind == 2 { e.p } else { -1.0 }
+    a.mypen.tilt = pt(e.tx, e.ty)
+    a.mypen.turn = e.tw
+    if e.tw != 0.0 { a.mypen.turns = true }
+    // The hand is measured while it draws in the field of the panel.
+    if a.mypen.setting > 0 && a.pad_on && e.kind == 2 && e.p > 0.0 {
+        if a.mypen.setting == 1 {
+            a.mypen.setting = 2
+            a.mypen.from = a.now
+        }
+        if a.mypen.force.len() < 20000 { a.mypen.force.push(e.p) }
+    }
+    let k = a.mypen.box.at
+    let l = a.mypen.box.pens[k].leaned(pt(e.tx, e.ty))
+    Ev { p: if e.kind == 10 { e.p } else { a.mypen.box.pens[k].pressed(e.p, a.pen_feel) }, tx: l.x, ty: l.y, tw: a.mypen.box.pens[k].turned(e.tw, a.mypen.turns), ..e }
+}
+
+// ---- Which pen
+/// The feel of the pen in the hand is the slider's too, so that one is put away with its pen.
+fn App.pen_take(mut a: App, i: u64) {
+    a.mypen.box.pens[a.mypen.box.at].feel = a.pen_feel
+    a.mypen.box.at = i
+    a.pen_feel = a.mypen.box.pens[i].feel
+    a.mypen.setting = 0
+    a.mypen.sure = -9999.0
+}
+/// The system says another pen came near. One that was here before brings its settings; a new one goes on with what is in use.
+fn App.pen_met(mut a: App, key: u64) {
+    a.mypen.key = key
+    a.mypen.turns = false
+    for i in 0..a.mypen.box.pens.len() { if a.mypen.box.pens[i].key == key {
+        if i != a.mypen.box.at {
+            a.pen_take(i)
+            a.say("Pen: ${a.mypen.box.pens[i].name}")
+        }
+        return
+    } }
+    if a.mypen.box.pens[a.mypen.box.at].key == 0 { a.mypen.box.pens[a.mypen.box.at].key = key }
+}
+/// Chosen by hand: from now on these settings belong to the pen in the hand.
+pub fn App.pen_pick(mut a: App, i: u64) {
+    if i >= a.mypen.box.pens.len() { return }
+    a.pen_take(i)
+    if a.mypen.key == 0 { return }
+    for k in 0..a.mypen.box.pens.len() { if a.mypen.box.pens[k].key == a.mypen.key { a.mypen.box.pens[k].key = 0 } }
+    a.mypen.box.pens[i].key = a.mypen.key
+}
+pub fn App.pen_new(mut a: App) {
+    let n = a.mypen.box.pens.len()
+    if n >= PENS_MOST { return }
+    // The first number nobody has yet.
+    let k = n + 1
+    let free = false
+    while !free {
+        free = true
+        for q in a.mypen.box.pens { if q.name == "Pen $k" { free = false } }
+        if !free { k += 1 }
+    }
+    a.mypen.box.pens.push(PenKind { name: "Pen $k" })
+    a.pen_pick(n)
+}
+pub fn App.pen_drop(mut a: App) {
+    let i = a.mypen.box.at
+    if a.mypen.box.pens.len() < 2 { return }
+    a.pen_take(if i > 0 { i - 1 } else { 1 })
+    let _ = a.mypen.box.pens.remove(i) ?? PenKind {}
+    if a.mypen.box.at > i { a.mypen.box.at -= 1 }
+}
+pub fn App.pen_name(mut a: App, i: u64, s: str) { if i < a.mypen.box.pens.len() && !s.is_empty() { a.mypen.box.pens[i].name = s.clone() } }
+
+// ---- Kept on this device
+pub fn App.keep_pens(mut a: App) needs { std.sys.Fs } {
+    if a.data.is_empty() { return }
+    a.mypen.box.pens[a.mypen.box.at].feel = a.pen_feel
+    let t = std.json.encode(a.mypen.box)
+    if t == a.mypen.was { return }
+    if (try std.sys.Fs.write_atomic("${a.data}/pens.json", t)).is_ok() { a.mypen.was = move t }
+}
+/// Reads them after hand.json: whoever comes from a version without pens has one, as soft or firm as it was.
+pub fn App.load_pens(mut a: App) needs { std.sys.Fs } {
+    a.mypen.box = PenBox { pens: [PenKind { feel: a.pen_feel }] }
+    let .Some(t) = (try std.sys.Fs.read_text("${a.data}/pens.json")).ok() else { return }
+    let .Some(b) = (try std.json.decode<PenBox>(t)).ok() else { return }
+    if b.pens.len() == 0 { return }
+    while b.pens.len() > PENS_MOST { let _ = b.pens.pop() ?? PenKind {} }
+    for k in mut b.pens {
+        if k.name.is_empty() { k.name = "My pen" }
+        k.feel = clampf(k.feel, -1.0, 1.0)
+        if k.curve is .Some(c) { k.curve = .Some(c.fixed()) }
+        k.up = pt(clampf(k.up.x, -45.0, 45.0), clampf(k.up.y, -45.0, 45.0))
+        k.lean_lo = clampf(k.lean_lo, 0.0, 60.0)
+        k.lean_hi = clampf(k.lean_hi, k.lean_lo + LEAN_GAP, 89.0)
+        k.roll0 = clampf(k.roll0, -360.0, 360.0)
+    }
+    if b.at >= b.pens.len() { b.at = 0 }
+    a.mypen.box = move b
+    a.pen_feel = a.mypen.box.pens[a.mypen.box.at].feel
+}
+
+// ---- Draw to set it up
+/// The curve for a hand that pressed like this: what it does most lands in the middle, and its own hardest gives everything. None when it was too little
+/// or all the same, for then nothing can be told from it.
+pub fn curve_for(v: [f32]) -> Option<Curve> {
+    let s: Vec<f32> = []
+    for q in v { if q > 0.0 && q <= 1.0 { s.push(q) } }
+    let n = s.len()
+    if n < 40 { return .None }
+    s.sort_by { x, y => if x < y { Ordering.Less } else { if x > y { Ordering.Greater } else { Ordering.Equal } } }
+    let (l, h) = (s[n / 4], s[n * 3 / 4])
+    if s[n * 9 / 10] - s[n / 10] < 0.08 { return .None }
+    // Not all the way: a hand that held back for five seconds may still press harder later.
+    let top = fmax(s[n * 98 / 100] * 1.04, 0.3)
+    let c = Curve { a: pt(fmax(l, 0.06), mixf(l, 0.25, 0.75)), b: pt(h, mixf(h, 0.75, 0.75)) }
+    if top < 0.97 { c.hi = pt(top, 1.0) }
+    .Some(c.fixed())
+}
+fn App.pen_measured(mut a: App) {
+    let v = std.mem.replace(mut a.mypen.force, [])
+    a.mypen.setting = 0
+    if curve_for(v) is .Some(c) {
+        a.mypen.box.pens[a.mypen.box.at].curve = .Some(c)
+        a.pen_feel = 0.0
+        a.say("Set to your hand")
+    } else { a.say("Try again, and press both softly and hard") }
+}
+/// What the field shows: the pen's own curve with the softer or firmer of the slider on top.
+pub fn App.pen_curve(a: App) -> Curve {
+    if a.mypen.box.pens[a.mypen.box.at].curve is .Some(c) {
+        if a.pen_feel == 0.0 { return c }
+        let o = c
+        o.lo.y = felt(c.lo.y, a.pen_feel)
+        o.a.y = felt(c.a.y, a.pen_feel)
+        o.b.y = felt(c.b.y, a.pen_feel)
+        o.hi.y = felt(c.hi.y, a.pen_feel)
+        return o
+    }
+    curve_like(std.f32.pow(2.5, a.pen_feel))
+}
+
+// ---- The panel
+/// Its row in the menu, with the name of the pen when it has one.
+pub fn App.pen_row(a: App, w: f32) -> str {
+    let s = a.mypen.box.pens[a.mypen.box.at].name.clone()
+    if s == "My pen" { s } else { a.fitted(1, "My pen: $s", w) }
+}
+pub fn App.pen_window(mut a: App) {
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(340.0 * d, a.w - 8.0 * d)
+    let x = fmax(a.right_x(w), 4.0 * d)
+    let n = a.mypen.box.pens.len()
+    let more = n < PENS_MOST
+    let rows = ((if more { n + 1 } else { n }) + 2) / 3
+    let y = a.tall_panel(x, a.top() + 10.0 * d, w, ([372.0f32, 396.0, if a.mypen.turns { 384.0 } else { 406.0 }][if a.mypen.page < 3 { a.mypen.page } else { 2 }] + rows.to_f32() * 42.0) * d)
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    a.text(2, ix, y + 28.0 * d, "My pen", t.ink)
+    let at = a.mypen.box.at
+    if n > 1 { if a.icon_btn(609003, I_TRASH, x + w - 110.0 * d, y + 28.0 * d, 36.0 * d, false, true) {
+        if a.now - a.mypen.sure < 4000.0 { return a.pen_drop() }
+        a.mypen.sure = a.now
+        a.say("Tap the bin again to delete ${a.mypen.box.pens[at].name}")
+    } }
+    if a.icon_btn(609002, I_NAME, x + w - 70.0 * d, y + 28.0 * d, 36.0 * d, false, true) { a.name_it(60, at) }
+    if a.icon_btn(609001, I_CLOSE, x + w - 30.0 * d, y + 28.0 * d, 36.0 * d, false, true) {
+        a.pop = .None
+        return
+    }
+    let cw = (iw + 6.0 * d) / 3.0
+    for i in 0..n {
+        let s = a.fitted(1, a.mypen.box.pens[i].name, cw - 18.0 * d)
+        if a.btn(609100 + i, ix + (i % 3).to_f32() * cw, y + 52.0 * d + (i / 3).to_f32() * 42.0 * d, cw - 6.0 * d, 36.0 * d, s, i == at) && i != at { return a.pen_pick(i) }
+    }
+    if more && a.btn(609004, ix + (n % 3).to_f32() * cw, y + 52.0 * d + (n / 3).to_f32() * 42.0 * d, cw - 6.0 * d, 36.0 * d, "+ New pen", false) { return a.pen_new() }
+    let q = y + (58.0 + rows.to_f32() * 42.0) * d
+    a.box(ix, q - 3.0 * d, iw, 1.0, 0.0, t.line)
+    let tabs: [str; 3] = ["Pressure", "Lean", "Turning"]
+    for i in 0..3u64 { if a.btn(609005 + i, ix + i.to_f32() * cw, q + 6.0 * d, cw - 6.0 * d, 36.0 * d, tabs[i], a.mypen.page == i) {
+        a.mypen.page = i
+        a.mypen.setting = 0
+    } }
+    match a.mypen.page {
+        0 => a.pen_press_page(ix, q + 54.0 * d, iw)
+        1 => a.pen_lean_page(ix, q + 54.0 * d, iw)
+        _ => a.pen_turn_page(ix, q + 54.0 * d, iw)
+    }
+}
+fn App.pen_press_page(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let s = (w - 10.0 * d) * 0.5
+    let at = a.mypen.box.at
+    // The field to try it in, with the brush in hand.
+    let paper = if a.col.r + a.col.g + a.col.b < 0.9 || a.light { rgb(0xf4f3f0) } else { rgb(0x18181b) }
+    let note = if paper.r > 0.5 { rgb(0x6a6a72) } else { rgb(0x9c9ca5) }
+    a.box(x, y, s, s, 10.0 * d, paper)
+    // Scrolled under the top of the panel it takes no pen.
+    if !a.nested || y >= a.inner.y - 1.0 && y + s <= a.inner.y + a.inner.h + 1.0 {
+        a.pad_z = Zone { x: x, y: y, w: s, h: s }
+        a.pad_b = a.brush
+        a.mean(609008, x, y, s, s, "")
+        if a.pad.len() > 0 || a.pad_on {
+            let (b, c) = (a.brush, a.col)
+            a.clip_to(x, y, s, s)
+            a.draw_pad(b, c)
+            a.clip_off()
+        }
+    }
+    // A mouse and a finger say nothing about how hard they press.
+    if a.mypen.setting == 1 && a.pad_on && !a.pad_real {
+        a.mypen.setting = 0
+        a.say("Draw with a pen that feels how hard you press")
+    }
+    if a.mypen.setting > 0 {
+        let went = if a.mypen.setting == 2 { clampf((a.now - a.mypen.from) / SET_MS, 0.0, 1.0) } else { 0.0 }
+        a.text_mid(1, x + s * 0.5, y + 20.0 * d, "Softly and hard", note)
+        a.box(x + 12.0 * d, y + s - 16.0 * d, s - 24.0 * d, 5.0 * d, 2.5 * d, note.fade(0.3))
+        a.box(x + 12.0 * d, y + s - 16.0 * d, fmax((s - 24.0 * d) * went, 5.0 * d), 5.0 * d, 2.5 * d, t.on)
+        if a.mypen.setting == 2 { a.frames = 3 }
+        if went >= 1.0 { a.pen_measured() }
+    } else { if a.pad.len() == 0 && !a.pad_on { a.text_mid(1, x + s * 0.5, y + s * 0.5, "Draw here", note) } else { if !a.pad_on {
+        a.icon(I_TRASH, x + s - 20.0 * d, y + 20.0 * d, 18.0 * d, note)
+        if a.tap(701, x + s - 40.0 * d, y, 40.0 * d, 40.0 * d) { a.pad.clear() }
+        a.bare(701)
+    } } }
+    let c = a.pen_curve()
+    let live = a.mypen.p
+    let r = a.curve_box(609009, x + s + 10.0 * d, y, s, s, "Pressure", c, live)
+    if !r.same(c) {
+        a.mypen.box.pens[at].curve = .Some(r)
+        a.pen_feel = 0.0
+    }
+    a.pen_slider(x, y + s + 10.0 * d, w)
+    let by = y + s + 62.0 * d
+    let bw = (w - 8.0 * d) * 0.5
+    if a.btn(609010, x, by, bw, 38.0 * d, if a.mypen.setting > 0 { "Stop" } else { "Draw to set it up" }, a.mypen.setting > 0) {
+        a.mypen.force.clear()
+        a.pad.clear()
+        a.mypen.setting = if a.mypen.setting > 0 { 0 } else { 1 }
+    }
+    if a.btn(609011, x + bw + 8.0 * d, by, bw, 38.0 * d, "Back to normal", false) {
+        a.mypen.box.pens[at].curve = .None
+        a.pen_feel = 0.0
+    }
+}
+/// A way on the dial: 0 straight up, 90 to the right.
+fn dial(c: P, r: f32, deg: f32) -> P { pt(c.x + std.f32.sin(deg * RAD) * r, c.y - std.f32.cos(deg * RAD) * r) }
+fn App.pen_lean_page(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let at = a.mypen.box.at
+    let k = a.mypen.box.pens[at].clone()
+    let h = 168.0 * d
+    a.box(x, y, w, h, 10.0 * d, t.field)
+    let c = pt(x + 66.0 * d, y + h - 22.0 * d)
+    let r = 124.0 * d
+    if a.grabs(609020, x, y, w, h, "Lean") {
+        a.hot = 609020
+        let (p, q) = (dial(c, r, k.lean_lo), dial(c, r, k.lean_hi))
+        a.mypen.hold = if p.dist(a.mouse) < q.dist(a.mouse) { 1 } else { 2 }
+        a.grab = (if a.mypen.hold == 1 { p } else { q }).sub(a.mouse)
+    }
+    if a.hot == 609020 && a.down {
+        let q = a.mouse.add(a.grab).sub(c)
+        let deg = clampf(std.f32.atan2(q.x, 0.0 - q.y) / RAD, 0.0, 89.0)
+        // The ends hold on, so that they can be found again.
+        if a.mypen.hold == 1 { k.lean_lo = clampf(if deg < 2.0 { 0.0 } else { deg }, 0.0, fmin(k.lean_hi - LEAN_GAP, 60.0)) } else { k.lean_hi = clampf(if std.f32.abs(deg - LEAN_FLAT) < 1.5 { LEAN_FLAT } else { deg }, k.lean_lo + LEAN_GAP, 89.0) }
+        a.mypen.box.pens[at].lean_lo = k.lean_lo
+        a.mypen.box.pens[at].lean_hi = k.lean_hi
+        a.busy = true
+    }
+    a.line(c, pt(c.x + r + 14.0 * d, c.y), 1.0 * d, t.ink.fade(0.3))
+    for i in 0..45u64 {
+        let g = i.to_f32() * 2.0
+        let on = g >= k.lean_lo - 1.0 && g < k.lean_hi
+        a.line(dial(c, r, g), dial(c, r, g + 2.0), (if on { 4.0 } else { 2.0 }) * d, if on { t.on } else { t.ink.fade(0.25) })
+    }
+    // The pen itself, as it is held now.
+    let x1 = std.f32.tan(clampf(a.mypen.tilt.x - k.up.x, -89.0, 89.0) * RAD)
+    let y1 = std.f32.tan(clampf(a.mypen.tilt.y - k.up.y, -89.0, 89.0) * RAD)
+    let now = std.f32.atan(std.f32.sqrt(x1 * x1 + y1 * y1)) / RAD
+    for i in 0..60u64 {
+        let u = i.to_f32() / 59.0
+        a.dot(dial(c, 3.0 * d + u * (r - 15.0 * d), now), fmin(1.0 + u * 14.0, 3.0) * d, t.ink)
+    }
+    for i in 1..3u64 {
+        let q = dial(c, r, if i == 1 { k.lean_lo } else { k.lean_hi })
+        let s = (if a.hot == 609020 && a.down && a.mypen.hold == i { 10.0 } else { 8.0 }) * d
+        a.dot(q, s, t.on)
+        a.dot(q, s - 2.0 * d, rgb(0xffffff))
+    }
+    let tx = x + w - 92.0 * d
+    a.text(1, tx, y + 24.0 * d, "${std.f32.round(now).to_i64()} deg", t.ink)
+    a.text(3, tx, y + 46.0 * d, "Upright to ${std.f32.round(k.lean_lo).to_i64()}", t.dim)
+    a.text(3, tx, y + 64.0 * d, "Flat from ${std.f32.round(k.lean_hi).to_i64()}", t.dim)
+    let bw = (w - 8.0 * d) * 0.5
+    if a.btn(609021, x, y + h + 12.0 * d, bw, 38.0 * d, "Set straight up", false) {
+        let g = a.mypen.tilt
+        if g.len() > 35.0 { a.say("That is too far from straight up") } else {
+            a.mypen.box.pens[at].up = g
+            a.say("This is straight up now")
+        }
+    }
+    if a.btn(609022, x + bw + 8.0 * d, y + h + 12.0 * d, bw, 38.0 * d, "Back to normal", false) {
+        a.mypen.box.pens[at].up = P {}
+        a.mypen.box.pens[at].lean_lo = 0.0
+        a.mypen.box.pens[at].lean_hi = LEAN_FLAT
+    }
+    let ls = a.lines_of(3, "Hold the pen straight up and tap Set straight up with it. Drag the two marks to where it should count as upright and as flat.", w)
+    for i in 0..ls.len() { a.text(3, x, y + h + 66.0 * d + i.to_f32() * 17.0 * d, ls[i], t.dim) }
+}
+fn App.pen_turn_page(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let at = a.mypen.box.at
+    let k = a.mypen.box.pens[at].clone()
+    let h = 168.0 * d
+    a.box(x, y, w, h, 10.0 * d, t.field)
+    a.mean(609030, x, y, w, h, "Turning")
+    let c = pt(x + w * 0.5, y + h * 0.5)
+    let r = 66.0 * d
+    let live = k.roll && a.mypen.turns
+    a.ring(c.x - r, c.y - r, r * 2.0, r * 2.0, r, t.ink.fade(0.35))
+    for i in 0..4u64 { a.line(dial(c, r - 7.0 * d, i.to_f32() * 90.0), dial(c, r, i.to_f32() * 90.0), (if i == 0 { 3.0 } else { 1.5 }) * d, if i == 0 { t.on } else { t.ink.fade(0.35) }) }
+    if live {
+        // A flat tip, as it lies under the pen.
+        let g = (a.mypen.turn - k.roll0) * turn_fit(system_of(a.data)).1
+        a.line(dial(c, r - 14.0 * d, g + 180.0), dial(c, r - 14.0 * d, g), 6.0 * d, t.ink.fade(0.5))
+        a.dot(dial(c, r - 14.0 * d, g), 7.0 * d, t.ink)
+    }
+    if a.switch(609031, x, y + h + 10.0 * d, w, "Use turning", k.roll) { a.mypen.box.pens[at].roll = !k.roll }
+    let bw = (w - 8.0 * d) * 0.5
+    if a.btn(609032, x, y + h + 50.0 * d, bw, 38.0 * d, "Set as zero", false) {
+        if a.mypen.turns { a.mypen.box.pens[at].roll0 = a.mypen.turn } else { a.say("This pen does not tell how it is turned") }
+    }
+    if a.btn(609033, x + bw + 8.0 * d, y + h + 50.0 * d, bw, 38.0 * d, "Back to normal", false) { a.mypen.box.pens[at].roll0 = 0.0 }
+    if !a.mypen.turns { a.text(3, x, y + h + 106.0 * d, "Only some pens tell how they are turned. Yours has not yet.", t.dim) }
+}
+/// For the help mode, and the names of the buttons without words.
+pub fn pen_words(id: u64) -> (str, str) {
+    let (n, s) = match id {
+        609000 => ("", "How your pen presses, leans and turns, for every brush. Each pen can have its own.")
+        609001 => ("Close", "Puts this panel away. What you set stays.")
+        609002 => ("Rename pen", "Gives this pen another name.")
+        609003 => ("Delete pen", "Takes away this pen and how it was set. It asks for a second tap.")
+        609004 => ("New pen", "For another pen, or another way to hold this one. It starts as normal.")
+        609005 => ("", "How much your pen gives when you press.")
+        609006 => ("", "How far your pen leans before that counts.")
+        609007 => ("", "Where zero is for a pen that tells how it is turned.")
+        609008 => ("Try your pen", "Draw here to feel what you change. It is not part of your drawing.")
+        609009 => ("Pressure curve", "To the right is pressing harder, upwards is more paint or a wider line. Drag the dots. The dark dot is your pen now.")
+        609010 => ("Draw to set it up", "Draw in the field for five seconds, softly and hard, as you always do. The curve is then made to fit your hand.")
+        609011 | 609022 | 609033 => ("Back to normal", "The pen counts again just as it says itself.")
+        609020 => ("Lean", "The dark line is your pen. Drag the two dots to where it counts as upright and as flat.")
+        609021 => ("Set straight up", "Hold the pen straight up and tap this with it. Useful when a brush thinks the pen leans while it does not.")
+        609030 => ("Turning", "Shows how your pen is turned around its own length.")
+        609031 => ("", "Off: brushes do as if this pen can't tell how it is turned.")
+        609032 => ("Set as zero", "The way you hold the pen now counts as not turned.")
+        _ => ("", "Tap to use this pen. Where the system tells pens apart, the right one comes back by itself.")
+    }
+    (n.clone(), s.clone())
+}

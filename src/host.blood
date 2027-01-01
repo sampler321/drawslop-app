@@ -54,6 +54,7 @@ pub extern service Host {
     fn share(path: [u8]) -> i32 = "ds_share"
     fn opened(mut out: [u8]) -> i64 = "ds_opened"
     fn dialog(kind: u32, mut out: [u8]) -> i64 = "ds_dialog"
+    fn clip(how: u32, path: [u8], mut out: [u8]) -> i64 = "ds_clip"
     fn texture(path: [u8]) -> i32 = "ds_texture"
     fn tile(kind: u32, slice: u32, w: u32, h: u32, px: [u8]) -> i32 = "ds_tile"
     fn water(slot: u32, w: u32, h: u32, x0: u32, y0: u32, x1: u32, y1: u32, px: [u8]) -> i32 = "ds_water"
@@ -80,4 +81,8 @@ pub extern service Host {
     fn doing(what: [u8]) = "ds_doing"
     fn painted() -> f32 = "ds_painted"
     fn update(what: u32, mut out: [u8]) -> i64 = "ds_update"
+}
+/// The folder for backups. Apart from the rest because another thread calls it: every host does this without touching anything of the app.
+pub shareable extern service Depot {
+    fn backup(what: u32, from: [u8], to: [u8]) -> i32 = "ds_backup"
 }

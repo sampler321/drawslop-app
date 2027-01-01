@@ -2,6 +2,8 @@
 /// colour are one row. The rows are worked out again only when something in an open layer changed, and only those in view are drawn.
 namespace drawslop
 
+/// A row of this kind is a folder: `g` is its number and `l` the highest layer in it.
+const FOLDER: u64 = 4
 /// One row: kind 0 a layer, 1 a group, 2 a bundle, 3 a single shape. It stands for the items `from` up to `to` of its layer, back to front.
 /// held: how its paint is held, see held.blood; by: the word for the mask; under: 1 when paint above shows only on this row and others, 2 on the last of those,
 /// 3 when it is a mask for others.
@@ -27,7 +29,8 @@ pub struct Book {
     // The row that is dragged: what it stands for, whether it is a group, and where it would go
     grab: Vec<u64> = [], group: u64 = 0, title: str = "", moving: bool = false, at: f32 = 0.0, drop: Drop = Drop {}
     // The layer that is dragged, by its picture number, see layer_drag.blood
-    lay: Option<u64> = .None
+    // lay_all: the folder, when that is what is dragged
+    lay: Option<u64> = .None, lay_all: u64 = 0
     // The list on the screen, and a second finger on it
     z: Zone = Zone {}, more: Option<P> = .None, adding: bool = false
     // The two ways to print are on show, see print_it.blood
@@ -75,10 +78,12 @@ pub fn Book.follow(mut b: Book, id: u64, by: Vec<u64>) {
 /// All that the rows depend on, as one number.
 fn App.book_sig(a: App) -> u64 {
     let h: u64 = 1469598103934665603
+    for q in a.doc.folders { h = mixed(h, q.id * 2 + (if q.shut { 1 } else { 0 })) }
     h = mixed(h, a.book.turn)
     for k in 0..a.doc.layers.len() {
         let l: view Layer = a.doc.layers[k]
         h = mixed(h, l.tex + 7)
+        h = mixed(h, l.folder)
         h = mixed(h, l.items.len())
         if !a.is_open(k) { continue }
         for i in l.items {
@@ -122,6 +127,7 @@ fn App.alike(mut a: App, i: u64, j: u64) -> bool {
 }
 /// Works out the rows again when something changed.
 pub fn App.book_rows(mut a: App) {
+    a.doc.tidy_folders()
     let new = a.shelf_rev * 65536 + a.presets.len() + 1
     if a.book.known_for != new && a.book.layers.len() > 0 {
         a.book.known_for = new
@@ -139,6 +145,11 @@ pub fn App.book_rows(mut a: App) {
     let n = a.doc.layers.len()
     for k in 0..n {
         let l = n - 1 - k
+        let f = a.doc.layers[l].folder
+        if f > 0 {
+            if k == 0 || a.doc.layers[l + 1].folder != f { a.put_line(Line { kind: FOLDER, l: l, g: f }) }
+            if a.folder_at(f) is .Some(q) { if a.doc.folders[q].shut { continue } }
+        }
         a.put_line(Line { kind: 0, l: l })
         if !a.is_open(l) { continue }
         let items = a.doc.layers[l].items.clone()
@@ -215,6 +226,7 @@ fn App.book_sel(mut a: App) {
     a.book.find = true
     let top = a.sel[a.sel.len() - 1]
     let l = a.layer_of(top) ?? return
+    if a.folder_at(a.doc.layers[l].folder) is .Some(q) { a.doc.folders[q].shut = false }
     if !a.is_open(l) {
         // A whole layer taken at once needs no list.
         let all = a.sel.len() > 1
@@ -256,7 +268,7 @@ pub fn App.book_begin(mut a: App, h: f32) {
     if !a.book.find { return }
     a.book.find = false
     for r in a.book.rows {
-        if r.kind == 0 || a.line_lit(r) == 0 { continue }
+        if r.kind == 0 || r.kind == FOLDER || a.line_lit(r) == 0 { continue }
         // The innermost row, not the bundle around it.
         if r.kind == 2 && a.sel.len() == 1 { if a.book.peek == .Some(a.sel[0]) { continue } }
         if r.kind == 1 && a.within.is_some() { continue }
@@ -569,6 +581,8 @@ fn App.drop_at(a: App, my: f32) -> Drop {
     let part = clampf((my - r.y) / h, 0.0, 1.0)
     let l: view Layer = a.doc.layers[r.l]
     let x = (10.0 + r.deep * 14.0) * d
+    // Onto a folder: on the highest layer in it.
+    if r.kind == FOLDER { return Drop { on: true, l: r.l, over: true, y: r.y, x: x, tall: h } }
     if r.kind == 0 {
         // Onto a layer: on top of what it has.
         let to = Drop { on: true, l: r.l, over: true, y: r.y, x: x, tall: h }

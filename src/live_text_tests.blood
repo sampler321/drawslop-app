@@ -1,0 +1,35 @@
+namespace drawslop
+
+test "text with two outlines keeps its words, and the outlines follow them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Hi you")
+        live_settle(mut a)
+        a.live_edge()
+        live_settle(mut a)
+        a.live_edge()
+        live_settle(mut a)
+        let l = a.cur
+        assert a.doc.layers[l].items.len() == 15 && live_true(a) && a.text_group().is_some()
+        // Moved and turned as a whole, and then other words.
+        a.map_sel(Mat.turn_at(pt(300.0, 300.0), 0.4))
+        live_settle(mut a)
+        let first = a.pool[a.live_firsts(l, 0)[0]].sh.paths[0].a[0].p
+        a.group_do(9111)
+        a.build_ui()
+        let undo = a.undo.len()
+        type_all(mut a, "!")
+        live_settle(mut a)
+        assert a.doc.layers[l].items.len() == 18 && live_true(a) && a.doc.layers[l].groups[0].said[0].s == "Hi you!" && a.doc.layers[l].groups[0].live.len() == 2 && a.undo.len() == undo + 1
+        assert a.pool[a.live_firsts(l, 0)[0]].sh.paths[0].a[0].p.dist(first) < 0.1 && a.sel.len() == 18
+        // All letters gone: the outlines as well, and there again with the next one.
+        for _ in 0..7u64 { let _ = a.type_in(8) }
+        live_settle(mut a)
+        assert a.doc.layers[l].items.len() == 0 && a.doc.layers[l].groups.len() == 0
+        a.do_undo()
+        live_settle(mut a)
+        assert a.doc.layers[l].groups[0].live.len() == 2 && live_true(a)
+    }
+}

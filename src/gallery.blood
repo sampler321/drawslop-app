@@ -1,0 +1,485 @@
+/// The home page with many drawings: looking for one by name, the order they are in, choosing several at once, and what can be done with those.
+namespace drawslop
+
+/// What is typed on the home page to find a drawing, see type_form.
+pub const F_FIND: u64 = 90
+/// How high the bar at the bottom is while drawings are chosen.
+const LOW_BAR: f32 = 76.0
+const G_MENU: u64 = 603001
+const G_FIND: u64 = 603002
+const G_SELECT: u64 = 603003
+const G_DONE: u64 = 603004
+const G_ALL: u64 = 603005
+const G_FIELD: u64 = 603006
+const G_CLEAR: u64 = 603007
+const G_EMPTY: u64 = 603008
+/// The rows of the menu under the three dots on top.
+const G_ROWS: u64 = 603010
+/// The buttons at the bottom.
+const G_LOW: u64 = 603030
+/// The buttons of a question.
+const G_SURE: u64 = 603050
+
+/// Names and help, see explain().
+pub fn gallery_words(id: u64) -> (str, str) {
+    match id {
+        G_MENU => said("More", "The order of your drawings, and more.")
+        G_FIND => said("Search", "Finds a drawing by its name.")
+        G_SELECT => said("", "Choose several drawings, to copy, move, export or delete them at once.")
+        G_DONE => said("Done", "Stops choosing. Nothing changes.")
+        G_ALL => said("", "Chooses all drawings you see here, or none of them.")
+        G_FIELD => said("Search", "Type a part of the name.")
+        G_CLEAR => said("Clear", "Empties the search field.")
+        G_EMPTY => said("", "Deletes everything that is here for good. It asks first.")
+        G_OUT => said("Close", "Closes this. Nothing is exported.")
+        G_TO => said("Close", "Closes this. Nothing is moved.")
+        _ => if id >= G_TILE_MORE && id < G_TILE_MORE + TILES { said("Folder", "Rename it, export what is in it, or take it apart.") } else { if id >= G_TILE && id < G_TILE + TILES { said("", "Opens this folder.") } else { said("", "") } }
+    }
+}
+/// Whether the home page shows something that Escape and the back button leave first.
+pub fn Home.inside(h: Home) -> bool { h.choose || h.finding || h.more || h.tile_menu > 0 || h.pile > 0 }
+/// Leaves one of those. False when there was none.
+pub fn App.gallery_back(mut a: App) -> bool {
+    a.frames = 3
+    if a.home.lift.on || a.home.tile_menu > 0 {
+        a.home.lift = Lifted_ {}
+        a.home.tile_menu = 0
+        return true
+    }
+    if a.home.more {
+        a.home.more = false
+        return true
+    }
+    if a.home.choose {
+        a.choose_end()
+        return true
+    }
+    if a.home.finding {
+        a.find_end()
+        return true
+    }
+    if a.home.pile > 0 && !a.home.bin && a.home.old.is_empty() {
+        a.open_drawer(0)
+        return true
+    }
+    false
+}
+fn App.choose_end(mut a: App) {
+    a.home.choose = false
+    a.home.picked.clear()
+}
+fn App.find_end(mut a: App) {
+    a.home.finding = false
+    a.home.find = ""
+    a.typing = false
+    a.form.field = 0
+    a.sift()
+}
+/// As it is when the home page opens.
+pub fn App.gallery_plain(mut a: App) {
+    a.choose_end()
+    a.home.more = false
+    a.home.finding = false
+    a.home.find = ""
+    a.home.twins.clear()
+    a.home.tile_menu = 0
+    a.home.lift = Lifted_ {}
+}
+
+// ---- Which are shown
+/// Makes the list that is shown from all there are: what was looked for, in the order that was chosen. Looks at no file.
+pub fn App.sift(mut a: App) {
+    let inner = a.home.bin || !a.home.old.is_empty()
+    // What is looked for is looked for in every folder.
+    let looks = !a.home.find.trim().is_empty()
+    let v: Vec<Card> = []
+    for c in a.home.all { if inner || (if looks { name_has(c.name, a.home.find) } else { (a.home.where_.lookup(c.name) ?? 0) == a.home.pile }) { v.push(c.clone()) } }
+    let by = if inner { BY_DATE } else { a.home.index.sort }
+    if by == BY_NAME { v.sort_by { x, y => if x.name == y.name { Ordering.Equal } else { if name_first(x.name, y.name) { Ordering.Less } else { Ordering.Greater } } } }
+    if by == BY_HAND {
+        // New ones, that nobody put anywhere yet, stand in front.
+        let at: view Map<str, u64> = a.home.stand
+        v.sort_by { x, y => hand_first(x, at.lookup(x.name) ?? 0, y, at.lookup(y.name) ?? 0) }
+    }
+    a.home.cards = move v
+    a.make_tiles_of()
+    a.frames = 3
+}
+fn hand_first(x: Card, i: u64, y: Card, k: u64) -> Ordering {
+    if i != k { return if i < k { Ordering.Less } else { Ordering.Greater } }
+    if x.at != y.at { return if x.at > y.at { Ordering.Less } else { Ordering.Greater } }
+    if x.name == y.name { Ordering.Equal } else { if x.name < y.name { Ordering.Less } else { Ordering.Greater } }
+}
+/// The preview of a card was made, or made anew.
+pub fn App.card_saw(mut a: App, i: u64, at: i64) {
+    a.home.cards[i].seen = at
+    let name = a.home.cards[i].name.clone()
+    a.seen_as_of(name, at)
+}
+fn App.seen_as_of(mut a: App, name: str, at: i64) {
+    for k in 0..a.home.all.len() { if a.home.all[k].name == name { a.home.all[k].seen = at } }
+    for k in 0..a.home.cards.len() { if a.home.cards[k].name == name { a.home.cards[k].seen = at } }
+}
+pub fn App.type_find(mut a: App, c: u32) -> bool {
+    if c == 27 || c == 13 || c == 10 {
+        a.form.field = 0
+        a.typing = false
+        return true
+    }
+    let rub = c == 8 || c == 127
+    if !rub && !for_names(c) { return true }
+    let s = if a.form.anew { "" } else { if rub { less_one(a.home.find) } else { a.home.find.clone() } }
+    a.form.anew = false
+    if !rub && letters(s).len() < 60 { s = "$s${spelled([tidy_letter(c)])}" }
+    a.home.find = move s
+    a.scroll[HOME_SCROLL] = 0.0
+    a.sift()
+    true
+}
+fn App.find_start(mut a: App) {
+    a.home.finding = true
+    a.home.more = false
+    a.home.menu = ""
+    a.form.go_to(F_FIND)
+    a.write_here()
+}
+fn App.choose_start(mut a: App) {
+    a.home.choose = true
+    a.home.picked.clear()
+    a.home.more = false
+    a.home.menu = ""
+    a.typing = false
+    a.form.field = 0
+}
+/// Keys of the home page with Ctrl: F looks for a drawing, A chooses all.
+pub fn App.gallery_key(mut a: App, e: Ev) {
+    if (e.flags & 8) == 0 || a.home.asks > 0 || a.home.twins.len() > 0 || !a.home.old.is_empty() { return }
+    if e.key == 'F' && !a.home.bin && !a.home.choose { a.find_start() }
+    if e.key == 'A' && !a.typing {
+        if !a.home.choose { a.choose_start() }
+        for c in a.home.cards { if !a.home.picked.contains(c.name) { a.home.picked.push(c.name.clone()) } }
+    }
+    a.frames = 3
+}
+/// Chooses a drawing, or leaves it out again.
+fn App.pick_card(mut a: App, name: str) { if a.home.picked.contains(name) { a.home.picked.retain { q => q != name } } else { a.home.picked.push(name.clone()) } }
+pub fn App.pick_mark(mut a: App, name: str, x: f32, y: f32) {
+    let d = a.dpi
+    let on = a.home.picked.contains(name)
+    a.box(x - 13.0 * d, y - 13.0 * d, 26.0 * d, 26.0 * d, 13.0 * d, if on { a.theme().on } else { a.theme().panel.fade(0.85) })
+    a.ring(x - 13.0 * d, y - 13.0 * d, 26.0 * d, 26.0 * d, 13.0 * d, if on { rgb(0xffffff) } else { a.theme().dim })
+    if on { a.icon(I_DONE, x, y, 17.0 * d, rgb(0xffffff)) }
+}
+const I_DONE: str = "M5 12.5L10 17.5L19.5 7"
+/// A round mark with a tick: choosing. The tick alone is for what is on.
+const I_CHOOSE: str = "M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5M8 12.5L11 15.5L16.2 9.3"
+
+// ---- The bar on top
+/// How wide the buttons beside the title are, from the right: New drawing, Open a file, Recently deleted, More, Select, Search. One that is not there is in the menu of More.
+const HOME_BARS: [[f32; 6]; 3] = [[138.0, 114.0, 148.0, 44.0, 76.0, 44.0], [138.0, 114.0, 0.0, 44.0, 76.0, 44.0], [64.0, 64.0, 0.0, 44.0, 0.0, 0.0]]
+fn bar_width(k: u64) -> f32 {
+    let w: f32 = 0.0
+    for i in 0..6u64 { if HOME_BARS[k][i] > 0.0 { w += HOME_BARS[k][i] + 8.0 } }
+    w - 8.0
+}
+/// Whether a title of this width stays clear of them.
+fn home_fits(w: f32, title: f32, k: u64) -> bool { 62.0 + title + 16.0 <= w - 16.0 - bar_width(k) }
+/// The widest row of buttons that leaves room for the title.
+fn home_bar_for(w: f32, title: f32) -> u64 { if home_fits(w, title, 0) { 0 } else { if home_fits(w, title, 1) { 1 } else { 2 } } }
+pub fn App.home_bar(mut a: App, top: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let y = top * 0.5
+    let bh = 44.0 * d
+    let right = a.w - 16.0 * d
+    if a.home.choose {
+        if a.icon_btn(G_DONE, I_CLOSE, 32.0 * d, y, bh, false, true) { return a.choose_end() }
+        let n = a.home.picked.len()
+        let all = a.home.cards.len() > 0
+        for c in a.home.cards { if !a.home.picked.contains(c.name) { all = false } }
+        if a.home.cards.len() > 0 && a.btn(G_ALL, right - 76.0 * d, y - bh * 0.5, 76.0 * d, bh, if all { "None" } else { "All" }, false) {
+            if all { a.home.picked.clear() } else { for c in a.home.cards { if !a.home.picked.contains(c.name) { a.home.picked.push(c.name.clone()) } } }
+        }
+        let room = right - 92.0 * d - 62.0 * d
+        return a.text(2, 62.0 * d, y, if n > 0 { "$n chosen" } else { if a.text_w(2, "Tap the drawings you want") <= room { "Tap the drawings you want" } else { "Tap drawings" } }, t.ink)
+    }
+    if a.home.finding {
+        if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, bh, false, true) { return a.find_end() }
+        let fw = fmin(right - 62.0 * d - 84.0 * d, 480.0 * d)
+        let s = a.home.find.clone()
+        a.type_box(G_FIELD, F_FIND, 62.0 * d, y - bh * 0.5, fw, s)
+        if s.is_empty() { a.text(1, 78.0 * d, y, "Search", t.dim) } else { if a.icon_btn(G_CLEAR, I_CLOSE, 62.0 * d + fw - 22.0 * d, y, bh, false, true) {
+            a.home.find = ""
+            a.find_start()
+            a.sift()
+        } }
+        if a.home.cards.len() > 0 && a.btn(G_SELECT, 62.0 * d + fw + 8.0 * d, y - bh * 0.5, 76.0 * d, bh, "Select", false) { a.choose_start() }
+        return
+    }
+    if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, bh, false, true) { if a.home.bin || !a.home.old.is_empty() { return a.show_bin(false) } else { if a.home.pile > 0 { return a.open_drawer(0) } else { return a.leave_home() } } }
+    if a.home.bin {
+        let x = right
+        if a.home.cards.len() > 0 {
+            x -= 76.0 * d
+            if a.btn(G_EMPTY, x, y - bh * 0.5, 76.0 * d, bh, "Empty", false) { return a.ask_about(ASK_EMPTY) }
+            x -= 84.0 * d
+            if a.btn(G_SELECT, x, y - bh * 0.5, 76.0 * d, bh, "Select", false) { return a.choose_start() }
+        }
+        return a.text(2, 62.0 * d, y, if x - 62.0 * d < a.text_w(2, "Recently deleted") + 8.0 * d { "Deleted" } else { "Recently deleted" }, t.ink)
+    }
+    if !a.home.old.is_empty() { return a.text(2, 62.0 * d, y, a.fitted(2, "Earlier versions of ${a.home.old}", a.w - 90.0 * d), t.ink) }
+    // In a narrow window the buttons say less, and in a very narrow one the title makes room for them.
+    let title = a.home_title()
+    let tw = a.text_w(2, title) / d
+    let k = home_bar_for(a.w / d, tw)
+    if home_fits(a.w / d, tw, k) { a.text(2, 62.0 * d, y, title, t.ink) } else { tw = 0.0 }
+    let x = right
+    let bar = HOME_BARS[k]
+    for i in 0..6u64 {
+        if bar[i] == 0.0 { continue }
+        let w = bar[i] * d
+        x -= w
+        let hit = match i {
+            0 => a.btn(1802, x, y - bh * 0.5, w, bh, if k == 2 { "New" } else { "New drawing" }, true)
+            1 => a.btn(1803, x, y - bh * 0.5, w, bh, if k == 2 { "Open" } else { "Open a file" }, false)
+            2 => a.btn(1804, x, y - bh * 0.5, w, bh, "Recently deleted", false)
+            3 => a.icon_btn(G_MENU, I_MORE, x + w * 0.5, y, bh, a.home.more, true)
+            4 => a.btn(G_SELECT, x, y - bh * 0.5, w, bh, "Select", false)
+            _ => a.icon_btn(G_FIND, I_ZOOM, x + w * 0.5, y, bh, false, true)
+        }
+        x -= 8.0 * d
+        if !hit { continue }
+        match i {
+            0 => {
+                a.home.menu = ""
+                a.form = a.home.size.clone()
+                a.home.asks = 3
+                a.scroll[HOME_SHEET] = 0.0
+            }
+            1 => return a.open()
+            2 => return a.show_bin(true)
+            3 => {
+                a.home.menu = ""
+                a.home.more = !a.home.more
+                a.home.more_at = pt(x + w + 8.0 * d, top + 4.0 * d)
+                a.scroll[HOME_SHEET] = 0.0
+            }
+            4 => return a.choose_start()
+            _ => return a.find_start()
+        }
+    }
+    // A newer version, when there is room for it beside the title.
+    let after = (78.0 + tw) * d
+    let there = a.newer.state == 3 || a.newer.state == 4 || (a.newer.state == 2 || a.newer.state == 6) && a.newer.is_newer()
+    if there && after + 192.0 * d < x { if a.btn(1809, after, y - bh * 0.5, 184.0 * d, bh, a.newer.says(), true) { a.newer_tap() } }
+}
+/// The name of the folder that is open.
+fn App.home_title(a: App) -> str { if a.home.index.drawer(a.home.pile) is .Some(s) { a.fitted(2, s, fmin(200.0 * a.dpi, a.w * 0.3)) } else { "Your drawings" } }
+/// What is under the three dots on top: the order, and the buttons there was no room for. Each with its number, what it does.
+fn App.more_rows(a: App) -> Vec<(u64, str, str)> {
+    let v: Vec<(u64, str, str)> = []
+    let k = home_bar_for(a.w / a.dpi, a.text_w(2, a.home_title()) / a.dpi)
+    if HOME_BARS[k][5] == 0.0 { v.push((0, I_ZOOM.clone(), "Search".clone())) }
+    if HOME_BARS[k][4] == 0.0 { v.push((1, I_CHOOSE.clone(), "Select".clone())) }
+    v.push((6, I_FOLDER.clone(), "New folder".clone()))
+    v.push((7, I_BACKUP.clone(), "Backup".clone()))
+    if HOME_BARS[k][2] == 0.0 { v.push((5, I_TRASH.clone(), "Recently deleted".clone())) }
+    // The order comes last: what is on has a tick.
+    v.push((2, "".clone(), "Newest first".clone()))
+    v.push((3, "".clone(), "By name".clone()))
+    v.push((4, "".clone(), "By hand".clone()))
+    v
+}
+pub fn App.more_menu(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let rows = a.more_rows()
+    let w = 220.0 * d
+    let h = (16.0 + rows.len().to_f32() * 44.0) * d
+    let x = clampf(a.home.more_at.x - w, 8.0 * d, a.w - w - 8.0 * d)
+    let y = a.home.more_at.y
+    let tall = fmin(h, a.h - y - 8.0 * d)
+    // A press anywhere else only closes it; the dots themselves do that by their own.
+    if a.press && !a.over(x, y, w, tall) && !a.over(a.home.more_at.x - 44.0 * d, 0.0, 44.0 * d, y) {
+        a.home.more = false
+        a.hot = 1805
+        return
+    }
+    let top = a.tall_sheet(HOME_SHEET, x, y, w, h)
+    let hit: Option<u64> = .None
+    for i in 0..rows.len() {
+        let ry = top + (8.0 + i.to_f32() * 44.0) * d
+        let (what, icon, word) = rows[i].clone()
+        let on = what == 2 && a.home.index.sort == BY_DATE || what == 3 && a.home.index.sort == BY_NAME || what == 4 && a.home.index.sort == BY_HAND
+        if a.over(x, ry, w, 44.0 * d) { a.box(x + 6.0 * d, ry, w - 12.0 * d, 44.0 * d, 8.0 * d, t.field) }
+        if on { a.icon(I_DONE, x + 28.0 * d, ry + 22.0 * d, 18.0 * d, t.on) } else { if !icon.is_empty() { a.icon(icon, x + 28.0 * d, ry + 22.0 * d, 18.0 * d, t.ink) } }
+        a.text(0, x + 50.0 * d, ry + 22.0 * d, word, t.ink)
+        if a.tap(if what == 7 { 604015 } else { G_ROWS + what }, x, ry, w, 44.0 * d) { hit = .Some(what) }
+    }
+    a.tall_end()
+    let .Some(what) = hit else { return }
+    a.home.more = false
+    match what {
+        0 => a.find_start()
+        1 => a.choose_start()
+        2 | 3 | 4 => {
+            a.sort_as(what - 2)
+            if what == 4 { a.say("Hold a drawing, then drag it to its place") }
+        }
+        6 => a.name_folder(ASK_FOLDER, "Folder")
+        7 => a.open_backup()
+        _ => a.show_bin(true)
+    }
+}
+/// Another order, kept for the next time.
+fn App.sort_as(mut a: App, by: u64) needs { std.sys.Fs } {
+    let g = a.gallery()
+    g.sort = by
+    // Not kept is no reason not to do it now.
+    if !a.keep_gallery(g) { a.home.index.sort = by }
+    a.scroll[HOME_SCROLL] = 0.0
+    a.sift()
+}
+
+// ---- With those that are chosen
+/// A button at the bottom: a picture with its word under it.
+fn App.low_btn(mut a: App, id: u64, icon: str, s: str, x: f32, y: f32, w: f32, h: f32, c: Col) -> bool {
+    let d = a.dpi
+    let ok = a.home.picked.len() > 0
+    let hit = a.tap(id, x, y, w, h)
+    a.reads(id, s)
+    if ok && a.over(x, y, w, h) { a.box(x, y, w, h, 10.0 * d, a.theme().field) }
+    let k = if ok { c } else { c.fade(0.35) }
+    a.icon(icon, x + w * 0.5, y + 20.0 * d, 22.0 * d, k)
+    a.text_mid(3, x + w * 0.5, y + 43.0 * d, s, k)
+    hit && ok
+}
+pub fn App.low_bar(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let y = a.h - LOW_BAR * d
+    a.box(-4.0, y, a.w + 8.0, LOW_BAR * d + 4.0, 0.0, t.bar)
+    a.box(0.0, y, a.w, 1.0, 0.0, t.line)
+    if a.tap(1800, 0.0, y, a.w, LOW_BAR * d) {}
+    let red = rgb(0xf2614a)
+    let v: Vec<(u64, str, str, Col)> = if a.home.bin { [(4, I_UNDO.clone(), "Put back".clone(), t.ink), (5, I_TRASH.clone(), "Delete now".clone(), red)] } else { [(0, I_COPY.clone(), "Duplicate".clone(), t.ink), (3, I_FOLDER.clone(), "Move to".clone(), t.ink), (2, I_SHARE.clone(), "Export".clone(), t.ink), (1, I_TRASH.clone(), "Delete".clone(), red)] }
+    let w = fmin(110.0 * d, (a.w - 16.0 * d) / v.len().to_f32())
+    let x = (a.w - w * v.len().to_f32()) * 0.5
+    for i in 0..v.len() {
+        let (what, icon, word, c) = v[i].clone()
+        if !a.low_btn(G_LOW + what, icon, word, x + i.to_f32() * w, y + 9.0 * d, w, 58.0 * d, c) { continue }
+        match what {
+            0 => {
+                a.home.twins = a.home.picked.clone()
+                a.home.twin_at = 0
+                a.home.twin_ok = 0
+            }
+            1 => a.ask_about(ASK_MANY)
+            2 => a.ask_export(a.home.picked.clone())
+            3 => {
+                a.scroll[HOME_SHEET] = 0.0
+                a.ask_about(ASK_MOVE)
+            }
+            4 => a.put_back(a.home.picked.clone())
+            _ => a.ask_about(ASK_GONE)
+        }
+        return
+    }
+}
+fn so_many(n: u64) -> str { if n == 1 { "1 drawing" } else { "$n drawings" } }
+fn App.put_back(mut a: App, v: Vec<str>) needs { Host, std.sys.Fs } {
+    let to = a.unbin_all(v)
+    a.choose_end()
+    a.list_cards()
+    if to.len() == v.len() { a.say(if to.len() == 1 { "${to[0]} is back in your drawings" } else { "${so_many(to.len())} are back" }) } else { a.say("${to.len()} of ${v.len()} are back. The others could not be moved, and are still here") }
+}
+/// Copies what was chosen, one in every frame: a drawing can be large.
+pub fn App.twin_step(mut a: App) needs { Host, std.sys.Fs } {
+    let n = a.home.twins.len()
+    if n == 0 { return }
+    a.frames = 3
+    let d = a.dpi
+    let t = a.theme()
+    a.box(-4.0, -4.0, a.w + 8.0, a.h + 8.0, 0.0, Col { a: 0.45 })
+    if a.tap(1805, 0.0, 0.0, a.w, a.h) {}
+    let w = fmin(340.0 * d, a.w - 20.0 * d)
+    let x = (a.w - w) * 0.5
+    let y = (a.h - 140.0 * d) * 0.5
+    a.panel(x, y, w, 140.0 * d)
+    a.text(1, x + 20.0 * d, y + 28.0 * d, "Copying ${a.home.twin_at + 1} of $n", t.ink)
+    a.box(x + 20.0 * d, y + 50.0 * d, w - 40.0 * d, 6.0 * d, 3.0 * d, t.field)
+    a.box(x + 20.0 * d, y + 50.0 * d, fmax((w - 40.0 * d) * a.home.twin_at.to_f32() / n.to_f32(), 6.0 * d), 6.0 * d, 3.0 * d, t.on)
+    let stop = a.btn(G_SURE, x + w - 120.0 * d, y + 78.0 * d, 100.0 * d, 44.0 * d, "Cancel", false)
+    let bad = false
+    if !stop {
+        let name = a.home.twins[a.home.twin_at].clone()
+        if a.copy_past(name).is_empty() { bad = true } else { a.home.twin_ok += 1 }
+        a.home.twin_at += 1
+    }
+    if !stop && !bad && a.home.twin_at < n { return }
+    let ok = a.home.twin_ok
+    a.home.twins.clear()
+    a.choose_end()
+    a.list_cards()
+    a.say(if bad { "$ok of $n copied. ${a.toast}. There may be no space left" } else { if ok == n { "${so_many(n)} copied" } else { "$ok of $n copied" } })
+}
+
+// ---- Questions
+pub const ASK_MANY: u64 = 4
+pub const ASK_GONE: u64 = 5
+pub const ASK_EMPTY: u64 = 6
+fn App.ask_about(mut a: App, what: u64) {
+    a.home.asks = what
+    a.home.more = false
+    a.home.menu = ""
+}
+/// A question with two answers: 0 none yet, 1 no, 2 yes.
+fn App.ask_sure(mut a: App, head: str, text: str, no: str, yes: str, red: bool) -> u64 {
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(400.0 * d, a.w - 16.0 * d)
+    let lines = a.lines_of(0, text, w - 48.0 * d)
+    let h = (122.0 + lines.len().to_f32() * 19.0) * d
+    let x = (a.w - w) * 0.5
+    let y = fmax((a.h - h) * 0.42, 8.0 * d)
+    a.panel(x, y, w, h)
+    if a.tap(1806, x, y, w, h) {}
+    a.text(2, x + 24.0 * d, y + 36.0 * d, a.fitted(2, head, w - 48.0 * d), t.ink)
+    for i in 0..lines.len() { a.text(0, x + 24.0 * d, y + (66.0 + i.to_f32() * 19.0) * d, lines[i], t.dim) }
+    let bw = (w - 58.0 * d) * 0.5
+    let by = y + h - 60.0 * d
+    if a.btn(G_SURE + 1, x + 24.0 * d, by, bw, 44.0 * d, no, false) { return 1 }
+    let bx = x + 34.0 * d + bw
+    if !red { return if a.btn(G_SURE + 2, bx, by, bw, 44.0 * d, yes, true) { 2 } else { 0 } }
+    let hit = a.tap(G_SURE + 2, bx, by, bw, 44.0 * d)
+    a.box(bx, by, bw, 44.0 * d, 8.0 * d, rgb(0xd8412c))
+    a.text_mid(1, bx + bw * 0.5, by + 22.0 * d, yes, rgb(0xffffff))
+    if hit { 2 } else { 0 }
+}
+pub fn App.gallery_asks(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let what = a.home.asks
+    if what == ASK_EXPORT { return a.export_many() }
+    if what == ASK_MOVE { return a.ask_move() }
+    if what == ASK_FOLDER || what == ASK_RENAME { return a.ask_folder_name() }
+    if what == ASK_APART { return a.ask_apart() }
+    let v = a.home.picked.clone()
+    if what == ASK_EMPTY {
+        v.clear()
+        for c in a.home.all { v.push(c.name.clone()) }
+    }
+    let n = v.len()
+    let r = if what == ASK_MANY { a.ask_sure("Delete ${so_many(n)}?", "They go to Recently deleted. You can put them back for 30 days, after that they are gone.", "Keep", "Delete", true) } else { a.ask_sure(if what == ASK_EMPTY { "Empty Recently deleted?" } else { "Delete ${so_many(n)} for good?" }, "${if n == 1 { "1 drawing" } else { "$n drawings" }} and what was kept of earlier versions will be gone. This can't be undone.", "Keep", "Delete for good", true) }
+    if r == 0 { return }
+    a.home.asks = 0
+    if r == 1 { return }
+    if what == ASK_MANY {
+        let ok = a.bin_all(v)
+        // When one could not be moved, that was said already.
+        if ok == n { a.say("${so_many(n)} moved to Recently deleted") } else { a.say("$ok of $n moved to Recently deleted. The others are still here") }
+    } else {
+        let ok = a.gone_for_good(v)
+        if ok == n { a.say("${so_many(n)} deleted for good") } else { a.say("$ok of $n deleted. The others could not be removed") }
+    }
+    a.choose_end()
+    a.list_cards()
+}

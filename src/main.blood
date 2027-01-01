@@ -37,11 +37,11 @@ priv fn live(mut a: App) needs { Host } {
     let nth: u64 = 0
     for m in a.mirrors() {
         let q: Vec<S> = []
-        for p in s { q.push(S { p: m.apply(p.p), t: m.aim(p.t), ..p }) }
+        for p in s { q.push(S { p: m.apply(p.p), t: m.aim(p.t), k: m.aim(p.k), ..p }) }
         let mesh = Mesh {}
         let from = a.live.len()
         let closed = a.ink.snapped && q.len() > 3 && q[0].p.dist(q[q.len() - 1].p) < 0.05
-        if b.mode == MODE_OIL { oil_mesh(mut mesh, q, b, closed, oil_live_row(nth).to_u32(), a.oil_reach(nth)) } else { stroke_mesh(mut mesh, q, a.brush.dyed(a.col), closed, slot.to_u32(), (a.next_seed * 1000.0).to_u64(), a.art) }
+        if b.mode == MODE_OIL { oil_mesh(mut mesh, q, b.in_mirror(m), closed, oil_live_row(nth).to_u32(), a.oil_reach(nth)) } else { stroke_mesh(mut mesh, q, (if b.mode == MODE_WATER { a.brush.dyed(a.col).in_mirror(m) } else { a.brush.dyed(a.col) }), closed, slot.to_u32(), (a.next_seed * 1000.0).to_u64(), a.art) }
         nth += 1
         if a.inside_now() { mark_atop(mut mesh.segs, 0) }
         if a.wiping() { for i in 0..mesh.segs.len() { if mesh.segs[i].kind < 4 { mesh.segs[i].row = mesh.segs[i].row | 0x40000000 } } }
@@ -69,7 +69,13 @@ fn draw(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.stamp += 1
     a.come_to_rest()
     a.grad_step()
+    a.way_step()
     a.tie_step()
+    // What live groups make follows; a mask over those is worked out once more.
+    if a.live_step() {
+        a.tie_step()
+        a.live_note_all()
+    }
     a.redo_step()
     a.sweep()
     a.fill_bare()
@@ -127,6 +133,10 @@ fn show(mut a: App) needs { Host } {
         let need = a.dirty[a.doc.layers[k].tex % 64]
         let pour = k == a.cur && a.wet_now()
         if plain && !pour { a.calm_draws(k, mut ds) } else { a.item_draws(k, a.doc.layers[k].items, pour, up, mut ds) }
+        // Under the pen it is laid down as it will be when the pen lifts, all its mirror images at once.
+        let mix = if k == a.cur && !pour && a.live_runs.len() + a.live_segs.len() > 0 && a.brush.mode != MODE_DAB && !a.lent { a.brush.mode_now() } else { 0 }
+        let sheet = ds.len()
+        if mix > 0 { let _ = sheet_opens(mut ds, mix, a.inside_now(), 1) }
         if k == a.cur && !pour { for g in a.live_runs {
             if a.area_now() { a.mask_draw(a.fence.mask, 1, pt(g.x0, g.y0), pt(g.x1, g.y1), mut ds) }
             ds.push(GDraw { more: (if a.inside_now() { 1u32 } else { 0u32 }) | (if a.area_now() { 2u32 } else { 0u32 }), ..g })
@@ -136,9 +146,10 @@ fn show(mut a: App) needs { Host } {
             if a.area_now() { a.mask_draw(a.fence.mask, 1, e.0, e.1, mut ds) }
             ds.push(GDraw { kind: g.kind, start: g.start.to_u32(), count: g.count.to_u32(), src: 1, row: g.row, cost: g.cost, more: (if a.inside_now() { 1u32 } else { 0u32 }) | (if a.area_now() { 2u32 } else { 0u32 }), x0: e.0.x, y0: e.0.y, x1: e.1.x, y1: e.1.y })
         } }
+        if mix > 0 { a.sheet_ends(mut ds, sheet) }
         if a.doc.layers[k].grain > 0 { a.inks = true }
         ls.push(a.grainy(k, GLayer {
-            first: first.to_u32(), count: (ds.len() - first).to_u32(), opacity: a.doc.layers[k].opacity, blend: a.doc.layers[k].blend.to_u32()
+            first: first.to_u32(), count: (ds.len() - first).to_u32(), opacity: a.doc.layers[k].opacity, blend: a.blend_shown(k).to_u32()
             clip: if a.doc.layers[k].clip && k > 0 { 1 } else { 0 }, dirty: if need { 1 } else { 0 }, visible: a.seen_as(k, peek), tex: (a.doc.layers[k].tex % 64).to_u32()
         }))
     }
@@ -152,7 +163,7 @@ fn show(mut a: App) needs { Host } {
     let f = GFrame {
         m0: m.a, m1: m.c, m2: m.e, m3: m.b, m4: m.d, m5: m.f, w: a.w, h: a.h, ax: a.doc.x, ay: a.doc.y, aw: a.doc.w, ah: a.doc.h
         br: a.doc.bg.r, bg: a.doc.bg.g, bb: a.doc.bg.b, ba: if a.doc.clear { 2.0 } else { 1.0 }, dr: t.desk.r, dg: t.desk.g, db: t.desk.b, da: 1.0
-        paper: a.doc.paper, time: a.now * 0.001, grid: if a.grid { 50.0 } else { 0.0 }
+        paper: a.doc.paper, time: a.now * 0.001, grid: if a.doc.guide.kind == G_SQUARE { fmax(a.doc.guide.step, 1.0) } else { 0.0 }
         nav: if nav { a.nav_w } else { 0.0 }
         px: ph.x - ph.w * ph.k * 0.5, py: ph.y - ph.h * ph.k * 0.5, pw: ph.w * ph.k, ph: ph.h * ph.k, pa: if ph.how == 2 && a.photo_ok { ph.op } else { 0.0 }
         sw: SHEET_WIDE * a.doc.sheet.size, sa: if a.doc.sheet.kind > 0 { a.doc.sheet.op } else { 0.0 }, sg: if a.doc.sheet.grey { 1.0 } else { 0.0 }
@@ -509,7 +520,7 @@ priv fn hold(mut a: App) {
     if a.now - a.ink.still < 520.0 || a.ink.pts.len() < 8 { return }
     if quick_shape(a.held_line(), a.px() * a.dpi) is .Some(q) { a.snap_to(q) }
 }
-priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     if Host.open() == 0 { return }
     let a = App {}
     a.presets = presets()
@@ -527,6 +538,8 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
         path.truncate(n.to_u64())
         a.data = std.text.from_utf8(path) ?? ""
     }
+    a.presets = offered(a.presets, system_of(a.data))
+    settings_back(a.data)
     let info = GInfo {}
     Host.info(mut info)
     a.w = info.w
@@ -536,6 +549,7 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     a.fit_view()
     // What it looked like goes up before anything else is read: the brush in hand, the colours and light or dark are all that shows besides.
     a.load_kit()
+    a.load_pens()
     if a.look_first() {
         a.build_ui()
         a.opening = true
@@ -543,18 +557,24 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
         let few: Vec<Ev> = Vec.filled(1, Ev {})
         let _ = Host.pump(mut few, 0)
     }
+    a.add_drawn_brushes()
     a.load_kept()
     if brush_sheet(mut a) { return }
     a.load_shelf()
     a.keys_read()
+    a.gest_read()
     // Once more: only now is the brush in hand known by its place in the library.
     a.load_kit()
+    a.name_hand()
+    a.load_pens()
     a.wall = std.time.wall_ns()
     a.zone = (try std.sys.Clock.zone_offset(std.time.Timestamp { ns: a.wall })).ok() ?? 0
     a.load_paints()
     if (try std.sys.Fs.exists("${a.data}/autosave.slop")).ok() ?? false { a.send_for("${a.data}/autosave.slop") }
     a.mishap_read()
     a.errand_read()
+    a.backup_read()
+    a.text_.dirs = font_dirs(a.data)
     a.scribe.there = true
     let out: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let slow: std.sync.Channel<Job> = std.sync.Channel.new(0)
@@ -565,7 +585,7 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     a.pond_on = true
     scope {
         let t = fork { while (try out.recv()).ok() is .Some(j) { let _ = done.send(do_job(move j)) } }
-        let u = fork { while (try slow.recv()).ok() is .Some(j) { let _ = done.send(do_job(move j)) } }
+        let u = fork { while (try slow.recv()).ok() is .Some(j) { let _ = done.send(long_job(move j)) } }
         let w = fork {
             let pig = Pig {}
             while (try pond.recv()).ok() is .Some(o) {
@@ -611,8 +631,8 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
     let built = false
     while !a.quit {
         a.fetch_letters()
-        let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.opening
-        let got = Host.pump(mut evs, if live_now || a.saving.on { 0 } else { 200 })
+        let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.mix_told() || a.opening
+        let got = Host.pump(mut evs, if live_now || a.saving.on { 0 } else { if a.hold_waits() { 30 } else { 200 } })
         if got < 0 { break }
         Host.info(mut info)
         a.now = info.ms
@@ -632,9 +652,9 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         moves_first(mut evs, count)
         let hurry = false
         for k in 0..count { if !can_wait(evs[k]) { hurry = true } }
-        while hurry && (a.arrive.on || a.arrive.keeping) {
+        while hurry && (a.arrive.on || a.arrive.keeping || a.version_waits()) {
             send_off(mut a, out, slow)
-            if a.arrive.keeping || !a.arrive.shaped { if (try done.recv()).ok() is .Some(r) { a.took(move r) } else { break } }
+            if a.arrive.keeping || a.version_waits() || !a.arrive.shaped { if (try done.recv()).ok() is .Some(r) { a.took(move r) } else { break } }
             a.arrive_step(1.0e9)
         }
         // The pen moving is all that goes on while the water is away; anything else waits until it is back, a few milliseconds.
@@ -691,16 +711,19 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             }
             if i >= count { break }
         }
+        a.fingers_held()
         // The stroke that just ended: what a tablet can do besides a frame.
         a.late_step(LATE_MS)
         // 2: the screen itself is not finished; 1: only pictures for later are still being made.
         a.loader_step(info.tick > 1.0, Host.painted())
         a.look_rest(info.tick > 0.0, info.tick > 1.0)
+        a.early_shot(info.tick > 0.0)
         a.errand_step()
+        a.batch_step()
         a.merge_step()
         if a.typing != a.typed {
             a.typed = a.typing
-            Host.typing(if a.typing { if a.naming.what > 0 { 2 } else { 1 } } else { 0 })
+            Host.typing(if a.typing { if a.naming.what > 0 || a.form.field >= F_HEX { 2 } else { 1 } } else { 0 })
         }
         a.open_sent()
         a.newer_step()
@@ -716,7 +739,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             }
             if a.frames > 0 { a.frames -= 1 }
         }
-        if a.home.on && !a.down && a.now - a.busy_at > 700.0 && !a.arrive.keeping { a.peek_next() }
+        if a.home.on && !a.down && a.now - a.busy_at > 700.0 && !a.arrive.keeping && !a.outing.on { a.peek_next() }
         // Saved as soon as the hand rests for a moment, on another thread, see scribe.blood.
         if count > 0 || a.drag != .None { a.busy_at = a.now }
         if !a.down && a.now - a.busy_at > 300.0 { a.tidy() }
@@ -725,19 +748,20 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         if a.save_due() { a.saving = a.save_begin(false) }
         a.arrive_step(PLACE_MS)
         a.unload_step()
+        a.backup_step()
         send_off(mut a, out, slow)
         if done.try_recv() is .Ok(r) { a.took(move r) }
         // A brush or colour changes without changing the drawing.
         if a.busy_at > a.kit_at && a.now - a.busy_at > 1500.0 { a.keep_kit() }
     }
-    // Closed while the drawing was still being written to its file: that first.
-    while a.arrive.keeping {
+    // Closed while the drawing was still being written to its file: that first. And a brush set that was shared a moment ago.
+    while a.arrive.keeping || a.hist.keeping || a.arrive.packs > 0 {
         send_off(mut a, out, slow)
         if (try done.recv()).ok() is .Some(r) { a.took(move r) } else { break }
     }
     a.late_step(-1.0)
 }
 pub fn main() -> u8 {
-    provide { Host, std.sys.Host, std.tasks.PoolTasks } { run() }
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } { run() }
     0
 }

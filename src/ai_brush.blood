@@ -33,7 +33,7 @@ pub struct AiKind {
     // then its prints are laid close together instead
     // Made of one stroke, for that stroke: its widths are in the artwork, see ai_own.blood
     alone: bool = false
-    lean: P = P {}, tight: bool = false, repeat: bool = false
+    lean: P = P {}, held: P = P {}, tight: bool = false, repeat: bool = false
     // One print for a tap; and how wide the paint of the artwork is, as a share of what the brush says
     dot: bool = false, fat: f32 = 1.0
     // How strong a stroke that looks just like the artwork is, along its middle
@@ -115,6 +115,7 @@ fn tip_reach(p: Ps, t: Tip, e: R, n: f32) -> f32 {
     match p.ang.c {
         2 => g += 6.2831853 * e.f
         3 => if e.t.len() > 0.001 { g += std.f32.atan2(e.t.y, e.t.x) - 1.5707963 }
+        5 => if e.k.len() > 0.01 { g += std.f32.atan2(e.k.y, e.k.x) }
         6 | 7 => g += std.f32.atan2(e.d.y, e.d.x)
         _ => {}
     }
@@ -137,6 +138,8 @@ fn run_of(q: Path, b: Brush, print: bool) -> Vec<R> {
     for i in 0..r.len() {
         let e = r[i]
         r[i].s = e.s - from
+        // A flat wet brush that is held still paints thin one way.
+        if e.d.len() > 0.5 && water_head(b) { r[i].h = e.h * head_part(b, e.d) }
         if b.mode != MODE_DAB { continue }
         let h = full
         let g = t.angle
@@ -145,11 +148,15 @@ fn run_of(q: Path, b: Brush, print: bool) -> Vec<R> {
             let n = e.s / fmax(b.size * t.size * t.spacing * short_side(p.a, t.round), 0.05)
             let pen = if p.size.c == 0 || p.own && (p.size.c == 2 || p.size.c == 3) { 1.0 } else { mixf(p.size.min, 1.0, if p.size.c == 3 { e.f } else { steer(p.size, e, n) }) }
             h = full * e.h / fmax(b.size * 0.5, 0.001) * mixf(p.thin, p.press, e.f) * pen
-            if !print { h = h * tip_reach(p, t, e, n) }
+            if !print { h = h * tip_reach(p, t, R { t: b.leaned(e.t), ..e }, n) }
             set = false
         } else {
-            let flat = clampf((e.t.len() - 0.3) / 0.6, 0.0, 1.0)
-            h = mixf(full, e.h * t.size, d.dab.p_size) * (1.0 + b.dab.t_size * flat * 3.0) * (1.0 + b.dab.v_size * e.v)
+            if b.dab.aim > 1.5 && e.k.len() > 0.01 {
+                g = t.angle + std.f32.atan2(e.k.y, e.k.x)
+                set = t.turn < 0.1
+            }
+            let flat = b.flat(e.t)
+            h = mixf(full, e.h * t.size, d.dab.p_size) * (1.0 + b.dab.t_size * flat * 3.0) * (1.0 + b.dab.v_size * e.v) * b.size_steered(e)
         }
         if set && !print && t.round < 0.95 && e.d.len() > 0.5 { h = h * nib_reach(g, t.round, e.d) }
         // A lead on its side reaches as far as it is long.
@@ -532,7 +539,7 @@ fn art_bits(g: Art, b: Brush, size: f32, half_long: f32, most: u64) -> Vec<AiBit
     out
 }
 /// A brush without what belongs to one stroke: no tapers, no lean, and it only paints.
-fn sample_brush(b: Brush) -> Brush { Brush { taper_in: 0.0, taper_out: 0.0, lead: 0.0, tilt: 0.0, opacity: if b.mode == MODE_WATER { b.opacity } else { 1.0 }, press_op: 0.0, cut: .None, dab: Dab { tool: if b.dab.tool == 3 { 3 } else { 0 }, blend: 0, load: 1.0, ..b.dab }, ..b } }
+fn sample_brush(b: Brush) -> Brush { Brush { small: b.small_print().small, taper_in: 0.0, taper_out: 0.0, lead: 0.0, tilt: 0.0, opacity: if b.mode == MODE_WATER { b.opacity } else { 1.0 }, press_op: 0.0, cut: .None, dab: Dab { tool: if b.dab.tool == 3 { 3 } else { 0 }, blend: 0, load: 1.0, feel: .None, ..b.dab }, head: wet_sample_head(b), angle: if water_head(b) { 0.0 } else { b.angle }, ..b } }
 /// Paints one shape that is in no layer, alone, and tells how strong it is everywhere. An eraser goes over solid paint: what it took away counts. .None when it could not.
 fn App.sample(mut a: App, s: Shape, lo: P, hi: P, k: f32) -> Option<Shot> needs { Host } {
     let n = a.pool.len()
@@ -566,7 +573,7 @@ fn App.sample(mut a: App, s: Shape, lo: P, hi: P, k: f32) -> Option<Shot> needs 
 /// Wet paint is worked out, not painted: a stroke of it on a page of its own.
 fn wet_sample(b: Brush, r: Vec<R>, side: f32, k: f32, lo: P, hi: P) -> Shot {
     let q = Pool {}
-    q.suit(b.size, side)
+    q.suit(grid_size(b), side)
     q.stroke(r, b, Col {}, 0)
     for _ in 0..400u64 { if q.left == 0 { break } else { q.tick() } }
     let w = std.f32.ceil((hi.x - lo.x) * k).to_u64()
@@ -576,10 +583,12 @@ fn wet_sample(b: Brush, r: Vec<R>, side: f32, k: f32, lo: P, hi: P) -> Shot {
     q.pixels(pig_table(), mut px, 0, 0, q.w, q.h)
     let half = b.size * 0.5
     let end = r[r.len() - 1].p.x
+    let nib = nib_of(b, 0)
+    let way = nib.sweep(r[0], r[r.len() - 1], 0.0)
     for y in 0..h { for x in 0..w {
         let p = pt(lo.x + (x.to_f32() + 0.5) / k, lo.y + (y.to_f32() + 0.5) / k)
         // The paint shows within the outline of the stroke.
-        if p.dist(pt(clampf(p.x, 0.0, end), 0.0)) > half { continue }
+        if nib.on { if nib.covers(way, p).0 < 0.0 { continue } } else { if p.dist(pt(clampf(p.x, 0.0, end), 0.0)) > half { continue } }
         let u = clampf(p.x / q.cell - q.x.to_f32() - 0.5, 0.0, (q.w - 1).to_f32() - 0.001)
         let v = clampf(p.y / q.cell - q.y.to_f32() - 0.5, 0.0, (q.h - 1).to_f32() - 0.001)
         let i = v.to_u64() * q.w + u.to_u64()
@@ -673,9 +682,9 @@ pub fn App.ai_look(mut a: App, mut k: AiKind, ratio: f32, most: u64, mut asks: V
     }
     let own_art = (b.mode == MODE_ART || b.mode == MODE_PATTERN || b.mode == MODE_STAMP) && b.tip >= 6 && b.tip - 6 < a.art.len() && a.art[b.tip - 6].parts.len() > 0
     if b.mode == MODE_STAMP && b.tip >= 6 && !own_art && b.tip - 6 >= a.art.len() { k.how = LIVE_LINE }
-    let try_it = paint_run(Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, ..corner_at(pt(size, 0.0)) }] }, b)
+    let try_it = paint_run(Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(size, 0.0)) }] }, b)
     let long = fmax(try_it[try_it.len() / 2].h, 0.001) * 2.0 * ratio
-    let line = Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, ..corner_at(pt(long, 0.0)) }] }
+    let line = Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }, Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(long, 0.0)) }] }
     let r = paint_run(line, b)
     k.half = fmax(r[r.len() / 2].h, 0.001)
     if own_art && (b.mode != MODE_STAMP || k.how == LIVE_SCATTER) {
@@ -687,8 +696,11 @@ pub fn App.ai_look(mut a: App, mut k: AiKind, ratio: f32, most: u64, mut asks: V
         k.bits = art_bits(g, Brush { mine: false, ..b }, size, if k.how == LIVE_SCATTER { 0.0 } else { k.long * 0.5 }, most)
         if k.shades { greyed(mut k.bits) }
         // Our art brushes keep the shape of their ends too.
-        if k.how == LIVE_ART { k.ends = k.long * 0.22 }
-        if k.how == LIVE_PATTERN { k.long = k.long * (1.0 + b.spacing) }
+        if k.how == LIVE_ART { k.ends = k.long * b.kept() }
+        if k.how == LIVE_PATTERN {
+            if k.own || k.shades { k.part_ends(b.ends) }
+            k.long = k.long * (1.0 + b.spacing)
+        }
         return RawArt { go: true, made: true, b: b }
     }
     let one = k.how == LIVE_SCATTER
@@ -697,7 +709,7 @@ pub fn App.ai_look(mut a: App, mut k: AiKind, ratio: f32, most: u64, mut asks: V
     if !one { px = fmin(px, 5000.0 / long) }
     // Single prints, and tips with holes of their own, are painted without the paper: that is in the swatch.
     if k.paper.on() && (one || k.paper.clean || k.firm && !k.lined) { b.dab.main.grain = 0 }
-    let s = Shape { paths: [if one { Path { a: [Anchor { f: k.force, t: k.lean, ..corner_at(pt(0.0, 0.0)) }] } } else { to_and_fro(line, k.passes) }], brush: if one { single_print(b, k.dot) } else { b }, seed: 0.37 }
+    let s = Shape { paths: [if one { Path { a: [Anchor { f: k.force, t: k.lean, k: turn_kept(k.held), ..corner_at(pt(0.0, 0.0)) }] } } else { to_and_fro(line, k.passes) }], brush: if one { single_print(b, k.dot) } else { b }, seed: 0.37 }
     let out = RawArt { go: true, wet: b.mode == MODE_WATER, b: b, r: r, long: long, px: px, side: a.doc.long(), most: most }
     if out.wet { return out }
     asks.push(Asked { s: move s, lo: pt(0.0 - far, 0.0 - far), hi: pt((if one { 0.0 } else { long }) + far, far), k: px })
@@ -707,6 +719,33 @@ pub fn App.ai_look(mut a: App, mut k: AiKind, ratio: f32, most: u64, mut asks: V
         asks.push(Asked { s: Shape { paths: [line.clone()], brush: b, seed: 0.37 }, lo: pt(0.0 - far, 0.0 - far), hi: pt(long + far, far), k: fmin(px, 1800.0 / (long + far * 2.0)) })
         asks.push(Asked { s: Shape { paths: [line], brush: b, seed: 0.37 }, lo: pt(long * 0.4, 0.0 - k.half * 0.5), hi: pt(long * 0.6, k.half * 0.5), k: px })
         out.asks = 3
+    }
+    out
+}
+/// A pattern whose two ends are pieces of their own: each is used once, and only what lies between them repeats, as in colour_mesh.
+fn AiKind.part_ends(mut k: AiKind, ends: f32) {
+    let e = clampf(ends, 0.0, 0.45) * k.long
+    if e <= 0.0 { return }
+    let all = std.mem.replace(mut k.bits, [])
+    k.first = bits_between(all, 0.0, e)
+    k.bits = bits_between(all, e, k.long - e)
+    k.final = bits_between(all, k.long - e, k.long)
+    k.cap = e
+    k.long = k.long - e * 2.0
+}
+/// The part of some artwork between two upright lines, moved so that it starts at 0.
+fn bits_between(v: Vec<AiBit>, x0: f32, x1: f32) -> Vec<AiBit> {
+    let out: Vec<AiBit> = []
+    for b in v {
+        let o = AiBit { op: b.op, c: b.c }
+        for q in b.q {
+            let r: Vec<P> = []
+            for a in q.a { r.push(a.p) }
+            let z = between(r, x0, x1)
+            for p in mut z { p.x = p.x - x0 }
+            if z.len() > 2 && std.f32.abs(area(z)) > 0.0 { o.q.push(poly_path(z)) }
+        }
+        if o.q.len() > 0 { out.push(move o) }
     }
     out
 }
@@ -790,13 +829,15 @@ pub fn AiKind.ai_trace(mut k: AiKind, raw: RawArt) {
         let t = b.dab.main
         let jit = if b.mode == MODE_STAMP { b.size_jit } else { if b.dab.ps is .Some(e) { e.size.jit } else { t.size_jit } }
         k.least = if k.tight { 1.0 } else { clampf(1.0 - jit, 0.05, 1.0) }
-        k.turn = clampf((if b.mode == MODE_STAMP { b.turn } else { if b.dab.ps is .Some(e) { e.ang.jit * 2.0 } else { t.turn } }) * 180.0, 0.0, 180.0)
+        let x = b.small ?? Quirks {}
+        k.turn = clampf(fmax(x.spin, if b.mode == MODE_STAMP { b.turn } else { if b.dab.ps is .Some(e) { e.ang.jit * 2.0 } else { t.turn } }) * 180.0, 0.0, 180.0)
         if k.dot {
             k.off = 0.0
             k.turn = 0.0
             k.least = 1.0
         }
-        k.follow = if k.dot { false } else { if b.mode == MODE_STAMP { b.along > 0.5 } else { if b.dab.ps is .Some(e) { e.ang.c == 7 || e.ang.c == 6 } else { t.follow > 0.5 } } }
+        k.follow = if k.dot { false } else { if b.mode == MODE_STAMP { b.along > 0.5 && !b.held_turns() } else { if b.dab.ps is .Some(e) { e.ang.c == 7 || e.ang.c == 6 } else { t.follow > 0.5 && b.dab.aim <= 1.5 } } }
+        if x.against { k.follow = false }
     } else {
         k.tall = fmax(fmax(tall_of(k.bits), k.tall), 0.01)
     }

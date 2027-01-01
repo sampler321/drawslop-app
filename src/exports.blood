@@ -7,6 +7,7 @@ pub const OUT_SVG: u64 = 2
 pub const OUT_PDF: u64 = 3
 pub const OUT_AI: u64 = 4
 pub const OUT_SLOP: u64 = 5
+pub const OUT_PSD: u64 = 6
 /// What is exported and how. area: 0 the canvas, 1 what is painted, 2 the selection. how: see DETAILS. page: see PAGES. one: only the layer in use.
 /// hidden: hidden layers go along, switched off. both: an Illustrator file other apps can open too. strokes: Illustrator gets every stroke as a live line
 /// with a brush, see ai_strokes.blood, or else the exact look; twin: with those, other apps still see the exact look. look: see LOOK_QUICK.
@@ -17,16 +18,17 @@ pub struct ExportSet { kind: u64 = 0, scale: f32 = 1.0, dpi: u64 = 300, quality:
 pub const LOOK_AUTO: u64 = 0
 pub const LOOK_QUICK: u64 = 1
 pub const LOOK_BEST: u64 = 2
-const OUT_NAMES: [str; 6] = ["PNG", "JPG", "SVG", "PDF", "Illustrator", "Drawslop"]
-const OUT_ENDS: [str; 6] = ["png", "jpg", "svg", "pdf", "ai", "slop"]
-const OUT_ASKS: [u32; 6] = [3, 9, 2, 8, 10, 0]
-const OUT_SAYS: [str; 12] = [
+const OUT_NAMES: [str; 7] = ["PNG", "JPG", "SVG", "PDF", "Illustrator", "Drawslop", "Photoshop"]
+const OUT_ENDS: [str; 7] = ["png", "jpg", "svg", "pdf", "ai", "slop", "psd"]
+const OUT_ASKS: [u32; 7] = [3, 9, 2, 8, 10, 0, 11]
+const OUT_SAYS: [str; 14] = [
     "A picture that looks exactly like this.", "For sharing, web and chat."
     "A small picture without see-through parts.", "For mail, web and print shops."
     "Shapes, for web and other drawing apps.", "Soft blends can show steps."
     "Shapes only, sharp at any size.", "For print, and to send a finished drawing."
     "Layers with their names, to go on with", "in Illustrator."
     "The drawing itself, to go on with on another iPad", "or Windows PC. Brushes and photos travel along."
+    "Every layer as a picture, for Photoshop, Procreate,", "Clip Studio, Krita and Affinity."
 ]
 /// The two lines under the kinds of file, in the words of the system.
 pub fn out_says(kind: u64, sys: u64) -> (str, str) {
@@ -46,7 +48,7 @@ pub const OUT_MOST: f32 = 8192.0
 
 pub fn App.keep_export(a: App) needs { std.sys.Fs } { if !a.data.is_empty() { let _ = try std.sys.Fs.write_atomic("${a.data}/export.json", std.json.encode(a.out)) } }
 pub fn App.load_export(mut a: App) needs { std.sys.Fs } {
-    if (try std.sys.Fs.read_text("${a.data}/export.json")).ok() is .Some(t) { if (try std.json.decode<ExportSet>(t)).ok() is .Some(s) { a.out = ExportSet { kind: if s.kind > OUT_SLOP { 0 } else { s.kind }, page: if s.page > 4 { 0 } else { s.page }, how: if s.how > 3 { 1 } else { s.how }, look: if s.look > LOOK_BEST { LOOK_AUTO } else { s.look }, area: 0, one: false, more: false, ..s } } }
+    if (try std.sys.Fs.read_text("${a.data}/export.json")).ok() is .Some(t) { if (try std.json.decode<ExportSet>(t)).ok() is .Some(s) { a.out = ExportSet { kind: if s.kind > OUT_PSD { 0 } else { s.kind }, page: if s.page > 4 { 0 } else { s.page }, how: if s.how > 3 { 1 } else { s.how }, look: if s.look > LOOK_BEST { LOOK_AUTO } else { s.look }, area: 0, one: false, more: false, ..s } } }
 }
 /// The part of the canvas that is exported, in whole units and never outside the canvas.
 pub fn App.export_area(a: App, s: ExportSet) -> Zone {
@@ -92,7 +94,9 @@ pub fn App.own_name(a: App) -> str {
     if n.is_empty() { "Untitled" } else { n }
 }
 /// A file in the folder that is only for handing things on; what was handed on before goes.
-fn App.share_place(a: App, end: str) -> str needs { Host, std.sys.Fs } {
+fn App.share_place(a: App, end: str) -> str needs { Host, std.sys.Fs } { a.share_as(a.own_name(), end) }
+/// The same under another name.
+fn App.share_as(a: App, name: str, end: str) -> str needs { Host, std.sys.Fs } {
     let dir = "${a.data}/Shared"
     let _ = try std.sys.Fs.create_dir(dir)
     let b: Vec<u8> = Vec.filled(65536, 0)
@@ -101,18 +105,23 @@ fn App.share_place(a: App, end: str) -> str needs { Host, std.sys.Fs } {
         b.truncate(n.to_u64())
         for f in ((try std.text.from_utf8(b)).ok() ?? "").split("\n") { if !f.is_empty() && !f.contains("/") { let _ = try std.sys.Fs.remove("$dir/$f") } }
     }
-    "$dir/${a.own_name()}.$end"
+    "$dir/$name.$end"
 }
 /// Starts what was asked for in the sheet, and works on it bit by bit between the frames.
 pub fn App.export_run(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    // Water that is still being worked out belongs in it.
+    if a.out_go > 0 && a.wet_busy {
+        a.frames = 3
+        return
+    }
     if a.out_go > 0 {
         let share = a.out_go == 2
         let s = a.out
         s.look = look_of(s, share_here())
         a.out_go = 0
-        a.keep_export()
+        if !a.outing.on { a.keep_export() }
         let name = a.own_name()
-        let p = if !a.errand.to.is_empty() { a.errand.to.clone() } else { if share { a.share_place(OUT_ENDS[s.kind]) } else { a.ask_as(OUT_ASKS[s.kind], name) ?? "" } }
+        let p = if a.outing.on { a.outing.to.clone() } else { if !a.errand.to.is_empty() { a.errand.to.clone() } else { if share { a.share_place(OUT_ENDS[s.kind]) } else { a.ask_as(OUT_ASKS[s.kind], name) ?? "" } } }
         if p.is_empty() { return }
         Host.export_log("", "")
         a.frames = 3
@@ -122,18 +131,23 @@ pub fn App.export_run(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.job = SvgJob { on: true, path: move p, share: share, set: s }
             return a.shot_on(1.0)
         }
+        if s.kind == OUT_PSD {
+            a.psd = a.psd_begin(s)
+            a.job = SvgJob { on: true, path: move p, share: share, set: s, shot: 2 }
+            return
+        }
         if s.kind == OUT_SLOP {
             let t = a.encode(true)
             let mb = (t.len() + 99999) / 100000
             let ok = (try std.sys.Fs.write_atomic(p, t)).is_ok()
             a.job = SvgJob { path: move p, share: share, set: s }
-            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "${mb / 10}.${mb % 10} MB, with its brushes" } else { "The file could not be written" })
+            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "${mb / 10}.${mb % 10} MB, with its brushes${a.strokes_lost(true)}" } else { "The file could not be written" })
         }
         if s.kind == OUT_SVG && s.how == 3 {
             let t = a.svg_flat(s)
             let ok = (try std.sys.Fs.write_atomic(p, t)).is_ok()
             a.job = SvgJob { path: move p, share: share, set: s }
-            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "Flat: without texture" } else { "The file could not be written" })
+            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "Flat: without texture${a.blends_lost()}${a.strokes_lost(false)}" } else { "The file could not be written" })
         }
         if s.kind == OUT_AI && s.strokes {
             a.pens = a.pens_begin(s)
@@ -147,7 +161,7 @@ pub fn App.export_run(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     if !a.job.on { return }
     a.frames = 3
-    if a.job.shot > 0 { return a.shot_on(2.0) }
+    if a.job.shot > 0 { return if a.job.set.kind == OUT_PSD { a.psd_step() } else { a.shot_on(2.0) } }
     let info = GInfo {}
     Host.info(mut info)
     let until = info.ms + 60.0
@@ -278,6 +292,7 @@ fn App.export_write(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         for l in a.doc.layers {
             how.names.push(l.name.clone())
             how.off.push(!l.visible)
+            how.folders.push(if a.folder_at(l.folder) is .Some(k) { (l.folder, a.doc.folders[k].name.clone()) } else { (0u64, "") })
         }
         let page = page_of(a.job.set, a.job.w, a.job.h, if a.job.live { 1.0 } else { page_scale(a.doc) })
         how.pw = page.x
@@ -302,7 +317,7 @@ fn App.export_write(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     a.part_told("saving")
     let mb = (o.len() + 99999) / 100000
-    if (try std.sys.Fs.write_atomic(a.job.path, std.bytes.Bytes.into_vec(move o))).is_ok() { a.svg_told("Exported", "${mb / 10}.${mb % 10} MB${if told.is_empty() { "" } else { ", $told" }}") } else { a.svg_told("Export failed", "The file could not be written") }
+    if (try std.sys.Fs.write_atomic(a.job.path, std.bytes.Bytes.into_vec(move o))).is_ok() { a.svg_told("Exported", "${mb / 10}.${mb % 10} MB${if told.is_empty() { "" } else { ", $told" }}${a.blends_told(a.job.set)}${a.tinges_lost()}") } else { a.svg_told("Export failed", "The file could not be written") }
 }
 /// What was hidden and so did not come along.
 fn without(layers: u64, groups: u64) -> str {
@@ -326,19 +341,25 @@ pub fn App.svg_told(mut a: App, s: str, how: str) needs { Host } {
     for l in a.doc.layers { if l.visible && !l.ghost { for g in l.groups { if g.hide { away += 1 } } } }
     let good = s == "Exported"
     Host.export_log("${out_words(a.job.set)}${if good { "" } else { " (failed)" }}", if good { a.job.path } else { "" })
+    if a.outing.on {
+        a.outing.good = good
+        a.job = SvgJob {}
+        return
+    }
     let k = a.job.set.kind
-    if k == OUT_SLOP || a.job.set.one || a.job.set.hidden && (k == OUT_PDF || k == OUT_AI) { out = 0 }
+    if k == OUT_SLOP || k == OUT_PSD || a.job.set.one || a.job.set.hidden && (k == OUT_PDF || k == OUT_AI) { out = 0 }
     if k == OUT_SLOP || a.job.set.hidden && k == OUT_AI && a.job.set.strokes { away = 0 }
     let name = tail_name(a.job.path)
     let share = a.job.share
     let path = a.job.path.clone()
     if good && share { let _ = Host.share(path) }
-    a.job = SvgJob { done: if good { "${if share { "Ready to share: " } else { "Exported " }}$name" } else { s.clone() }, more: if good { "$how${without(out, away)}" } else { how.clone() }, path: if good { move path } else { "" } }
+    a.job = SvgJob { done: if good { "${if share { "Ready to share: " } else { "Exported " }}$name" } else { s.clone() }, more: if good { "$how${without(out, away)}${if k == OUT_AI && a.job.set.strokes && a.fans_in_one() { ", fans and combs that met other paint in one colour each" } else { "" }}" } else { how.clone() }, path: if good { move path } else { "" } }
     a.frames = 3
 }
 /// While it works, and until the result was read, everything else waits.
 pub fn App.svg_event(mut a: App, e: Ev) -> bool needs { Host } {
-    if !a.job.on && a.job.done.is_empty() || e.kind == 8 || e.kind == 9 || e.kind == 12 || (e.kind == 3 || e.kind == 11) && a.touches.len() > 0 { return false }
+    if a.outing.on { return a.batch_event(e) }
+    if !a.job.on && a.job.done.is_empty() || e.kind == 8 || e.kind == 9 || e.kind == 12 || (e.kind == 3 || e.kind == 11) && (a.touches.len() > 0 || a.drag != .None || a.circ_on) { return false }
     let g = a.job.go
     if e.kind == 1 && !a.job.on && !a.job.path.is_empty() && e.x >= g.x && e.y >= g.y && e.x < g.x + g.w && e.y < g.y + g.h {
         let _ = Host.share(a.job.path)
@@ -353,8 +374,10 @@ fn App.stops(a: App, e: Ev) -> bool {
     e.kind == 1 && e.x >= z.x && e.y >= z.y && e.x < z.x + z.w && e.y < z.y + z.h || e.kind == 5 && (e.key == 27 || e.key == K_BACK || e.key == 13 && !a.job.on)
 }
 fn App.export_ends(mut a: App) needs { Host } {
+    if a.outing.on { a.outing.halt = true }
     if a.job.on {
         if a.job.shot > 0 { let _ = Host.export_as("", 0, 0, []) }
+        a.psd = PsdJob {}
         let j = std.mem.replace(mut a.job, SvgJob {})
         a.svg_end(mut j)
         Host.exporting(0)
@@ -418,6 +441,7 @@ pub fn App.export_panel(mut a: App) needs { Host } {
 const WRITE_PART: f32 = 0.1
 /// How far the export is, 0 to 1.
 fn App.export_part(a: App) -> f32 {
+    if a.job.shot > 0 && a.job.set.kind == OUT_PSD { return a.psd_part() }
     if a.job.shot > 0 { return (a.job.shot - 2).to_f32() / 99.0 }
     let twin = a.job.set.twin
     if a.pens.on { return a.pens.part() * (if twin { 0.3 } else { 1.0 - WRITE_PART }) }
@@ -427,6 +451,7 @@ fn App.export_part(a: App) -> f32 {
 }
 /// How far it is, and afterwards what came of it.
 pub fn App.export_told(mut a: App) needs { Host } {
+    if a.outing.on { return a.batch_panel() }
     if !a.job.on && a.job.done.is_empty() { return }
     let d = a.dpi
     let t = a.theme()
@@ -465,22 +490,79 @@ fn svg_words(s: Shape) -> Vec<u8> {
 }
 /// Whether a stroke is drawn with artwork in its own colours.
 fn App.in_own(a: App, i: u64) -> bool { a.pool[i].sh.stroke && has_own(a.pool[i].sh.brush, a.art) }
-/// A shape for the plain file, and what was rubbed out over it later on.
-struct Flat { s: Shape = Shape {}, by: Vec<u64> = [] }
+/// A shape for the plain file, and what was rubbed out over it later on. on: the paint it has to stay on, when it was painted inside its layer.
+struct Flat { s: Shape = Shape {}, by: Vec<u64> = [], on: Option<Vec<Path>> = .None }
+/// The space a shape is kept within, by a mask or an area, as outlines.
+fn space_paths(s: Shape) -> Vec<Path> {
+    let o: Vec<Path> = []
+    for r in (if s.grow > 0.0 { combine(wider(s.area, s.grow), [], .Unite) } else { s.area.clone() }) { if r.len() > 2 { o.push(poly_path(r)) } }
+    o
+}
+/// What shows of these outlines of a shape.
+fn Flat.seen(f: Flat, v0: Vec<Path>, holes: Vec<Vec<Path>>) -> Vec<Path> {
+    let v = v0.clone()
+    if f.s.area.len() > 0 { v = combine_paths(v, space_paths(f.s), .Intersect, true) }
+    if f.on is .Some(q) { v = combine_paths(v, q, .Intersect, true) }
+    for k in f.by { v = combine_paths(v, holes[k], .Subtract, true) }
+    v
+}
+/// A stroke that mixes with what is under it goes in a group that says how, or the nearest way there is.
+fn mixed_words(f: Flat, holes: Vec<Vec<Path>>) -> Vec<u8> {
+    let v = flat_words(f, holes)
+    let m = near_blend(f.s.mode())
+    if m == 0 || v.len() == 0 { return v }
+    let o = std.bytes.Bytes.new()
+    o.push_str("<g style=\"mix-blend-mode:${css_blend(m)}\">\n")
+    o.push_bytes(v)
+    o.push_str("</g>\n")
+    std.bytes.Bytes.into_vec(move o)
+}
+/// How a layer in the plain file mixes, and whether it is closed off.
+fn App.layer_mix(a: App, l: u64) -> str {
+    let m = near_blend(a.doc.layers[l].blend)
+    let shut = a.strokes_mix(l)
+    if m == 0 && !shut { return "" }
+    " style=\"${if shut { "isolation:isolate" } else { "" }}${if shut && m > 0 { ";" } else { "" }}${if m > 0 { "mix-blend-mode:${css_blend(m)}" } else { "" }}\""
+}
+/// Whether strokes on this layer mix in a way of their own. Then the file has to close the layer off, or they would mix with the layers below as well.
+fn App.strokes_mix(a: App, l: u64) -> bool {
+    for i in a.doc.layers[l].items { if near_blend(a.pool[i].sh.mode()) > 0 { return true } }
+    false
+}
 fn flat_words(f: Flat, holes: Vec<Vec<Path>>) -> Vec<u8> {
-    if f.by.len() == 0 { return svg_words(f.s) }
+    if f.by.len() == 0 && (f.s.area.len() == 0 && f.on.is_none() || !f.s.tex.is_empty()) { return svg_words(f.s) }
     let o = std.bytes.Bytes.new()
     if f.s.fill {
-        let v = f.s.paths.clone()
-        for k in f.by { v = combine_paths(v, holes[k], .Subtract, true) }
+        let v = f.seen(f.s.paths, holes)
         if v.len() > 0 { put_shape(mut o, Shape { paths: move v, stroke: false, ..f.s.clone() }) }
     }
     if f.s.stroke {
-        let v = solid_paths(f.s)
-        for k in f.by { v = combine_paths(v, holes[k], .Subtract, true) }
+        let v = f.seen(solid_paths(f.s), holes)
         if v.len() > 0 { put_shape(mut o, f.s.as_fill(move v)) }
     }
     std.bytes.Bytes.into_vec(move o)
+}
+/// The paint each of these strokes has to stay on: all that was on the layer when it came, less what was rubbed out by then. Only for those painted inside their layer.
+fn App.paint_under(a: App, l: u64) -> Map<u64, Vec<Path>> {
+    let out: Map<u64, Vec<Path>> = Map.new()
+    let items: view Vec<u64> = a.doc.layers[l].items
+    let last: u64 = 0
+    for k in 0..items.len() { if a.pool[items[k]].sh.atop { last = k + 1 } }
+    let v: Vec<Path> = []
+    for k in 0..last {
+        let s = a.pool[items[k]].sh.clone()
+        if is_gap(s) || smears(s) || s.burn.len() > 0 || !s.tex.is_empty() { continue }
+        if s.atop && !erases(s) {
+            // It lies on paint that is there: nothing new comes of it.
+            out.insert(k, v.clone())
+            continue
+        }
+        let q: Vec<Path> = if s.fill { s.paths.clone() } else { [] }
+        if s.stroke { q = if q.len() == 0 { solid_paths(s) } else { combine_paths(q, solid_paths(s), .Unite, true) } }
+        if s.area.len() > 0 { q = combine_paths(q, space_paths(s), .Intersect, true) }
+        v = if erases(s) { combine_paths(v, q, .Subtract, true) } else { if v.len() == 0 { q.clone() } else { combine_paths(v, q, .Unite, true) } }
+    }
+    out
 }
 /// What rubs out on a layer: where in it, in what box, and its shape, which goes off all that was painted before it.
 fn App.rubbed_out(a: App, l: u64) -> (Vec<(u64, P, P)>, Vec<Vec<Path>>) {
@@ -506,33 +588,51 @@ fn App.clip_base(a: App, l: u64) -> Option<u64> {
     }
     .None
 }
+/// What a layer shows as a whole: within its masks, and without what was rubbed out. All of it as one outline: some programs take several for each other's holes.
+fn App.layer_shown(a: App, b: u64) -> Vec<Path> {
+    let (off_at, off) = a.rubbed_out(b)
+    let under = a.paint_under(b)
+    let parts: Vec<Vec<Path>> = []
+    for k in 0..a.doc.layers[b].items.len() {
+        let i = a.doc.layers[b].items[k]
+        if is_gap(a.pool[i].sh) || erases(a.pool[i].sh) || smears(a.pool[i].sh) { continue }
+        let f = Flat { s: a.pool[i].sh.clone(), on: if under.lookup(k) is .Some(q) { .Some(q.clone()) } else { .None } }
+        for j in 0..off.len() { if off_at[j].0 > k { f.by.push(j) } }
+        if f.s.fill { parts.push(f.seen(f.s.paths, off)) }
+        if f.s.stroke { parts.push(f.seen(solid_paths(f.s), off)) }
+    }
+    unite_all(parts)
+}
 /// The same shapes without texture.
 pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
     let o = std.bytes.Bytes.new()
+    let folder: u64 = 0
     let z = a.export_area(set)
     let w = z.w.to_u64()
     let h = z.h.to_u64()
     o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\"$SVG_NAMES viewBox=\"${whole_or(z.x)} ${whole_or(z.y)} $w $h\" width=\"$w\" height=\"$h\">\n")
+    if set.paper && !a.doc.clear {
+        // Layers that mix with what is under them need it, or they look different.
+        let c = a.paper_shade()
+        o.push_str("<g id=\"Canvas\" data-name=\"Canvas\" inkscape:groupmode=\"layer\" inkscape:label=\"Canvas\">\n<rect x=\"${whole_or(z.x)}\" y=\"${whole_or(z.y)}\" width=\"$w\" height=\"$h\" fill=\"")
+        put_hex(mut o, Col { r: c.r * 255.0, g: c.g * 255.0, b: c.b * 255.0 })
+        o.push_str("\"/>\n</g>\n")
+    }
     for l in 0..a.doc.layers.len() {
         if a.doc.layers[l].ghost || !(if set.one { l == a.cur } else { a.doc.layers[l].visible }) { continue }
         let base: Option<u64> = if set.one { .None } else { a.clip_base(l) }
+        if !set.one { a.svg_folder(mut o, mut folder, l) }
         if base is .Some(b) {
             o.push_str("<clipPath id=\"clip-${l + 1}\">\n")
-            let (off_at, off) = a.rubbed_out(b)
-            for k in 0..a.doc.layers[b].items.len() {
-                let i = a.doc.layers[b].items[k]
-                if is_gap(a.pool[i].sh) || erases(a.pool[i].sh) || smears(a.pool[i].sh) { continue }
-                let v = if a.pool[i].sh.fill { a.pool[i].sh.paths.clone() } else { solid_paths(a.pool[i].sh) }
-                for j in 0..off.len() { if off_at[j].0 > k { v = combine_paths(v, off[j], .Subtract, true) } }
-                o.push_str("<path clip-rule=\"evenodd\" d=\"")
-                for q in v { put_path(mut o, q) }
-                o.push_str("\"/>\n")
-            }
+            let seen = a.layer_shown(b)
+            o.push_str("<path clip-rule=\"evenodd\" d=\"")
+            for q in seen { put_path(mut o, q) }
+            o.push_str("\"/>\n")
             o.push_str("</clipPath>\n")
         }
-        let mix = a.doc.layers[l].blend
-        o.push_str("<g ${a.layer_tag(l)} opacity=\"${a.doc.layers[l].opacity}\"${if base.is_some() { " clip-path=\"url(#clip-${l + 1})\"" } else { "" }}${if mix > 0 && mix < 13 { " style=\"mix-blend-mode:${CSS_BLENDS[mix]}\"" } else { "" }}>\n")
+        o.push_str("<g ${a.layer_tag(l)} opacity=\"${a.doc.layers[l].opacity}\"${if base.is_some() { " clip-path=\"url(#clip-${l + 1})\"" } else { "" }}${a.layer_mix(l)}>\n")
         let (hole_at, holes) = a.rubbed_out(l)
+        let ons = a.paint_under(l)
         let open: u64 = 0
         let items: view Vec<u64> = a.doc.layers[l].items
         let at: u64 = 0
@@ -541,7 +641,7 @@ pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
             let to = if at + 240 < items.len() { at + 240 } else { items.len() }
             let v: Vec<Flat> = []
             for k in at..to { if !is_gap(a.pool[items[k]].sh) && !a.in_own(items[k]) {
-                let f = Flat { s: a.pool[items[k]].sh.clone() }
+                let f = Flat { s: a.pool[items[k]].sh.clone(), on: if ons.lookup(k) is .Some(q) { .Some(q.clone()) } else { .None } }
                 if erases(f.s) || smears(f.s) { f.s = Shape { fill: false, stroke: false } } else {
                     let b = hull(f.s.paths)
                     let r = if f.s.stroke { f.s.brush.size } else { 0.0 }
@@ -552,13 +652,18 @@ pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
                 }
                 v.push(move f)
             } }
-            let done = std.tasks.par_map_dynamic(v, 1, { s => flat_words(s, holes) })
+            let done = std.tasks.par_map_dynamic(v, 1, { s => mixed_words(s, holes) })
             let n: u64 = 0
             for k in at..to {
                 let i = items[k]
                 if is_gap(a.pool[i].sh) { continue }
                 a.group_turn(mut o, mut open, l, [i])
-                if a.in_own(i) { put_own(mut o, a.pool[i].sh, a.art) } else {
+                if a.in_own(i) {
+                    let m = near_blend(a.pool[i].sh.mode())
+                    if m > 0 { o.push_str("<g style=\"mix-blend-mode:${css_blend(m)}\">\n") }
+                    put_own(mut o, a.pool[i].sh, a.art)
+                    if m > 0 { o.push_str("</g>\n") }
+                } else {
                     o.push_bytes(done[n])
                     n += 1
                 }
@@ -568,6 +673,7 @@ pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
         a.group_turn(mut o, mut open, l, [])
         o.push_str("</g>\n")
     }
+    a.svg_folder(mut o, mut folder, a.doc.layers.len())
     o.push_str("</svg>\n")
     o.to_str() ?? ""
 }
@@ -650,7 +756,7 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     let t = a.theme()
     let s = a.out
     let share = share_here()
-    let pic = s.kind == OUT_PNG || s.kind == OUT_JPG
+    let pic = s.kind == OUT_PNG || s.kind == OUT_JPG || s.kind == OUT_PSD
     let page = s.kind == OUT_PDF || s.kind == OUT_AI
     let sheet = a.doc.sheet.kind > 0 && a.doc.sheet.kind <= PAPERS.len() && s.kind != OUT_SLOP && !(s.kind == OUT_SVG && s.how == 3) && !(s.kind == OUT_AI && s.strokes && !s.twin)
     let deep = s.kind != OUT_SLOP
@@ -660,14 +766,14 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     if s.kind == OUT_SVG { tall += 94.0 }
     if s.kind == OUT_PDF { tall += 70.0 }
     if s.kind == OUT_AI { tall += if s.strokes { 210.0 } else { 104.0 } }
-    if s.kind == OUT_PNG { tall += 44.0 }
+    if s.kind == OUT_PNG || s.kind == OUT_PSD { tall += 44.0 }
     if deep {
         tall += 44.0
         if s.more {
             tall += 70.0 + 44.0
             if pic { tall += 140.0 }
             if s.kind == OUT_JPG { tall += 48.0 }
-            if s.kind == OUT_SVG && s.how != 3 || page { tall += 44.0 }
+            if s.kind == OUT_SVG || page { tall += 44.0 }
             if sheet { tall += 44.0 }
             if page { tall += 44.0 }
             if s.kind == OUT_AI { tall += 44.0 }
@@ -682,11 +788,14 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     a.text(2, ix, y + 25.0 * d, "Export", t.ink)
     let q = y + 46.0 * d
     let up: [str; 3] = [OUT_NAMES[0], OUT_NAMES[1], OUT_NAMES[2]]
-    let low: [str; 3] = [OUT_NAMES[3], OUT_NAMES[4], OUT_NAMES[5]]
+    let low: [str; 4] = [OUT_NAMES[3], OUT_NAMES[4], OUT_NAMES[6], OUT_NAMES[5]]
+    let lows: [u64; 4] = [OUT_PDF, OUT_AI, OUT_PSD, OUT_SLOP]
+    let low_on: u64 = 9
+    for i in 0..4u64 { if lows[i] == a.out.kind { low_on = i } }
     let k = a.chips(4900, ix, q, iw, up, if s.kind < 3 { s.kind } else { 9 })
     if k < 3 { s.kind = k }
-    k = a.chips(4903, ix, q + 50.0 * d, iw, low, if a.out.kind > 2 { a.out.kind - 3 } else { 9 })
-    if k < 3 && s.kind == a.out.kind { s.kind = k + 3 }
+    k = a.chips(4903, ix, q + 50.0 * d, iw, low, low_on)
+    if k < 4 && s.kind == a.out.kind { s.kind = lows[k] }
     q += 100.0 * d
     let says = out_says(a.out.kind, system_of(a.data))
     a.text(3, ix, q + 12.0 * d, says.0, t.dim)
@@ -705,7 +814,7 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
         }
         q += 74.0 * d
     }
-    if s.kind == OUT_PNG {
+    if s.kind == OUT_PNG || s.kind == OUT_PSD {
         if a.doc.clear { a.text(3, ix, q + 14.0 * d, "The canvas has no background: see-through", a.theme().dim) } else { s.paper = !a.tall_switch(4911, ix, q, iw, "See-through background", !s.paper) }
         q += 44.0 * d
     }
@@ -770,7 +879,7 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
             s.quality = a.slider(4935, ix, q, iw, "Quality", s.quality, 0.3, 1.0, 1.0, 0)
             q += 48.0 * d
         }
-        if s.kind == OUT_SVG && s.how != 3 || page {
+        if s.kind == OUT_SVG || page {
             if a.doc.clear { a.text(3, ix, q + 14.0 * d, "The canvas has no background", a.theme().dim) } else { s.paper = a.tall_switch(4936, ix, q, iw, "Colour of the paper", s.paper) }
             q += 44.0 * d
         }

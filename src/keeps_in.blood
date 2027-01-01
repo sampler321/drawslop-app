@@ -101,7 +101,7 @@ fn Grounds.of(mut g: Grounds, a: App, ids: Vec<u64>) -> Vec<Vec<P>> {
 }
 /// Whether something in here has to do with paint that lies under it.
 fn App.minds_ground(a: App, ids: [u64]) -> bool {
-    for i in ids { if a.pool[i].sh.atop || erases(a.pool[i].sh) || smears(a.pool[i].sh) || is_wet(a.pool[i].sh) || a.pool[i].sh.stroke && a.pool[i].sh.brush.mode == MODE_DAB && (a.pool[i].sh.brush.dab.tool > 0 || a.pool[i].sh.brush.dab.stroke_blend() > 0) { return true } }
+    for i in ids { if a.pool[i].sh.atop || a.pool[i].sh.mode() > 0 || erases(a.pool[i].sh) || smears(a.pool[i].sh) || is_wet(a.pool[i].sh) || a.pool[i].sh.stroke && a.pool[i].sh.brush.mode == MODE_DAB && (a.pool[i].sh.brush.dab.tool > 0 || a.pool[i].sh.brush.dab.stroke_blend() > 0 || a.pool[i].sh.brush.minds_under()) { return true } }
     false
 }
 /// Whether the outline of these is just what is seen of them: solid paint with a crisp edge. Soft, textured and see-through paint is not.
@@ -112,7 +112,7 @@ fn App.crisp_ground(a: App, ids: [u64]) -> bool {
         if !s.tex.is_empty() || s.fill && (s.flook.mat != 0 || s.fc.a < 0.99) { return false }
         if !s.stroke { continue }
         let b = s.brush
-        if b.opacity < 0.99 || s.sc.a < 0.99 || b.mode == MODE_RIBBON && (b.look.mat != 0 || b.look.soft > 0.0 || b.look.rough > 0.0 || b.press_op > 0.0) { return false }
+        if b.opacity < 0.99 || s.sc.a < 0.99 || b.pales() || b.mode == MODE_RIBBON && (b.look.mat != 0 || b.look.soft > 0.0 || b.look.rough > 0.0 || b.press_op > 0.0) { return false }
         if b.mode == MODE_RIBBON { continue }
         if b.mode != MODE_DAB || b.dab.main.grain > 0 || b.dab.dual > 0 { return false }
         let .Some(p) = b.dab.ps else { return false }

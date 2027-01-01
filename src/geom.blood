@@ -44,9 +44,9 @@ pub fn Mat.turn_at(c: P, ang: f32) -> Mat {
 }
 
 /// A node on a path: position, absolute in/out handles and a width factor, so every stroke keeps an
-/// editable width profile.
+/// editable width profile. `k` is how the pen was turned, when it said so; see roll.blood.
 @derive(Copy, std.Json)
-pub struct Anchor { p: P = P {}, i: P = P {}, o: P = P {}, w: f32 = 1.0, smooth: bool = true, f: f32 = -1.0, t: P = P {}, v: f32 = 0.0 }
+pub struct Anchor { p: P = P {}, i: P = P {}, o: P = P {}, w: f32 = 1.0, smooth: bool = true, f: f32 = -1.0, t: P = P {}, v: f32 = 0.0, @std.Json(omit_empty) k: Option<P> = .None }
 @derive(std.Json)
 /// ws and fs, when there are any, say how wide the stroke is and how the pen was held, instead of the nodes (see widths.blood).
 /// `whole` holds the line a cut piece came from (see pieces.blood).
@@ -65,10 +65,13 @@ pub fn Mat.aim(m: Mat, t: P) -> P {
 }
 pub fn Path.map(mut q: Path, m: Mat) {
     let n = q.a.len()
-    for e in mut q.fs { e.t = m.aim(e.t) }
+    for e in mut q.fs {
+        e.t = m.aim(e.t)
+        if e.k is .Some(k) { e.k = .Some(m.aim(k)) }
+    }
     for k in 0..n {
         let c = q.a[k]
-        q.a[k] = Anchor { p: m.apply(c.p), i: m.apply(c.i), o: m.apply(c.o), t: m.aim(c.t), ..c }
+        q.a[k] = Anchor { p: m.apply(c.p), i: m.apply(c.i), o: m.apply(c.o), t: m.aim(c.t), k: if c.k is .Some(k) { .Some(m.aim(k)) } else { .None }, ..c }
     }
     for w in mut q.whole { w.map(m) }
 }
@@ -84,8 +87,8 @@ pub fn cubic(a: P, b: P, c: P, d: P, t: f32) -> P {
 /// A flattened point: position, width factor, pen force, tilt and speed. A force below zero means it was never
 /// recorded. Tilt points the way the pen leans, 0 upright .. 1 flat; speed runs 0 .. 1.
 @derive(Copy)
-/// `g` is the place on the path, segment number plus part.
-pub struct S { p: P = P {}, w: f32 = 1.0, f: f32 = -1.0, t: P = P {}, v: f32 = 0.0, g: f32 = 0.0 }
+/// `g` is the place on the path, segment number plus part; `k` how the pen was turned, see roll.blood.
+pub struct S { p: P = P {}, w: f32 = 1.0, f: f32 = -1.0, t: P = P {}, v: f32 = 0.0, g: f32 = 0.0, k: P = P {} }
 pub fn mix_force(a: f32, b: f32, t: f32) -> f32 { if a < 0.0 || b < 0.0 { fmax(a, b) } else { mixf(a, b, t) } }
 
 pub fn flat_steps(a: P, b: P, c: P, d: P, tol: f32) -> u64 {
@@ -117,7 +120,7 @@ pub fn line_in(v: [Anchor], closed: bool, ws: [Wp], fs: [Fp], r: Ruler, k: u64, 
     let z = if k + 1 < v.len() { k + 1 } else { 0 }
     let a = v[k]
     let b = v[z]
-    let s = S { p: cubic(a.p, a.o, b.i, b.p, t), w: eased_width(a.w, b.w, width_slope(v, closed, k), width_slope(v, closed, z), t), f: mix_force(a.f, b.f, t * t * (3.0 - 2.0 * t)), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t) }
+    let s = S { k: kept_turn(a.k).mix(kept_turn(b.k), t), p: cubic(a.p, a.o, b.i, b.p, t), w: eased_width(a.w, b.w, width_slope(v, closed, k), width_slope(v, closed, z), t), f: mix_force(a.f, b.f, t * t * (3.0 - 2.0 * t)), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t) }
     if r.s.len() == 0 { s } else { dressed(ws, fs, closed, r.at(k, t), s) }
 }
 /// The stretch between two places on a path, each a segment number plus a part. Past the last segment of a closed path it goes round.
@@ -175,7 +178,7 @@ pub fn share_at(r: Ruler, m: u64, at: f64) -> f32 {
     if i > 0 && i % m == 0 && at - k < 0.0000001 { return (i / m).to_f32() }
     (i / m).to_f32() + r.at(i % m, (at - k).to_f32())
 }
-priv fn node_from(s: S) -> Anchor { Anchor { p: s.p, i: s.p, o: s.p, w: s.w, f: s.f, t: s.t, v: s.v } }
+priv fn node_from(s: S) -> Anchor { Anchor { p: s.p, i: s.p, o: s.p, w: s.w, f: s.f, t: s.t, v: s.v, k: turn_kept(s.k) } }
 pub fn flatten(q: Path, tol: f32, min_steps: u64) -> Vec<S> { flatten_line(q.a, q.closed, q.ws, q.fs, tol, min_steps) }
 /// The same for a line that is only looked at.
 pub fn flatten_line(v: [Anchor], closed: bool, ws: [Wp], fs: [Fp], tol: f32, min_steps: u64) -> Vec<S> {
@@ -184,12 +187,12 @@ pub fn flatten_line(v: [Anchor], closed: bool, ws: [Wp], fs: [Fp], tol: f32, min
     if ws.len() + fs.len() > 0 { return flatten_marked(v, closed, ws, fs, tol, min_steps) }
     let segs = if n < 2 { 0 } else { if closed { n } else { n - 1 } }
     let out: Vec<S> = Vec.with_capacity(segs * (if min_steps > 4 { min_steps } else { 4 }) + 1)
-    out.push(S { p: v[0].p, w: v[0].w, f: v[0].f, t: v[0].t, v: v[0].v })
+    out.push(S { p: v[0].p, w: v[0].w, f: v[0].f, t: v[0].t, v: v[0].v, k: kept_turn(v[0].k) })
     for k in 0..segs { flatten_part(v, closed, k, tol, min_steps, mut out) }
     out
 }
 /// Where segment `k` begins.
-pub fn seg_start(q: Path, k: u64) -> S { S { p: q.a[k].p, w: q.a[k].w, f: q.a[k].f, t: q.a[k].t, v: q.a[k].v, g: k.to_f32() } }
+pub fn seg_start(q: Path, k: u64) -> S { S { p: q.a[k].p, w: q.a[k].w, f: q.a[k].f, t: q.a[k].t, v: q.a[k].v, g: k.to_f32(), k: kept_turn(q.a[k].k) } }
 /// The points of one segment, all but its first, of a path without width points of its own.
 pub fn flatten_seg(q: Path, k: u64, tol: f32, min_steps: u64, mut out: Vec<S>) { flatten_part(q.a, q.closed, k, tol, min_steps, mut out) }
 priv fn flatten_part(v: [Anchor], closed: bool, k: u64, tol: f32, min_steps: u64, mut out: Vec<S>) {
@@ -203,7 +206,7 @@ priv fn flatten_part(v: [Anchor], closed: bool, k: u64, tol: f32, min_steps: u64
     let s1 = width_slope(v, closed, z)
     for j in 1..=m {
         let t = j.to_f32() / m.to_f32()
-        out.push(S { p: cubic(a.p, a.o, b.i, b.p, t), w: eased_width(a.w, b.w, s0, s1, t), f: mix_force(a.f, b.f, t * t * (3.0 - 2.0 * t)), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), g: k.to_f32() + t })
+        out.push(S { k: kept_turn(a.k).mix(kept_turn(b.k), t), p: cubic(a.p, a.o, b.i, b.p, t), w: eased_width(a.w, b.w, s0, s1, t), f: mix_force(a.f, b.f, t * t * (3.0 - 2.0 * t)), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), g: k.to_f32() + t })
     }
 }
 /// Flattens a path with width or force points of its own, with enough steps wherever those change.
@@ -226,7 +229,7 @@ priv fn flatten_marked(v: [Anchor], closed: bool, ws: [Wp], fs: [Fp], tol: f32, 
         for i in 1..fs.len() { if std.f32.abs(fs[i].f - fs[i - 1].f) > 0.02 { busy.push((fs[i - 1].at, fs[i].at, (fs[i].at - fs[i - 1].at) / least)) } }
         busy.sort_by { x, y => if x.0 < y.0 { Ordering.Less } else { if x.0 > y.0 { Ordering.Greater } else { Ordering.Equal } } }
     }
-    out.push(dressed(ws, fs, closed, 0.0, S { p: v[0].p, w: v[0].w, f: v[0].f, t: v[0].t, v: v[0].v }))
+    out.push(dressed(ws, fs, closed, 0.0, S { p: v[0].p, w: v[0].w, f: v[0].f, t: v[0].t, v: v[0].v, k: kept_turn(v[0].k) }))
     let first: u64 = 0
     for k in 0..segs {
         let a = v[k]
@@ -248,7 +251,7 @@ priv fn flatten_marked(v: [Anchor], closed: bool, ws: [Wp], fs: [Fp], tol: f32, 
             for z in 1..=c {
                 let t = mixf(t0, t1, z.to_f32() / c.to_f32())
                 let e = t * t * (3.0 - 2.0 * t)
-                out.push(dressed(ws, fs, closed, r.at(k, t), S { p: cubic(a.p, a.o, b.i, b.p, t), w: mixf(a.w, b.w, e), f: mix_force(a.f, b.f, e), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), g: k.to_f32() + t }))
+                out.push(dressed(ws, fs, closed, r.at(k, t), S { k: kept_turn(a.k).mix(kept_turn(b.k), t), p: cubic(a.p, a.o, b.i, b.p, t), w: mixf(a.w, b.w, e), f: mix_force(a.f, b.f, e), t: a.t.mix(b.t, t), v: mixf(a.v, b.v, t), g: k.to_f32() + t }))
             }
             u0 = u1
         }
@@ -299,14 +302,14 @@ fn tangent(s: [S], at: u64, lo: u64, hi: u64, reach: f32) -> P {
     let r = (if det < 0.0 { u.mul(-1.0) } else { u }).unit()
     if r.dot(flat) > 0.3 { r } else { flat }
 }
-fn fit_span(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: f32, depth: u64, mut out: Vec<Anchor>) {
-    let v = fit_try(s, from, to, t0, t1, tol, wtol, ltol, depth, mut out)
+fn fit_span(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: f32, ktol: f32, depth: u64, mut out: Vec<Anchor>) {
+    let v = fit_try(s, from, to, t0, t1, tol, wtol, ltol, ktol, depth, mut out)
     if v.0 == 0 { return }
-    fit_span(s, from, v.0, t0, v.1, tol, wtol, ltol, depth + 1, mut out)
-    fit_span(s, v.0, to, v.1.mul(-1.0), t1, tol, wtol, ltol, depth + 1, mut out)
+    fit_span(s, from, v.0, t0, v.1, tol, wtol, ltol, ktol, depth + 1, mut out)
+    fit_span(s, v.0, to, v.1.mul(-1.0), t1, tol, wtol, ltol, ktol, depth + 1, mut out)
 }
 /// One curve for a stretch. When that is not close enough: where to split it (0 when it is), and which way the first half ends there.
-fn fit_try(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: f32, depth: u64, mut out: Vec<Anchor>) -> (u64, P) {
+fn fit_try(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: f32, ktol: f32, depth: u64, mut out: Vec<Anchor>) -> (u64, P) {
     let a = s[from].p
     let d = s[to].p
     let chord = a.dist(d)
@@ -314,7 +317,7 @@ fn fit_try(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: 
         let h = chord / 3.0
         let last = out.len() - 1
         out[last].o = a.add(t0.mul(h))
-        out.push(Anchor { p: d, i: d.add(t1.mul(h)), o: d, w: s[to].w, f: s[to].f, t: s[to].t, v: s[to].v })
+        out.push(Anchor { p: d, i: d.add(t1.mul(h)), o: d, w: s[to].w, f: s[to].f, t: s[to].t, v: s[to].v, k: turn_kept(s[to].k) })
         return (0, pt(0.0, 0.0))
     }
     let u: Vec<f32> = [0.0]
@@ -380,6 +383,7 @@ fn fit_try(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: 
             }
             let we = fmax(std.f32.abs(mixf(s[from].w, s[to].w, u[k]) - s[from + k].w), std.f32.abs(mixf(s[from].f, s[to].f, u[k]) - s[from + k].f) * 0.7)
             if ltol < 1.0 { we = fmax(we, s[from].t.mix(s[to].t, u[k]).dist(s[from + k].t) * wtol / ltol) }
+            if ktol < 1.0 { we = fmax(we, turned_apart(s[from].k.mix(s[to].k, u[k]), s[from + k].k) * wtol / ktol) }
             if we > wworst {
                 wworst = we
                 wat = from + k
@@ -405,7 +409,7 @@ fn fit_try(s: [S], from: u64, to: u64, t0: P, t1: P, tol: f32, wtol: f32, ltol: 
     if fits || depth > 24 {
         let last = out.len() - 1
         out[last].o = b
-        out.push(Anchor { p: d, i: c, o: d, w: s[to].w, f: s[to].f, t: s[to].t, v: s[to].v })
+        out.push(Anchor { p: d, i: c, o: d, w: s[to].w, f: s[to].f, t: s[to].t, v: s[to].v, k: turn_kept(s[to].k) })
         return (0, pt(0.0, 0.0))
     }
     if split <= from { split = from + 1 }
@@ -431,11 +435,15 @@ fn corner_at_k(s: [S], from: u64, k: u64, reach: f32) -> bool {
     v0.dot(v1) <= va.dot(vb) + 0.2
 }
 /// `ltol`: how closely the lean of the pen is followed.
-pub fn fit_lean(s: [S], closed: bool, tol: f32, wtol: f32, ltol: f32) -> Path {
+pub fn fit_lean(s: [S], closed: bool, tol: f32, wtol: f32, ltol: f32) -> Path { fit_held(s, closed, tol, wtol, (ltol, 9.0)) }
+/// The same, and how closely the turning of the pen is followed.
+pub fn fit_held(s: [S], closed: bool, tol: f32, wtol: f32, hold: (f32, f32)) -> Path {
+    let ltol = hold.0
+    let ktol = hold.1
     let out: Vec<Anchor> = []
     let n = s.len()
     if n == 0 { return Path { a: out, closed: closed } }
-    out.push(Anchor { p: s[0].p, i: s[0].p, o: s[0].p, w: s[0].w, f: s[0].f, t: s[0].t, v: s[0].v })
+    out.push(Anchor { p: s[0].p, i: s[0].p, o: s[0].p, w: s[0].w, f: s[0].f, t: s[0].t, v: s[0].v, k: turn_kept(s[0].k) })
     if n == 1 { return Path { a: out, closed: false } }
     let from: u64 = 0
     // Small drawings have small corners.
@@ -453,7 +461,7 @@ pub fn fit_lean(s: [S], closed: bool, tol: f32, wtol: f32, ltol: f32) -> Path {
         }
         if cut {
             let corner = k < n - 1
-            fit_span(s, from, k, tangent(s, from, from, k, tol * 22.0), tangent(s, k, from, k, tol * 22.0).mul(-1.0), tol, wtol, ltol, 0, mut out)
+            fit_span(s, from, k, tangent(s, from, from, k, tol * 22.0), tangent(s, k, from, k, tol * 22.0).mul(-1.0), tol, wtol, ltol, ktol, 0, mut out)
             if corner {
                 let last = out.len() - 1
                 out[last].smooth = false

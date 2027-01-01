@@ -1,0 +1,43 @@
+/// The steps one left: who goes far back and then draws on keeps what lay ahead, until the next time that happens. Going there swaps the two ways, so neither is lost.
+namespace drawslop
+
+/// v: the drawings that lay ahead, the last one first, as in redo. at: how many steps there are before the two ways part.
+pub struct StepsLeft { v: Vec<Doc> = [], at: u64 = 0 }
+/// Fewer than this is an undo and another try, and not worth a word.
+pub const LEFT_LEAST: u64 = 5
+
+/// Called when a step is made, before what lies ahead is cleared. from: how many steps there were. shift: the oldest one fell off.
+pub fn App.keep_left(mut a: App, from: u64, shift: bool) {
+    if a.redo.len() >= LEFT_LEAST { a.left = StepsLeft { v: std.mem.take(mut a.redo), at: from } } else {
+        // The place where the ways part is gone for good.
+        if a.left.at > from { a.left = StepsLeft {} }
+    }
+    if shift && a.left.v.len() > 0 { if a.left.at == 0 { a.left = StepsLeft {} } else { a.left.at -= 1 } }
+}
+/// A step was taken back as if it had never been: what lay ahead lies ahead again, and not aside.
+pub fn App.ahead_again(mut a: App, move redo: Vec<Doc>) {
+    if a.left.v.len() == redo.len() && a.left.at == a.undo.len() { a.left = StepsLeft {} }
+    a.redo = move redo
+}
+/// How many steps are kept aside.
+pub fn App.left_many(a: App) -> u64 { if a.left.at <= a.steps_all() { a.left.v.len() } else { 0 } }
+/// To the end of the way that was left. The one there is now is kept aside in its place.
+pub fn App.go_left(mut a: App) -> bool {
+    if a.left_many() == 0 { return false }
+    let why = a.step_waits()
+    if !why.is_empty() {
+        a.say(why)
+        return false
+    }
+    a.gone.on = false
+    let q = std.mem.replace(mut a.left, StepsLeft {})
+    a.go_steps(q.at)
+    let now = std.mem.replace(mut a.redo, move q.v)
+    a.left = StepsLeft { v: move now, at: q.at }
+    a.steps.rows.truncate(q.at + 1)
+    a.go_steps(q.at + a.redo.len())
+    // Another drawing with as many steps: nobody may take it for the one before.
+    a.marks += 1
+    a.frames = 3
+    true
+}

@@ -77,7 +77,12 @@ pub fn App.put_down(mut a: App) needs { Host, std.tasks.Tasks } {
     if split { a.hand.state = 0 }
     if m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 && m.e == 0.0 && m.f == 0.0 { return }
     a.mark()
-    if split { a.hand_down(m) }
+    if split {
+        a.hand_down(m)
+        // In line with something it may lie between two dots: then it is painted anew.
+        let by = pt(m.e, m.f)
+        if a.whole_dots(by).dist(by) * a.zoom > 0.02 { a.hand.exact = false }
+    }
     let v: Vec<Shape> = []
     for id in a.sel {
         let s = a.pool[id].sh.clone()

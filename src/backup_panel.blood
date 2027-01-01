@@ -1,0 +1,597 @@
+/// The backup as you see it: the window under Backup on the home page, when a backup is made, and what comes back.
+namespace drawslop
+
+const BACK_SCROLL: u64 = 12
+const FOUND_SCROLL: u64 = 13
+/// It begins once nobody has touched anything for so long, in milliseconds.
+const BACK_CALM: f32 = 5000.0
+/// At least every hour it looks whether something changed.
+const BACK_HOUR: i64 = 3600000000000
+/// note: what is kept in backup.json. away: the other thread has the task, task: it waits for its next go, got: it came back with things that want a place.
+/// bring: what to bring back, as soon as the other thread has time.
+/// want: something changed. ask: by hand. tried: when it last began, aside: when the drawing on the canvas was last written to its file for it. why: what went wrong last.
+/// sheet: 0 shut, 1 the backup, 2 what to bring back. from: the folder that is looked in, and where the backups start there. found: what is in it, pick: what was chosen of that.
+pub struct Backup {
+    note: BackNote = BackNote {}, away: bool = false, bring: Option<BackTask> = .None, task: Option<BackTask> = .None, got: Option<BackTask> = .None
+    want: bool = false, ask: bool = false, tried: i64 = 0, aside: i64 = 0, why: str = "", bad: Vec<str> = [], at: u64 = 0, all: u64 = 0
+    sheet: u64 = 0, from: str = "", called: str = "", top: str = "", looking: bool = false, none: str = "", found: Vec<Found> = [], pick: Vec<bool> = [], devs: Vec<str> = [], dev: str = ""
+    brushes: bool = false, settings: bool = false, older: bool = false, told: bool = false
+}
+/// A box that closes, with an arrow into it.
+const I_BACKUP: str = "M3.5 4.5H20.5V9H3.5ZM5 9V20H19V9M12 11V17M9.2 14.4L12 17.2L14.8 14.4"
+
+// ---- When
+pub fn App.backup_read(mut a: App) needs { std.sys.Fs } {
+    if a.data.is_empty() { return }
+    if (try std.sys.Fs.read_text("${a.data}/backup.json")).ok() is .Some(t) { if (try std.json.decode<BackNote>(t)).ok() is .Some(n) { a.backup.note = n.clone() } }
+    a.backup.want = true
+}
+fn App.backup_is_on(a: App) -> bool { !a.backup.note.folder.is_empty() }
+/// Between two frames: gives the other thread its next go, when there is something to do and nobody is drawing.
+pub fn App.backup_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.data.is_empty() || a.outing.on || a.drag != .None && a.drag != .Ui { return }
+    // What came back gets its place between two strokes, and never while the drawing that is there is being written.
+    if a.backup.got.is_some() {
+        if a.down || a.arrive.on || a.arrive.keeping { return }
+        if std.mem.replace(mut a.backup.got, .None) is .Some(t) { a.back_home(t) }
+    }
+    if a.backup.away { return }
+    if a.backup.bring.is_some() {
+        // A backup that is half done is begun again later: what it copied is noted.
+        if a.backup.task.is_some() { a.backup.want = true }
+        a.backup.task = std.mem.replace(mut a.backup.bring, .None)
+    }
+    if a.backup.task.is_none() {
+        if !a.backup_due() { return }
+        a.backup.tried = a.wall
+        a.backup.want = false
+        a.backup.ask = false
+        a.backup.at = 0
+        a.backup.all = 0
+        a.backup.task = .Some(a.back_task(0))
+    }
+    if std.mem.replace(mut a.backup.task, .None) is .Some(t) {
+        a.backup.away = true
+        a.arrive.long.push(.Backup { t: move t })
+    }
+}
+fn App.back_task(a: App, what: u64) -> BackTask {
+    let n = a.backup.note.clone()
+    BackTask { what: what, data: a.data.clone(), sys: system_of(a.data), zone: a.zone, wall: a.wall, folder: n.folder.clone(), called: n.called.clone(), note: move n }
+}
+fn App.backup_due(mut a: App) -> bool needs { Host, std.sys.Fs } {
+    if !a.backup_is_on() || a.wall <= 0 || a.arrive.on || a.arrive.keeping { return false }
+    if a.backup.ask { return true }
+    if a.down || a.now - a.busy_at < BACK_CALM { return false }
+    // Who never goes to the home page has an old file there: once an hour the drawing is written to it, in a quiet moment.
+    if a.backup.aside <= 0 || a.backup.aside > a.wall { a.backup.aside = a.wall }
+    if a.wall - a.backup.aside > BACK_HOUR && a.changed && !a.home.on && !a.pen_live && !a.job.on && !a.merge.on && !a.typing {
+        a.backup.aside = a.wall
+        a.backup.want = true
+        a.aside_soon()
+        return false
+    }
+    let since = a.wall - a.backup.tried
+    // A clock that was put back does not stop it.
+    (a.backup.want || since > BACK_HOUR) && (since > EARLY_NS || since < 0)
+}
+/// The other thread did its part.
+pub fn App.backed(mut a: App, move t: BackTask) needs { Host, std.sys.Fs } {
+    if t.what != 1 { a.backup.away = false }
+    a.frames = 3
+    if t.what == 0 {
+        // Another folder was chosen meanwhile, or none: that counts.
+        if t.folder != a.backup.note.folder { return keep_note(a.data, a.backup.note) }
+        a.backup.at = t.at
+        a.backup.all = t.all
+        if !t.done {
+            a.backup.task = .Some(move t)
+            return
+        }
+        a.backup.note = t.note.clone()
+        a.backup.why = t.why.clone()
+        a.backup.bad = t.bad.clone()
+        // Tried again by itself after ten minutes.
+        if !t.why.is_empty() { a.backup.want = true }
+        if a.backup.told { a.say(if t.why.is_empty() { a.back_count() } else { t.why }) }
+        a.backup.told = false
+        return
+    }
+    if t.what == 1 { return a.back_looked(t) }
+    a.backup.at = t.at
+    a.backup.all = t.all
+    a.backup.got = .Some(move t)
+}
+fn back_many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+fn App.back_count(a: App) -> str {
+    let n = a.backup.note.count
+    if n == 0 { "The backup is up to date" } else { "${back_many(n, "drawing", "drawings")} in the backup, up to date" }
+}
+
+// ---- The folder
+/// Asks for a folder. What the system says can be an address nobody can read: its name then comes along, after a tab.
+fn App.ask_folder(mut a: App) -> Option<(str, str)> needs { Host, std.sys.Fs } {
+    let s = a.ask(14) ?? return .None
+    let at = s.clone()
+    let name = ""
+    if s.starts_with("content://") {
+        if (try s.split_once("\t")).ok() is .Some(p) {
+            at = p.before.clone()
+            name = p.after.clone()
+        }
+    } else {
+        if system_of(a.data) == ON_WINDOWS { at = at.replace("\\", "/") }
+        while at.len() > 3 && at.ends_with("/") { at = cut_text(at, 0, at.len() - 1) }
+        for k in at.split("/") { if !k.is_empty() { name = k.clone() } }
+    }
+    if at == a.data || at.starts_with("${a.data}/") {
+        a.say("That is the folder Drawslop itself works in. Choose another one")
+        a.toast_t += 3000.0
+        return .None
+    }
+    .Some((at.clone(), if name.is_empty() { at.clone() } else { name.clone() }))
+}
+fn App.backup_choose(mut a: App) needs { Host, std.sys.Fs } {
+    let q = a.ask_folder() ?? return
+    if q.0 != a.backup.note.folder {
+        // In another folder everything is copied anew; the number stays, so this device finds its own again.
+        a.backup.note = BackNote { folder: q.0.clone(), called: q.1.clone(), id: a.backup.note.id.clone(), mine: a.backup.note.mine.clone() }
+        a.backup.task = .None
+    }
+    a.backup.why = ""
+    a.backup.bad.clear()
+    keep_note(a.data, a.backup.note)
+    a.backup_now()
+}
+fn App.backup_now(mut a: App) {
+    a.backup.ask = true
+    a.backup.told = true
+    a.frames = 3
+}
+fn App.backup_stop(mut a: App) needs { std.sys.Fs } {
+    a.backup.note = BackNote { id: a.backup.note.id.clone(), mine: a.backup.note.mine.clone() }
+    a.backup.task = .None
+    a.backup.ask = false
+    a.backup.why = ""
+    a.backup.bad.clear()
+    keep_note(a.data, a.backup.note)
+    a.say("No more backups. What is in the folder stays there")
+}
+
+// ---- Bringing back
+fn App.back_seek(mut a: App, folder: str, called: str) {
+    a.backup.from = folder.clone()
+    a.backup.called = called.clone()
+    a.backup.sheet = 2
+    a.backup.looking = true
+    a.backup.none = ""
+    a.backup.found.clear()
+    a.backup.pick.clear()
+    a.back_top(FOUND_SCROLL)
+    a.arrive.long.push(.Backup { t: BackTask { folder: folder.clone(), called: called.clone(), ..a.back_task(1) } })
+}
+fn App.back_top(mut a: App, k: u64) {
+    while a.scroll.len() <= k { a.scroll.push(0.0) }
+    a.scroll[k] = 0.0
+}
+fn App.back_looked(mut a: App, t: BackTask) needs { std.sys.Fs } {
+    if t.folder != a.backup.from { return }
+    a.backup.looking = false
+    a.backup.none = t.why.clone()
+    a.backup.top = t.called.clone()
+    a.backup.found = t.found.clone()
+    a.backup.pick = Vec.filled(t.found.len(), false)
+    a.backup.devs.clear()
+    for q in t.found { if !a.backup.devs.contains(q.dev) { a.backup.devs.push(q.dev.clone()) } }
+    a.backup.older = false
+    // The one of this device first.
+    a.backup.dev = if a.backup.devs.contains(a.backup.note.mine) { a.backup.note.mine.clone() } else { if a.backup.devs.len() > 0 { a.backup.devs[0].clone() } else { "" } }
+    a.back_picks()
+}
+/// What is chosen at first: the drawings that are not here. In an app where nothing was done yet everything is.
+fn App.back_picks(mut a: App) needs { std.sys.Fs } {
+    let new = a.names_in(false).len() == 0 && a.is_empty()
+    for i in 0..a.backup.found.len() { a.backup.pick[i] = a.backup.found[i].dev == a.backup.dev && a.backup.found[i].kind == "Drawings" && a.backup.found[i].newest && a.backup.found[i].here == 0 }
+    a.backup.brushes = new && a.back_has(false)
+    a.backup.settings = new && a.back_has(true)
+}
+/// Whether there are settings in it, or else brushes, shapes and fonts.
+fn App.back_has(a: App, settings: bool) -> bool {
+    for q in a.backup.found { if q.dev == a.backup.dev && q.kind != "Drawings" && q.kind != "Folders" && q.kind != "Versions" && (q.kind == "Settings") == settings { return true } }
+    false
+}
+fn App.back_chosen(a: App) -> Vec<Found> {
+    let v: Vec<Found> = []
+    for i in 0..a.backup.found.len() {
+        let q = a.backup.found[i].clone()
+        if q.dev != a.backup.dev { continue }
+        if q.kind == "Folders" || q.kind == "Versions" { continue }
+        if q.kind == "Drawings" { if !a.backup.pick[i] { continue } } else { if !q.newest || !(if q.kind == "Settings" { a.backup.settings } else { a.backup.brushes }) { continue } }
+        v.push(q)
+    }
+    // Which folder on the home page a drawing was in goes with it, and has to be known before the first one.
+    let some = false
+    let of: std.Set<str> = std.Set.new()
+    for q in v { if q.kind == "Drawings" {
+        some = true
+        let _ = of.insert(q.name.clone())
+    } }
+    // The versions with a name come with their drawing, after all of those.
+    let seen: std.Set<str> = std.Set.new()
+    for q in a.backup.found { if q.dev == a.backup.dev && q.kind == "Versions" && q.at > 0 && !q.ver.is_empty() && of.contains(q.of) && seen.insert("${q.at} ${q.of}") { v.push(q.clone()) } }
+    if some { for q in a.backup.found { if q.dev == a.backup.dev && q.kind == "Folders" && q.newest {
+        v.insert(0, q.clone()) ?? ()
+        break
+    } } }
+    v
+}
+fn App.back_bring(mut a: App) {
+    let v = a.back_chosen()
+    if v.len() == 0 { return }
+    a.backup.at = 0
+    a.backup.all = v.len()
+    a.backup.bring = .Some(BackTask { folder: a.backup.from.clone(), called: a.backup.top.clone(), found: v, ..a.back_task(2) })
+    a.backup.sheet = 3
+}
+/// Gives what came back its place: always beside what is there, never over it.
+fn App.back_home(mut a: App, move t: BackTask) needs { Host, std.sys.Fs } {
+    let g = a.gallery()
+    let moved = false
+    for r in t.came {
+        let to = a.back_drawing(r)
+        if to.is_empty() {
+            t.bad.push(r.name.clone())
+            continue
+        }
+        t.made += 1
+        t.got.push(BackNamed { from: r.name.clone(), to: to.clone() })
+        if !r.pile.is_empty() {
+            g.back_in(to, r.pile)
+            moved = true
+        }
+    }
+    if moved { let _ = a.keep_gallery(g) }
+    t.came.clear()
+    // A drawing that was here already has its own versions.
+    for q in t.vers {
+        let to = ""
+        for g in t.got { if g.from == q.of && to.is_empty() { to = g.to.clone() } }
+        let dir = a.early_dir(to, false)
+        if to.is_empty() || there("$dir/${q.at}.slop") { continue }
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        if keep_file("$dir/${q.at}.name", q.ver) && !(try std.sys.Fs.rename(q.file, "$dir/${q.at}.slop")).is_ok() { let _ = try std.sys.Fs.remove("$dir/${q.at}.name") }
+    }
+    t.vers.clear()
+    for c in t.crates {
+        let was = a.sets.len()
+        let _ = a.unload(Crate { name: safe_name(c.name), ..c.clone() })
+        if a.sets.len() > was { t.row += 1 }
+    }
+    t.crates.clear()
+    for f in t.own { if a.back_mine(f) { t.row += 1 } }
+    t.own.clear()
+    for s in t.shapes {
+        a.load_mine()
+        let had = false
+        for q in a.mine { had = had || q.tex == s.tex && q.name == s.name }
+        if !had && !s.tex.is_empty() && s.aspect > 0.001 && s.aspect < 1000.0 {
+            a.keep_shape(s.tex, s.aspect, s.name)
+            t.row += 1
+        }
+    }
+    t.shapes.clear()
+    if t.fonts > 0 { a.ask_fonts() }
+    if a.home.on { a.list_cards() }
+    a.frames = 3
+    if !t.done {
+        a.backup.task = .Some(move t)
+        return
+    }
+    let _ = try std.sys.Fs.remove_tree("${a.data}/Previews/back")
+    a.backup.sheet = 0
+    a.backup.want = true
+    let s = ""
+    if t.made > 0 { s = "${back_many(t.made, "drawing is", "drawings are")} back" }
+    if t.row + t.fonts > 0 { s = if s.is_empty() { "Your brushes are back" } else { "$s, and your brushes" } }
+    if t.settings > 0 { s = "${if s.is_empty() { "Your settings are here" } else { "$s. Your settings too" }}: they count from the next time you open Drawslop" }
+    if s.is_empty() && t.bad.len() == 0 && t.why.is_empty() { s = "All of it is here already" }
+    if t.bad.len() > 0 { s = "${if s.is_empty() { "" } else { "$s. " }}${back_bad(t.bad)}" }
+    if !t.why.is_empty() { s = "${if s.is_empty() { "" } else { "$s. " }}${t.why}" }
+    a.say(s)
+    a.toast_t += 3000.0
+}
+fn back_bad(v: Vec<str>) -> str { if v.len() == 1 { "Could not read ${v[0]}" } else { "Could not read ${v[0]} and ${v.len() - 1} more" } }
+/// Returns the name it has here, empty when there was no place for it.
+fn App.back_drawing(mut a: App, r: Returned) -> str needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+    let base = safe_name(r.name)
+    // One of that name is here, and may be newer: this one stands beside it and says where it is from.
+    let to = if there(a.file_of(base, false)) || base == a.kept_as { a.free_name("$base (from backup)") } else { a.free_name(base) }
+    let file = a.file_of(to, false)
+    if there(file) || !(try std.sys.Fs.rename(r.file, file)).is_ok() { return "" }
+    // With the date it had, so that your drawings stand in the order you know.
+    if r.at > 0 && r.at < a.wall { let _ = try std.sys.Fs.set_times(file, .Omit, .At { value: std.time.Timestamp { ns: r.at } }) }
+    to
+}
+/// Puts a drawing in the folder of this name on the home page, which is made when it is not there.
+fn Gallery.back_in(mut g: Gallery, name: str, pile: str) {
+    let id: u64 = 0
+    let top: u64 = 0
+    for q in g.piles {
+        if q.name.lower() == pile.lower() { id = q.id }
+        if q.id > top { top = q.id }
+    }
+    if id == 0 {
+        id = top + 1
+        g.piles.push(Drawer { id: id, name: pile.clone() })
+    }
+    g.places.retain { q => q.name != name }
+    g.places.push(Place { name: name.clone(), pile: id })
+}
+/// The brushes you made yourself: those that are not among them yet come with them. Says whether there were any.
+fn App.back_mine(mut a: App, f: BrushFile) -> bool needs { std.sys.Fs } {
+    let l = a.unstow(f.art, f.tips, f.grains)
+    let had: std.Set<str> = std.Set.new()
+    for p in a.presets { if p.group == 5 { let _ = had.insert(std.json.encode(p)) } }
+    let some = false
+    for q in f.presets {
+        let p = Preset { group: 5, b: homed(leaning(q.name, a.tip_sides(l.fix(q.b)))), ..q.clone() }
+        if !had.insert(std.json.encode(p)) { continue }
+        a.presets.push(move p)
+        some = true
+    }
+    if some {
+        a.shelf_rev += 1
+        a.keep_brushes()
+    }
+    some
+}
+
+// ---- What it looks like
+pub fn App.open_backup(mut a: App) {
+    a.home.menu = ""
+    a.backup.sheet = 1
+    a.back_top(BACK_SCROLL)
+}
+/// Escape and the back button. False when there was nothing to shut.
+pub fn App.shut_backup(mut a: App) -> bool {
+    if a.backup.sheet == 0 { return false }
+    a.backup.sheet = if a.backup.sheet == 2 { 1 } else { 0 }
+    a.frames = 3
+    true
+}
+/// What the home page says by itself: only when something has to be known.
+pub fn App.backup_warns(a: App) -> str { if a.backup_is_on() && !a.backup.why.is_empty() { "No backup: ${a.backup.why.replace("I can't", "can't")}" } else { "" } }
+/// The button on the home page, and the line that says what is wrong.
+pub fn App.backup_line(mut a: App) {
+    let s = a.backup_warns()
+    if s.is_empty() || a.backup.sheet > 0 { return }
+    let d = a.dpi
+    let w = fmin(a.text_w(1, s) + 40.0 * d, a.w - 24.0 * d)
+    let x = (a.w - w) * 0.5
+    let y = a.h - 62.0 * d
+    let hit = a.tap(604001, x, y, w, 44.0 * d)
+    a.shadow(x, y, w, 44.0 * d, 10.0 * d)
+    a.box(x, y, w, 44.0 * d, 10.0 * d, rgb(0xb3541e))
+    a.text_mid(1, x + w * 0.5, y + 22.0 * d, a.fitted(1, s, w - 24.0 * d), rgb(0xffffff))
+    if hit { a.open_backup() }
+}
+pub fn App.backup_sheet(mut a: App) needs { Host, std.sys.Fs } {
+    if a.backup.sheet == 0 { return }
+    a.box(-4.0, -4.0, a.w + 8.0, a.h + 8.0, 0.0, Col { a: 0.45 })
+    if a.tap(604000, 0.0, 0.0, a.w, a.h) {}
+    match a.backup.sheet {
+        1 => a.backup_main()
+        2 => a.backup_found()
+        _ => a.backup_wait()
+    }
+}
+fn App.back_words(mut a: App, x: f32, y: f32, w: f32, s: str, c: Col) -> f32 {
+    let v = a.lines_of(0, s, w)
+    for k in 0..v.len() { a.text(0, x, y + (k.to_f32() * 20.0 + 8.0) * a.dpi, v[k], c) }
+    y + v.len().to_f32() * 20.0 * a.dpi
+}
+/// A bar that fills up, with what it is doing above it.
+fn App.back_bar(mut a: App, x: f32, y: f32, w: f32, s: str) {
+    let d = a.dpi
+    a.text(0, x, y + 8.0 * d, s, a.theme().ink)
+    a.box(x, y + 24.0 * d, w, 6.0 * d, 3.0 * d, a.theme().field)
+    let k = if a.backup.all == 0 { 0.0 } else { a.backup.at.to_f32() / a.backup.all.to_f32() }
+    a.box(x, y + 24.0 * d, fmax(w * k, 6.0 * d), 6.0 * d, 3.0 * d, a.theme().on)
+}
+fn App.backup_main(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(460.0 * d, a.w - 16.0 * d)
+    let iw = w - 48.0 * d
+    let on = a.backup_is_on()
+    let runs = a.backup.ask || a.backup.all > 0 && (a.backup.away || a.backup.task.is_some())
+    let about = if on { "Drawslop copies your changes to this folder by itself, in quiet moments. It never throws anything away there." } else { "Keep a copy of your drawings, brushes and settings in a folder you choose: on a stick, a network drive or in the cloud. Drawslop then keeps it up to date, and never throws anything away there." }
+    let lines = a.lines_of(0, about, iw).len().to_f32()
+    let h = (if on { 370.0 } else { 208.0 }) * d + lines * 20.0 * d
+    let x = (a.w - w) * 0.5
+    let y = fmax((a.h - h) * 0.4, 8.0 * d)
+    if a.tap(604002, x, y, w, h) {}
+    y = a.tall_sheet(BACK_SCROLL, x, y, w, h)
+    let ix = x + 24.0 * d
+    a.text(2, ix, y + 34.0 * d, "Backup", t.ink)
+    let shut = a.icon_btn(604003, I_CLOSE, x + w - 34.0 * d, y + 34.0 * d, 44.0 * d, false, true)
+    let q = a.back_words(ix, y + 62.0 * d, iw, about, t.dim) + 16.0 * d
+    let bw = iw
+    if !on {
+        let pick = a.btn(604004, ix, q, bw, 48.0 * d, "Choose a folder", true)
+        let back = a.btn(604005, ix, q + 58.0 * d, bw, 48.0 * d, "Bring back from a backup", false)
+        a.tall_end()
+        if shut { let _ = a.shut_backup() }
+        if pick { a.backup_choose() }
+        if back { a.back_elsewhere() }
+        return
+    }
+    // Where, and how it stands.
+    a.box(ix, q, iw, 92.0 * d, 10.0 * d, t.field)
+    a.text(1, ix + 16.0 * d, q + 24.0 * d, a.fitted(1, a.backup.note.called, iw - 32.0 * d), t.ink)
+    if runs { a.back_bar(ix + 16.0 * d, q + 44.0 * d, iw - 32.0 * d, if a.backup.all == 0 { "Looking what changed" } else { "${num_min(a.backup.at + 1, a.backup.all)} of ${a.backup.all}" }) } else {
+        let n = a.backup.note.clone()
+        let bad = !a.backup.why.is_empty()
+        let one = if bad { "${a.backup.why}." } else { if n.last > 0 { "Last backup: ${when_words(n.last, a.wall, a.zone)}" } else { "No backup yet" } }
+        let two = if bad { if n.last > 0 { "I try again by myself. Last backup: ${when_words(n.last, a.wall, a.zone)}" } else { "I try again by myself." } } else { if a.backup.bad.len() > 0 { back_bad(a.backup.bad) } else { if n.last > 0 { back_many(n.count, "drawing", "drawings") } else { "" } } }
+        a.text(0, ix + 16.0 * d, q + 48.0 * d, a.fitted(0, one, iw - 32.0 * d), if bad { rgb(0xf2614a) } else { t.ink })
+        a.text(0, ix + 16.0 * d, q + 70.0 * d, a.fitted(0, two, iw - 32.0 * d), t.dim)
+    }
+    q += 108.0 * d
+    let now = a.btn(604006, ix, q, bw, 48.0 * d, "Back up now", true)
+    let back = a.btn(604005, ix, q + 58.0 * d, bw, 48.0 * d, "Bring back from a backup", false)
+    let half = (iw - 10.0 * d) * 0.5
+    let pick = a.btn(604004, ix, q + 116.0 * d, half, 44.0 * d, "Another folder", false)
+    let stop = a.btn(604007, ix + half + 10.0 * d, q + 116.0 * d, half, 44.0 * d, "Stop backups", false)
+    a.tall_end()
+    if shut { let _ = a.shut_backup() }
+    if now && !runs { a.backup_now() }
+    if pick { a.backup_choose() }
+    if stop { a.backup_stop() }
+    if back { a.back_seek(a.backup.note.folder.clone(), a.backup.note.called.clone()) }
+}
+fn num_min(x: u64, y: u64) -> u64 { if x < y { x } else { y } }
+fn App.back_elsewhere(mut a: App) needs { Host, std.sys.Fs } {
+    let q = a.ask_folder() ?? return
+    a.back_seek(q.0, q.1)
+}
+fn App.backup_wait(mut a: App) {
+    let d = a.dpi
+    let w = fmin(400.0 * d, a.w - 16.0 * d)
+    let h = 130.0 * d
+    let x = (a.w - w) * 0.5
+    let y = fmax((a.h - h) * 0.42, 8.0 * d)
+    a.panel(x, y, w, h)
+    if a.tap(604002, x, y, w, h) {}
+    a.text(2, x + 24.0 * d, y + 34.0 * d, "Bringing back", a.theme().ink)
+    a.back_bar(x + 24.0 * d, y + 64.0 * d, w - 48.0 * d, "${num_min(a.backup.at + 1, a.backup.all)} of ${a.backup.all}")
+}
+/// What is in the backup: a tick before everything that will come back.
+fn App.backup_found(mut a: App) needs { Host, std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let w = fmin(560.0 * d, a.w - 16.0 * d)
+    let h = fmin(680.0 * d, a.h - 16.0 * d)
+    let x = (a.w - w) * 0.5
+    let y = (a.h - h) * 0.5
+    let ix = x + 24.0 * d
+    let iw = w - 48.0 * d
+    a.panel(x, y, w, h)
+    if a.tap(604002, x, y, w, h) {}
+    a.text(2, ix, y + 34.0 * d, "Bring back", t.ink)
+    let shut = a.icon_btn(604003, I_CLOSE, x + w - 34.0 * d, y + 34.0 * d, 44.0 * d, false, true)
+    if shut {
+        let _ = a.shut_backup()
+        return
+    }
+    let other = a.btn(604008, x + w - 216.0 * d, y + 12.0 * d, 148.0 * d, 44.0 * d, "Another folder", false)
+    if a.backup.looking || a.backup.found.len() == 0 {
+        a.text_mid(1, x + w * 0.5, y + h * 0.5, if a.backup.looking { "Looking in ${a.fitted(1, a.backup.called, iw - 100.0 * d)}" } else { a.backup.none.clone() }, t.dim)
+        if other { a.back_elsewhere() }
+        return
+    }
+    let top = y + 66.0 * d
+    // Backups of more than one device: one at a time.
+    if a.backup.devs.len() > 1 {
+        let i: u64 = 0
+        for k in 0..a.backup.devs.len() { if a.backup.devs[k] == a.backup.dev { i = k } }
+        let n = a.backup.devs.len()
+        a.box(ix, top, iw, 44.0 * d, 10.0 * d, t.field)
+        a.text_mid(1, x + w * 0.5, top + 22.0 * d, a.fitted(1, a.backup.dev, iw - 110.0 * d), t.ink)
+        let prev = a.icon_btn(604009, I_PREV, ix + 24.0 * d, top + 22.0 * d, 44.0 * d, false, true)
+        let next = a.icon_btn(604010, I_NEXT, ix + iw - 24.0 * d, top + 22.0 * d, 44.0 * d, false, true)
+        if prev || next {
+            a.backup.dev = a.backup.devs[(i + (if next { 1 } else { n - 1 })) % n].clone()
+            a.back_picks()
+            a.back_top(FOUND_SCROLL)
+        }
+        top += 52.0 * d
+    }
+    let foot = y + h - 68.0 * d
+    // The rows: brushes, settings, the switch for older copies, and the drawings.
+    let rows: Vec<u64> = []
+    if a.back_has(false) { rows.push(0) }
+    if a.back_has(true) { rows.push(1) }
+    let olds = false
+    let drawn = false
+    for q in a.backup.found { if q.dev == a.backup.dev && q.kind == "Drawings" {
+        drawn = true
+        olds = olds || !q.newest
+    } }
+    if drawn { rows.push(2) }
+    if olds { rows.push(3) }
+    for i in 0..a.backup.found.len() { if a.backup.found[i].dev == a.backup.dev && a.backup.found[i].kind == "Drawings" && (a.backup.found[i].newest || a.backup.older) { rows.push(4 + i) } }
+    let rh = 48.0 * d
+    a.clip_to(x, top, w, fmax(foot - top, 1.0))
+    let off = std.f32.round(a.scroller(FOUND_SCROLL, rows.len().to_f32() * rh + 8.0 * d))
+    let hit: Option<u64> = .None
+    for k in 0..rows.len() {
+        let ry = top + k.to_f32() * rh - off
+        if ry + rh < top || ry > foot { continue }
+        let r = rows[k]
+        let my = ry + rh * 0.5
+        if r == 2 {
+            a.text(1, ix, my, "Drawings", t.ink)
+            let all = a.btn(604011, ix + iw - 158.0 * d, ry + 4.0 * d, 74.0 * d, 40.0 * d, "All", false)
+            let none = a.btn(604012, ix + iw - 76.0 * d, ry + 4.0 * d, 76.0 * d, 40.0 * d, "None", false)
+            if all || none { for i in 0..a.backup.found.len() { a.backup.pick[i] = all && a.backup.found[i].dev == a.backup.dev && a.backup.found[i].kind == "Drawings" && a.backup.found[i].newest } }
+            continue
+        }
+        if r == 3 {
+            if a.switch(604013, ix, ry + 8.0 * d, iw, "Older copies too", a.backup.older) {
+                a.backup.older = !a.backup.older
+                // What is out of sight does not come along.
+                if !a.backup.older { for i in 0..a.backup.found.len() { if !a.backup.found[i].newest { a.backup.pick[i] = false } } }
+            }
+            continue
+        }
+        let on = if r == 0 { a.backup.brushes } else { if r == 1 { a.backup.settings } else { a.backup.pick[r - 4] } }
+        if a.over(x, ry, w, rh) && !a.scrolling { a.box(x + 12.0 * d, ry + 2.0 * d, w - 24.0 * d, rh - 4.0 * d, 8.0 * d, t.field) }
+        a.tick(ix + 12.0 * d, my, on, false, false)
+        let tx = ix + 36.0 * d
+        if r < 2 {
+            a.text(1, tx, my - 9.0 * d, if r == 0 { "Brushes, shapes and fonts" } else { "Settings" }, t.ink)
+            a.text(3, tx, my + 10.0 * d, a.fitted(3, if r == 0 { "Come beside the ones you have" } else { "Take the place of yours, from the next start on" }, iw - 36.0 * d), t.dim)
+        } else {
+            let q = a.backup.found[r - 4].clone()
+            a.text(1, tx, my - 9.0 * d, a.fitted(1, q.name, iw - 36.0 * d), t.ink)
+            let when = if q.at > 0 { when_words(q.at, a.wall, a.zone) } else { month_words(q.month) }
+            a.text(3, tx, my + 10.0 * d, if q.here == 2 { "$when, here already" } else { if q.here == 1 { "$when, yours is another version and stays" } else { when } }, t.dim)
+        }
+        if a.tap(604100 + r % 850, x, ry, w, rh) { hit = .Some(r) }
+    }
+    a.clip_off()
+    a.box(x + 1.0, foot, w - 2.0, 1.0, 0.0, t.line)
+    if hit is .Some(r) {
+        if r == 0 { a.backup.brushes = !a.backup.brushes } else { if r == 1 { a.backup.settings = !a.backup.settings } else { a.backup.pick[r - 4] = !a.backup.pick[r - 4] } }
+        a.frames = 3
+    }
+    let n: u64 = 0
+    for p in a.backup.pick { if p { n += 1 } }
+    let some = n > 0 || a.backup.brushes || a.backup.settings
+    let word = if n > 0 { "Bring back ${back_many(n, "drawing", "drawings")}" } else { "Bring back" }
+    let go = a.btn(604014, ix, foot + 12.0 * d, iw, 44.0 * d, word, some)
+    if go && some { a.back_bring() }
+    if other { a.back_elsewhere() }
+}
+/// What the buttons of this window are for.
+pub fn backup_said(id: u64) -> (str, str) {
+    match id {
+        604003 => said("Close", "Shuts this window. Backups go on by themselves.")
+        604004 => said("", "Lets you choose the folder the copies go to. A memory stick or a folder of a cloud service is best: then you also have them when this device breaks.")
+        604005 => said("", "Shows what is in a backup, and brings back what you choose. Nothing you have here is written over.")
+        604006 => said("", "Copies everything that changed since the last time. This also happens by itself.")
+        604007 => said("", "Makes no more copies. What is in the folder stays there.")
+        604008 => said("", "Looks in another folder, for a backup of another device or one you copied yourself.")
+        604009 => said("Device before", "Shows the backup of another device.")
+        604010 => said("Next device", "Shows the backup of another device.")
+        604011 => said("", "Chooses all drawings.")
+        604012 => said("", "Chooses none of them.")
+        604013 => said("", "Shows what your drawings were like in earlier months as well.")
+        604014 => said("", "Puts what you chose among your drawings. One that has a name you already use gets \"(from backup)\" behind it.")
+        604015 => said("Backup", "Keeps a copy of your drawings, brushes and settings in a folder you choose, and brings it back.")
+        604001 => said("", "The last backup did not work. Tap to see why.")
+        _ => said("", "Tap it to choose it or leave it out.")
+    }
+}
