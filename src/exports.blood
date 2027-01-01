@@ -465,6 +465,47 @@ fn svg_words(s: Shape) -> Vec<u8> {
 }
 /// Whether a stroke is drawn with artwork in its own colours.
 fn App.in_own(a: App, i: u64) -> bool { a.pool[i].sh.stroke && has_own(a.pool[i].sh.brush, a.art) }
+/// A shape for the plain file, and what was rubbed out over it later on.
+struct Flat { s: Shape = Shape {}, by: Vec<u64> = [] }
+fn flat_words(f: Flat, holes: Vec<Vec<Path>>) -> Vec<u8> {
+    if f.by.len() == 0 { return svg_words(f.s) }
+    let o = std.bytes.Bytes.new()
+    if f.s.fill {
+        let v = f.s.paths.clone()
+        for k in f.by { v = combine_paths(v, holes[k], .Subtract, true) }
+        if v.len() > 0 { put_shape(mut o, Shape { paths: move v, stroke: false, ..f.s.clone() }) }
+    }
+    if f.s.stroke {
+        let v = solid_paths(f.s)
+        for k in f.by { v = combine_paths(v, holes[k], .Subtract, true) }
+        if v.len() > 0 { put_shape(mut o, f.s.as_fill(move v)) }
+    }
+    std.bytes.Bytes.into_vec(move o)
+}
+/// What rubs out on a layer: where in it, in what box, and its shape, which goes off all that was painted before it.
+fn App.rubbed_out(a: App, l: u64) -> (Vec<(u64, P, P)>, Vec<Vec<Path>>) {
+    let at: Vec<(u64, P, P)> = []
+    let holes: Vec<Vec<Path>> = []
+    for k in 0..a.doc.layers[l].items.len() {
+        let s = a.pool[a.doc.layers[l].items[k]].sh.clone()
+        if is_gap(s) || !erases(s) || !s.tex.is_empty() { continue }
+        let v = if s.fill { s.paths.clone() } else { solid_paths(s) }
+        let b = hull(v)
+        at.push((k, b.0, b.1))
+        holes.push(move v)
+    }
+    (at, holes)
+}
+/// The layer whose paint a clipped one stays on.
+fn App.clip_base(a: App, l: u64) -> Option<u64> {
+    if !a.doc.layers[l].clip { return .None }
+    let k = l
+    while k > 0 {
+        k -= 1
+        if !a.doc.layers[k].clip { return if a.doc.layers[k].visible && !a.doc.layers[k].ghost { .Some(k) } else { .None } }
+    }
+    .None
+}
 /// The same shapes without texture.
 pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
     let o = std.bytes.Bytes.new()
@@ -474,16 +515,44 @@ pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
     o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\"$SVG_NAMES viewBox=\"${whole_or(z.x)} ${whole_or(z.y)} $w $h\" width=\"$w\" height=\"$h\">\n")
     for l in 0..a.doc.layers.len() {
         if a.doc.layers[l].ghost || !(if set.one { l == a.cur } else { a.doc.layers[l].visible }) { continue }
-        o.push_str("<g ${a.layer_tag(l)} opacity=\"${a.doc.layers[l].opacity}\">\n")
+        let base: Option<u64> = if set.one { .None } else { a.clip_base(l) }
+        if base is .Some(b) {
+            o.push_str("<clipPath id=\"clip-${l + 1}\">\n")
+            let (off_at, off) = a.rubbed_out(b)
+            for k in 0..a.doc.layers[b].items.len() {
+                let i = a.doc.layers[b].items[k]
+                if is_gap(a.pool[i].sh) || erases(a.pool[i].sh) || smears(a.pool[i].sh) { continue }
+                let v = if a.pool[i].sh.fill { a.pool[i].sh.paths.clone() } else { solid_paths(a.pool[i].sh) }
+                for j in 0..off.len() { if off_at[j].0 > k { v = combine_paths(v, off[j], .Subtract, true) } }
+                o.push_str("<path clip-rule=\"evenodd\" d=\"")
+                for q in v { put_path(mut o, q) }
+                o.push_str("\"/>\n")
+            }
+            o.push_str("</clipPath>\n")
+        }
+        let mix = a.doc.layers[l].blend
+        o.push_str("<g ${a.layer_tag(l)} opacity=\"${a.doc.layers[l].opacity}\"${if base.is_some() { " clip-path=\"url(#clip-${l + 1})\"" } else { "" }}${if mix > 0 && mix < 13 { " style=\"mix-blend-mode:${CSS_BLENDS[mix]}\"" } else { "" }}>\n")
+        let (hole_at, holes) = a.rubbed_out(l)
         let open: u64 = 0
         let items: view Vec<u64> = a.doc.layers[l].items
         let at: u64 = 0
         while at < items.len() {
             // Outlines take milliseconds each: a handful at a time, every core takes the next one.
             let to = if at + 240 < items.len() { at + 240 } else { items.len() }
-            let v: Vec<Shape> = []
-            for k in at..to { if !is_gap(a.pool[items[k]].sh) && !a.in_own(items[k]) { v.push(a.pool[items[k]].sh.clone()) } }
-            let done = std.tasks.par_map_dynamic(v, 1, { s => svg_words(s) })
+            let v: Vec<Flat> = []
+            for k in at..to { if !is_gap(a.pool[items[k]].sh) && !a.in_own(items[k]) {
+                let f = Flat { s: a.pool[items[k]].sh.clone() }
+                if erases(f.s) || smears(f.s) { f.s = Shape { fill: false, stroke: false } } else {
+                    let b = hull(f.s.paths)
+                    let r = if f.s.stroke { f.s.brush.size } else { 0.0 }
+                    for j in 0..hole_at.len() {
+                        let q = hole_at[j]
+                        if q.0 > k && q.1.x < b.1.x + r && q.2.x > b.0.x - r && q.1.y < b.1.y + r && q.2.y > b.0.y - r { f.by.push(j) }
+                    }
+                }
+                v.push(move f)
+            } }
+            let done = std.tasks.par_map_dynamic(v, 1, { s => flat_words(s, holes) })
             let n: u64 = 0
             for k in at..to {
                 let i = items[k]
@@ -583,7 +652,7 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     let share = share_here()
     let pic = s.kind == OUT_PNG || s.kind == OUT_JPG
     let page = s.kind == OUT_PDF || s.kind == OUT_AI
-    let sheet = a.doc.sheet.kind > 0 && s.kind != OUT_SLOP && !(s.kind == OUT_SVG && s.how == 3) && !(s.kind == OUT_AI && s.strokes && !s.twin)
+    let sheet = a.doc.sheet.kind > 0 && a.doc.sheet.kind <= PAPERS.len() && s.kind != OUT_SLOP && !(s.kind == OUT_SVG && s.how == 3) && !(s.kind == OUT_AI && s.strokes && !s.twin)
     let deep = s.kind != OUT_SLOP
     // How tall it gets, before anything is drawn.
     let tall: f32 = 40.0 + 100.0 + 50.0 + 66.0

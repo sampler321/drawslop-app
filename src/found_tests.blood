@@ -1,0 +1,407 @@
+/// What a search for serious bugs found on 1 January 2027, each in the words of who meets it.
+namespace drawslop
+fn found_room(name: str) -> App needs { std.sys.Fs, Host } {
+    let a = App {}
+    a.data = ".blood/room/found-$name"
+    let _ = try std.sys.Fs.make_dir_all(".blood/room")
+    let _ = try std.sys.Fs.remove_tree(a.data)
+    let _ = try std.sys.Fs.create_dir(a.data)
+    a.doc = Doc { w: 400.0, h: 300.0 }
+    a.new_layer("Layer 1")
+    a.wall = 1000 * DAY_NS
+    a
+}
+fn found_line(mut a: App, y: f32) needs { Host } {
+    a.doc.layers[0].items.push(a.alloc(Shape { paths: [poly_path([pt(10.0, y), pt(90.0, y), pt(90.0, y + 5.0)])], fill: true, stroke: false }))
+    a.changed = true
+}
+test "select all and delete leave a locked layer alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h01")
+        found_line(mut a, 20.0)
+        a.doc.layers[0].locked = true
+        let _ = a.event(Ev { kind: 5, key: 65, flags: 8 })
+        let _ = a.event(Ev { kind: 5, key: 46 })
+        assert a.doc.layers[0].items.len() == 1
+    }
+}
+test "select all and delete leave a hidden layer alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h02")
+        found_line(mut a, 20.0)
+        a.doc.layers[0].visible = false
+        let _ = a.event(Ev { kind: 5, key: 65, flags: 8 })
+        let _ = a.event(Ev { kind: 5, key: 46 })
+        assert a.doc.layers[0].items.len() == 1
+    }
+}
+test "another file with the same place leaves the first drawing on the shelf" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h03")
+        let b = found_room("h03b")
+        let c = found_room("h03c")
+        found_line(mut b, 20.0)
+        for y in [20.0f32, 50.0f32, 90.0f32] { found_line(mut c, y) }
+        let p = ".blood/room/found-h03b/sketch.slop"
+        let _ = try std.sys.Fs.write_atomic(p, c.encode(true))
+        a.take_file(p, false)
+        assert a.kept_as == "sketch" && a.doc.layers[0].items.len() == 3
+        // The download is thrown away; weeks later somebody sends another sketch.slop.
+        let _ = try std.sys.Fs.write_atomic(p, b.encode(true))
+        a.take_file(p, false)
+        assert a.doc.layers[0].items.len() == 1
+        let most: u64 = 0
+        for n in a.names_in(false) {
+            let t = drawn_text(a.file_of(n, false)) ?? ""
+            if read_doc(t) is .Some(f) { if f.shapes.len() > most { most = f.shapes.len() } }
+        }
+        assert most == 3
+    }
+}
+test "a set with an underscore in its name keeps its changes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h04")
+        a.sets = ["Kit - 01_Inks"]
+        for n in ["One", "Two", "Three"] { a.presets.push(Preset { name: n.clone(), group: 6 }) }
+        a.keep_group(6)
+        // Started again.
+        let b = App { data: a.data.clone() }
+        b.load_sets()
+        assert b.presets.len() == 3
+        b.drop_brush(0)
+        assert b.presets.len() == 2
+        let c = App { data: a.data.clone() }
+        c.load_sets()
+        assert c.presets.len() == 2
+    }
+}
+test "what is pasted in a smaller drawing can be seen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h05")
+        a.doc.w = 4000.0
+        a.doc.h = 4000.0
+        found_line(mut a, 3000.0)
+        a.sel = a.doc.layers[0].items.clone()
+        a.copy_sel()
+        let _ = a.set_aside()
+        a.start_new()
+        a.doc.w = 800.0
+        a.doc.h = 800.0
+        a.paste_sel()
+        let b = a.sel_box()
+        assert b.0.y < 800.0
+    }
+}
+test "the path under the pen does not go along to another drawing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h06")
+        let b = found_room("h06b")
+        found_line(mut b, 100.0)
+        let p = ".blood/room/found-h06b/other.slop"
+        let _ = try std.sys.Fs.write_atomic(p, b.encode(true))
+        found_line(mut a, 20.0)
+        a.tool = .Pen
+        a.pen = poly_path([pt(200.0, 200.0), pt(300.0, 200.0), pt(300.0, 290.0)])
+        a.pen_live = true
+        a.pen_on = .Some(0)
+        a.take_file(p, false)
+        let was = a.pool[a.doc.layers[0].items[0]].sh.paths[0].a[0].p
+        let _ = a.event(Ev { kind: 5, key: 13 })
+        assert a.doc.layers[0].items.len() == 1
+        let now = a.pool[a.doc.layers[0].items[0]].sh.paths[0].a[0].p
+        assert now.dist(was) < 0.01
+    }
+}
+test "pasting on a hidden layer says so" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h07")
+        found_line(mut a, 20.0)
+        a.sel = a.doc.layers[0].items.clone()
+        a.copy_sel()
+        a.toast = ""
+        a.doc.layers[0].visible = false
+        a.paste_sel()
+        assert a.doc.layers[0].items.len() == 1 || !a.toast.is_empty()
+    }
+}
+test "a set that comes in never empties another one, and the same one comes in once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h08")
+        let _ = a.unload(Crate { name: "My Inks", file: .Some(BrushFile { presets: [Preset { name: "One" }, Preset { name: "Uno" }] }) })
+        let _ = a.unload(Crate { name: "my inks", file: .Some(BrushFile { presets: [Preset { name: "Two" }, Preset { name: "Due" }] }) })
+        assert a.presets.len() == 4 && a.sets.len() == 2 && a.sets[1] == "my inks 2"
+        let _ = a.unload(Crate { name: "My Inks", file: .Some(BrushFile { presets: [Preset { name: "One" }, Preset { name: "Uno" }] }) })
+        let _ = a.unload(Crate { name: "my inks", file: .Some(BrushFile { presets: [Preset { name: "Two" }, Preset { name: "Due" }] }) })
+        assert a.presets.len() == 4 && a.sets.len() == 2 && a.group == 7
+        // Changed here since: then it stays, and the other one comes beside it.
+        a.presets[0].name = "Mine"
+        let _ = a.unload(Crate { name: "My Inks", file: .Some(BrushFile { presets: [Preset { name: "One" }, Preset { name: "Uno" }] }) })
+        assert a.presets.len() == 6 && a.sets[2] == "My Inks 3"
+    }
+}
+test "saving as the drawing's own file makes no copies" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h09")
+        found_line(mut a, 20.0)
+        let _ = a.set_aside()
+        a.path = a.file_of(a.kept_as, false)
+        a.path_off = true
+        a.save(false)
+        for y in [40.0f32, 60.0f32, 80.0f32] {
+            found_line(mut a, y)
+            a.save(false)
+        }
+        assert a.names_in(false).len() == 1
+    }
+}
+test "a file opened while shapes are united" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h10")
+        let b = found_room("h10b")
+        found_line(mut b, 100.0)
+        let p = ".blood/room/found-h10b/other.slop"
+        let _ = try std.sys.Fs.write_atomic(p, b.encode(true))
+        for i in 0..12u64 { found_line(mut a, 20.0 + i.to_f32() * 3.0) }
+        a.sel = a.doc.layers[0].items.clone()
+        a.merge_begin()
+        a.merge_bit()
+        a.take_file(p, false)
+        for _ in 0..200u64 { if a.merge.on { a.merge_bit() } }
+        assert a.doc.layers[0].items.len() == 1
+    }
+}
+test "a flat SVG leaves out what was rubbed out and not more" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h11")
+        a.doc.layers[0].items.push(a.alloc(Shape { paths: [poly_path([pt(10.0, 20.0), pt(90.0, 20.0), pt(90.0, 80.0), pt(10.0, 80.0)])], fill: true, stroke: false }))
+        let n = a.svg_flat(ExportSet {}).split("<path").len()
+        a.doc.layers[0].items.push(a.alloc(Shape { paths: [poly_path([pt(0.0, 50.0), pt(100.0, 50.0)])], fill: false, stroke: true, wipe: true, brush: rubber(10.0) }))
+        let t = a.svg_flat(ExportSet {})
+        // Still one shape, in two parts now, and nothing of the eraser itself.
+        assert t.split("<path").len() == n && t.split("M").len() > 2
+        // All of it rubbed out: nothing is left. What is drawn after that is whole.
+        a.doc.layers[0].items.push(a.alloc(Shape { paths: [poly_path([pt(0.0, 50.0), pt(100.0, 50.0)])], fill: false, stroke: true, wipe: true, brush: rubber(200.0) }))
+        assert a.svg_flat(ExportSet {}).split("<path").len() == n - 1
+        found_line(mut a, 50.0)
+        assert a.svg_flat(ExportSet {}).split("<path").len() == n
+    }
+}
+test "a flat SVG cuts a clipped layer" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h12")
+        found_line(mut a, 20.0)
+        a.new_layer("Over")
+        a.doc.layers[1].clip = true
+        a.doc.layers[1].items.push(a.alloc(Shape { paths: [poly_path([pt(0.0, 0.0), pt(390.0, 0.0), pt(390.0, 290.0)])], fill: true, stroke: false }))
+        let t = a.svg_flat(ExportSet {})
+        assert t.contains("clip-path=\"url(#clip-2)\"") && t.contains("<clipPath id=\"clip-2\">")
+        // What was rubbed out of the layer below is no place to paint on either.
+        let n = t.len()
+        a.doc.layers[0].items.push(a.alloc(Shape { paths: [poly_path([pt(0.0, 22.0), pt(100.0, 22.0)])], fill: false, stroke: true, wipe: true, brush: rubber(200.0) }))
+        let u = a.svg_flat(ExportSet {})
+        assert u.len() < n && u.contains("<clipPath id=\"clip-2\">\n<path clip-rule=\"evenodd\" d=\"\"/>")
+    }
+}
+test "the path of the pen is there after closing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h13")
+        a.tool = .Pen
+        a.pen = poly_path([pt(200.0, 200.0), pt(300.0, 200.0), pt(300.0, 290.0)])
+        a.pen_live = true
+        let _ = a.event(Ev { kind: 9 })
+        a.autosave()
+        let b = App { data: a.data.clone() }
+        assert b.load_text((try std.sys.Fs.read_text("${a.data}/autosave.slop")).ok() ?? "")
+        assert b.doc.layers[0].items.len() == 1
+    }
+}
+test "a selection to a new layer when there are sixty" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h14")
+        found_line(mut a, 20.0)
+        while a.doc.layers.len() < 60 { a.new_layer("L") }
+        a.sel = a.doc.layers[0].items.clone()
+        a.cur = 0
+        a.toast = ""
+        a.sel_to_new()
+        assert a.toast.contains("60")
+    }
+}
+test "ctrl V held down pastes once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h15")
+        found_line(mut a, 20.0)
+        a.sel = a.doc.layers[0].items.clone()
+        a.copy_sel()
+        let _ = a.event(Ev { kind: 5, key: 86, flags: 8 })
+        for _ in 0..10u64 { let _ = a.event(Ev { kind: 5, key: 86, flags: 72 }) }
+        assert a.doc.layers[0].items.len() == 2
+    }
+}
+test "groups of a damaged file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h16")
+        for i in 0..6u64 { found_line(mut a, 20.0 + i.to_f32() * 9.0) }
+        a.sel = a.doc.layers[0].items.clone()
+        a.group_sel()
+        let t = a.encode(true)
+        assert t.contains("\"items\":[0,1,2,3,4,5]")
+        let v = t.split("\"items\":[0,1,2,3,4,5]")
+        assert v.len() == 3
+        for h in ["false", "true"] {
+            let w = "${v[0]}\"items\":[0,1,2,3,4,5]${v[1]}\"items\":[0,1,99,3,4,5]${v[2]}".replace("\"hide\":false", "\"hide\":$h")
+            let b = App { data: a.data.clone() }
+            b.sync_dirty()
+            let ok = b.load_text(w)
+            if ok {
+                let _ = b.put_by()
+                let _ = b.encode(true)
+                let _ = b.free_items(0)
+            }
+        }
+    }
+}
+test "lock with a selection then delete" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h17")
+        found_line(mut a, 20.0)
+        a.sel = a.doc.layers[0].items.clone()
+        a.doc.layers[0].locked = true
+        let _ = a.event(Ev { kind: 5, key: 88, flags: 8 })
+        assert a.doc.layers[0].items.len() == 1
+    }
+}
+test "save goes on working for a drawing after delete and put back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h18")
+        found_line(mut a, 20.0)
+        a.path = "${a.data}/Tree.slop"
+        a.path_off = true
+        a.save(false)
+        a.start_new()
+        assert a.bin_past("Drawing 1")
+        let _ = a.unbin_past("Drawing 1")
+        a.open_past("Drawing 1")
+        assert !a.path.is_empty()
+    }
+}
+test "two drawings saved to one file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h19")
+        let p = "${a.data}/pic.slop"
+        for y in [20.0f32, 50.0f32, 90.0f32] { found_line(mut a, y) }
+        a.path = p.clone()
+        a.path_off = true
+        a.save(false)
+        a.start_new()
+        found_line(mut a, 30.0)
+        a.path = p.clone()
+        a.path_off = true
+        a.save(false)
+        found_line(mut a, 60.0)
+        a.start_new()
+        a.take_file(p, false)
+        a.start_new()
+        a.open_past("Drawing 1")
+        assert a.doc.layers[0].items.len() == 3
+    }
+}
+test "the eraser end and the button of a pen give the tool back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for how in [0u64, 1, 3] {
+            let a = found_room("h31")
+            a.w = 1200.0
+            a.h = 800.0
+            a.sync_dirty()
+            a.fit_view()
+            a.erase_how = how
+            a.brush = Brush { size: 20.0 }
+            found_line(mut a, 150.0)
+            a.tool = .Brush
+            for f in [1u32, 2] {
+                let at = a.screen(pt(50.0, 150.0))
+                let _ = a.event(Ev { kind: 1, dev: 1, id: 1, flags: f, x: at.x, y: at.y, p: 0.5 })
+                for i in 0..12u64 { let _ = a.event(Ev { kind: 2, dev: 1, id: 1, flags: f, x: at.x + i.to_f32() * 6.0, y: at.y, p: 0.5 }) }
+                let _ = a.event(Ev { kind: 3, dev: 1, id: 1, flags: f, x: at.x + 70.0, y: at.y, p: 0.0 })
+                a.late_step(-1.0)
+                assert a.tool == .Brush && !a.lent && a.brush.size == 20.0 && a.drag == .None
+            }
+        }
+    }
+}
+test "a drawing that is no drawing leaves the canvas and a full disk loses nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h32")
+        found_line(mut a, 20.0)
+        let p = "${a.data}/bad.slop"
+        let _ = try std.sys.Fs.write_atomic(p, "{\"v\":1,\"doc\":{\"layers\":[{\"items\":[4]}]}}")
+        a.take_file(p, false)
+        assert a.doc.layers[0].items.len() == 1
+        // Nothing can be written there.
+        let b = found_room("h32b")
+        let _ = try std.sys.Fs.write_atomic("${b.data}/Drawings", "in the way")
+        found_line(mut b, 20.0)
+        b.start_new()
+        assert b.doc.layers[0].items.len() == 1 && !b.toast.is_empty()
+        b.take_file("${a.data}/Drawings/Drawing 1.slop", false)
+        assert b.doc.layers[0].items.len() == 1 && b.kept_as.is_empty()
+    }
+}
+test "a copied layer with sixty there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h33")
+        while a.doc.layers.len() < 60 { a.new_layer("L") }
+        a.toast = ""
+        a.mark()
+        a.new_layer("Layer 61")
+        assert a.doc.layers.len() == 61 || !a.toast.is_empty()
+    }
+}
+test "names" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h34")
+        found_line(mut a, 20.0)
+        let _ = a.set_aside()
+        let now = a.kept_as.clone()
+        for w in ["..", "../../x", "a/b:c", "  ", "x.slop", ".hid", "日本語の絵", "Tree.", "%s $now", "CON"] {
+            let to = a.rename_past(now, w)
+            assert there(a.file_of(to, false)) && a.names_in(false).len() == 1 && a.kept_as == to && a.names_in(false)[0] == to
+            now = to.clone()
+        }
+        let c = a.copy_past(now)
+        assert a.names_in(false).len() == 2 && a.bin_past(now) && a.names_in(false).len() == 1 && a.names_in(true).len() == 1 && !c.is_empty()
+        assert !a.unbin_past(now).is_empty() && a.names_in(false).len() == 2
+    }
+}
+test "arrows move what is selected, ten steps with Shift, and held down it is one undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h40")
+        found_line(mut a, 20.0)
+        a.tool = .Select
+        a.sel = a.doc.layers[0].items.clone()
+        let was = a.sel_box().0
+        let _ = a.event(Ev { kind: 5, key: 39 })
+        assert a.sel_box().0.dist(was.add(pt(1.0, 0.0))) < 0.01 && a.undo.len() == 1
+        for _ in 0..4u64 { let _ = a.event(Ev { kind: 5, key: 39, flags: 64 }) }
+        assert a.sel_box().0.dist(was.add(pt(5.0, 0.0))) < 0.01 && a.undo.len() == 1
+        a.shift = true
+        let _ = a.event(Ev { kind: 5, key: 40, flags: 16 })
+        assert a.sel_box().0.dist(was.add(pt(5.0, 10.0))) < 0.01 && a.undo.len() == 2
+        a.shift = false
+        a.do_undo()
+        a.do_undo()
+        assert a.doc.layers[0].items.len() == 1
+        // The page is turned a quarter: to the right on the screen is another way in the drawing.
+        a.sel = a.doc.layers[0].items.clone()
+        a.rot = 1.5707964
+        let from = a.screen(a.sel_box().0)
+        let _ = a.event(Ev { kind: 5, key: 39 })
+        let to = a.screen(a.sel_box().0)
+        assert to.x - from.x > 0.5 * a.zoom && std.f32.abs(to.y - from.y) < 0.01
+        // Not on a layer that is locked.
+        a.doc.layers[0].locked = true
+        let b = a.sel_box().0
+        let _ = a.event(Ev { kind: 5, key: 39 })
+        assert a.sel_box().0.dist(b) < 0.001
+    }
+}

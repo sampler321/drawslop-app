@@ -648,13 +648,42 @@ fn same_layers(from: Doc, to: Doc) -> Vec<bool> {
     }
     v
 }
-priv fn settle(mut a: App, was: Doc, same: Vec<bool>) {
+fn layer_with(d: Doc, tex: u64) -> Option<u64> {
+    for k in 0..d.layers.len() { if d.layers[k].tex % 64 == tex % 64 { return .Some(k) } }
+    .None
+}
+/// The layer to go on in after a step back or forward: the one where something was drawn or rubbed out, or that came back. Else the one that was in use, wherever it lies now, or when that one is
+/// gone the one it was made above. Only its place was remembered until 1 January 2027: after taking back a new layer the next line went to another layer than before.
+fn layer_after(from: Doc, to: Doc, cur: u64) -> u64 {
+    let hit: u64 = 0
+    let hits: u64 = 0
+    let back: u64 = 0
+    let backs: u64 = 0
+    for k in 0..to.layers.len() {
+        if layer_with(from, to.layers[k].tex) is .Some(o) { if from.layers[o].items != to.layers[k].items {
+            hit = k
+            hits += 1
+        } } else {
+            back = k
+            backs += 1
+        }
+    }
+    if hits == 1 && backs == 0 && to.layers[hit].visible && !to.layers[hit].locked { return hit }
+    if backs == 1 && hits == 0 { return back }
+    let k = std.num.min(cur + 1, from.layers.len())
+    while k > 0 {
+        k -= 1
+        if layer_with(to, from.layers[k].tex) is .Some(o) { return o }
+    }
+    0
+}
+priv fn settle(mut a: App, was: Doc, same: Vec<bool>, cur: u64) {
     a.wake()
     let rubbing = (a.tool == .Eraser || a.tool == .Brush) && a.picky()
     let had = if a.sel.len() > 0 { a.sel.clone() } else { a.only.clone() }
     // The canvas has its other size again: show all of it.
     if was.w != a.doc.w || was.h != a.doc.h || was.x != a.doc.x || was.y != a.doc.y { a.fit_view() }
-    if a.cur >= a.doc.layers.len() { a.cur = a.doc.layers.len() - 1 }
+    a.cur = std.num.min(cur, a.doc.layers.len() - 1)
     let keep: Vec<u64> = []
     if a.sel.len() < 8 { for i in a.sel { if a.layer_of(i) is .Some(_) { keep.push(i) } } } else {
         let at = a.homes()
@@ -687,12 +716,13 @@ pub fn App.do_undo(mut a: App) {
         let sk = a.doc.skin.clone()
         let st = a.doc.sheet
         let same = same_layers(a.doc, d)
+        let cur = layer_after(a.doc, d, a.cur)
         a.redo.push(std.mem.replace(mut a.doc, move d))
         let was = Doc { w: a.redo[a.redo.len() - 1].w, h: a.redo[a.redo.len() - 1].h, x: a.redo[a.redo.len() - 1].x, y: a.redo[a.redo.len() - 1].y }
         a.doc.photo = move ph
         a.doc.skin = move sk
         a.doc.sheet = st
-        settle(mut a, was, same)
+        settle(mut a, was, same, cur)
     }
 }
 pub fn App.do_redo(mut a: App) {
@@ -704,12 +734,13 @@ pub fn App.do_redo(mut a: App) {
         let sk = a.doc.skin.clone()
         let st = a.doc.sheet
         let same = same_layers(a.doc, d)
+        let cur = layer_after(a.doc, d, a.cur)
         a.undo.push(std.mem.replace(mut a.doc, move d))
         let was = Doc { w: a.undo[a.undo.len() - 1].w, h: a.undo[a.undo.len() - 1].h, x: a.undo[a.undo.len() - 1].x, y: a.undo[a.undo.len() - 1].y }
         a.doc.photo = move ph
         a.doc.skin = move sk
         a.doc.sheet = st
-        settle(mut a, was, same)
+        settle(mut a, was, same, cur)
     }
 }
 /// The layer a shape is on. A copy of a layer shares its shapes until they change: then the layer in use counts.
@@ -813,15 +844,31 @@ pub fn App.sel_box(a: App) -> (P, P) {
     }
     (lo, hi)
 }
+/// Whether something selected lies on a layer that is locked or hidden, and says so: it was selected before that, or all of it was asked for.
+pub fn App.sel_shut(mut a: App) -> bool {
+    let shut = false
+    for l in a.doc.layers { shut = shut || l.locked || !l.visible || l.ghost }
+    if !shut { return false }
+    let at = a.homes()
+    for i in a.sel { if at[i] > 0 {
+        let l = at[i].to_u64() - 1
+        if a.doc.layers[l].locked || !a.doc.layers[l].visible || a.doc.layers[l].ghost {
+            a.say("${a.doc.layers[l].name} is locked or hidden")
+            return true
+        }
+    } }
+    false
+}
 pub fn App.delete_sel(mut a: App) {
-    if a.sel.len() == 0 { return }
+    if a.sel.len() == 0 || a.sel_shut() { return }
     a.mark()
     a.swap_all(a.sel.clone(), Vec.filled(a.sel.len(), []))
     a.sel.clear()
     a.nodes.clear()
 }
+pub const MOST_LAYERS: u64 = 60
 pub fn App.new_layer(mut a: App, name: str) {
-    if a.doc.layers.len() >= 60 { return }
+    if a.doc.layers.len() >= MOST_LAYERS { return a.say("$MOST_LAYERS layers is the most there can be") }
     let t: u64 = 0
     while t < 63 {
         let used = false
@@ -882,6 +929,10 @@ pub fn App.reset(mut a: App) {
     a.raw.clear()
     a.pushed = Pushed {}
     a.lift = Lift {}
+    a.merge = Merge {}
+    a.pen = Path {}
+    a.pen_live = false
+    a.pen_on = .None
     a.cur = 0
     a.doc = Doc { w: a.doc.w, h: a.doc.h, dpi: a.doc.dpi }
     a.new_layer("Layer 1")

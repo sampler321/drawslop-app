@@ -4,7 +4,7 @@ the screen has to be what is there when it is opened again: paint that was not b
 seed does the same again. STEPS: how many things it does in each, 30. BRUSHES=FILE.abr brings those in first and
 paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
 import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g"><stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#33e"/></linearGradient></defs><path d="M20 20h90v60h-90z" fill="url(#g)"/><circle cx="130" cy="120" r="45" fill="#2a7" fill-opacity=".6"/><path d="M10 190C60 90 120 250 190 110" fill="none" stroke="#111" stroke-width="7"/></svg>'
 
 def script(seed, steps):
@@ -160,7 +160,9 @@ def one(program, folder, seed, steps, play=None, few=600):
         a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop([round(v * SCALE) for v in (160, 112, 1140, 744)]) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
         # Where edges cross, or the same shape lies on itself, a rim may be a trace harder when one was painted after the other: that is how edges are laid, and nothing one can see.
         d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
-        return seed, None if much <= 12 and some <= few else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
+        # Many of those, along a whole line, are still nothing one can see: no more than a dot wide. Spread over the dots around it such a rim gets weaker; an area that differs does not.
+        e = d.filter(ImageFilter.BoxBlur(1)).histogram(); rims = few > 100 and some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= 40
+        return seed, None if much <= 12 and some <= few or rims else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
     finally: shutil.rmtree(T, ignore_errors=True)
 
 def fills(program, folder):
@@ -178,8 +180,22 @@ def fills(program, folder):
         if not all(map(full, inside)) or any(map(full, outside)): bad += 1
     print(f'fills on fills: {bad} of 6 wrong' if bad else 'fills on fills: right', flush=True); return bad
 
+def holes(program, folder):
+    """A solid shape on a gradient that turns. That is a net of triangles, and where they meet a sample was missed: the next shape had a hole there."""
+    import gzip
+    T = tempfile.mkdtemp(); os.mkdir(T + '/d'); P = f'{folder}/holes.png'
+    with gzip.open(os.path.dirname(os.path.abspath(__file__)) + '/holes.slop.gz') as a, open(T + '/d/autosave.slop', 'wb') as b: shutil.copyfileobj(a, b)
+    with open(T + '/s', 'w') as f: f.write(f'wait 4000\n5 0 0 0 0 0 0 9\n6 0 0 0 0 0 0 9\nwait 3000\nsnap {P}\nwait 1500\n')
+    env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1600x1000x1.25', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+    subprocess.run([program], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200); shutil.rmtree(T, ignore_errors=True)
+    p = Image.open(P).convert('RGB'); x = p.load(); off = lambda q: sum(abs(u - v) for u, v in zip(q, (74, 79, 90)))
+    on = [(i, j) for j in range(0, p.size[1], 3) for i in range(0, p.size[0], 3) if off(x[i, j]) < 14]; l, t, r, b = min(q[0] for q in on) + 6, min(q[1] for q in on) + 6, max(q[0] for q in on) - 6, max(q[1] for q in on) - 6
+    bad = sum(off(x[i, j]) > 24 for j in range(t, b) for i in range(l, r)); whole = (r - l) * (b - t)
+    print(f'a shape on a gradient that turns: {f"{bad} holes" if bad else "whole"} in {whole} dots', flush=True); return bad > 0 or whole < 50000
+
 if __name__ == '__main__':
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
+    if holes(program, folder): bad = 1
     wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
         for f in cf.as_completed([x.submit(one, program, folder, int(s), int(os.environ.get('STEPS', 30))) for s in sys.argv[3:]]):

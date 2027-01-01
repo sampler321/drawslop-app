@@ -13,13 +13,14 @@ pub struct Keys { own: Vec<OwnKey> = [], wait: Option<u64> = .None }
 
 const KEY_GROUPS: [str; 6] = ["Tools", "Brush and colour", "View", "Edit", "Drawing", "Other"]
 /// "group|name|key|c for Ctrl, s for Shift, x for fixed". The place in this list is the number that is kept: new ones go at the end.
-const KEY_LIST: [str; 39] = [
+const KEY_LIST: [str; 40] = [
     "0|Brush|66|", "0|Eraser|69|", "0|Pen|80|", "0|Select|86|", "0|Points|65|", "0|Width|87|", "0|Fill|71|", "0|Shape|85|", "0|Cut a path|67|", "0|Trim|84|", "0|Take a colour|73|"
     "1|Smaller brush|219|", "1|Larger brush|221|", "1|Swap the two colours|88|", "1|Find a brush|70|c"
     "2|Whole page|48|c", "2|Hide the buttons|9|", "2|Full screen|122|", "2|Move the page|32|x"
     "3|Undo|90|c", "3|Redo|89|c", "3|Cut|88|c", "3|Copy|67|c", "3|Paste|86|c", "3|Duplicate|68|c", "3|Select all|65|c", "3|Group|71|c", "3|Ungroup|71|cs", "3|To the back|219|c", "3|To the front|221|c", "3|Delete|46|x"
     "4|Save|83|c", "4|Save as|83|cs", "4|Open a file|79|c", "4|Your drawings|78|c"
     "5|Help|112|", "5|Keyboard shortcuts|75|c", "5|Finish a path|13|x", "5|Close, or let go|27|x"
+    "3|Move a step, Shift: ten|1037|x"
 ]
 fn key_of(i: u64) -> (str, KeyOf) {
     let p = KEY_LIST[i].split("|")
@@ -64,6 +65,7 @@ fn key_name(k: u32) -> str {
         34 => "Page down"
         35 => "End"
         36 => "Home"
+        1037 => "Arrows"
         37 => "Left"
         38 => "Up"
         39 => "Right"

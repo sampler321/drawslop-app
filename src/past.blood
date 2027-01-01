@@ -10,7 +10,7 @@ pub struct Here { name: str = "", path: str = "", at: i64 = 0, changed: bool = f
 @derive(std.Json)
 pub struct Link { name: str = "", path: str = "", at: i64 = 0, off: bool = false }
 @derive(std.Json)
-pub struct Gone { name: str = "", at: i64 = 0 }
+pub struct Gone { name: str = "", at: i64 = 0, link: Option<Link> = .None }
 @derive(std.Json)
 pub struct Ties { links: Vec<Link> = [], gone: Vec<Gone> = [] }
 
@@ -90,7 +90,9 @@ fn App.keep_link(a: App) needs { std.sys.Fs } {
     let t = a.ties()
     let name = a.kept_as.clone()
     let had = t.links.len()
-    t.links.retain { q => q.name != name }
+    let mine = a.short_path(a.path)
+    // A file holds one drawing: what was saved there before has lost its place.
+    t.links.retain { q => q.name != name && (mine.is_empty() || q.path != mine) }
     if a.path.is_empty() && had == t.links.len() { return }
     if !a.path.is_empty() { t.links.push(Link { name: name, path: a.short_path(a.path), at: a.path_at, off: a.path_off }) }
     a.keep_ties(t)
@@ -252,7 +254,7 @@ pub fn App.open(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
 /// A drawing that was tapped outside the app, or sent to it.
 pub fn App.open_sent(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     // Not while another drawing is still coming in, or being written: it would land on top of this one.
-    if a.job.on || a.drag != .None || a.arrive.on || a.arrive.keeping { return }
+    if a.job.on || a.merge.on || a.drag != .None || a.arrive.on || a.arrive.keeping { return }
     let b: Vec<u8> = Vec.filled(1024, 0)
     let n = Host.opened(mut b)
     if n <= 0 { return }
@@ -279,6 +281,9 @@ pub fn App.take_file(mut a: App, p: str, copy: bool) needs { Host, std.sys.Fs, s
 }
 fn App.open_file(mut a: App, from: str, copy: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let p = from.clone()
+    // What was being drawn belongs to the drawing that is there now.
+    if a.pen_live { a.finish_pen(false) }
+    a.settle_stamp()
     // One of your own drawings, picked in the file window.
     if p.starts_with("${a.data}/Drawings/") && p.ends_with(".slop") {
         a.leave_home()
@@ -290,7 +295,8 @@ fn App.open_file(mut a: App, from: str, copy: bool) needs { Host, std.sys.Fs, st
     a.opening = true
     // Opened before, and not changed here since: it takes the place it had. Otherwise both versions stay.
     let name = ""
-    for q in a.ties().links { if a.long_path(q.path) == p && !q.off && there(a.file_of(q.name, false)) { name = q.name.clone() } }
+    // The file has to be the one that was written or opened then: another drawing with the same name and place took the first one's, which was gone for good.
+    for q in a.ties().links { if a.long_path(q.path) == p && !q.off && q.at != 0 && q.at == written(p) && there(a.file_of(q.name, false)) { name = q.name.clone() } }
     if name.is_empty() { name = a.free_name(stem_of(p)) }
     a.no_home()
     a.kept_as = move name
@@ -343,6 +349,12 @@ pub fn App.save(mut a: App, as_new: bool) needs { Host, std.sys.Fs } {
         a.path = a.not_ours(p)
         a.path_at = 0
         a.path_off = true
+    }
+    // Saved as its own file among the drawings: that is where it is kept anyway. As a file elsewhere it looked changed by somebody else at every save.
+    if !a.path.is_empty() && !a.kept_as.is_empty() && a.path.replace("\\", "/") == a.file_of(a.kept_as, false).replace("\\", "/") {
+        a.path = ""
+        a.path_at = 0
+        a.path_off = false
     }
     if a.path.is_empty() {
         if a.is_empty() { return a.say("Nothing to save yet") }
@@ -440,9 +452,11 @@ pub fn App.bin_past(mut a: App, name: str) -> bool needs { Host, std.sys.Fs } {
     }
     a.move_preview(name, false, to, true)
     let t = a.ties()
+    let link: Option<Link> = .None
+    for q in t.links { if q.name == name { link = .Some(q.clone()) } }
     t.links.retain { q => q.name != name }
     t.gone.retain { q => q.name != to }
-    t.gone.push(Gone { name: to.clone(), at: a.wall })
+    t.gone.push(Gone { name: to.clone(), at: a.wall, link: link })
     a.keep_ties(t)
     if a.kept_as == name {
         a.reset()
@@ -466,6 +480,7 @@ pub fn App.unbin_past(mut a: App, name: str) -> str needs { std.sys.Fs } {
     }
     a.move_preview(name, true, to, false)
     let t = a.ties()
+    for q in t.gone { if q.name == name { if q.link is .Some(l) { t.links.push(Link { name: to.clone(), path: l.path.clone(), at: l.at, off: l.off }) } } }
     t.gone.retain { q => q.name != name }
     a.keep_ties(t)
     to

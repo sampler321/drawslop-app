@@ -148,15 +148,62 @@ pub fn App.set_group(mut a: App, name: str) -> u64 {
     a.sets.push(name.clone())
     5 + a.sets.len()
 }
-fn file_name(p: str) -> str {
+/// The name of a file without its ending, as it is.
+fn stem_name(p: str) -> str {
     let base = p.replace("\\", "/")
     let parts = base.split("/")
     let n = parts[parts.len() - 1]
     let bits = n.split(".")
     if bits.len() < 2 { return n.clone() }
     let end = bits[bits.len() - 1]
-    let s = n.replace(".$end", "").replace("_", " ")
-    s.trim().clone()
+    n.replace(".$end", "").trim().clone()
+}
+/// A nicer name, for what comes in: with spaces.
+fn file_name(p: str) -> str { stem_name(p).replace("_", " ").trim().clone() }
+/// Two names that are one to a person, or to a disk that does not tell capitals apart.
+fn same_name(x: str, y: str) -> bool { x.replace("_", " ").trim().lower() == y.replace("_", " ").trim().lower() }
+/// A set for brushes that come in. Never one that is there: another maker's set can have the same name, and the first one was emptied for it, with all that was changed in it. See same_again.
+fn App.fresh_group(mut a: App, name: str) -> u64 {
+    let to = name.clone()
+    let n: u64 = 1
+    let taken = true
+    while taken {
+        taken = false
+        for s in a.sets { taken = taken || same_name(s, to) }
+        if taken {
+            n += 1
+            to = "$name $n"
+        }
+    }
+    a.set_group(to)
+}
+/// The same set brought in once more, with nothing changed in the first: then the new one goes again. Returns the group to show.
+fn App.same_again(mut a: App, g: u64, name: str) -> u64 {
+    if g != 5 + a.sets.len() { return g }
+    let now: Vec<str> = []
+    for p in a.presets { if p.group == g { now.push(std.json.encode(Preset { group: 0, ..p.clone() })) } }
+    for i in 0..a.sets.len() - 1 {
+        if !same_name(a.sets[i], name) && !same_name(name_root(a.sets[i]), name) { continue }
+        let was: Vec<str> = []
+        for p in a.presets { if p.group == 6 + i { was.push(std.json.encode(Preset { group: 0, ..p.clone() })) } }
+        if was != now { continue }
+        a.presets.retain { p => p.group != g }
+        a.sets.truncate(a.sets.len() - 1)
+        a.preset = 0
+        a.shelf_rev += 1
+        return 6 + i
+    }
+    g
+}
+/// "Inks 2" is the second "Inks".
+fn name_root(s: str) -> str {
+    let v = s.split(" ")
+    if v.len() < 2 { return s.clone() }
+    let last = v[v.len() - 1]
+    let b: [u8] = last
+    for c in b { if c < 48 || c > 57 { return s.clone() } }
+    if b.len() == 0 { return s.clone() }
+    cut_text(s, 0, s.len() - last.len() - 1)
 }
 /// Keeps a set as a file of its own, loaded again at every start.
 fn keep_set(a: App, group: u64) needs { std.sys.Fs } {
@@ -198,12 +245,12 @@ pub fn App.unload(mut a: App, c: Crate) -> str needs { std.sys.Fs } {
         a.keep_brushes()
         return "Brush added to Mine"
     }
-    let g = a.set_group(c.name)
-    let n = a.add_pack(f, g)
+    let n = a.add_pack(f, a.fresh_group(c.name))
+    let g = a.same_again(5 + a.sets.len(), c.name)
     a.group = g
     a.show_set(g)
     keep_set(a, g)
-    if c.left > 0 { "$n brushes added as ${c.name}, ${c.left} could not be read" } else { "$n brushes added as ${c.name}" }
+    if c.left > 0 { "$n brushes added as ${a.group_name(g)}, ${c.left} could not be read" } else { "$n brushes added as ${a.group_name(g)}" }
 }
 /// A Photoshop library becomes one set per folder in it.
 fn App.unload_abr(mut a: App, k: AbrKit, name: str) -> str needs { std.sys.Fs } {
@@ -212,10 +259,12 @@ fn App.unload_abr(mut a: App, k: AbrKit, name: str) -> str needs { std.sys.Fs } 
     let n: u64 = 0
     let first: u64 = 0
     for s in k.sets {
-        let g = a.set_group(set_name(if k.sets.len() == 1 || s.name.is_empty() || s.name == name { name.clone() } else { "$name - ${s.name}" }))
-        if first == 0 { first = g }
+        let called = set_name(if k.sets.len() == 1 || s.name.is_empty() || s.name == name { name.clone() } else { "$name - ${s.name}" })
+        let g = a.fresh_group(called)
         for q in s.presets { a.presets.push(Preset { name: q.name.clone(), group: g, b: homed(leaning(q.name, a.tip_sides(l.fix(q.b)))), ink: q.ink, med: q.med }) }
         n += s.presets.len()
+        g = a.same_again(g, called)
+        if first == 0 { first = g }
         keep_set(a, g)
     }
     a.group = first
@@ -268,7 +317,12 @@ pub fn App.load_sets(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let all = std.tasks.par_map_dynamic(texts, 1, { t => read_set(t) })
     for i in 0..all.len() {
         let .Some(f) = all[i] else { continue }
-        let g = a.set_group(file_name(names[i]))
+        // The name the file has, so that what is changed goes back into it. Written beside it under a nicer name, the old one won at the next start. Of two such files the one written last counts.
+        let name = stem_name(names[i])
+        let older = false
+        if name.contains("_") { for q in names { older = older || stem_name(q) == name.replace("_", " ") } }
+        if older { continue }
+        let g = a.set_group(name)
         let _ = a.add_pack(f, g)
     }
 }

@@ -860,3 +860,16 @@ test "water that runs further down in a layer has it painted again, also while t
     }
     assert moved > 5
 } }
+
+test "a shape made of oil paint keeps its texture where it lies" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = App { w: 2224.0, h: 1668.0, dpi: 2.0 }
+    a.sync_dirty()
+    a.reset()
+    let b = Brush { mode: MODE_OIL, size: 78.0 }
+    let i = a.alloc(Shape { fill: true, stroke: false, brush: b, flook: Look { mat: 18, scale: 0.5 }, lie: [1.0, 0.0, 0.0, 1.0, 113.0, -277.0, 1.0], paths: [Path { closed: true, a: [corner_at(pt(0.0, 0.0)), corner_at(pt(400.0, 0.0)), corner_at(pt(400.0, 300.0))] }] })
+    let at = SLOTS + i * ROWS + ROWS - 1
+    let was = a.table[at]
+    assert was.mat == 1.0 && was.r0 == 113.0
+    a.oil_shape_row(i)
+    assert a.table[at].mat == was.mat && a.table[at].r0 == was.r0 && a.table[at].g1 == was.g1 && a.table[at].soft == was.soft
+} }

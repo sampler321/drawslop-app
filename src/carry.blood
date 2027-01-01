@@ -20,7 +20,7 @@ pub fn App.copy_sel(mut a: App) {
     a.say(if a.clips.len() == 1 { "Copied" } else { "${a.clips.len()} shapes copied" })
 }
 pub fn App.cut_sel(mut a: App) {
-    if a.sel.len() == 0 { return }
+    if a.sel.len() == 0 || a.sel_shut() { return }
     a.copy_sel()
     a.mark()
     a.swap_all(a.sel.clone(), Vec.filled(a.sel.len(), []))
@@ -34,7 +34,7 @@ pub fn App.cut_sel(mut a: App) {
 /// Puts the copied shapes on the layer in use. A first paste after cutting, or on another layer, lands exactly where they were.
 pub fn App.paste_sel(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.clips.len() == 0 { return }
-    if a.doc.layers[a.cur].locked { return a.say("This layer is locked") }
+    if !a.can_draw() { return }
     let (sel, was_cut, times) = (a.sel.clone(), a.was_cut, a.pasted)
     a.mark()
     let here = !a.was_cut && a.clip_layer == a.cur
@@ -42,6 +42,9 @@ pub fn App.paste_sel(mut a: App) needs { Host, std.tasks.Tasks } {
     let far = 24.0 * a.px() * a.dpi * a.pasted.to_f32()
     let v = a.clips.clone()
     a.tie_copies(mut v)
+    // Copied in a larger drawing it could lie off this page, where nobody finds it: then it comes in the middle.
+    let in_ = a.page_shift(v, far)
+    if in_.x != 0.0 || in_.y != 0.0 { for s in mut v { s.map(Mat.shift(in_.x, in_.y)) } }
     if far > 0.0 { for s in mut v { s.map(Mat.shift(far, far)) } }
     let out = a.alloc_all(move v)
     a.doc.layers[a.cur].items.append_copy(out)
@@ -52,7 +55,8 @@ pub fn App.paste_sel(mut a: App) needs { Host, std.tasks.Tasks } {
     if !in_it { a.within = .None }
     // On its own layer paint without its ground shows on what is there, as it did.
     let feet = a.clip_feet.clone()
-    if here { for f in mut feet { f.rings = [] } } else { if far > 0.0 { for f in mut feet { for r in mut f.rings { for p in mut r { p = p.add(pt(far, far)) } } } } }
+    let off = in_.add(pt(far, far))
+    if here { for f in mut feet { f.rings = [] } } else { if off.x != 0.0 || off.y != 0.0 { for f in mut feet { for r in mut f.rings { for p in mut r { p = p.add(off) } } } } }
     a.sel = out.clone()
     a.land_inside(out, feet)
     if a.wider_no(sel, a.cur) {
@@ -66,10 +70,22 @@ pub fn App.paste_sel(mut a: App) needs { Host, std.tasks.Tasks } {
     a.sel = move out
     a.tool = .Select
 }
+/// How far copies have to move to be seen: none when a part of them is on the page.
+fn App.page_shift(a: App, v: Vec<Shape>, far: f32) -> P {
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    for s in v { for q in s.paths { for c in q.a {
+        lo = pt(fmin(lo.x, c.p.x), fmin(lo.y, c.p.y))
+        hi = pt(fmax(hi.x, c.p.x), fmax(hi.y, c.p.y))
+    } } }
+    let (x, y) = (a.doc.x, a.doc.y)
+    if lo.x > hi.x || lo.x + far < x + a.doc.w && hi.x + far > x && lo.y + far < y + a.doc.h && hi.y + far > y { return P {} }
+    pt(x + a.doc.w * 0.5 - (lo.x + hi.x) * 0.5, y + a.doc.h * 0.5 - (lo.y + hi.y) * 0.5)
+}
 /// Moves the selection on top of another layer, everything exactly where it is.
 pub fn App.sel_to(mut a: App, l: u64) needs { Host } {
     if l >= a.doc.layers.len() || a.sel.len() == 0 { return }
-    if a.doc.layers[l].locked { return a.say("${a.doc.layers[l].name} is locked") }
+    if a.doc.layers[l].locked || !a.doc.layers[l].visible || a.doc.layers[l].ghost { return a.say("${a.doc.layers[l].name} is locked or hidden") }
     let (sel, cur) = (a.sel.clone(), a.cur)
     a.mark()
     let was = a.doc.layers.clone()
@@ -88,6 +104,7 @@ pub fn App.sel_to(mut a: App, l: u64) needs { Host } {
 }
 pub fn App.sel_to_new(mut a: App) needs { Host } {
     if a.sel.len() == 0 { return }
+    if a.doc.layers.len() >= MOST_LAYERS { return a.say("$MOST_LAYERS layers is the most there can be") }
     let keep = a.sel.clone()
     a.mark()
     let undo = a.undo.len()

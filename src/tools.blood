@@ -797,6 +797,39 @@ pub fn App.finish_pen(mut a: App, close: bool) needs { Host } {
     s.stroke = !s.fill || a.shape_stroke
     commit(mut a, s)
 }
+/// Writes the drawing as it would be if the path under the pen were done now, and goes on with that path: a tablet may close the app behind the screen without another word.
+pub fn App.save_leaving(mut a: App) needs { Host, std.sys.Fs } {
+    if !a.pen_live { return a.autosave() }
+    let (pen, on, steps, marks) = (a.pen.clone(), a.pen_on, a.undo.len(), a.marks)
+    let (sel, redo) = (a.sel.clone(), a.redo.clone())
+    a.finish_pen(false)
+    a.changed = true
+    a.autosave()
+    if a.undo.len() > steps || a.marks > marks { if (try a.undo.pop()).ok() is .Some(d) {
+        a.doc = move d
+        a.soil(a.cur)
+    } }
+    a.marks = marks
+    a.redo = move redo
+    a.sel = move sel
+    a.pen = move pen
+    a.pen_on = on
+    a.pen_live = true
+}
+/// An arrow moves what is selected one step of the drawing, as it goes on the screen, also when the page is turned; with Shift ten. Held down it is one undo.
+fn App.arrow_key(mut a: App, k: u32, held: bool) needs { Host, std.tasks.Tasks } {
+    if a.sel_shut() { return }
+    let far = if a.shift { 10.0 } else { 1.0 }
+    let d = match k {
+        37 => pt(0.0 - far, 0.0)
+        38 => pt(0.0, 0.0 - far)
+        39 => pt(far, 0.0)
+        _ => pt(0.0, far)
+    }
+    let c = std.f32.cos(a.rot)
+    let s = std.f32.sin(a.rot)
+    a.nudge_picked(pt(d.x * c + d.y * s, d.y * c - d.x * s), held && a.undo.len() > 0)
+}
 /// Takes back the last point of the path being drawn.
 pub fn App.pen_back(mut a: App) {
     let n = a.pen.a.len()
@@ -1792,12 +1825,16 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
             a.resized(e.x, e.y)
             a.view_new = true
         }
-        9 => a.quit = true
+        9 => {
+            // A path that was not ended is work too.
+            if a.pen_live { a.finish_pen(false) }
+            a.quit = true
+        }
         // Nothing hovers over the screen any more.
         14 => a.hover = false
         // The app is going to the background: tablets may close it without another word.
         12 => {
-            a.autosave()
+            a.save_leaving()
             a.look_take()
         }
         11 => {
@@ -1886,9 +1923,9 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
             83 => a.save(a.shift)
             79 => a.open()
             78 => a.go_home()
-            68 | 74 => if a.sel.len() > 0 { a.duplicate_sel() }
+            68 | 74 => if a.sel.len() > 0 && !held { a.duplicate_sel() }
             71 => if a.shift { a.ungroup_sel() } else { a.group_sel() }
-            65 => {
+            65 => if a.can_draw() {
                 a.within = .None
                 a.sel = a.free_items(a.cur)
                 a.tool = .Select
@@ -1899,7 +1936,7 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
                 a.clip_layer = if a.sel.len() > 0 { a.layer_of(a.sel[0]) ?? a.cur } else { a.cur }
             }
             88 => a.cut_sel()
-            86 => a.paste_sel()
+            86 => if !held { a.paste_sel() }
             48 => a.fit_view()
             75 => a.pop = if a.pop == .Keys { .None } else { .Keys }
             219 => if a.sel.len() > 0 { a.order_sel(false) }
@@ -1908,6 +1945,7 @@ priv fn App.key_does(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Task
         }
         return
     }
+    if k >= 37 && k <= 40 && a.tool == .Select && a.sel.len() > 0 { return a.arrow_key(k, held) }
     if held && k != 219 && k != 221 { return }
     match k {
         32 => a.space = true

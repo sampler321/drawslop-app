@@ -362,7 +362,9 @@ pub fn App.oil_shape_row(mut a: App, i: u64) {
     let s = a.pool[i].sh.seed
     let tall = a.oils.h
     a.put_row(SLOTS + i * ROWS + 1, oil_row(c, b, s, at.x, at.y, at.n, tall))
-    a.put_row(SLOTS + i * ROWS + ROWS - 1, lie_row(a.pool[i].sh.lie, b, 1.0, false))
+    // Also called when only the bed of paint changed. What was made a filled shape keeps its texture where it lies, as in table_row: until 1 January 2027 it moved on the screen, and was back
+    // in its place when the drawing was opened again.
+    a.put_row(SLOTS + i * ROWS + ROWS - 1, if a.pool[i].sh.stroke { lie_row(a.pool[i].sh.lie, b, 1.0, false) } else { lie_row(a.pool[i].sh.lie, Brush {}, 1.0, true) })
 }
 pub fn App.oil_now(a: App) -> bool { a.drag == .Ink && a.brush.mode == MODE_OIL }
 /// Rows for the strokes under the pen: every mirrored copy meets other paint.

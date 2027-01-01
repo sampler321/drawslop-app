@@ -69,3 +69,44 @@ test "every kind of brush can erase, keeps its shape, and comes back as it was" 
         }
     }
 }
+test "after a step back or forward the layer in use is the one that it was about" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = two_layers()
+        let low = a.doc.layers[0].tex
+        let high = a.doc.layers[1].tex
+        // A new layer above the lower one, and back: not on the other one after that.
+        a.cur = 0
+        a.mark()
+        a.new_layer("Between")
+        let mid = a.doc.layers[a.cur].tex
+        assert a.cur == 1 && mid != low && mid != high
+        a.do_undo()
+        assert a.doc.layers.len() == 2 && a.doc.layers[a.cur].tex == low
+        a.do_redo()
+        assert a.doc.layers[a.cur].tex == mid
+        // Something drawn on the top one, and the lower one picked: both ways it is about the top one.
+        a.cur = 2
+        a.mark()
+        let s = a.pool[a.doc.layers[0].items[0]].sh.clone()
+        let _ = a.add(s)
+        a.cur = 0
+        a.do_undo()
+        assert a.doc.layers[a.cur].tex == high
+        a.cur = 0
+        a.do_redo()
+        assert a.doc.layers[a.cur].tex == high
+        // What was done to a layer besides leaves the one in use alone, also when its place changes.
+        a.mark()
+        a.doc.layers[0].opacity = 0.5
+        a.cur = 1
+        a.do_undo()
+        assert a.doc.layers[a.cur].tex == mid && a.doc.layers[0].opacity == 1.0
+        // All the way back and forward again: where it was at the end.
+        a.do_undo()
+        a.do_undo()
+        assert a.doc.layers.len() == 2
+        a.do_redo()
+        a.do_redo()
+        assert a.doc.layers.len() == 3 && a.doc.layers[a.cur].tex == high
+    }
+}

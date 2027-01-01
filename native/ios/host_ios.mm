@@ -469,11 +469,13 @@ static void soak(id<MTLRenderCommandEncoder>e,uint32_t row){const DsShape&s=rows
 /// `all`: wet strokes are many small pieces, some thinner than a pixel; whatever any of them touches is paint, whichever way it turns.
 static void winding(id<MTLRenderCommandEncoder>e,id<MTLBuffer>b,uint32_t start,uint32_t n,const Con&c,bool all=false){if(n<2)return;[e setRenderPipelineState:pOut];[e setDepthStencilState:all?dUni:dWnd];[e setVertexBuffer:b offset:start*sizeof(DsVtx)atIndex:0];[e setVertexBytes:&c length:sizeof c atIndex:1];[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3 instanceCount:n-1];}
 static void faultLayer(id<MTLRenderCommandEncoder>e);
-static void shapes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t b,id<MTLTexture>to){id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:passMs(s,to,true)];[e setFragmentBuffer:sb[ring]offset:0 atIndex:2];[e setFragmentTexture:grainT atIndex:1];[e setVertexBytes:&c length:sizeof c atIndex:1];uint32_t ref=0,src=99,wrow=~0u;int pk=-1;id<MTLRenderPipelineState>now=nil;
+static void shapes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t b,id<MTLTexture>to){id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:passMs(s,to,true)];[e setFragmentBuffer:sb[ring]offset:0 atIndex:2];[e setFragmentTexture:grainT atIndex:1];[e setVertexBytes:&c length:sizeof c atIndex:1];uint32_t ref=0,src=99,wrow=~0u;int pk=-1;bool torn_=false;id<MTLRenderPipelineState>now=nil;
  for(size_t q=a;q<b;q++){const DsDraw&x=d[q];if(!x.count||(x.src!=1&&!vbS))continue;Box r;if(!worldBox(m,x.x0,x.y0,x.x1,x.y1,0,s,r))continue;
   if(x.kind==6){now=nil;if(wrow!=x.row||(pk!=2&&pk!=6)){wipe(e);ref=0;wrow=x.row;}{bool all=rows()[x.row&0x3fffffff].mat>15.5f;if(Run*r=runOf(x)){size_t n=std::min<size_t>(r->sure,x.count);id<MTLBuffer>b=n?keptOf(*r):nil;if(!b)n=0;if(n)winding(e,b,0,(uint32_t)n,c,all);size_t at=0;if(x.count>n){id<MTLBuffer>l=lend(r->v.data()+n,x.count-n,at);winding(e,l,(uint32_t)at,(uint32_t)(x.count-n),c,all);}}else winding(e,x.src==1?vbL[ring]:vbS,x.start,x.count,c,all);}pk=6;src=99;continue;}
   if(x.src!=src){src=x.src;[e setVertexBuffer:src==1?vbL[ring]:vbS offset:0 atIndex:0];}
-  bool ins=pk==6;if(x.kind==0&&++ref>126){wipe(e);ref=1;pk=-1;now=nil;}
+  bool ins=pk==6;if(x.kind==0&&++ref>126){wipe(e);ref=1;pk=-1;now=nil;torn_=false;}
+  // Paint that is a net of many triangles (a gradient that turns) leaves out a sample here and there where they meet, and its mark stays: wiped before the next fill counts, or that has holes there.
+  if(x.kind==1&&torn_){wipe(e);ref=0;pk=-1;now=nil;torn_=false;}torn_|=x.kind==2&&x.count>6;
   if((int)x.kind!=pk)[e setDepthStencilState:x.kind==0?dRib:x.kind==1?dFan:x.kind==2?(ins?dIns:dCov):dOff];
   if((int)x.kind!=pk||x.kind==0)[e setStencilReferenceValue:x.kind==0?ref:0];
   {id<MTLRenderPipelineState>p=x.kind==1?pNull:material(rows(),x.row);if(p!=now){[e setRenderPipelineState:p];now=p;}pk=x.kind;if(x.kind!=1)soak(e,x.row);}
