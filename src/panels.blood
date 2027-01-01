@@ -142,7 +142,7 @@ priv fn navigator(mut a: App) {
     let y = a.h - h - 12.0 * d - a.bar_room()
     a.panel(x, y, w, h)
     let o = pt(x + (w - mw) * 0.5, y + 14.0 * d)
-    // Turned the way the canvas is turned, and as large as then fits.
+    // Turned and mirrored the way the canvas is, and as large as then fits.
     let cs_ = std.f32.cos(a.rot)
     let sn_ = std.f32.sin(a.rot)
     let ac = std.f32.abs(cs_)
@@ -150,7 +150,8 @@ priv fn navigator(mut a: App) {
     let k = fmin(mw / (a.doc.w * ac + a.doc.h * as_), mh / (a.doc.w * as_ + a.doc.h * ac))
     let mid = pt(o.x + mw * 0.5, o.y + mh * 0.5)
     let dc = a.doc.middle()
-    let map = Mat { a: cs_ * k, b: sn_ * k, c: 0.0 - sn_ * k, d: cs_ * k, e: mid.x - (cs_ * dc.x - sn_ * dc.y) * k, f: mid.y - (sn_ * dc.x + cs_ * dc.y) * k }
+    let side: f32 = if a.flipped { -1.0 } else { 1.0 }
+    let map = Mat { a: cs_ * k * side, b: sn_ * k * side, c: 0.0 - sn_ * k, d: cs_ * k, e: mid.x - (cs_ * dc.x * side - sn_ * dc.y) * k, f: mid.y - (sn_ * dc.x * side + cs_ * dc.y) * k }
     if std.f32.abs(a.nav_w - mw * 2.0) > 0.5 {
         a.nav_w = mw * 2.0
         a.nav_new = true
@@ -166,7 +167,7 @@ priv fn navigator(mut a: App) {
     }
     if a.hot == 950 && a.down {
         let r = a.mouse.add(a.nav_grab).sub(mid).mul(1.0 / k)
-        let g = pt(dc.x + r.x * cs_ + r.y * sn_, dc.y + r.y * cs_ - r.x * sn_)
+        let g = pt(dc.x + (r.x * cs_ + r.y * sn_) * side, dc.y + r.y * cs_ - r.x * sn_)
         a.pan = a.pan.add(c.sub(a.screen(pt(clampf(g.x, a.doc.x, a.doc.x + a.doc.w), clampf(g.y, a.doc.y, a.doc.y + a.doc.h)))))
         a.view_new = true
         a.busy = true
@@ -186,11 +187,12 @@ priv fn navigator(mut a: App) {
     if a.icon_btn(952, I_PLUS, x + w - 26.0 * d, sy + 28.0 * d, 36.0 * d, false, true) { a.zoom_at(c, 1.25) }
     let n = a.slider(953, x + 58.0 * d, sy, w - 116.0 * d, "Zoom", v, -4.4, 5.0, 1.0, 4)
     if n != v { a.zoom_at(c, std.f32.pow(2.0, n - v)) }
-    let bw = (w - 36.0 * d) / 3.0
+    // Each as wide as its word needs.
     let by = sy + 58.0 * d
-    if a.btn(954, x + 14.0 * d, by, bw, 34.0 * d, "Fit", false) { a.fit_view() }
-    if a.btn(955, x + 18.0 * d + bw, by, bw, 34.0 * d, "100%", false) { a.zoom_at(c, d / a.zoom) }
-    if a.btn(956, x + 22.0 * d + bw * 2.0, by, bw, 34.0 * d, "Straighten", false) { a.turn_view(c, 0.0 - a.rot) }
+    if a.btn(954, x + 14.0 * d, by, 46.0 * d, 34.0 * d, "Fit", false) { a.fit_view() }
+    if a.btn(955, x + 64.0 * d, by, 56.0 * d, 34.0 * d, "100%", false) { a.zoom_at(c, d / a.zoom) }
+    if a.btn(956, x + 124.0 * d, by, 90.0 * d, 34.0 * d, "Straighten", false) { a.turn_view(c, 0.0 - a.rot) }
+    if a.btn(957, x + 218.0 * d, by, 68.0 * d, 34.0 * d, "Mirror", a.flipped) { a.mirror_view() }
 }
 /// Procreate-style size and opacity sliders within thumb reach.
 priv fn sidebar(mut a: App) needs { std.sys.Fs } {
@@ -484,21 +486,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.cur = c - 1
         a.touch()
     } }
-    if a.icon_btn(405, I_COPY, ix + s * 2.0, iy, 34.0 * d, false, true) { if a.picked_inside() { a.duplicate_sel() } else {
-        a.mark()
-        let k = a.doc.layers[c].clone()
-        a.new_layer("${k.name} copy")
-        // Ids may be shared: the first edit to either copy gives it its own geometry.
-        a.doc.layers[a.cur].items = k.items.clone()
-        a.groups_again(a.cur, k.groups)
-        a.doc.layers[a.cur].blend = k.blend
-        a.doc.layers[a.cur].opacity = k.opacity
-        a.doc.layers[a.cur].clip = k.clip
-        a.doc.layers[a.cur].grain = k.grain
-        a.doc.layers[a.cur].grain_size = k.grain_size
-        a.doc.layers[a.cur].grain_ink = k.grain_ink
-        a.doc.layers[a.cur].run = k.run
-    } }
+    if a.icon_btn(405, I_COPY, ix + s * 2.0, iy, 34.0 * d, false, true) { if a.picked_inside() { a.duplicate_sel() } else { a.copy_layer(c) } }
     let lk = a.doc.layers[a.cur].locked
     if a.icon_btn(406, if lk { I_LOCK } else { I_OPEN }, ix + s * 3.0, iy, 34.0 * d, lk, true) { if a.picked_inside() { a.put_picked_by(false) } else { a.doc.layers[a.cur].locked = !lk } }
     if inner { if a.icon_btn(3706, I_EYE_OFF, ix + s * 4.0, iy, 34.0 * d, false, true) && a.picked_inside() { a.put_picked_by(true) } } else {
@@ -604,13 +592,13 @@ priv fn row_btn(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, key: str) -
     a.reads(id, s)
     hit
 }
-priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
+priv fn file_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi
     let t = a.theme()
     let w = 270.0 * d
     let x = fmax(10.0 * d, a.w - 62.0 * d - w - a.studio_w())
     let top = a.top() + 8.0 * d
-    let y = a.tall_panel(x, top, w, (if a.mishap.notes { 506.0 } else { 458.0 }) * d)
+    let y = a.tall_panel(x, top, w, ((if a.mishap.notes { 630.0 } else { 582.0 }) - (if a.newer.state == 7 { 42.0 } else { 0.0 })) * d)
     let ix = x + 8.0 * d
     let iw = w - 16.0 * d
     let k = 36.0 * d
@@ -634,10 +622,20 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
         a.pop = .Export
         return
     }
-    a.box(ix + 12.0 * d, z + k * 2.0 + 6.0 * d, iw - 24.0 * d, 1.0, 0.0, t.line)
-    let s = z + k * 2.0 + 12.0 * d
+    if row_btn(mut a, 609, ix, z + k * 2.0, iw, "Copy as a picture", a.key_text(40)) {
+        a.copy_picture()
+        hit = true
+    }
+    if row_btn(mut a, 610, ix, z + k * 3.0, iw, "Paste from another app", a.key_text(23)) {
+        a.paste_any()
+        hit = true
+    }
+    a.box(ix + 12.0 * d, z + k * 4.0 + 6.0 * d, iw - 24.0 * d, 1.0, 0.0, t.line)
+    let s = z + k * 4.0 + 12.0 * d
     if a.switch(607, ix + 12.0 * d, s, iw - 24.0 * d, "Light interface", a.light) { a.light = !a.light }
     if a.switch(608, ix + 12.0 * d, s + 36.0 * d, iw - 24.0 * d, "Draw with finger", a.finger) { a.finger = !a.finger }
+    a.pen_slider(ix + 12.0 * d, s + 76.0 * d, iw - 24.0 * d)
+    s += 52.0 * d
     a.text(3, ix + 12.0 * d, s + 88.0 * d, "${key_name(a.keys.now(16).key)} hides the interface", t.dim)
     if a.mishap.notes {
         a.box(ix + 12.0 * d, s + 105.0 * d, iw - 24.0 * d, 1.0, 0.0, t.line)
@@ -656,7 +654,7 @@ priv fn file_menu(mut a: App) needs { Host, std.sys.Fs } {
         a.newer_ask(4)
         hit = true
     }
-    if row_btn(mut a, 617, ix, u + 78.0 * d, iw, a.newer.says(), a.newer.own.clone()) { a.newer_tap() }
+    if row_btn(mut a, 617, ix, u + 78.0 * d, iw, a.newer.says(), a.newer.own.split(" of ")[0].clone()) { a.newer_tap() }
     if a.newer.state != 7 { if a.switch(618, ix + 12.0 * d, u + 120.0 * d, iw - 24.0 * d, "Look for updates by itself", !a.newer.quiet) { a.newer_quiet() } }
     if hit { a.pop = .None }
 }
@@ -773,6 +771,13 @@ fn App.nav_watch(mut a: App) {
         a.nav_new = true
     }
 }
+/// Another canvas colour, or none at all: one step to undo.
+fn App.give_ground(mut a: App, c: Col, clear: bool) {
+    if clear == a.doc.clear && c.pack() == a.doc.bg.pack() { return }
+    a.mark()
+    a.doc.bg = c
+    a.doc.clear = clear
+}
 priv fn canvas_menu(mut a: App) needs { Host } {
     if a.paper_open {
         let d = a.dpi
@@ -787,10 +792,10 @@ priv fn canvas_menu(mut a: App) needs { Host } {
     let t = a.theme()
     let w = 290.0 * d
     let x = a.right_x(w)
-    let y = a.tall_panel(x, a.top() + 10.0 * d, w, 518.0 * d)
+    let y = a.tall_panel(x, a.top() + 10.0 * d, w, 556.0 * d)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
-    if a.btn(645, ix, y + 456.0 * d, iw, 44.0 * d, if a.doc.sheet.kind > 0 && a.doc.sheet.kind <= PAPERS.len() { "Paper on top: ${PAPERS[a.doc.sheet.kind - 1]}" } else { "Paper on top" }, a.doc.sheet.kind > 0) { a.paper_open = true }
+    if a.btn(645, ix, y + 494.0 * d, iw, 44.0 * d, if a.doc.sheet.kind > 0 && a.doc.sheet.kind <= PAPERS.len() { "Paper on top: ${PAPERS[a.doc.sheet.kind - 1]}" } else { "Paper on top" }, a.doc.sheet.kind > 0) { a.paper_open = true }
     a.text(2, ix, y + 28.0 * d, "Canvas", t.ink)
     a.text(3, ix, y + 60.0 * d, "Symmetry", t.dim)
     let names: [str; 5] = ["Off", "Left", "Top", "Quad", "Spin"]
@@ -817,8 +822,8 @@ priv fn canvas_menu(mut a: App) needs { Host } {
         let none = a.tap(637, ix, y + 354.0 * d, s, 36.0 * d)
         a.bare(637)
         if none {
-            a.doc.clear = true
-            a.changed = true
+            let c = a.doc.bg
+            a.give_ground(c, true)
         }
     }
     for i in 0..7u64 {
@@ -826,21 +831,34 @@ priv fn canvas_menu(mut a: App) needs { Host } {
         a.dot(pt(cx, y + 372.0 * d), 14.0 * d, t.dim)
         a.dot(pt(cx, y + 372.0 * d), 12.8 * d, rgb(cs[i]))
         if a.tap(630 + i, cx - s * 0.5, y + 354.0 * d, s, 36.0 * d) {
-            a.doc.bg = rgb(cs[i])
-            a.doc.clear = false
-            a.changed = true
+            a.give_ground(rgb(cs[i]), false)
         }
     }
-    if a.btn(640, ix, y + 404.0 * d, iw, 44.0 * d, "Canvas size: ${a.doc.w.to_i64()} x ${a.doc.h.to_i64()}", false) {
+    {
+        // The colour in hand, however see-through: a canvas is solid.
+        let c = Col { a: 1.0, ..a.col }
+        let cy = y + 412.0 * d
+        a.dot(pt(ix + s * 0.5, cy), 14.0 * d, t.dim)
+        a.dot(pt(ix + s * 0.5, cy), 12.8 * d, c)
+        a.text(0, ix + s + 6.0 * d, cy, "The colour in hand", t.ink)
+        if a.tap(638, ix, y + 392.0 * d, iw, 40.0 * d) { a.give_ground(c, false) }
+    }
+    if a.btn(640, ix, y + 442.0 * d, iw, 44.0 * d, "Canvas size: ${a.doc.w.to_i64()} x ${a.doc.h.to_i64()}", false) {
         a.form_from_doc()
         a.pop = .Size
     }
 }
-priv fn shape_tabs(mut a: App, x: f32, y: f32, w: f32) {
+fn App.shape_tabs_(mut a: App, x: f32, y: f32, w: f32, on: u64) {
     let d = a.dpi
-    let bw = (w - 44.0 * d) * 0.5
-    let names: [str; 2] = ["Shapes", "Stamps"]
-    for i in 0..2u64 { if a.btn(4890 + i, x + 18.0 * d + i.to_f32() * (bw + 8.0 * d), y + 10.0 * d, bw, 44.0 * d, names[i], a.shape_tab == i) { a.shape_tab = i } }
+    let bw = (w - 52.0 * d) / 3.0
+    let names: [str; 3] = ["Shapes", "Stamps", "Text"]
+    let ids: [u64; 3] = [4890, 4891, 4888]
+    for i in 0..3u64 { if a.btn(ids[i], x + 18.0 * d + i.to_f32() * (bw + 8.0 * d), y + 10.0 * d, bw, 44.0 * d, names[i], on == i) && i != on { if i == 2 { a.open_text() } else {
+        a.shape_tab = i
+        a.pop = .Shapes
+        a.tool = .Shape
+        a.typing = false
+    } } }
 }
 priv fn texture_menu(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
@@ -849,7 +867,7 @@ priv fn texture_menu(mut a: App) needs { Host, std.sys.Fs } {
     let y = a.top() + 8.0 * d
     let h = fmin(690.0 * d, a.h - a.top() - 20.0 * d)
     a.panel(x, y, w, h)
-    shape_tabs(mut a, x, y, w)
+    a.shape_tabs_(x, y, w, a.shape_tab)
     a.stamp_shelf(x + 12.0 * d, y + 62.0 * d, w - 24.0 * d, h - 70.0 * d)
 }
 priv fn shape_menu(mut a: App) {
@@ -858,7 +876,7 @@ priv fn shape_menu(mut a: App) {
     let x = clampf(a.w * 0.5 + 92.0 * d - w * 0.5, 62.0 * d, a.w - w - 60.0 * d)
     let y = a.top() + 8.0 * d
     a.panel(x, y, w, 298.0 * d)
-    shape_tabs(mut a, x, y, w)
+    a.shape_tabs_(x, y, w, a.shape_tab)
     y += 50.0 * d
     let ds: [str; 5] = ["M4 5H20V19H4Z", "M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5", "M12 3L20.6 9.2L17.3 19.3H6.7L3.4 9.2Z", "M12 3L14.6 9L21 9.6L16.2 13.9L17.6 20.3L12 16.9L6.4 20.3L7.8 13.9L3 9.6L9.4 9Z", "M4 20L20 4"]
     for i in 0..5u64 { if a.icon_btn(650 + i, ds[i], x + 31.0 * d + i.to_f32() * 50.0 * d, y + 32.0 * d, 40.0 * d, a.shape_kind == i, true) { a.shape_kind = i } }
@@ -1179,17 +1197,19 @@ priv fn context(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let d = a.dpi
     let t = a.theme()
     let many = a.sel.len() > 1
-    let ds: [str; 16] = [I_COPY, I_UNITE, I_MINUS, I_INTER, I_XOR, I_OUTLINE, I_SMOOTH, I_JOIN, I_FLIPH, I_FLIPV, I_FRONT, I_BACK, I_STUDIO, I_DROP, I_DISTORT, I_TRASH]
+    // The number of each. Line up came later than the rest, and stands beside the flips.
+    let ids: [u64; 17] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 10, 11, 12, 13, 14, 15]
+    let ds: [str; 17] = [I_COPY, I_UNITE, I_MINUS, I_INTER, I_XOR, I_OUTLINE, I_SMOOTH, I_JOIN, I_FLIPH, I_FLIPV, I_LINE_L, I_FRONT, I_BACK, I_STUDIO, I_DROP, I_DISTORT, I_TRASH]
     let s = 42.0 * d
     // One row where it fits; else as many as it takes. "Make brush" is as wide as three buttons.
-    let w = s * 16.0 + 128.0 * d
-    let cols: u64 = 16
+    let w = s * 17.0 + 128.0 * d
+    let cols: u64 = 17
     let rows: u64 = 1
     if w > a.bar_most() {
-        cols = clampf(std.f32.floor((a.bar_most() - 20.0 * d) / s), 5.0, 15.0).to_u64()
-        rows = (19 + cols - 1) / cols
+        cols = clampf(std.f32.floor((a.bar_most() - 20.0 * d) / s), 5.0, 16.0).to_u64()
+        rows = (20 + cols - 1) / cols
         // No wider than that many rows need.
-        while cols > 5 && (19 + cols - 2) / (cols - 1) == rows { cols -= 1 }
+        while cols > 5 && (20 + cols - 2) / (cols - 1) == rows { cols -= 1 }
         w = s * cols.to_f32() + 20.0 * d
     }
     let lh = 44.0 * d
@@ -1200,11 +1220,15 @@ priv fn context(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.bar_top(y)
     let bb = a.sel_box()
     let c = bb.0.mix(bb.1, 0.5)
-    for i in 0..16u64 {
-        let cx = x + 10.0 * d + s * ((i % cols).to_f32() + 0.5)
-        let ly = y + lh * (i / cols).to_f32()
+    let same_mid: f32 = 0.0
+    for k in 0..17u64 {
+        let i = ids[k]
+        let cx = x + 10.0 * d + s * ((k % cols).to_f32() + 0.5)
+        let ly = y + lh * (k / cols).to_f32()
+        if i == 13 { same_mid = cx }
+        if i == 16 { a.lined.mid = cx }
         let ok = many || i == 0 || i > 4
-        if a.icon_btn(900 + i, ds[i], cx, ly + 26.0 * d, 38.0 * d, (i == 12 && a.studio) || (i == 13 && a.same.ask) || (i == 14 && a.bend.on), ok) {
+        if a.icon_btn(900 + i, ds[k], cx, ly + 26.0 * d, 38.0 * d, (i == 12 && a.studio) || (i == 13 && a.same.ask) || (i == 14 && a.bend.on) || (i == 16 && a.lined.ask), ok) {
             match i {
                 0 => a.duplicate_sel()
                 1 => a.bool_sel(.Unite)
@@ -1219,7 +1243,15 @@ priv fn context(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
                 10 => a.order_sel(true)
                 11 => a.order_sel(false)
                 12 => a.studio = !a.studio
-                13 => a.same.ask = !a.same.ask
+                13 => {
+                    a.same.ask = !a.same.ask
+                    a.lined.ask = false
+                }
+                16 => {
+                    a.lined.ask = !a.lined.ask
+                    a.same.ask = false
+                    a.to_layer = false
+                }
                 14 => {
                     let on = !a.bend.on
                     a.tool = .Select
@@ -1232,8 +1264,8 @@ priv fn context(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     if a.tool == .Node && a.sel.len() > 0 && a.nodes.len() > 0 { node_bar(mut a, x, y - 60.0 * d) }
     if a.sel.len() == 0 { return }
-    if a.same.ask { a.same_menu(x + s * ((13 % cols).to_f32() + 0.5) + 10.0 * d, y) }
-    let bx = if rows == 1 { x + s * 16.0 + 16.0 * d } else { x + w - 114.0 * d }
+    if a.same.ask { a.same_menu(same_mid, y) }
+    let bx = if rows == 1 { x + s * 17.0 + 16.0 * d } else { x + w - 114.0 * d }
     if a.btn(920, bx, y + h - 43.0 * d, 104.0 * d, 34.0 * d, "Make brush", true) {
         let v: Vec<Shape> = []
         for i in a.sel { v.push(a.pool[i].sh.clone()) }
@@ -1458,15 +1490,18 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.settle_colour()
         overlay(mut a)
     a.show_size()
-        if a.pop == .Size { a.size_outline() } else { a.form.field = 0 }
+        if a.pop == .Size { a.size_outline() }
+        if a.pop != (if a.form.field == F_HEX { Pop.Color } else { if a.form.field >= F_MEAS { Pop.Measure } else { Pop.Size } }) { a.form.field = 0 }
     }
     if !a.zen && !a.home.on {
         sidebar(mut a)
         circle(mut a)
         if a.stamp_bar() || a.grad.on {} else { if a.tool == .Width { a.width_bar() } else { if a.tool == .Select || a.tool == .Node || a.tool == .Cut { context(mut a) } } }
         if a.grad.on { a.grad_bar() } else { a.carry_bar() }
+        a.line_menu()
         a.only_bar()
         a.away_note()
+        a.mirror_sign()
         a.level = 1
         if a.studio { studio(mut a) }
         a.level = 2
@@ -1486,6 +1521,9 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             .Size => a.size_window()
             .Photo => photo_menu(mut a)
             .Shapes => if a.shape_tab == 1 { texture_menu(mut a) } else { shape_menu(mut a) }
+            .Words => a.text_menu()
+            .Tint => a.tint_window()
+            .Measure => a.measure_window()
             .Erase => a.erase_menu()
             .Fill => a.fill_menu()
             .Scan => a.scan_window()
@@ -1495,12 +1533,21 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             .None => {}
         }
         a.tall_end()
-    } else { if !a.home.on { a.back_button() } }
+    } else { if !a.home.on {
+        a.back_button()
+        a.mirror_sign()
+    } }
     a.back_to_page()
     a.level = 0
-    if (a.pop != .Brushes && a.pop != .Size && !a.pal.naming || a.zen) && !a.home.on && a.naming.what == 0 { a.typing = false }
+    if (a.pop != .Brushes && a.pop != .Size && a.pop != .Words && !a.pal.naming && a.form.field < F_HEX || a.zen) && !a.home.on && a.naming.what == 0 { a.typing = false }
     if a.pop != .Keys || a.zen { a.keys.wait = .None }
     if a.pop != .Simplify || a.zen { a.end_tune(true) }
+    if a.pop != .Tint || a.zen { a.end_tint(true) }
+    // A number nobody finished is not for what is selected next.
+    if a.pop != .Measure || a.zen {
+        a.measure.field = 0
+        a.measure.text = ""
+    }
     if a.pop != .Scan && a.scan.w > 0 { a.scan = Take {} }
     a.sync_circle()
     let stay = fmax(1900.0, a.toast.len().to_f32() * 75.0)

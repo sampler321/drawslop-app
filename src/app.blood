@@ -28,7 +28,7 @@ pub struct Ent { sh: Shape = Shape {}, lo: P = P {}, hi: P = P {}, start: u64 = 
 @derive(Copy, Eq)
 pub enum Tool { Brush, Eraser, Pen, Select, Node, Width, Fill, Shape, Cut, Pick }
 @derive(Copy, Eq)
-pub enum Pop { None, Brushes, Color, Layers, File, Canvas, Shapes, Erase, Blend, Grain, Photo, Simplify, Fill, Scan, Size, Export, Keys }
+pub enum Pop { None, Brushes, Color, Layers, File, Canvas, Shapes, Erase, Blend, Grain, Photo, Simplify, Fill, Scan, Size, Export, Keys, Words, Tint, Measure }
 @derive(Copy, Eq)
 pub enum Drag { None, Ink, Erase, Lasso, Move, Scale, Turn, Node, Round, HandleIn, HandleOut, Width, Shape, PenPt, Pan, Ui, Trim, Pick, Bend, Grad }
 
@@ -63,9 +63,9 @@ pub struct App {
     pool: Vec<Ent> = [], doc: Doc = Doc {}, undo: Vec<Doc> = [], redo: Vec<Doc> = [], cur: u64 = 0, end: u64 = 0
     // Entries of the pool to use again, how many came since the last tidying, and how many sleep; see asleep.blood
     drowsy: Vec<u64> = [], drowsy_at: u64 = 0, frees: Vec<u64> = [], fresh_ents: u64 = 0, naps: u64 = 0
-    dirty: Vec<bool> = [], table: Vec<GShape> = [], changed: bool = false, path: str = "", data: str = "", saved_at: f32 = 0.0, busy_at: f32 = 0.0, save_ms: f32 = 0.0, saving: Save = Save {}, scribe: Scribe = Scribe {}, look: LastLook = LastLook {}, arrive: Arrive = Arrive {}, calms: Vec<Calm> = []
-    // View: screen = turn(world * zoom) + pan
-    zoom: f32 = 1.0, rot: f32 = 0.0, pan: P = P {}, w: f32 = 1280.0, h: f32 = 800.0, dpi: f32 = 1.0, now: f32 = 0.0, view_new: bool = true, cpu: f32 = 0.0
+    dirty: Vec<bool> = [], table: Vec<GShape> = [], changed: bool = false, path: str = "", data: str = "", saved_at: f32 = 0.0, busy_at: f32 = 0.0, save_ms: f32 = 0.0, saving: Save = Save {}, early_at: i64 = 0, psd: PsdJob = PsdJob {}, scribe: Scribe = Scribe {}, look: LastLook = LastLook {}, arrive: Arrive = Arrive {}, calms: Vec<Calm> = []
+    // View: screen = turn(world * zoom) + pan. flipped: seen in a mirror, so x counts the other way before it is turned; see mirror_view.blood
+    zoom: f32 = 1.0, rot: f32 = 0.0, pan: P = P {}, flipped: bool = false, w: f32 = 1280.0, h: f32 = 800.0, dpi: f32 = 1.0, now: f32 = 0.0, view_new: bool = true, cpu: f32 = 0.0
     // Tools
     tool: Tool = .Brush, brush: Brush = Brush {}, preset: u64 = 0, presets: Vec<Preset> = [], art: Vec<Art> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], eraser: f32 = 30.0, erase_cut: bool = true
     // How the eraser works: 0 removes exactly what it passes over, 1 cuts strokes in two, 2 takes whole strokes
@@ -128,11 +128,17 @@ pub struct App {
     snap_base: Vec<S> = [], snap_from: P = P {}
     // One colour changed everywhere, see same_colour.blood
     same: Same = Same {}
+    // What is selected in line with each other, see line_up.blood
+    lined: LineUp = LineUp {}
+    // Writing text, see text_panel.blood
+    text_: TextBox = TextBox {}
+    tint: Tint = Tint {}
+    measure: Measure = Measure {}
     peeked: Peeked = Peeked {}
     // Corners that go anywhere, see distort.blood
     bend: Bend = Bend {}
     // Input
-    mouse: P = P {}, hover: bool = false, pen_t: f32 = -9999.0, pen_down_t: f32 = -9999.0, pen_seen: bool = false, finger: bool = true, touches: Vec<Touch> = [], gest: u64 = 0, gest_t: f32 = 0.0, gest_moved: bool = false
+    mouse: P = P {}, hover: bool = false, pen_t: f32 = -9999.0, pen_down_t: f32 = -9999.0, pen_seen: bool = false, pen_feel: f32 = 0.0, finger: bool = true, touches: Vec<Touch> = [], gest: u64 = 0, gest_t: f32 = 0.0, gest_moved: bool = false
     space: bool = false, shift: bool = false, alt: bool = false, ctrl: bool = false
     // Corner circle: `circle` is what tools read; it is held by its own pointer, or locked on by a tap. With `circ_trim`, after a double tap, the brush slices.
     inp: InPrefs = InPrefs {}, fence: Fence = Fence {}, pour: Pour = Pour {}, masks: Vec<Mask> = [], mask_at: Map<u64, u64> = Map.new(), circle: bool = false, circ_on: bool = false, circ_lock: bool = false, circ_trim: bool = false, circ_twice: f32 = -9999.0, circ_off: f32 = -9999.0, circ_used: bool = false, circ_t: f32 = 0.0, circ_dev: u32 = 0, circ_id: u32 = 0, circ_tool: Tool = .Brush
@@ -163,13 +169,14 @@ pub fn Doc.long(d: Doc) -> f32 { if d.side > 0.0 { d.side } else { fmax(d.w, d.h
 pub fn App.view(a: App) -> Mat {
     let c = std.f32.cos(a.rot) * a.zoom
     let s = std.f32.sin(a.rot) * a.zoom
-    Mat { a: c, b: s, c: 0.0 - s, d: c, e: a.pan.x, f: a.pan.y }
+    if a.flipped { Mat { a: 0.0 - c, b: 0.0 - s, c: 0.0 - s, d: c, e: a.pan.x, f: a.pan.y } } else { Mat { a: c, b: s, c: 0.0 - s, d: c, e: a.pan.x, f: a.pan.y } }
 }
 pub fn App.world(a: App, p: P) -> P {
     let d = p.sub(a.pan).mul(1.0 / a.zoom)
     let c = std.f32.cos(a.rot)
     let s = std.f32.sin(a.rot)
-    pt(d.x * c + d.y * s, d.y * c - d.x * s)
+    let x = d.x * c + d.y * s
+    pt(if a.flipped { 0.0 - x } else { x }, d.y * c - d.x * s)
 }
 pub fn App.screen(a: App, p: P) -> P { a.view().apply(p) }
 pub fn App.px(a: App) -> f32 { 1.0 / a.zoom }
@@ -192,7 +199,9 @@ pub fn App.fit_view(mut a: App) {
     let h = a.h - a.top() - 58.0 * s
     a.zoom = fmax(fmin(w / a.doc.w, h / a.doc.h), 0.02)
     a.rot = 0.0
-    a.pan = pt((a.w - a.doc.w * a.zoom) * 0.5 + 8.0 * s, a.top() + 4.0 * s + (a.h - a.top() - 4.0 * s - a.doc.h * a.zoom) * 0.5).sub(a.doc.corner().mul(a.zoom))
+    // In a mirror the right side of the page is on the left.
+    let o = if a.flipped { pt(0.0 - a.doc.far().x, a.doc.y) } else { a.doc.corner() }
+    a.pan = pt((a.w - a.doc.w * a.zoom) * 0.5 + 8.0 * s, a.top() + 4.0 * s + (a.h - a.top() - 4.0 * s - a.doc.h * a.zoom) * 0.5).sub(o.mul(a.zoom))
     a.view_new = true
 }
 pub fn App.zoom_at(mut a: App, p: P, k: f32) {
@@ -887,6 +896,7 @@ pub fn App.new_layer(mut a: App, name: str) {
     a.touch()
 }
 pub fn App.reset(mut a: App) {
+    a.flipped = false
     a.placing = .None
     a.pool.clear()
     a.frees.clear()
@@ -911,6 +921,13 @@ pub fn App.reset(mut a: App) {
     a.wview = Map.new()
     a.spot = .None
     a.tune = Tune {}
+    a.tint = Tint {}
+    a.measure.field = 0
+    a.measure.text = ""
+    a.text_.id = 0
+    a.text_.v.clear()
+    a.text_.caret = 0
+    a.text_.look = .None
     a.undo.clear()
     a.redo.clear()
     a.sel.clear()

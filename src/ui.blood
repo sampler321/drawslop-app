@@ -164,7 +164,7 @@ pub const I_DROP: str = "M12 3C15.5 7.5 18 10.6 18 14.4A6 6 0 0 1 6 14.4C6 10.6 
 pub const I_PREV: str = "M14.5 6L8.5 12L14.5 18"
 pub const I_BACKWARD: str = "M14.5 6L8.5 12L14.5 18"
 pub const I_NEXT: str = "M9.5 6L15.5 12L9.5 18"
-pub const I_CLIP: str = "M9 4V15M9 15L5.5 11.5M9 15L12.5 11.5M4 20H20"
+pub const I_CLIP: str = "M18.5 3.5H12V10.6M8.8 7.4L12 10.6L15.2 7.4M4 16.8L12 12.9L20 16.8L12 20.7Z"
 pub const I_UNITE: str = "M4 4H14V10H20V20H10V14H4Z"
 pub const I_MINUS: str = "M14 4H4V14H10V10H14ZM10 14V20H20V10H14"
 pub const I_INTER: str = "M10 10H14V14H10ZM4 4H14V10M10 14H4V4M20 20H10V14M14 10H20V20"
@@ -254,6 +254,10 @@ priv fn show_val(v: f32, kind: u64) -> str {
         }
         2 => "${std.f32.round(v * 57.29578).to_i64()} deg"
         4 => "${std.f32.round(std.f32.pow(2.0, v) * 100.0).to_i64()}%"
+        // A part of the colour wheel
+        6 => "${std.f32.round(v * 360.0).to_i64()} deg"
+        // To both sides of a middle
+        5 => if v == 0.0 { "Normal" } else { "${std.f32.round(std.f32.abs(v) * 100.0).to_i64()}% ${if v < 0.0 { "softer" } else { "firmer" }}" }
         _ => "${std.f32.round(v).to_i64()}"
     }
 }
