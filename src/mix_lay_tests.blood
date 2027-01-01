@@ -1,0 +1,54 @@
+/// Smudges and mixing brushes have a loop of their own to lay their dabs: it lays the very same ones as the long way for all brushes.
+namespace drawslop
+
+priv fn smeared(n: u64) -> Vec<S> {
+    let q: Vec<S> = []
+    for k in 0..n {
+        let u = k.to_f32()
+        q.push(S { p: pt(300.0 + 220.0 * std.f32.sin(u * 0.05), 300.0 + 150.0 * std.f32.sin(u * 0.13)), w: 0.2 + 0.8 * std.f32.abs(std.f32.sin(u * 0.07)), f: 0.5 + 0.45 * std.f32.sin(u * 0.09), t: pt(0.4 * std.f32.sin(u * 0.02), 0.3), v: 0.2 })
+    }
+    q
+}
+/// How many dabs were laid, and whether all of them are the same both ways.
+priv fn both_ways(b: Brush, q: Vec<S>) -> (u64, bool) {
+    let .Some(p) = b.dab.ps else { return (0, false) }
+    let r = spine(q, Brush { round: 1.0, ..b }, false)
+    let one = Mesh {}
+    let two = Mesh {}
+    let u = Roll {}
+    let v = Roll {}
+    let end = r[r.len() - 1].s
+    lay_ps_on(mut one, r, b, b.dab.main, p, p.a, 2, 77, K_MIX, mut u, end)
+    lay_ps_as(AnyLay {}, mut two, r, b, b.dab.main, p, p.a, 2, 77, K_MIX, mut v, end)
+    if one.v.len() != two.v.len() || u.s != v.s || u.state != v.state || u.area != v.area || u.i != v.i { return (one.v.len(), false) }
+    for i in 0..one.v.len() {
+        let a = one.v[i]
+        let c = two.v[i]
+        if a.x != c.x || a.y != c.y || a.u != c.u || a.v != c.v || a.w != c.w || a.a != c.a || a.t != c.t || a.s != c.s { return (one.v.len(), false) }
+    }
+    (one.v.len(), true)
+}
+test "a smudge lays the same dabs the short way as the long way" {
+    let q = smeared(90)
+    let seen: u64 = 0
+    for p in textured() {
+        if p.b.dab.tool != 1 && p.b.dab.tool != 2 { continue }
+        seen += 1
+        let d = both_ways(p.b, q)
+        assert d.0 > 50
+        assert d.1
+        // Much larger than it was made, with a pencil's lead, and with chance in all that may have it.
+        assert both_ways(Brush { size: p.b.size * 6.0, ..p.b }, q).1
+        assert both_ways(Brush { lead: 0.9, ..p.b }, q).1
+        let .Some(k) = p.b.dab.ps else { continue }
+        let wild = Ps { size: Ctl { jit: 0.4, ..k.size }, ang: Ctl { c: 7, jit: 0.3, ..k.ang }, fl: Ctl { jit: 0.5, ..k.fl }, a: PsTip { scat: 0.6, ..k.a }, ..k }
+        assert both_ways(Brush { dab: Dab { ps: .Some(wild), ..p.b.dab }, ..p.b }, q).1
+    }
+    assert seen >= 5
+}
+test "a dot of a smudge is laid as well" {
+    for p in textured() { if p.b.dab.tool == 1 {
+        let q: Vec<S> = [S { p: pt(40.0, 40.0), w: 1.0, f: 0.5 }, S { p: pt(40.5, 40.0), w: 1.0, f: 0.5 }]
+        assert both_ways(p.b, q).1
+    } }
+}

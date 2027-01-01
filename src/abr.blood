@@ -195,13 +195,13 @@ fn stroke_mode(s: str) -> u64 {
         "multiply" | "Mltp" => 1
         "screen" | "Scrn" => 2
         "overlay" | "Ovrl" => 3
-        "darken" | "Drkn" | "darkerColor" => 4
-        "lighten" | "Lghn" | "lighterColor" => 5
+        "darken" | "Drkn" => 4
+        "lighten" | "Lghn" => 5
         "colorDodge" | "CDdg" => 6
         "colorBurn" | "CBrn" => 7
-        "softLight" | "SftL" => 8
+        "softLight" | "SftL" => 29
         "difference" | "Dfrn" => 9
-        "color" | "Clr " | "hue" | "H   " => 10
+        "color" | "Clr " => 10
         "luminosity" | "Lmns" => 11
         "hardLight" | "HrdL" => 12
         "linearBurn" => 13
@@ -209,6 +209,17 @@ fn stroke_mode(s: str) -> u64 {
         "dissolve" | "Dslv" => 15
         "behind" | "Bhnd" | "behindEnum" => 16
         "clearEnum" | "clear" | "Clar" => 17
+        "darkerColor" => 18
+        "lighterColor" => 19
+        "vividLight" => 20
+        "linearLight" => 21
+        "pinLight" => 22
+        "hardMix" => 23
+        "exclusion" | "Xclu" => 24
+        "blendSubtraction" => 25
+        "blendDivide" => 26
+        "hue" | "H   " => 27
+        "saturation" | "Strt" => 28
         _ => 0
     }
 }

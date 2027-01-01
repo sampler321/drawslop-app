@@ -1,0 +1,27 @@
+/// Only to measure.
+namespace drawslop
+priv fn way_z(n: u64) -> Vec<S> {
+    let q: Vec<S> = []
+    for k in 0..n {
+        let u = k.to_f32()
+        q.push(S { p: pt(300.0 + 900.0 * std.f32.sin(u * 0.031), 300.0 + 850.0 * std.f32.sin(u * 0.083)), w: 0.8, f: 0.6, t: pt(0.1, 0.3), v: 0.2 })
+    }
+    q
+}
+test "zz how long dabs take" {
+    let q = way_z(700)
+    let said = ""
+    for p in textured() {
+        if p.name != "Smudge" && p.name != "Wet Mixer" && p.name != "Clouds" && p.name != "Foliage" { continue }
+        let n: u64 = 0
+        let t = std.perf.now_ns()
+        for i in 0..20u64 {
+            let m = Mesh {}
+            dab_stroke(mut m, q, p.b, false, 2, 77 + i)
+            n += m.v.len()
+        }
+        let d = std.perf.now_ns() - t
+        said = "$said ${p.name}: ${n / 20} dabs, ${d / n} ns each;"
+    }
+    assert said == ""
+}

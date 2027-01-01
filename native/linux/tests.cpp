@@ -24,6 +24,9 @@ static std::string wide(const uint8_t *p, size_t n) { return std::string((const 
 static int64_t out(const std::string &s, uint8_t *o, size_t n) { if (s.size() > n) return 0; memcpy(o, s.data(), s.size()); return (int64_t)s.size(); }
 static FILE *script; static void *D, *C;
 static void dslx_wl_idle() {}
+static void dslx_clip_mine() {}
+static int32_t dslx_clip_take(const char *, char *, size_t) { return 0; }
+static int32_t dslx_clip_give(const char *) { return 0; }
 #include "linux/images.h"
 #include "linux/files.h"
 static int bad;
@@ -195,10 +198,46 @@ static void one() {
   IS(next().empty());
 }
 
+// ---- what strokes that blend copy of the paint under them, see native/win/since.h and native/win/reach.h
+typedef long LONG; struct D3D11_RECT { LONG left, top, right, bottom; }; struct Near { float x0, y0, x1, y1; };
+static std::vector<DsVtx> liveV; static std::vector<Near> nears; static int old_;
+#include "win/since.h"
+#include "win/reach.h"
+/// Paints and copies at random places: wherever the copy is not what the picture is, it has to know that.
+static void copies() {
+  const int W = 64; srand(7); auto any = [] { const LONG a = rand() % W, b = rand() % W, c = 1 + rand() % 20, e = 1 + rand() % 20; return D3D11_RECT{a, b, std::min<LONG>(W, a + c), std::min<LONG>(W, b + e)}; };
+  for (int round = 0; round < 40; round++) {
+    std::vector<int> now(W * W, 0), copy(W * W, -1); Since s; s.add(any()); IS(s.n == 0); s.begin(1, {0, 0, W, W}); int no = 0, looks = 0, spared = 0;
+    for (int i = 0; i < 300; i++) {
+      const D3D11_RECT r = any(); D3D11_RECT k;
+      if (i % 3) { no++; for (LONG y = r.top; y < r.bottom; y++) for (LONG x = r.left; x < r.right; x++) now[y * W + x] = no; s.add(r); }
+      else {
+        if (s.lacks(r, k)) { IS(Since::in(k, r)); for (LONG y = k.top; y < k.bottom; y++) for (LONG x = k.left; x < k.right; x++) copy[y * W + x] = now[y * W + x]; s.got(k); }
+        for (LONG y = r.top; y < r.bottom; y++) for (LONG x = r.left; x < r.right; x++) if (copy[y * W + x] != now[y * W + x]) { IS(!"the copy is old where a stroke looks"); return; }
+        looks++; spared += !s.lacks(r, k);
+      }
+      IS(s.n <= Since::MOST);
+    }
+    IS(spared * 10 > looks * 7); // what was just copied is not copied again, but where boxes had to be joined for want of room
+  }
+}
+/// Every dab lies in the boxes, no two of them share a dot, and a long thin stroke is far less than the box around it.
+static void reaches() {
+  const D3D11_RECT r = {10, 20, 1210, 920}; const float m[6] = {1.5f, 0, 30, 0, 1.5f, 12};
+  for (int live = 0; live < 2; live++) for (int k = 0; k < 20; k++) {
+    std::vector<DsVtx> v(64 * 8); nears.assign(v.size() / 32, {1e30f, 1e30f, -1e30f, -1e30f});
+    for (size_t i = 0; i < v.size(); i++) { DsVtx &q = v[i]; q = DsVtx{}; const float t = (float)i / (float)v.size(); q.x = 20 + 720 * t; q.y = 20 + 540 * (k % 2 ? 1 - t : t) + 20 * sinf(t * (float)k); q.w = (i % 2 ? -1.f : 1.f) * (2 + (float)(k % 5) * 6); q.v = i % 3 ? .4f : 1; const float e = 1.4143f * fabsf(q.w); Near &n = nears[i / 32]; n = {std::min(n.x0, q.x - e), std::min(n.y0, q.y - e), std::max(n.x1, q.x + e), std::max(n.y1, q.y + e)}; }
+    DsDraw d = {}; d.kind = 4; d.count = (uint32_t)v.size(); d.src = live; liveV = v; Boxes o; reachOf(m, d, r, o); IS(o.size() > 1); IS(dotsOf(o) < .7 * (double)Since::size(r));
+    std::vector<uint8_t> at(1210 * 920, 0); for (auto &b : o) { IS(Since::in(b, r)); for (LONG y = b.top; y < b.bottom; y++) for (LONG x = b.left; x < b.right; x++) { if (at[y * 1210 + x]) { IS(!"two boxes share a dot"); return; } at[y * 1210 + x] = 1; } }
+    for (auto &q : v) { const float u = m[0] * q.x + m[2], w = m[4] * q.y + m[5], e = 1.4143f * fabsf(q.w) * 1.5f; for (LONG y = std::max<LONG>(r.top, (LONG)(w - e)); y < std::min<LONG>(r.bottom, (LONG)(w + e) + 1); y++) for (LONG x = std::max<LONG>(r.left, (LONG)(u - e)); x < std::min<LONG>(r.right, (LONG)(u + e) + 1); x++) if (!at[y * 1210 + x]) { IS(!"a dab lies outside of the boxes"); return; } }
+    d.count = 100000; reachOf(m, d, r, o); IS(o.size() == 1 && !memcmp(&o[0], &r, sizeof r)); // points that are not there: all of it
+  }
+}
+
 int main(int n, char **v) {
   if (n > 1 && !strcmp(v[1], "second")) { home = "data"; char *c = getcwd(nullptr, 0); home = std::string(c) + "/data"; free(c); return firstOne(n > 2 && !strcmp(v[2], "--soon") ? 1000 : 10000) ? 0 : 1; }
   char d[] = "/tmp/drawslop-tests-XXXXXX"; const std::string me = linuxReal("/proc/self/exe"); if (!mkdtemp(d) || chdir(d) || symlink(me.c_str(), "self")) return 2;
-  metal(); pictures(); colours(); names(); one();
+  metal(); pictures(); colours(); names(); one(); copies(); reaches();
   printf(bad ? "%d failed, see %s\n" : "all good\n", bad, d);
   if (!bad) { const std::string rm = std::string("rm -r ") + d; if (system(rm.c_str())) return 2; }
   return bad != 0;

@@ -92,6 +92,7 @@ fn lay_ps(mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o: PsTip, id: u32, seed:
 /// The same from where `w` is, as far as `end`.
 pub fn lay_ps_on(mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o: PsTip, id: u32, seed: u64, kind: u32, mut w: Roll, end: f32) {
     // Most strokes are laid by a brush that throws nothing about: they get the same loop with all of that left out by the compiler.
+    if just_mixes(b, p, kind) { return lay_ps_as(MixLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) }
     if !just_paints(b, p, kind) { return lay_ps_as(AnyLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) }
     if lays_plain(p, o) { lay_ps_as(PlainLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) } else { lay_ps_as(PaintLay {}, mut m, r, b, t, p, o, id, seed, kind, mut w, end) }
 }
@@ -100,30 +101,45 @@ fn just_paints(b: Brush, p: Ps, kind: u32) -> bool {
     let cut = if b.cut is .Some(c) { c.win } else { false }
     !cut && !p.own && p.drop == 0.0 && kind != K_DUAL && b.dab.tool != 1 && b.dab.tool != 2 && b.lead <= 0.0 && b.unit() <= 1.0
 }
+/// A smudge or a mixing brush, not cut. It lays five times as many dabs as one that paints, and went the long way for each.
+fn just_mixes(b: Brush, p: Ps, kind: u32) -> bool {
+    let cut = if b.cut is .Some(c) { c.win } else { false }
+    !cut && !p.own && kind == K_MIX && (b.dab.tool == 1 || b.dab.tool == 2)
+}
 /// And nothing at random but mirroring and the colour's tag.
 fn lays_plain(p: Ps, o: PsTip) -> bool {
     let still = p.size.jit == 0.0 && p.ang.jit == 0.0 && p.rnd.jit == 0.0 && p.op.jit == 0.0 && p.fl.jit == 0.0 && p.dep.jit == 0.0 && p.fgbg.jit == 0.0 && o.cnt.jit == 0.0
     still && o.scat == 0.0 && !o.both && o.cnt.c == 0 && p.fgbg.c == 0 && p.rnd.c == 0 && (p.size.c == 0 || p.size.c == 2)
 }
-/// Which of the three it is, as a type: the compiler then makes the loop three times, and each knows its answers beforehand.
+/// Which of the four it is, as a type: the compiler then makes the loop four times, and each knows its answers beforehand.
 trait LayKind {
     fn is_plain(k: Self) -> bool
     fn is_paint(k: Self) -> bool
+    fn is_mix(k: Self) -> bool
 }
 @derive(Copy) struct PlainLay {}
 @derive(Copy) struct PaintLay {}
 @derive(Copy) struct AnyLay {}
+@derive(Copy) struct MixLay {}
 impl LayKind for PlainLay {
     @inline fn is_plain(k: Self) -> bool { true }
     @inline fn is_paint(k: Self) -> bool { true }
+    @inline fn is_mix(k: Self) -> bool { false }
 }
 impl LayKind for PaintLay {
     @inline fn is_plain(k: Self) -> bool { false }
     @inline fn is_paint(k: Self) -> bool { true }
+    @inline fn is_mix(k: Self) -> bool { false }
 }
 impl LayKind for AnyLay {
     @inline fn is_plain(k: Self) -> bool { false }
     @inline fn is_paint(k: Self) -> bool { false }
+    @inline fn is_mix(k: Self) -> bool { false }
+}
+impl LayKind for MixLay {
+    @inline fn is_plain(k: Self) -> bool { false }
+    @inline fn is_paint(k: Self) -> bool { false }
+    @inline fn is_mix(k: Self) -> bool { true }
 }
 fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o: PsTip, id: u32, seed: u64, kind: u32, mut w: Roll, end: f32) {
     let plain = how.is_plain()
@@ -131,7 +147,8 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
     // Said again what just_paints and lays_plain have seen, so that it is known where it is used.
     let p = if plain { Ps { size: Ctl { jit: 0.0, ..p.size }, ang: Ctl { jit: 0.0, ..p.ang }, rnd: Ctl { c: 0, jit: 0.0, ..p.rnd }, op: Ctl { jit: 0.0, ..p.op }, fl: Ctl { jit: 0.0, ..p.fl }, dep: Ctl { jit: 0.0, ..p.dep }, fgbg: Ctl { c: 0, jit: 0.0, ..p.fgbg }, drop: 0.0, own: false, ..p } } else { if paint { Ps { drop: 0.0, own: false, ..p } } else { p } }
     let o = if plain { PsTip { scat: 0.0, both: false, cnt: Ctl { c: 0, jit: 0.0, ..o.cnt }, ..o } } else { o }
-    let two = !paint && kind == K_DUAL
+    let mix = how.is_mix()
+    let two = !paint && !mix && kind == K_DUAL
     let len = r[r.len() - 1].s
     let full = b.size * 0.5 * t.size
     // What a pixel was at the size the brush was made at. Photoshop counts in whole pixels, which makes its small brushes paler and coarser.
@@ -152,7 +169,7 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
     let short = short_side(o, t.round)
     let run = w.run
     let state = w.state
-    let mixing = !paint && !two && (b.dab.tool == 1 || b.dab.tool == 2)
+    let mixing = mix || !paint && !two && (b.dab.tool == 1 || b.dab.tool == 2)
     let floor = if b.at <= 0.0 { 0.0 } else { if mixing { 0.1 } else { fmin(0.25, b.size * 0.05) } }
     let at_k = std.u64.MAX
     let corner = (false, P {})
@@ -178,8 +195,8 @@ fn lay_ps_as<K: LayKind>(how: K, mut m: Mesh, r: [R], b: Brush, t: Tip, p: Ps, o
     let quick = r.len() > 1 && !lying && (two || p.size.jit == 0.0) && (one <= 1.0 || mixing)
     while s <= end && i < 60000 {
         let e = on_way(r, s, mut k)
-        if !paint && e.g > stop { break }
-        let seen = paint || shows(b, e.g)
+        if !paint && !mix && e.g > stop { break }
+        let seen = paint || mix || shows(b, e.g)
         if quick && !seen {
             walk_ps(r, b, t, p, two, mixing, one, short, full, floor, end, stop, mut s, mut k, mut i, mut run, mut state)
             continue
