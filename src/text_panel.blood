@@ -1,0 +1,530 @@
+/// Writing text: a panel with the words, the font and how large, and the text itself on the page as it is typed. Selected later, its words can be changed again.
+namespace drawslop
+
+/// id: the group it is about, 0 before the first letter. q: how it is now. v: its words, letter by letter, with the caret before `caret`. kind: what was changed last, for the
+/// steps to undo. list: 0 the settings, 1 the families, 2 the styles. rows: every font; asked: they were sent for. font: the one in use, file and number in front.
+/// fresh: one that was just brought in, to take when the list is there.
+pub struct TextBox {
+    id: u64 = 0, q: Said = Said {}, v: Vec<u32> = [], caret: u64 = 0, kind: u64 = 0, list: u64 = 0, rows: Vec<FontRow> = [], asked: bool = false, here: bool = false
+    font: Font = Font {}, font_of: str = "", fresh: Option<FontRow> = .None, field: bool = false, look: Option<Shape> = .None, dirs: Vec<str> = [], steps: u64 = 0, sized: bool = false, marks: u64 = 0
+}
+const TEXT_SCROLL: u64 = 7
+pub const I_TEXT: str = "M5 7V4.5H19V7M12 4.5V19.5M9 19.5H15"
+
+pub fn App.ask_fonts(mut a: App) {
+    a.text_.asked = true
+    a.arrive.long.push(.Fonts { dirs: a.text_.dirs.clone() })
+}
+/// The group with words that is selected, when that is all there is.
+pub fn App.text_group(a: App) -> Option<(u64, u64)> {
+    let q = a.sel_group() ?? return .None
+    if a.doc.layers[q.0].groups[q.1].said.len() > 0 { .Some(q) } else { .None }
+}
+pub fn App.open_text(mut a: App) {
+    a.tool = .Select
+    a.nodes.clear()
+    if a.text_group().is_none() { a.sel.clear() }
+    a.text_.id = 0
+    a.text_.look = .None
+    a.text_.q.a = P {}
+    a.text_.q.b = P {}
+    a.text_.v.clear()
+    a.text_.caret = 0
+    a.text_.kind = 0
+    a.text_.list = 0
+    a.text_.field = true
+    a.typing = true
+    a.pop = .Words
+    a.frames = 3
+    if !a.text_.asked { a.ask_fonts() }
+}
+/// The fonts are there. Of those the one that was asked for, or used last, or any plain one.
+pub fn App.fonts_came(mut a: App, v: Vec<FontRow>) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.text_.rows = v.clone()
+    a.text_.here = true
+    if std.mem.replace(mut a.text_.fresh, .None) is .Some(r) { a.take_font(r) } else {
+        a.find_font()
+        // Somebody typed already.
+        if a.pop == .Words && a.text_.v.len() > 0 && a.text_.id == 0 { a.text_write(1) }
+    }
+    a.frames = 3
+}
+/// The font of the text at hand, by its file or else by its name.
+fn App.find_font(mut a: App) needs { std.sys.Fs } {
+    if a.text_.rows.len() == 0 { return }
+    let q = a.text_.q.clone()
+    let at: Option<u64> = .None
+    for i in 0..a.text_.rows.len() { if a.text_.rows[i].file == q.file && a.text_.rows[i].which == q.which { at = .Some(i) } }
+    if at is .None && !q.name.is_empty() { for i in 0..a.text_.rows.len() { if at is .None && "${a.text_.rows[i].family} ${a.text_.rows[i].style}" == q.name { at = .Some(i) } } }
+    if at is .None && q.name.is_empty() {
+        for want in ["Inter", "Helvetica Neue", "Segoe UI", "Roboto", "Arial", "Noto Sans", "DejaVu Sans", "Helvetica"] { for i in 0..a.text_.rows.len() { if at is .None && a.text_.rows[i].family == want { at = .Some(i) } } }
+        if at is .None { at = .Some(0) }
+    }
+    if at is .Some(i) {
+        let r = a.text_.rows[i].clone()
+        a.text_.q.file = r.file.clone()
+        a.text_.q.which = r.which
+        a.text_.q.name = "${r.family} ${r.style}"
+    }
+}
+/// The file a font is in here: that of a text from another computer has the same name and lies elsewhere.
+fn App.font_here(a: App, q: Said) -> Said {
+    let at: Option<u64> = .None
+    for i in 0..a.text_.rows.len() {
+        let r: view FontRow = a.text_.rows[i]
+        if r.file == q.file && r.which == q.which { return q.clone() }
+        if at is .None && !q.name.is_empty() && "${r.family} ${r.style}" == q.name { at = .Some(i) }
+    }
+    if at is .Some(i) { Said { file: a.text_.rows[i].file.clone(), which: a.text_.rows[i].which, ..q.clone() } } else { q.clone() }
+}
+/// Has the font of the text at hand ready. False when it can not be read.
+fn App.font_ready(mut a: App) -> bool needs { std.sys.Fs } {
+    if a.text_.q.file.is_empty() || a.text_.rows.len() > 0 { a.find_font() }
+    // Which fonts there are is not known yet.
+    if a.text_.rows.len() == 0 { return false }
+    let k = "${a.text_.q.which}|${a.text_.q.file}"
+    if a.text_.font_of == k { return a.text_.font.b.len() > 0 }
+    a.text_.font_of = move k
+    a.text_.font = Font {}
+    if a.own_font(a.text_.q) is .Some(f) { a.text_.font = f.clone() }
+    a.text_.font.b.len() > 0
+}
+/// Three places that are not on one line, and where the same three are in `to`: what was done to the one to make the other.
+fn same_place(from: Vec<P>, to: Vec<P>) -> Option<Mat> {
+    let n = from.len()
+    if n < 3 || to.len() != n { return .None }
+    // The first, the one farthest from it, and the one farthest from the line between them.
+    let i: u64 = 0
+    let j: u64 = 0
+    for k in 1..n { if from[k].dist(from[i]) > from[j].dist(from[i]) { j = k } }
+    let u = from[j].sub(from[i])
+    let m: u64 = 0
+    let most: f32 = 0.0
+    for k in 1..n {
+        let w = from[k].sub(from[i])
+        let s = std.f32.abs(u.x * w.y - u.y * w.x)
+        if s > most {
+            most = s
+            m = k
+        }
+    }
+    if most < 0.000001 { return .None }
+    let w = from[m].sub(from[i])
+    let det = u.x * w.y - u.y * w.x
+    let p = to[j].sub(to[i])
+    let q = to[m].sub(to[i])
+    let o = Mat { a: (p.x * w.y - q.x * u.y) / det, b: (p.y * w.y - q.y * u.y) / det, c: (q.x * u.x - p.x * w.x) / det, d: (q.y * u.x - p.y * w.x) / det, e: 0.0, f: 0.0 }
+    let at = o.apply(from[i])
+    o.e = to[i].x - at.x
+    o.f = to[i].y - at.y
+    .Some(o)
+}
+fn nodes_of(v: Vec<Path>) -> Vec<P> {
+    let o: Vec<P> = []
+    for q in v { for e in q.a { o.push(e.p) } }
+    o
+}
+/// Takes the words of the group that is selected into the panel.
+fn App.text_from(mut a: App, l: u64, g: u64) needs { std.sys.Fs } {
+    let k = a.doc.layers[l].groups[g].clone()
+    a.text_.id = k.id
+    a.text_.q = k.said[0].clone()
+    a.text_.v = letters(k.said[0].s)
+    a.text_.caret = a.text_.v.len()
+    a.text_.kind = 0
+    let _ = a.font_ready()
+}
+/// Where a text lies now. It may have been moved, turned or stretched since it was written: that is found by comparing its letters with what they would be.
+fn App.text_place(a: App, l: u64, g: u64) -> Mat needs { std.sys.Fs } {
+    let k = a.doc.layers[l].groups[g].clone()
+    let q = a.font_here(k.said[0])
+    let old = q.place()
+    let was: Vec<Vec<Path>> = if a.text_.font_of == "${q.which}|${q.file}" { said_rings(a.text_.font, q) } else { if a.own_font(q) is .Some(f) { said_rings(f, q) } else { [] } }
+    if was.len() != k.items.len() { return if a.place_by_some(was, k.items) is .Some(m) { old.then(m) } else { old } }
+    let from: Vec<P> = []
+    let to: Vec<P> = []
+    for i in 0..was.len() {
+        let u = nodes_of(was[i])
+        let v = nodes_of(a.pool[k.items[i]].sh.paths)
+        // Letters that were changed by hand say nothing.
+        if u.len() == v.len() {
+            from.append_copy(u)
+            to.append_copy(v)
+        }
+    }
+    if same_place(from, to) is .Some(m) { old.then(m) } else { old }
+}
+/// The same when some letters were thrown away or cut in two: the way one letter went that most of the others went too.
+fn App.place_by_some(a: App, was: Vec<Vec<Path>>, items: Vec<u64>) -> Option<Mat> {
+    if was.len() > 300 || items.len() > 600 { return .None }
+    let from: Vec<Vec<P>> = []
+    for v in was { from.push(nodes_of(v)) }
+    let to: Vec<Vec<P>> = []
+    for i in items { to.push(nodes_of(a.pool[i].sh.paths)) }
+    let best: Option<Mat> = .None
+    let most: u64 = 0
+    for z in 0..std.num.min(to.len(), 4u64) { for u in from {
+        if u.len() != to[z].len() { continue }
+        let .Some(m) = same_place(u, to[z]) else { continue }
+        let near = 0.01 * (std.f32.abs(m.a) + std.f32.abs(m.b) + std.f32.abs(m.c) + std.f32.abs(m.d)) + 0.02
+        let n: u64 = 0
+        for v in to { for w in from { if w.len() == v.len() && w.len() > 2 && m.apply(w[0]).dist(v[0]) < near && m.apply(w[w.len() / 2]).dist(v[w.len() / 2]) < near {
+            n += 1
+            break
+        } } }
+        if n > most {
+            most = n
+            best = .Some(m)
+        }
+    } }
+    best
+}
+/// Only fonts of this device are read. Where a font lies comes with the drawing, and that may be from a stranger: a place on the internet was asked for it, with the name of who is logged in.
+fn App.own_font(a: App, q: Said) -> Option<Font> needs { std.sys.Fs } {
+    for r in a.text_.rows { if r.file == q.file && r.which == q.which { return read_font(q) } }
+    .None
+}
+fn read_font(q: Said) -> Option<Font> needs { std.sys.Fs } {
+    let .Some(b) = (try std.sys.Fs.read(q.file)).ok() else { return .None }
+    open_font(move b, q.which)
+}
+/// Puts the text on the page as the panel has it now. kind: what is changed; the same kind goes on with the same step to undo.
+fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.text_group() is .Some(q) {
+        let locked = a.doc.layers[q.0].groups[q.1].lock
+        if locked { a.say("That text is locked") }
+        if locked || a.sel_shut() {
+            // The panel takes the words as they are again.
+            a.text_.id = 0
+            return
+        }
+    }
+    a.text_.q.s = spelled(a.text_.v)
+    if !a.font_ready() { return a.say(if a.text_.here { "That font can not be read" } else { "Looking for fonts" }) }
+    let at = a.text_group()
+    if at is .None && (a.text_.v.len() == 0 || !a.can_draw()) { return }
+    if at is .None && a.text_.q.b.dist(a.text_.q.a) == 0.0 {
+        // The first letter: in the middle of what is in view, upright for whoever looks at it.
+        let px = a.px()
+        let size = clampf(a.text_.q.size, 4.0, 4000.0)
+        if !a.text_.sized { size = clampf(std.f32.round(fmin(a.w, a.h) * 0.09 * px), 8.0, 1000.0) }
+        a.text_.q.size = size
+        a.text_.sized = true
+        let c = a.world(pt((a.w - 380.0 * a.dpi) * 0.5, a.h * 0.42))
+        a.text_.q.put(Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: c.x - (if a.text_.q.side == 0 { size * 1.5 } else { if a.text_.q.side == 2 { 0.0 - size * 1.5 } else { 0.0 } }), f: c.y })
+    }
+    if at is .Some(q) {
+        let m = a.text_place(q.0, q.1)
+        a.text_.q.put(m)
+        a.text_.look = .Some(a.pool[a.doc.layers[q.0].groups[q.1].items[0]].sh.clone())
+    }
+    let like = a.text_.look.clone() ?? Shape { fill: true, fc: a.col, fc2: a.col2, stroke: false }
+    // Something else was done in between, the text was moved for one: that is a step of its own.
+    if a.text_.kind != kind || a.text_.id == 0 && a.text_.look.is_none() || a.marks != a.text_.marks {
+        a.mark()
+        a.text_.marks = a.marks
+        a.text_.kind = kind
+    }
+    let v: Vec<Shape> = []
+    for r in said_rings(a.text_.font, a.text_.q) { v.push(Shape { paths: r.clone(), fill: true, fc: like.fc, fc2: like.fc2, flook: like.flook.clone(), grad: like.grad.clone(), stroke: like.stroke && like.fill, sc: like.sc, sc2: like.sc2, brush: like.brush, seed: like.seed, atop: like.atop, gives: like.gives.clone(), tied: like.tied }) }
+    // What it is masked with goes on. What an eraser took out of one letter alone is not for the others.
+    for s in mut v {
+        if !like.bit { s.area = like.area.clone() }
+        if like.tied > 0 {
+            s.area = like.area.clone()
+            if !like.own_bit { s.own = like.own.clone() }
+        } else { if !like.bit { s.grow = like.grow } }
+    }
+    // Nothing to be seen, only spaces: something has to hold its place.
+    let made = a.alloc_all(move v)
+    if at is .Some(q) {
+        let old = a.doc.layers[q.0].groups[q.1].items.clone()
+        if made.len() == 0 {
+            // Emptied: gone for now, and there again with the next letter.
+            a.swap_all(old, Vec.filled(old.len(), []))
+            a.sel.clear()
+            a.text_.id = 0
+            a.changed = true
+            return
+        }
+        let by: Vec<Vec<u64>> = Vec.filled(old.len(), [])
+        by[0] = made.clone()
+        a.swap_all(old, by)
+        a.sel = move made
+        if a.sel_group() is .Some(z) {
+            // Its name goes along until somebody gives it one.
+            let was = a.doc.layers[z.0].groups[z.1].said[0].s.clone()
+            if a.doc.layers[z.0].groups[z.1].name == text_name(was) { a.doc.layers[z.0].groups[z.1].name = text_name(a.text_.q.s) }
+            a.doc.layers[z.0].groups[z.1].said = [a.text_.q.clone()]
+        }
+        a.soil(q.0)
+    } else {
+        if made.len() == 0 { return }
+        let l = a.cur
+        a.doc.layers[l].items.append_copy(made)
+        let id = a.new_group_id()
+        a.doc.layers[l].groups.push(Group { id: id, name: text_name(a.text_.q.s), items: made.clone(), said: [a.text_.q.clone()] })
+        a.within = .None
+        a.sel = move made
+        a.text_.id = id
+        let c = a.col
+        a.used(c)
+        a.soil(l)
+    }
+    a.changed = true
+    a.nav_new = true
+    a.frames = 3
+}
+fn text_name(s: str) -> str {
+    let v = letters(s.replace("\n", " ").trim())
+    if v.len() > 24 { v.truncate(24) }
+    if v.len() == 0 { "Text" } else { spelled(v) }
+}
+/// A letter for the field. True when it took it.
+pub fn App.text_type(mut a: App, c: u32) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.pop != .Words || !a.text_.field || !a.typing { return false }
+    let k = a.text_.caret
+    match c {
+        27 => {
+            a.typing = false
+            a.text_.field = false
+            return true
+        }
+        8 | 127 => {
+            if k == 0 { return true }
+            let _ = a.text_.v.remove(k - 1) ?? 0
+            a.text_.caret = k - 1
+        }
+        _ => {
+            let q: u32 = if c == 13 { 10 } else { c }
+            if q != 10 && !for_names(q) || a.text_.v.len() >= SAID_MOST { return true }
+            a.text_.v.insert(k, q) ?? ()
+            a.text_.caret = k + 1
+        }
+    }
+    a.text_write(1)
+    true
+}
+/// Arrows, Home, End and Delete.
+pub fn App.text_key(mut a: App, k: u32) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.pop != .Words || !a.text_.field || !a.typing { return false }
+    let n = a.text_.v.len()
+    let c = a.text_.caret
+    // Where the line of the caret begins and ends.
+    let from = c
+    while from > 0 && a.text_.v[from - 1] != 10 { from -= 1 }
+    let to = c
+    while to < n && a.text_.v[to] != 10 { to += 1 }
+    match k {
+        27 => {
+            a.typing = false
+            a.text_.field = false
+        }
+        37 => if c > 0 { a.text_.caret = c - 1 }
+        39 => if c < n { a.text_.caret = c + 1 }
+        36 => a.text_.caret = from
+        35 => a.text_.caret = to
+        38 => if from > 0 {
+            let up = from - 1
+            while up > 0 && a.text_.v[up - 1] != 10 { up -= 1 }
+            a.text_.caret = std.num.min(up + c - from, from - 1)
+        }
+        40 => if to < n {
+            let end = to + 1
+            while end < n && a.text_.v[end] != 10 { end += 1 }
+            a.text_.caret = std.num.min(to + 1 + c - from, end)
+        }
+        46 => if c < n {
+            let _ = a.text_.v.remove(c) ?? 0
+            a.text_write(1)
+        }
+        _ => return false
+    }
+    a.frames = 3
+    true
+}
+fn App.take_font(mut a: App, r: FontRow) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let known = false
+    for q in a.text_.rows { if q.file == r.file && q.which == r.which { known = true } }
+    if !known { a.text_.rows.push(r.clone()) }
+    a.text_.q.file = r.file.clone()
+    a.text_.q.which = r.which
+    a.text_.q.name = "${r.family} ${r.style}"
+    if !a.font_ready() { return a.say("That font can not be read") }
+    // Letters it does not have show as boxes: better said than found out later.
+    let none: u64 = 0
+    for c in a.text_.v { if c > 32 && a.text_.font.glyph(c) == 0 { none += 1 } }
+    if none > 0 { a.say(if none == 1 { "${r.family} does not have one of these letters" } else { "${r.family} does not have $none of these letters" }) }
+    if a.pop == .Words && a.text_.v.len() > 0 { a.text_write(5) }
+}
+fn App.font_row(a: App) -> FontRow {
+    for r in a.text_.rows { if r.file == a.text_.q.file && r.which == a.text_.q.which { return r.clone() } }
+    FontRow { family: if a.text_.q.name.is_empty() { if a.text_.here { "No fonts found" } else { "Looking for fonts" } } else { a.text_.q.name.clone() } }
+}
+
+// ---- The panel
+pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    while a.scroll.len() <= TEXT_SCROLL { a.scroll.push(0.0) }
+    // Another text was selected, or a step was undone: the panel goes along. Undo lets go of what is selected; here the text is still meant.
+    let step = a.undo.len() + a.redo.len() * 1000
+    if step != a.text_.steps && a.sel.len() == 0 && a.text_.id != 0 { if a.group_at(a.text_.id) is .Some(q) { if !a.doc.layers[q.0].groups[q.1].lock && !a.doc.layers[q.0].groups[q.1].hide { a.sel = a.doc.layers[q.0].groups[q.1].items.clone() } } }
+    a.text_.steps = step
+    if a.text_group() is .Some(q) {
+        let g: view Group = a.doc.layers[q.0].groups[q.1]
+        let (s, w) = (a.font_here(g.said[0]), a.text_.q.clone())
+        if g.id != a.text_.id || s.s != w.s || s.size != w.size || s.file != w.file || s.side != w.side || s.lead != w.lead || s.space != w.space { a.text_from(q.0, q.1) }
+    } else { if a.text_.id != 0 {
+        a.text_.id = 0
+        a.text_.v.clear()
+        a.text_.caret = 0
+        a.text_.look = .None
+        a.text_.q.a = P {}
+        a.text_.q.b = P {}
+    } }
+    let d = a.dpi
+    let t = a.theme()
+    let w = 300.0 * d
+    // At the side, or it would lie over the text.
+    let x = fmax(a.w - w - 66.0 * d - a.studio_w(), 8.0 * d)
+    let y = a.top() + 8.0 * d
+    y = a.tall_panel(x, y, w, (if a.text_.list > 0 { 556.0 } else { 436.0 }) * d)
+    a.shape_tabs_(x, y, w, 2)
+    if a.pop != .Words { return }
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    a.text_field(ix, y + 64.0 * d, iw, 104.0 * d)
+    let q = y + 180.0 * d
+    let r = a.font_row()
+    if a.pick_btn(4892, ix, q, iw * 0.62 - 4.0 * d, r.family, a.text_.list == 1) { a.text_.list = if a.text_.list == 1 { 0 } else { 1 }; a.scroll[TEXT_SCROLL] = 0.0 }
+    if a.pick_btn(4893, ix + iw * 0.62 + 4.0 * d, q, iw * 0.38 - 4.0 * d, r.style, a.text_.list == 2) { a.text_.list = if a.text_.list == 2 { 0 } else { 2 }; a.scroll[TEXT_SCROLL] = 0.0 }
+    q += 54.0 * d
+    if a.text_.list > 0 { return a.font_list(ix, q, iw, y + 556.0 * d - 12.0 * d - q, r) }
+    let s = a.text_.q.clone()
+    let n = a.slider(4894, ix, q, iw, "Size", clampf(s.size, 4.0, 1200.0), 4.0, 1200.0, 2.4, 3)
+    if n != clampf(s.size, 4.0, 1200.0) {
+        a.text_.q.size = n
+        a.text_.sized = true
+        a.text_write(2)
+    }
+    let side = a.chips(4895, ix, q + 52.0 * d, iw, ["Left", "Middle", "Right"], s.side)
+    if side != s.side {
+        a.text_.q.side = side
+        a.text_write(6)
+    }
+    let lead = a.slider(4898, ix, q + 108.0 * d, iw, "Between lines", s.lead, 0.6, 2.4, 1.0, 1)
+    if lead != s.lead {
+        a.text_.q.lead = lead
+        a.text_write(3)
+    }
+    let space = a.slider(4899, ix, q + 154.0 * d, iw, "Between letters", s.space, -0.2, 0.8, 1.0, 1)
+    // None at all is easy to find again.
+    if std.f32.abs(space) < 0.012 { space = 0.0 }
+    if space != s.space {
+        a.text_.q.space = space
+        a.text_write(4)
+    }
+}
+/// A button that opens a list.
+fn App.pick_btn(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, on: bool) -> bool {
+    let d = a.dpi
+    let t = a.theme()
+    a.box(x, y, w, 44.0 * d, 9.0 * d, if on { t.on } else { t.field })
+    let c = if on { rgb(0xffffff) } else { t.ink }
+    a.text(1, x + 12.0 * d, y + 22.0 * d, a.fitted(1, s, w - 40.0 * d), c)
+    a.icon(if on { I_UP } else { I_DOWN }, x + w - 17.0 * d, y + 22.0 * d, 14.0 * d, c)
+    a.tap(id, x, y, w, 44.0 * d)
+}
+/// The words, line by line, with the caret. A tap puts it there.
+fn App.text_field(mut a: App, x: f32, y: f32, w: f32, h: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    let on = a.text_.field && a.typing
+    a.box(x, y, w, h, 10.0 * d, t.field)
+    if on { a.ring(x, y, w, h, 10.0 * d, t.on) }
+    let hit = a.tap(4880, x, y, w, h)
+    let lh = 22.0 * d
+    let rows = std.f32.floor((h - 12.0 * d) / lh)
+    // Which line the caret is in, and how far along.
+    let line: u64 = 0
+    let col: u64 = 0
+    for k in 0..a.text_.caret { if a.text_.v[k] == 10 {
+        line += 1
+        col = 0
+    } else { col += 1 } }
+    let first: u64 = if line.to_f32() >= rows { line + 1 - rows.to_u64() } else { 0 }
+    a.clip_to(x + 4.0 * d, y + 4.0 * d, w - 8.0 * d, h - 8.0 * d)
+    let parts = spelled(a.text_.v).split("\n")
+    let caret_x = a.text_w(0, spelled(part_of_line(a.text_.v, line, col)))
+    let off = fmax(caret_x - (w - 36.0 * d), 0.0)
+    for i in first..parts.len() {
+        let ly = y + 6.0 * d + (i - first).to_f32() * lh + lh * 0.5
+        if ly > y + h { break }
+        a.text(0, x + 12.0 * d - (if i == line { off } else { 0.0 }), ly, parts[i], t.ink)
+    }
+    if a.text_.v.len() == 0 { a.text(0, x + 12.0 * d, y + 6.0 * d + lh * 0.5, "Type your text", t.dim) }
+    if on { a.box(x + 12.0 * d + caret_x - off, y + 8.0 * d + (line - first).to_f32() * lh, 1.5 * d, lh - 4.0 * d, 0.0, t.on) }
+    a.clip_off()
+    if !hit { return }
+    a.write_here()
+    a.text_.field = true
+    let at = first + fmax(std.f32.floor((a.mouse.y - y - 6.0 * d) / lh), 0.0).to_u64()
+    if at >= parts.len() {
+        a.text_.caret = a.text_.v.len()
+        return
+    }
+    let all: u64 = 0
+    for i in 0..at { all += letters(parts[i]).len() + 1 }
+    let v = letters(parts[at])
+    let mx = a.mouse.x - x - 12.0 * d + (if at == line { off } else { 0.0 })
+    let k: u64 = 0
+    while k < v.len() && a.text_w(0, spelled(v[0..k + 1].to_vec())) - a.text_w(0, spelled(v[k..k + 1].to_vec())) * 0.5 < mx { k += 1 }
+    a.text_.caret = all + k
+}
+fn part_of_line(v: Vec<u32>, line: u64, col: u64) -> Vec<u32> {
+    let o: Vec<u32> = []
+    let n: u64 = 0
+    for c in v {
+        if c == 10 {
+            n += 1
+            continue
+        }
+        if n == line && o.len() < col { o.push(c) }
+    }
+    o
+}
+/// The families, or the styles of one.
+fn App.font_list(mut a: App, x: f32, y: f32, w: f32, h: f32, now: FontRow) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let rh = 40.0 * d
+    let at: Vec<u64> = []
+    for i in 0..a.text_.rows.len() {
+        let r: view FontRow = a.text_.rows[i]
+        if a.text_.list == 2 { if r.family == now.family { at.push(i) } } else { if i == 0 || a.text_.rows[i - 1].family != r.family { at.push(i) } }
+    }
+    let foot = if a.text_.list == 1 { 52.0 * d } else { 0.0 }
+    a.clip_to(x, y, w, h - foot)
+    let off = std.f32.round(a.scroller(TEXT_SCROLL, at.len().to_f32() * rh))
+    let pick: Option<u64> = .None
+    for k in 0..at.len() {
+        let ry = y + k.to_f32() * rh - off
+        if ry + rh < y || ry > y + h { continue }
+        let r = a.text_.rows[at[k]].clone()
+        let on = if a.text_.list == 2 { r.style == now.style } else { r.family == now.family }
+        if on { a.box(x, ry, w, rh - 2.0 * d, 8.0 * d, t.field) }
+        a.text(if on { 1 } else { 0 }, x + 12.0 * d, ry + rh * 0.5 - 1.0 * d, a.fitted(0, if a.text_.list == 2 { r.style } else { r.family }, w - 24.0 * d), t.ink)
+        if a.tap(50000 + k, x, ry, w, rh) { pick = .Some(at[k]) }
+    }
+    if at.len() == 0 { a.text(0, x + 12.0 * d, y + 20.0 * d, if a.text_.here { "No fonts found" } else { "Looking for fonts..." }, t.dim) }
+    a.clip_off()
+    if foot > 0.0 { if a.btn(4889, x, y + h - 44.0 * d, w, 44.0 * d, "Add a font...", false) {
+        let .Some(p) = a.ask(12) else { return }
+        let _ = a.bring_font(p)
+        return
+    } }
+    if pick is .Some(i) {
+        let r = a.text_.rows[i].clone()
+        a.text_.list = 0
+        a.take_font(r)
+    }
+}

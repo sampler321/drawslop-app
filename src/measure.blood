@@ -1,0 +1,128 @@
+/// Exact numbers for what is selected: where it lies on the page, how large it is, and a turn.
+namespace drawslop
+
+/// Its fields, see Form in sizes.blood: from the left, from the top, width, height, and how far to turn.
+pub const F_MEAS: u64 = 10
+/// field and text: what is being typed. tied: width and height keep their proportion. line: strokes get wider and thinner along with the size, as with the handles.
+pub struct Measure { field: u64 = 0, text: str = "", go: bool = false, tied: bool = true }
+
+fn App.meas_box(a: App) -> (P, P) { a.paint_box([Chosen { ids: a.sel.clone() }]) }
+/// A sign for the field at hand.
+pub fn App.type_meas(mut a: App, c: u32) -> bool {
+    match c {
+        27 => {
+            a.measure.field = 0
+            a.form.field = 0
+            a.typing = false
+        }
+        13 | 10 => a.measure.go = true
+        _ => {
+            let rub = c == 8 || c == 127
+            let s = if a.form.anew { "" } else { if rub { less_one(a.measure.text) } else { a.measure.text.clone() } }
+            let dot = c == 44 || c == 46
+            if s.len() < 9 && (c >= 48 && c <= 57 || dot && !s.contains(".") || c == 45 && s.is_empty()) { s.push_byte(if dot { 46 } else { c.to_u8() }) }
+            a.form.anew = false
+            a.measure.text = move s
+        }
+    }
+    true
+}
+/// Does what the number in a field says.
+fn App.meas_take(mut a: App, k: u64, s: str) needs { Host, std.tasks.Tasks } {
+    let .Some(v) = (try std.num.parse_f64(s)).ok() else { return }
+    let n = clampf(v.to_f32(), -100000.0, 100000.0)
+    if a.sel.len() == 0 || a.sel_shut() { return }
+    let (lo, hi) = a.meas_box()
+    if hi.x < lo.x { return }
+    let (w, h) = (hi.x - lo.x, hi.y - lo.y)
+    let m = match k {
+        0 => Mat.shift(a.doc.x + n - lo.x, 0.0)
+        1 => Mat.shift(0.0, a.doc.y + n - lo.y)
+        2 | 3 => {
+            let was = if k == 2 { w } else { h }
+            if n < 0.1 || was < 0.01 { return a.say("That is too small") }
+            let q = n / was
+            if a.measure.tied { Mat.scale_at(lo, q, q) } else { Mat.scale_at(lo, if k == 2 { q } else { 1.0 }, if k == 3 { q } else { 1.0 }) }
+        }
+        _ => Mat.turn_at(lo.mix(hi, 0.5), n * 0.017453292)
+    }
+    // As it is already, as far as the field shows.
+    let same = match k { 0 => std.f32.abs(m.e) < 0.005, 1 => std.f32.abs(m.f) < 0.005, 2 => std.f32.abs(n - w) < 0.005, 3 => std.f32.abs(n - h) < 0.005, _ => n == 0.0 }
+    if same { return }
+    if k != 2 && k != 3 { a.map_sel(m) } else { a.meas_size(lo, if k == 2 { m.a } else { m.d }, k == 2, n) }
+    a.nav_new = true
+}
+/// Makes it so wide, or so high, with its top left corner where it is. Strokes get thicker and thinner along with it, as with the handles; when only one side changes that is not in step
+/// with the lines, so what comes out is measured and put right.
+fn App.meas_size(mut a: App, lo: P, by_: f32, wide: bool, n: f32) needs { Host, std.tasks.Tasks } {
+    a.edit_sel_soon()
+    let base: Vec<Shape> = []
+    for i in a.sel { base.push(a.pool[i].sh.clone()) }
+    let q = by_
+    let by = pt(0.0, 0.0)
+    for turn in 0..6u64 {
+        let m = Mat.scale_at(lo, if wide || a.measure.tied { q } else { 1.0 }, if !wide || a.measure.tied { q } else { 1.0 }).then(Mat.shift(by.x, by.y))
+        let k = std.f32.sqrt(std.f32.abs(m.a * m.d))
+        for j in 0..a.sel.len() {
+            let s = base[j].clone()
+            s.map(m)
+            s.brush.size = s.brush.size * k
+            let id = a.sel[j]
+            a.pool[id].sh = move s
+            a.moved_by(id, m, true)
+        }
+        a.refresh_sel()
+        let (p, e) = a.meas_box()
+        let now = if wide { e.x - p.x } else { e.y - p.y }
+        if turn == 5 || now < 0.01 || std.f32.abs(now - n) < fmax(n * 0.0005, 0.004) && p.dist(lo) < 0.01 { break }
+        q = q * clampf(n / now, 0.2, 5.0)
+        by = by.add(lo.sub(p))
+    }
+}
+pub fn App.measure_window(mut a: App) needs { Host, std.tasks.Tasks } {
+    let d = a.dpi
+    let t = a.theme()
+    let w = 300.0 * d
+    let x = a.right_x(w)
+    let y = a.top() + 10.0 * d
+    let some = a.sel.len() > 0
+    a.panel(x, y, w, (if some { 322.0 } else { 92.0 }) * d)
+    let ix = x + 18.0 * d
+    let iw = w - 36.0 * d
+    a.text(2, ix, y + 26.0 * d, "Place and size", t.ink)
+    if !some {
+        a.text(3, ix, y + 58.0 * d, "Select something first.", t.dim)
+        return
+    }
+    let (lo, hi) = a.meas_box()
+    let now: [f32; 5] = [lo.x - a.doc.x, lo.y - a.doc.y, hi.x - lo.x, hi.y - lo.y, 0.0]
+    let words: [str; 5] = ["From the left", "From the top", "Width", "Height", "Turn by, in degrees"]
+    let fw = (iw - 10.0 * d) * 0.5
+    let was = a.measure.field
+    for k in 0..5u64 {
+        let fx = ix + (if k % 2 == 1 { fw + 10.0 * d } else { 0.0 })
+        let fy = y + 50.0 * d + (k / 2).to_f32() * 74.0 * d
+        a.text(3, fx + 2.0 * d, fy + 8.0 * d, words[k], t.dim)
+        let on = a.form.field == F_MEAS + k && a.typing
+        let s = if on && !a.form.anew { a.measure.text.clone() } else { show_signed(now[k]) }
+        a.type_box(3860 + k, F_MEAS + k, fx, fy + 20.0 * d, fw, s)
+    }
+    a.text(3, ix + fw + 14.0 * d, y + 50.0 * d + 148.0 * d + 42.0 * d, "Enter takes a number", t.dim)
+    if a.switch(3865, ix, y + 276.0 * d, iw, "Keep the proportion", a.measure.tied) { a.measure.tied = !a.measure.tied }
+    let at: u64 = if a.typing && a.form.field >= F_MEAS && a.form.field < F_MEAS + 5 { a.form.field - F_MEAS + 1 } else { 0 }
+    // Taken with Enter, and by going on to another field.
+    if was > 0 && (a.measure.go || at != was) {
+        let s = a.measure.text.clone()
+        if !s.is_empty() { a.meas_take(was - 1, s) }
+        a.measure.text = ""
+        if a.measure.go && at == was {
+            a.form.field = 0
+            a.typing = false
+            at = 0
+        }
+    }
+    a.measure.go = false
+    if at != was { a.measure.text = "" }
+    a.measure.field = at
+}
+fn show_signed(v: f32) -> str { if v < -0.004 { "-${show_num(0.0 - v)}" } else { show_num(std.f32.abs(v)) } }

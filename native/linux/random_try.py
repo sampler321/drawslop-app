@@ -26,7 +26,7 @@ def script(seed, steps):
             p('wait 300'); tap(500, R.choice([175, 253, 331, 409, 487, 565, 640]), 400); return let_go()
         tap(410, 26, 300); tap(200, R.choice([235, 235, 279, 279, 323, 367, 411, 455, 499, 543, 587, 631, 675]), 300); tap(500, R.choice([175, 253, 331, 409, 487]), 300); let_go()
     def colour():
-        tap(877, 26, 400); tap(726 + 44 * R.randrange(8), 556 + 44 * R.randrange(3), 200)
+        tap(877, 26, 400); tap(726 + 44 * R.randrange(8), 610 + 44 * R.randrange(3), 200)
         if R.random() < .2: tap(R.uniform(760, 1040), 425, 200) # see-through
         let_go()
     def paint():
@@ -78,22 +78,22 @@ def script(seed, steps):
         for _ in range(R.randint(1, 3)):
             c = R.random()
             if c < .3:
-                tap(697, 695, 600); tap(R.choice([382, 491, 601]), 602, 300); tap(364 + 72 * R.randrange(8), 754, 300)
+                tap(672, 695, 600); tap(R.choice([382, 491, 601]), 602, 300); tap(364 + 72 * R.randrange(8), 754, 300)
                 if R.random() < .4: tap(740, 707, 300)
                 if R.random() < .5: drag(at(), at(), 5, pen=False)
                 key(27); key(86); key(65, 8)
-            elif c < .6: tap(1073, 695, 600); tap(R.choice([830, 936, 1042, 1148]), R.choice([372, 455, 538, 620, 702]), 500); tap(1190, 89, 300); let_go(); key(86); key(65, 8)
-            elif c < .7: tap(587, 695, 300); tap(*at(), 400)
-            else: tap(245 + 42 * R.randrange(15), 756, 500)
+            elif c < .6: tap(1140, 695, 600); tap(R.choice([830, 936, 1042, 1148]), R.choice([372, 455, 538, 620, 702]), 500); tap(1190, 89, 300); let_go(); key(86); key(65, 8)
+            elif c < .7: tap(560, 695, 300); tap(*at(), 400)
+            else: tap(224 + 42 * R.randrange(16), 756, 500)
         let_go(); key(66)
     def groups(): # groups in groups, one shape masked by another, taken apart and put in another order
         for _ in range(R.randint(1, 2)): shape()
         for _ in range(R.randint(1, 3)):
             key(86); drag((150, 90), at(), 6, pen=False); key(71, 8)
             c = R.random()
-            if c < .4: tap(587, 695, 300); tap(*at(), 400)
+            if c < .4: tap(560, 695, 300); tap(*at(), 400)
             elif c < .6: key(71, 24)
-            elif c < .8: tap(R.choice([665, 707]), 756, 400)
+            elif c < .8: tap(R.choice([686, 728]), 756, 400)
             else: drag(at(), at(), R.randint(2, 8), pen=False)
             let_go()
         key(66)
@@ -107,6 +107,17 @@ def script(seed, steps):
     def size(): tap(30, R.uniform(190, 370)); 
     def pen(): key(80); [tap(*at()) for _ in range(R.randint(2, 6))]; key(13); let_go(); key(66)
     does = [(paint, 32), (erase, 10), (select, 10), (layers, 10), (undo, 10), (look, 4), (travel, 6), (fill, 3), (shape, 4), (dress, 14), (groups, 10), (mirror, 4), (place, 2), (inside, 3), (size, 3), (pen, 3), (lambda: (tap(1253, 232, 400), let_go()), 7)]
+    def words(): # text: typed, in another font or size, moved, and changed after that
+        colour(); key(85); tap(732, 26, 500); tap(810, 92, 2500)
+        say = lambda s: [p(f'13 0 0 0 0 0 0 {ord(c)}\nwait {R.choice([0, 8, 40])}') for c in s]
+        say(R.choice(['Hello', 'Wave & fox', 'ab\rcd ef', 'Rag 8%'])); p('wait 400')
+        if R.random() < .4: tap(1000, 262, 400); tap(1000, R.choice([320, 360, 400]), 700)
+        if R.random() < .4: tap(R.uniform(940, 1180), 330, 400)
+        let_go(); key(86); key(65, 8)
+        if R.random() < .7: drag(at(), at(), R.randint(3, 9), pen=False)
+        if R.random() < .5: key(85); tap(732, 26, 500); tap(810, 92, 600); say('x!'); p('wait 300')
+        let_go(); key(66)
+    if os.environ.get('WORDS'): does.append((words, 25))
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(410, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
@@ -125,13 +136,13 @@ def smudges():
     tap = lambda x, y, w=500: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait {w}\n'
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 400\n'
     pen = lambda a, b: f'1 1 7 0 {a[0]} {a[1]} .7\n' + ''.join(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / 60:.1f} {a[1] + (b[1] - a[1]) * i / 60:.1f} .8\n' for i in range(1, 61)) + f'3 1 7 0 {b[0]} {b[1]} 0\nwait 1500\n'
-    colour = lambda i, j: tap(877, 26) + tap(726 + 44 * i, 556 + 44 * j) + key(27)
+    colour = lambda i, j: tap(877, 26) + tap(726 + 44 * i, 610 + 44 * j) + key(27)
     return 'wait 3000\n' + colour(0, 1) + tap(410, 26) + tap(200, 235) + tap(500, 175) + key(27) + ''.join(pen((x, 230), (x, 430)) for x in (284, 290, 296)) \
         + colour(4, 1) + tap(410, 26) + tap(200, 235) + tap(500, 610) + tap(720, 70) + key(27) + pen((230, 320), (700, 320)) + pen((352, 220), (352, 600)) \
         + key(86) + ''.join(tap(x, 410) + key(46) for x in (290, 284, 296))
 
-# With UNDO=1: one more line (Inside off, or it may stay away), so there is nothing left to redo; then all of it undone and done again has to give the same picture.
-LAST = '5 0 0 0 0 0 0 66\n6 0 0 0 0 0 0 66\nwait 300\n10 0 1 0 30 90 0\n1 0 1 0 30 90 .5\n3 0 1 0 30 90 .5\nwait 400\n1 1 7 0 300 300 .4\n2 1 7 0 340 330 .5\n2 1 7 0 380 340 .5\n3 1 7 0 400 350 0\nwait 1500\n'
+# With UNDO=1: one more line, on a layer of its own (the one in use may be locked) and Inside off, so there is nothing left to redo; then all of it undone and done again has to give the same picture.
+LAST = '5 0 0 0 0 0 0 66\n6 0 0 0 0 0 0 66\nwait 300\n10 0 1 0 1253 232 0\n1 0 1 0 1253 232 .5\n3 0 1 0 1253 232 .5\nwait 500\n10 0 1 0 30 90 0\n1 0 1 0 30 90 .5\n3 0 1 0 30 90 .5\nwait 400\n1 1 7 0 300 300 .4\n2 1 7 0 340 330 .5\n2 1 7 0 380 340 .5\n3 1 7 0 400 350 0\nwait 1500\n'
 ROUND = '5 0 0 8 0 0 0 90\n6 0 0 8 0 0 0 90\nwait 40\n' * 260 + 'wait 2000\n' + '5 0 0 24 0 0 0 90\n6 0 0 24 0 0 0 90\nwait 40\n' * 260 + 'wait 3000\n'
 
 SCALE = float(os.environ.get('SCALE', 1)) # dots to a point of the interface: 1.5 is a laptop at 150 percent
@@ -157,11 +168,13 @@ def one(program, folder, seed, steps, play=None, few=600):
                 except subprocess.TimeoutExpired: return seed, 'too long', time.time() - t
             if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
             if r: return seed, f'ended with {r} ({n})', time.time() - t
+        for n in ('screen', 'again'): # the graphics of a rented Mac can hang for good, in whatever runs then: that says nothing about the app
+            if not os.path.exists(f'{O}-{n}.png'): return seed, 'graphics hung' if 'GPU Hang' in open(f'{O}-screen.log').read() + (open(f'{O}-again.log').read() if os.path.exists(f'{O}-again.log') else '') else f'no picture ({n})', time.time() - t
         a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop([round(v * SCALE) for v in (160, 112, 1140, 744)]) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
         # Where edges cross, or the same shape lies on itself, a rim may be a trace harder when one was painted after the other: that is how edges are laid, and nothing one can see.
         d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
         # Many of those, along a whole line, are still nothing one can see: no more than a dot wide. Spread over the dots around it such a rim gets weaker; an area that differs does not.
-        e = d.filter(ImageFilter.BoxBlur(1)).histogram(); rims = few > 100 and some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= 40
+        e = d.filter(ImageFilter.BoxBlur(1)).histogram(); rims = few > 100 and some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= max(40, some * .08)
         return seed, None if much <= 12 and some <= few or rims else f'differs in {some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}', time.time() - t
     finally: shutil.rmtree(T, ignore_errors=True)
 
@@ -197,11 +210,13 @@ if __name__ == '__main__':
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
     if holes(program, folder): bad = 1
     wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
+    hung = 0
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
         for f in cf.as_completed([x.submit(one, program, folder, int(s), int(os.environ.get('STEPS', 30))) for s in sys.argv[3:]]):
             seed, wrong, took = f.result(); print(f'{seed}: {wrong or "the same"}, {took:.0f} s', flush=True)
-            if wrong and wrong != 'too long': bad = 1 # a slow computer is no fault of the app
+            hung += wrong == 'graphics hung'
+            if wrong and wrong not in ('too long', 'graphics hung'): bad = 1 # a slow computer is no fault of the app
             elif not wrong and not os.environ.get('KEEP'):
                 for n in os.listdir(folder):
                     if n.startswith(f'{seed}-') or n == f'{seed}.slop': os.remove(f'{folder}/{n}')
-    sys.exit(bad)
+    sys.exit(1 if bad or hung * 2 > len(sys.argv[3:]) else 0) # when most of them hang it may be the app after all

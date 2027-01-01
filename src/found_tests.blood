@@ -405,3 +405,46 @@ test "arrows move what is selected, ten steps with Shift, and held down it is on
         assert a.sel_box().0.dist(b) < 0.001
     }
 }
+test "the dot above a selection turns nothing until it is moved, also on a page that is turned" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h35")
+        a.w = 1280.0
+        a.h = 800.0
+        a.fit_view()
+        a.turn_view(pt(640.0, 400.0), 0.6)
+        found_line(mut a, 100.0)
+        a.tool = .Select
+        a.sel = a.doc.layers[0].items.clone()
+        let b = a.sel_box()
+        let was = a.pool[a.sel[0]].sh.paths[0].a[0].p
+        let top = a.screen(pt((b.0.x + b.1.x) * 0.5, b.0.y))
+        let up = top.sub(a.screen(b.0.mix(b.1, 0.5))).unit()
+        let _ = a.event(Ev { kind: 1, x: top.x + up.x * 34.0, y: top.y + up.y * 34.0, p: 0.5 })
+        assert a.drag == .Turn
+        // Straight away from it. It jumped by as much as the page was turned.
+        let _ = a.event(Ev { kind: 2, x: top.x + up.x * 70.0, y: top.y + up.y * 70.0, p: 0.5 })
+        let _ = a.event(Ev { kind: 3, x: top.x + up.x * 70.0, y: top.y + up.y * 70.0 })
+        assert a.pool[a.sel[0]].sh.paths[0].a[0].p.dist(was) < 0.1
+    }
+}
+test "a flat SVG shows of masked paint, and of paint inside its layer, only what shows on the screen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = found_room("h13")
+        let mask = flat_box(50.0, 50.0, 40.0, 40.0)
+        a.doc.layers[0].items.push(a.alloc(mask))
+        // Half in the mask, and all of it beside it.
+        for x in [70.0f32, 200.0] { a.doc.layers[0].items.push(a.alloc(Shape { area: [[pt(50.0, 50.0), pt(90.0, 50.0), pt(90.0, 90.0), pt(50.0, 90.0)]], ..flat_box(x, 60.0, 60.0, 10.0) })) }
+        let t = a.svg_flat(ExportSet {})
+        assert t.split("<path").len() == 3 && t.contains("90 60C") && !t.contains("130") && !t.contains("260")
+        // Inside the layer: on what was painted before, not where that was rubbed out, nor on what comes later.
+        let b = found_room("h14")
+        b.doc.layers[0].items.push(b.alloc(flat_box(50.0, 50.0, 40.0, 40.0)))
+        b.doc.layers[0].items.push(b.alloc(Shape { paths: [poly_path([pt(0.0, 90.0), pt(200.0, 90.0)])], fill: false, stroke: true, wipe: true, brush: rubber(40.0) }))
+        b.doc.layers[0].items.push(b.alloc(Shape { atop: true, ..flat_box(60.0, 0.0, 10.0, 200.0) }))
+        b.doc.layers[0].items.push(b.alloc(flat_box(50.0, 150.0, 40.0, 40.0)))
+        let u = b.svg_flat(ExportSet {})
+        let v = u.split("<path")
+        assert v.len() == 4 && v[2].contains("60 50") && v[2].contains("70 ") && !v[2].contains("200") && !v[2].contains(" 90")
+    }
+}
+fn flat_box(x: f32, y: f32, w: f32, h: f32) -> Shape { Shape { paths: [poly_path([pt(x, y), pt(x + w, y), pt(x + w, y + h), pt(x, y + h)])], fill: true, stroke: false } }

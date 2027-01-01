@@ -3,8 +3,8 @@
 namespace drawslop
 
 /// Work for the other thread, and what comes back.
-pub enum Job { Write { q: Save }, Keep { q: Save, to: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Library { path: str, data: str } }
-pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Opened { c: Crate } }
+pub enum Job { Write { q: Save }, Keep { q: Save, to: str, dir: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Library { path: str, data: str }, Fonts { dirs: Vec<str> } }
+pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Opened { c: Crate }, Fonts { v: Vec<FontRow> } }
 /// on: a drawing is on its way. all: its strokes, meshes: as triangles, at: how many of them are in place. oven: tips and papers still being made, trays: made and not put down yet.
 /// long: what may take minutes, for a thread that nothing else waits for. libs: brush libraries still being opened.
 /// mine: what the brush in hand asked for and is not here yet. small: the same for the lists of brushes.
@@ -17,9 +17,10 @@ const PLACE_MS: f32 = 3.0
 pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
     match move j {
         .Write { q } => .Wrote { w: write_down(move q) }
-        .Keep { q, to } => {
+        .Keep { q, to, dir } => {
             let k = move q
-            .Kept { ok: keep_file(to, k.text()) }
+            let wall = k.wall
+            .Kept { ok: keep_over(to, dir, wall, k.text()) }
         }
         .Read { path } => {
             let t = drawn_text(path) ?? ""
@@ -40,6 +41,7 @@ pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
             .Cooked { v: move v, px: move px }
         }
         .Library { path, data } => .Opened { c: open_crate(path, data) }
+        .Fonts { dirs } => .Fonts { v: all_fonts(dirs) }
     }
 }
 /// Sends for the drawing in this file. Nothing is on the canvas until it is there.
@@ -92,6 +94,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
             a.arrive.libs -= 1
             a.arrive.crates.push(c.clone())
         }
+        .Fonts { v } => a.fonts_came(v)
     }
 }
 /// Puts down what is ready, for about `ms` milliseconds.

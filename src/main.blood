@@ -509,7 +509,7 @@ priv fn hold(mut a: App) {
     if a.now - a.ink.still < 520.0 || a.ink.pts.len() < 8 { return }
     if quick_shape(a.held_line(), a.px() * a.dpi) is .Some(q) { a.snap_to(q) }
 }
-priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     if Host.open() == 0 { return }
     let a = App {}
     a.presets = presets()
@@ -555,6 +555,7 @@ priv fn run() needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     if (try std.sys.Fs.exists("${a.data}/autosave.slop")).ok() ?? false { a.send_for("${a.data}/autosave.slop") }
     a.mishap_read()
     a.errand_read()
+    a.text_.dirs = font_dirs(a.data)
     a.scribe.there = true
     let out: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let slow: std.sync.Channel<Job> = std.sync.Channel.new(0)
@@ -700,7 +701,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         a.merge_step()
         if a.typing != a.typed {
             a.typed = a.typing
-            Host.typing(if a.typing { if a.naming.what > 0 { 2 } else { 1 } } else { 0 })
+            Host.typing(if a.typing { if a.naming.what > 0 || a.form.field >= F_HEX { 2 } else { 1 } } else { 0 })
         }
         a.open_sent()
         a.newer_step()
