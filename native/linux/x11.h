@@ -15,7 +15,8 @@
     F(XGetWindowProperty) F(XSetClassHint) F(XSetWMNormalHints) F(XStoreName) F(XSendEvent) F(XFlush) F(XPending) F(XNextEvent) F(XFilterEvent) F(XFree) \
     F(XCreateFontCursor) F(XCreatePixmapCursor) F(XCreateBitmapFromData) F(XFreePixmap) F(XDefineCursor) F(XResourceManagerString) F(XQueryExtension) \
     F(XGetEventData) F(XFreeEventData) F(XSetErrorHandler) F(XSetIOErrorHandler) F(XOpenIM) F(XCloseIM) F(XCreateIC) F(XDestroyIC) F(XSetICFocus) F(XUnsetICFocus) F(XGetIMValues) \
-    F(Xutf8LookupString) F(XSetLocaleModifiers) F(XkbSetDetectableAutoRepeat) F(XkbGetAutoRepeatRate) F(XkbLookupKeySym) F(XkbKeycodeToKeysym) F(XkbKeysymToModifiers) F(XCreateColormap)
+    F(Xutf8LookupString) F(XSetLocaleModifiers) F(XkbSetDetectableAutoRepeat) F(XkbGetAutoRepeatRate) F(XkbLookupKeySym) F(XkbKeycodeToKeysym) F(XkbKeysymToModifiers) F(XCreateColormap) \
+    F(XGetSelectionOwner) F(XSetSelectionOwner) F(XConvertSelection) F(XCheckTypedWindowEvent) F(XDeleteProperty) F(XMaxRequestSize) F(XExtendedMaxRequestSize)
 #define XI_ALL(F) F(XIQueryVersion) F(XISelectEvents) F(XIQueryDevice) F(XIFreeDeviceInfo)
 #define X_KEEP(n) __typeof__(&n) n;
 
@@ -366,6 +367,8 @@ static void x_full_now(void) {
     for (unsigned long i = 0; v && form == 32 && i < n; i++) if (((Atom *)v)[i] == g_x.full) g_wl.fullscreen = 1;
     if (v) g_x.f.XFree(v);
 }
+static void clip_x_asked(XSelectionRequestEvent *q);
+static void clip_drop(void);
 static void x_event(XEvent *e) {
     if (e->type == GenericEvent) {
         if (e->xcookie.extension == g_x.op && g_x.f.XGetEventData(g_x.d, &e->xcookie)) { x_input(&e->xcookie); g_x.f.XFreeEventData(g_x.d, &e->xcookie); }
@@ -385,6 +388,8 @@ static void x_event(XEvent *e) {
             g_wl.logical_h = (float)e->xconfigure.height / g_wl.scale;
             update_phys_dims();
             break;
+        case SelectionRequest: clip_x_asked(&e->xselectionrequest); break;
+        case SelectionClear: clip_drop(); break;
         case PropertyNotify: if (e->xproperty.atom == g_x.state) x_full_now(); break;
         case ClientMessage:
             if (e->xclient.message_type != g_x.protocols) break;

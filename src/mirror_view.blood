@@ -1,0 +1,46 @@
+/// The drawing seen in a mirror: artists look at it that way to find what is crooked. Only the view is turned over, left to right on the screen, so
+/// everything goes on working in it and lands where the pen is. Nothing of it is in the drawing, in its file, in an export or in the steps to undo.
+/// view(), world() and on_page() know about it; who works out a direction or an angle on the screen by himself has to ask `flipped`.
+namespace drawslop
+
+/// Turns the view over, around the middle of what the bars leave free: what is there stays there, and a page that fits goes on fitting.
+pub fn App.mirror_view(mut a: App) {
+    // Under a line that is being drawn the page stays as it is.
+    if a.drag != .None && a.drag != .Ui { return }
+    let m = Mat.scale_at(a.middle(), -1.0, 1.0)
+    a.flipped = !a.flipped
+    a.pan = m.apply(a.pan)
+    // What leaned to the right leans to the left now.
+    a.rot = 0.0 - a.rot
+    a.rot_free = a.rot
+    a.was_pan = a.pan
+    a.was_rot = a.rot
+    a.was_zoom = a.zoom
+    a.keep_view = KeptView {}
+    a.hold = Hold {}
+    a.pick_ok = false
+    a.loose = true
+    a.view_new = true
+    a.nav_new = true
+    a.frames = 3
+}
+/// Says so as long as it is on, and a tap ends it. Left of the middle, below where messages come.
+pub fn App.mirror_sign(mut a: App) {
+    if !a.flipped { return }
+    let d = a.dpi
+    let s = "Mirrored view"
+    let w = a.text_w(1, s) + 46.0 * d
+    let h = 34.0 * d
+    let x = 62.0 * d
+    // In a narrow window the note about what is out of sight needs that row.
+    let y = a.top() + (if a.w < 900.0 * d { 106.0 } else { 58.0 }) * d
+    let c = a.theme().on
+    a.zone(x, y, w, h)
+    a.shadow(x, y, w, h, h * 0.5)
+    let hit = a.tap(958, x, y, w, h)
+    a.reads(958, s)
+    a.box(x, y, w, h, h * 0.5, if a.over(x, y, w, h) { c.mix(rgb(0xffffff), 0.14) } else { c })
+    a.text(1, x + 15.0 * d, y + h * 0.5, s, rgb(0xffffff))
+    a.icon(I_CLOSE, x + w - 18.0 * d, y + h * 0.5, 14.0 * d, rgb(0xffffff))
+    if hit { a.mirror_view() }
+}

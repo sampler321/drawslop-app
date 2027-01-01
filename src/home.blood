@@ -6,15 +6,17 @@ pub struct Card { name: str = "", at: i64 = 0, seen: i64 = 0 }
 /// A preview that the graphics card holds: which one, and its size.
 /// coming: it is still being read.
 pub struct Held { key: str = "", used: u64 = 0, w: f32 = 0.0, h: f32 = 0.0, coming: bool = false }
-/// asks: 0 nothing, 1 whether to delete, 2 for a name, 3 for the size of a new drawing. of: the drawing that is about. menu: the one whose small menu is open.
+/// asks: 0 nothing, 1 whether to delete, 2 for a name, 3 for the size of a new drawing. of: the drawing that is about. menu: the one whose small menu is open. old: the drawing whose earlier versions are shown.
 /// size: the size last chosen for a new drawing. dead: drawings no preview could be made of.
 pub struct Home {
     on: bool = false, bin: bool = false, cards: Vec<Card> = [], ties: Ties = Ties {}, menu: str = "", menu_at: P = P {}, asks: u64 = 0, of: str = "", done: bool = false
-    held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], first: u64 = 0, size: Form = Form { w: "2400", h: "1600" }
+    held: Vec<Held> = [], turn: u64 = 0, until: f32 = 0.0, dead: Vec<str> = [], old: str = "", first: u64 = 0, size: Form = Form { w: "2400", h: "1600" }
 }
 const HOME_SCROLL: u64 = 5
 const HOME_SHEET: u64 = 6
 const HELD_MOST: u64 = 40
+/// A clock that goes back.
+const I_EARLY: str = "M4 12A8 8 0 1 0 6.5 6.2L4 8.6M4 4V8.6H8.6M12 8V12.4L15 14.2"
 pub const I_MORE: str = "M5 11.4A0.6 0.6 0 1 0 5 12.6A0.6 0.6 0 1 0 5 11.4M12 11.4A0.6 0.6 0 1 0 12 12.6A0.6 0.6 0 1 0 12 11.4M19 11.4A0.6 0.6 0 1 0 19 12.6A0.6 0.6 0 1 0 19 11.4"
 
 pub fn App.go_home(mut a: App) needs { Host, std.sys.Fs } {
@@ -28,6 +30,7 @@ pub fn App.go_home(mut a: App) needs { Host, std.sys.Fs } {
     a.aside_soon()
     a.home.on = true
     a.home.bin = false
+    a.home.old = ""
     a.home.menu = ""
     a.home.asks = 0
     a.home.dead.clear()
@@ -53,6 +56,14 @@ pub fn App.leave_home(mut a: App) needs { Host } {
 }
 /// Reads which drawings there are, the newest first.
 pub fn App.list_cards(mut a: App) needs { std.sys.Fs } {
+    if !a.home.old.is_empty() {
+        let dir = a.early_dir(a.home.old, false)
+        let v = early_in(dir)
+        v.reverse()
+        a.home.cards = v.map { q => Card { name: "${q.at}", at: q.at, seen: written("$dir/${q.at}.png") } }
+        a.frames = 3
+        return
+    }
     let bin = a.home.bin
     let v: Vec<Card> = []
     for n in a.names_in(bin) { v.push(Card { name: n.clone(), at: written(a.file_of(n, bin)), seen: written(a.preview_of(n, bin)) }) }
@@ -133,7 +144,7 @@ pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
             } else { if a.home.asks > 0 || !a.home.menu.is_empty() {
                 a.home.asks = 0
                 a.home.menu = ""
-            } else { if a.home.bin { a.show_bin(false) } else { a.leave_home() } } }
+            } else { if a.home.bin || !a.home.old.is_empty() { a.show_bin(false) } else { a.leave_home() } } }
         }
         13 => return a.type_form(e.key)
         8 => {
@@ -149,16 +160,20 @@ pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
 }
 fn App.show_bin(mut a: App, bin: bool) needs { std.sys.Fs } {
     a.home.bin = bin
+    a.home.old = ""
     a.home.menu = ""
     a.scroll[HOME_SCROLL] = 0.0
     a.list_cards()
 }
 
 // ---- Previews
+/// The file and the preview of what a card stands for.
+fn App.card_file(a: App, name: str) -> str { if a.home.old.is_empty() { a.file_of(name, a.home.bin) } else { "${a.early_dir(a.home.old, false)}/$name.slop" } }
+fn App.card_seen(a: App, name: str) -> str { if a.home.old.is_empty() { a.preview_of(name, a.home.bin) } else { "${a.early_dir(a.home.old, false)}/$name.png" } }
 /// The number a preview has on the graphics card. A few are fetched per frame; until then there is none.
 fn App.held_at(mut a: App, c: Card, mut room: u64) -> Option<u64> needs { Host } {
     if c.seen == 0 { return .None }
-    let key = "${a.home.bin}/${c.seen}/${c.name}"
+    let key = "${a.home.bin}/${a.home.old}/${c.seen}/${c.name}"
     let old = a.home.held.len()
     for i in 0..a.home.held.len() {
         if a.home.held[i].key == key {
@@ -184,7 +199,7 @@ fn App.held_at(mut a: App, c: Card, mut room: u64) -> Option<u64> needs { Host }
 }
 /// Asks for a preview. It is read on another thread, and shows in the frame after it came.
 fn App.fetch(mut a: App, i: u64, c: Card) needs { Host } {
-    let z = Host.pic(i.to_u32() + 65536, a.preview_of(c.name, a.home.bin))
+    let z = Host.pic(i.to_u32() + 65536, a.card_seen(c.name))
     let n = if z > 0 { z.to_u32() } else { 0 }
     a.home.held[i].coming = z < 0
     a.home.held[i].w = (n >> 16).to_f32()
@@ -193,7 +208,7 @@ fn App.fetch(mut a: App, i: u64, c: Card) needs { Host } {
 }
 /// The preview of the drawing on the canvas is made when it is put aside, and comes a moment later.
 fn App.await_new(mut a: App) needs { std.sys.Fs } {
-    if a.home.bin || a.now > a.home.until { return }
+    if a.home.bin || !a.home.old.is_empty() || a.now > a.home.until { return }
     for i in 0..a.home.cards.len() { if a.home.cards[i].name == a.kept_as {
         if a.home.cards[i].seen >= a.home.cards[i].at { return }
         // What it looked like before is not shown meanwhile.
@@ -206,7 +221,8 @@ fn App.await_new(mut a: App) needs { std.sys.Fs } {
 }
 /// Makes the preview of the next drawing that lacks one: put here by hand, or from before there were previews.
 pub fn App.peek_next(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
-    let bin = a.home.bin
+    // What is deleted or from before no longer changes: any preview of it is the right one.
+    let bin = a.home.bin || !a.home.old.is_empty()
     let n = a.home.cards.len()
     for k in 0..n {
         // From the first one in sight on, then those above it.
@@ -215,14 +231,14 @@ pub fn App.peek_next(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         if a.home.dead.contains(c.name) || c.seen > 0 && (bin || c.seen >= c.at) { continue }
         let name = c.name.clone()
         // One that was on its way may have come.
-        let at = written(a.preview_of(name, bin))
+        let at = written(a.card_seen(name))
         if at > c.seen && (bin || at >= c.at) {
             a.home.cards[i].seen = at
             a.frames = 3
             return
         }
-        if !a.peek(a.file_of(name, bin), a.preview_of(name, bin)) { a.home.dead.push(name.clone()) }
-        a.home.cards[i].seen = written(a.preview_of(name, bin))
+        if !a.peek(a.card_file(name), a.card_seen(name)) { a.home.dead.push(name.clone()) }
+        a.home.cards[i].seen = written(a.card_seen(name))
         if a.home.cards[i].seen == 0 { a.home.dead.push(name.clone()) }
         a.frames = 3
         a.busy_at = a.now - 500.0
@@ -305,13 +321,14 @@ pub fn App.home_screen(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.box(0.0, top - 1.0, a.w, 1.0, 0.0, t.line)
     let y = top * 0.5
     if a.tap(1800, 0.0, 0.0, a.w, top) {}
-    if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, 44.0 * d, false, true) { if a.home.bin { return a.show_bin(false) } else { return a.leave_home() } }
+    if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, 44.0 * d, false, true) { if a.home.bin || !a.home.old.is_empty() { return a.show_bin(false) } else { return a.leave_home() } }
     // In a narrow window the buttons say less, and in a very narrow one the title makes room for them.
-    let title = if a.home.bin { "Recently deleted" } else { "Your drawings" }
+    let inner = a.home.bin || !a.home.old.is_empty()
+    let title = if a.home.bin { "Recently deleted" } else { if inner { a.fitted(2, "Earlier versions of ${a.home.old}", a.w - 90.0 * d) } else { "Your drawings" } }
     let small = !home_fits(a.w / d, a.text_w(2, title) / d, HOME_BAR)
     let bar = if small { HOME_BAR_SMALL } else { HOME_BAR }
-    if a.home.bin || home_fits(a.w / d, a.text_w(2, title) / d, bar) { a.text(2, 62.0 * d, y, title, t.ink) }
-    if !a.home.bin {
+    if inner || home_fits(a.w / d, a.text_w(2, title) / d, bar) { a.text(2, 62.0 * d, y, title, t.ink) }
+    if !inner {
         let bh = 44.0 * d
         let x = a.w - 16.0 * d
         x -= bar[0] * d
@@ -365,8 +382,8 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
     let n = a.home.cards.len()
     let c = cols.to_u64()
     if n == 0 {
-        a.text_mid(2, a.w * 0.5, a.h * 0.42, if bin { "Nothing here" } else { "No drawings yet" }, t.ink)
-        a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, if bin { "Deleted drawings stay here for 30 days." } else { "Tap New drawing to begin." }, t.dim)
+        a.text_mid(2, a.w * 0.5, a.h * 0.42, if !a.home.old.is_empty() { "No earlier versions yet" } else { if bin { "Nothing here" } else { "No drawings yet" } }, t.ink)
+        a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, if !a.home.old.is_empty() { "They come by themselves while you work on it." } else { if bin { "Deleted drawings stay here for 30 days." } else { "Tap New drawing to begin." } }, t.dim)
         return
     }
     let all = ((n + c - 1) / c).to_f32() * ch + 40.0 * d
@@ -381,7 +398,8 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
         if y > a.h || y + ch < top { continue }
         if i < a.home.first { a.home.first = i }
         let name = a.home.cards[i].name.clone()
-        let now = !bin && name == a.kept_as
+        let old = !a.home.old.is_empty()
+        let now = !bin && !old && name == a.kept_as
         let q = Card { name: name.clone(), at: a.home.cards[i].at, seen: a.home.cards[i].seen }
         let inner = 10.0 * d
         a.box(x, y, cw, ph, 12.0 * d, if a.over(x, y, cw, ph) && !a.scrolling { t.panel.mix(t.ink, 0.06) } else { t.panel })
@@ -397,12 +415,16 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
         if !shown { a.text_mid(3, x + cw * 0.5, y + ph * 0.5, if a.home.dead.contains(name) { "No preview" } else { "..." }, t.dim) }
         let hit = a.tap(6000 + i * 2, x, y, cw, ph)
         let tw = cw - 48.0 * d
-        a.text(1, x + 4.0 * d, y + ph + 17.0 * d, a.fitted(1, name, tw), t.ink)
+        a.text(1, x + 4.0 * d, y + ph + 17.0 * d, if old { when_words(q.at, a.wall, a.zone) } else { a.fitted(1, name, tw) }, t.ink)
         let left = a.days_left(a.home.ties, name)
-        let note = if bin { if left == 1 { "1 day left" } else { "$left days left" } } else { if now { "Open now" } else { when_words(q.at, a.wall, a.zone) } }
+        let note = if old { "Opens as a copy" } else { if bin { if left == 1 { "1 day left" } else { "$left days left" } } else { if now { "Open now" } else { when_words(q.at, a.wall, a.zone) } } }
         a.text(3, x + 4.0 * d, y + ph + 35.0 * d, note, if now { t.on } else { t.dim })
         if bin {
             if a.btn(6001 + i * 2, x + cw - 84.0 * d, y + ph + 5.0 * d, 84.0 * d, 44.0 * d, "Put back", false) { back = .Some(i) }
+            continue
+        }
+        if old {
+            if hit { open = .Some(i) }
             continue
         }
         if a.icon_btn(6001 + i * 2, I_MORE, x + cw - 20.0 * d, y + ph + 26.0 * d, 44.0 * d, a.home.menu == name, true) {
@@ -422,16 +444,17 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
             return
         }
         let name = a.home.cards[i].name.clone()
+        if !a.home.old.is_empty() { return a.open_early(name) }
         if name != a.kept_as { a.open_past(name) }
         // When it could not be opened, the home screen stays and says why.
         if name == a.kept_as { a.leave_home() } else { a.list_cards() }
     }
 }
-/// Rename, Duplicate, Delete: under the three dots of a drawing.
+/// Rename, Duplicate, Earlier versions, Delete: under the three dots of a drawing.
 fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
     let d = a.dpi
-    let w = 190.0 * d
-    let h = 148.0 * d
+    let w = 210.0 * d
+    let h = 192.0 * d
     let x = clampf(a.home.menu_at.x - w, 8.0 * d, a.w - w - 8.0 * d)
     let y = if a.home.menu_at.y + h > a.h - 8.0 * d { a.home.menu_at.y - h - 48.0 * d } else { a.home.menu_at.y }
     let name = a.home.menu.clone()
@@ -442,11 +465,11 @@ fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
         return
     }
     a.panel(x, y, w, h)
-    let words: [str; 3] = ["Rename", "Duplicate", "Delete"]
-    let icons: [str; 3] = [I_PEN, I_COPY, I_TRASH]
-    for i in 0..3u64 {
+    let words: [str; 4] = ["Rename", "Duplicate", "Earlier versions", "Delete"]
+    let icons: [str; 4] = [I_PEN, I_COPY, I_EARLY, I_TRASH]
+    for i in 0..4u64 {
         let ry = y + 8.0 * d + i.to_f32() * 44.0 * d
-        let c = if i == 2 { rgb(0xf2614a) } else { a.theme().ink }
+        let c = if i == 3 { rgb(0xf2614a) } else { a.theme().ink }
         if a.over(x, ry, w, 44.0 * d) { a.box(x + 6.0 * d, ry, w - 12.0 * d, 44.0 * d, 8.0 * d, a.theme().field) }
         a.icon(icons[i], x + 28.0 * d, ry + 22.0 * d, 18.0 * d, c)
         a.text(0, x + 50.0 * d, ry + 22.0 * d, words[i], c)
@@ -466,6 +489,7 @@ fn App.card_menu(mut a: App) needs { Host, std.sys.Fs } {
                 if !to.is_empty() { a.say("Copied as $to") }
                 a.list_cards()
             }
+            2 => a.show_early(name)
             _ => a.home.asks = 1
         }
         return

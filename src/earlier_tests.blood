@@ -1,0 +1,100 @@
+namespace drawslop
+
+const MIN_NS: i64 = 60000000000
+fn earlies(a: App, name: str) -> u64 needs { std.sys.Fs } { early_in(a.early_dir(name, false)).len() }
+/// How many strokes the one from then has.
+fn early_strokes(a: App, name: str, i: u64) -> u64 needs { std.sys.Fs, std.tasks.Tasks } {
+    let dir = a.early_dir(name, false)
+    let .Some(f) = read_doc(drawn_text("$dir/${early_in(dir)[i].file}") ?? "") else { return 99 }
+    f.shapes.len()
+}
+
+test "of earlier versions fewer stay the older they are, and the newest and the first always do" {
+    let now = 1000 * DAY_NS
+    // One every minute for three hours.
+    let v: Vec<Early> = []
+    for i in 0..181i64 { v.push(Early { at: now - (180 - i) * MIN_NS, put: now - (180 - i) * MIN_NS, len: 10 }) }
+    let out = early_out(v, now)
+    let left: Vec<i64> = []
+    for i in 0..v.len() { if !out[i] { left.push((now - v[i].at) / MIN_NS) } }
+    assert left[0] == 180 && left[left.len() - 1] == 0
+    assert left.len() >= 8 && left.len() <= 11
+    // Doing it again takes no more away.
+    v.retain { q => left.contains((now - q.at) / MIN_NS) }
+    for q in early_out(v, now) { assert !q }
+    // A drawing from long ago that was touched today: what it was like is there, and goes after 30 days.
+    let w: Vec<Early> = [Early { at: now - 400 * DAY_NS, put: now, len: 10 }]
+    assert !early_out(w, now)[0] && !early_out(w, now + 29 * DAY_NS)[0] && early_out(w, now + 31 * DAY_NS)[0]
+}
+test "heavy earlier versions make room, but three always stay" {
+    let now = 1000 * DAY_NS
+    let v: Vec<Early> = []
+    for i in 0..6i64 { v.push(Early { at: now - (6 - i) * DAY_NS, put: now, len: 90000000 }) }
+    assert early_out(v, now) == [true, true, true, false, false, false]
+}
+test "what a drawing was like before it was worked on again can be opened, beside what it is now" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("earlier")
+        daub(mut a, 20.0)
+        assert a.set_aside() && earlies(a, "Drawing 1") == 0
+        daub(mut a, 40.0)
+        daub(mut a, 60.0)
+        // The clock of the disk names it, the one of the app is as it is.
+        a.wall = written(a.file_of("Drawing 1", false)) + MIN_NS
+        assert a.set_aside() && earlies(a, "Drawing 1") == 1 && early_strokes(a, "Drawing 1", 0) == 1
+        // Nothing changed: no version.
+        assert a.set_aside() && earlies(a, "Drawing 1") == 1
+        // It goes along with the name, to the bin and back.
+        assert a.rename_past("Drawing 1", "Flower") == "Flower" && earlies(a, "Flower") == 1 && earlies(a, "Drawing 1") == 0
+        assert a.bin_past("Flower") && earlies(a, "Flower") == 0 && a.unbin_past("Flower") == "Flower" && earlies(a, "Flower") == 1
+        a.home.on = true
+        a.show_early("Flower")
+        assert a.home.cards.len() == 1
+        a.open_early(a.home.cards[0].name.clone())
+        assert a.kept_as == "Flower earlier" && strokes(a) == 1 && !a.home.on
+        a.open_past("Flower")
+        assert strokes(a) == 3
+        // Gone for good with the drawing.
+        assert a.bin_past("Flower")
+        a.empty_bin()
+        a.wall += 31 * DAY_NS
+        a.empty_bin()
+        assert !there(a.early_dir("Flower", true))
+    }
+}
+test "while somebody draws on, a version is left every ten minutes, also of a drawing with no name yet" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("earlier-on")
+        a.scribe.there = true
+        for i in 0..25u64 {
+            daub(mut a, 10.0 + i.to_f32())
+            a.autosave_soon()
+            let .Some(q) = std.mem.replace(mut a.scribe.post, .None) else { assert false; return }
+            a.written_down(write_down(move q))
+            a.wall += MIN_NS
+        }
+        assert earlies(a, "") == 2 && early_strokes(a, "", 0) == 11 && early_strokes(a, "", 1) == 21
+        // They get its name as soon as it has one.
+        assert a.set_aside() && a.kept_as == "Drawing 1" && earlies(a, "") == 0 && earlies(a, "Drawing 1") == 2
+        // Without changes none is left.
+        a.wall += 20 * MIN_NS
+        a.autosave_soon()
+        assert a.scribe.post is .Some(q) && q.also.is_empty()
+    }
+}
+test "with other capitals, or when something is in the way, no earlier version is lost" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("earlier-capitals")
+        daub(mut a, 20.0)
+        assert a.set_aside()
+        daub(mut a, 40.0)
+        a.wall = written(a.file_of("Drawing 1", false)) + MIN_NS
+        assert a.set_aside() && earlies(a, "Drawing 1") == 1
+        assert a.rename_past("Drawing 1", "drawing 1") == "drawing 1" && earlies(a, "drawing 1") == 1
+        // Something of that name that can not be replaced.
+        let v = early_in(a.early_dir("drawing 1", false))
+        let _ = try std.sys.Fs.make_dir_all("${a.early_dir("Other", false)}/${v[0].file}/x")
+        move_early(a.early_dir("drawing 1", false), a.early_dir("Other", false))
+        assert earlies(a, "drawing 1") == 1
+    }
+}

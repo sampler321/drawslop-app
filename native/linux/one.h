@@ -17,7 +17,7 @@ static std::deque<std::string> asked; // files to open, in the order they came
 static std::string home;              // the folder of the app, as ds_datadir spells it
 
 static bool linuxKnown(const std::string &p) {
-  for (const char *x : {"slop", "svg", "ai", "abr", "slopbrush", "png", "jpg", "jpeg", "bmp"}) if (linuxEndsWithCI(p, x)) return true;
+  for (const char *x : {"slop", "svg", "ai", "abr", "slopbrush", "png", "jpg", "jpeg", "bmp", "ttf", "otf", "ttc"}) if (linuxEndsWithCI(p, x)) return true;
   return false;
 }
 static std::string linuxReal(const std::string &p) {
