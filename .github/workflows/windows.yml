@@ -2,9 +2,10 @@ name: Windows
 # Builds the Windows version, draws with it, and installs and removes it. A tag win-v… also puts the installer in a release of that name.
 on:
   push:
-    branches: [main, win-release]
-    tags: ["win-v*"]
-  pull_request:
+    branches: ["nat/**"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -97,17 +98,3 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with: { name: robots, path: robots }
-  release:
-    if: startsWith(github.ref, 'refs/tags/win-v')
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { path: in }
-      - run: |
-          V=${GITHUB_REF_NAME#win-v}
-          mkdir out; find in -name Drawslop-Setup.exe -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" out/* --draft --title "Drawslop $V for Windows (experimental)" --notes "See the page of this release."
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }

@@ -2,9 +2,10 @@ name: iPad
 # Builds the iPad version and draws with it in a simulator. A tag ipad-v… also puts Drawslop.ipa, not signed (SideStore does that on the iPad), in a release of that name.
 on:
   push:
-    branches: [main, ipad-release]
-    tags: ["ipad-v*"]
-  pull_request:
+    branches: ["nat/**"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -32,17 +33,3 @@ jobs:
           path: |
             target/ios/Drawslop.ipa
             target/ios-sim/smoke/*
-  release:
-    if: startsWith(github.ref, 'refs/tags/ipad-v')
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { path: in }
-      - run: |
-          V=${GITHUB_REF_NAME#ipad-v}
-          mkdir out; find in -name Drawslop.ipa -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" out/* --draft --title "Drawslop $V for iPad (experimental)" --notes "See the page of this release."
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
