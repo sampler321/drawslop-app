@@ -8,6 +8,7 @@
 static bool lines(const DsDraw&x){return x.kind<4||x.kind==6;}
 /// Where the group ends that begins at q; the same that plain() takes together.
 static size_t groupEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;const uint32_t how=d[q].more&3;const bool zap=clears(d,q,k);while(e<k&&lines(d[e])&&(d[e].more&3)==how&&clears(d,e,k)==zap)e++;return e;}
+#include "printed.h"
 /// Where the strokes end that share a mask with q.
 static size_t maskEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;while(e<k&&d[e].kind!=8&&(d[e].more&2))e++;return e;}
 static float costAll(const DsDraw*d,size_t q,size_t e,const float*m,const Set&s){float c=0;for(;q<e;q++)c+=costOf(d[q],m,s);return c;}
@@ -49,6 +50,8 @@ static bool onwards(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size
  auto ground=[&]{if(s.jobAt>0||s.part||s.jobCell||s.band||s.in)return;id<MTLRenderCommandEncoder>e=onto(s.back,false);[e endEncoding];};
  if((s.band||s.in)&&!holds(s,d,a+s.heldAt,k))drop(s);
  while(left>0&&a+s.jobAt<k){size_t q=a+s.jobAt;
+  // Came while the row it belongs to was being painted: that is done once more where they cross.
+  if(!s.band&&!s.in&&s.jobAt&&crossed(d,a,q,k))for(size_t i=q,e=groupEnd(d,q,k);i<e;i++)if(printed(d[i])){Item n=item(d,i);n.id=~n.id;s.lost.push_back(n);}
   if(s.band){ground();if(strip(s,c,m,d,q,a+s.bandEnd,left)){s.band=0;painted(s,d,a,a+s.bandEnd);}else continue;}
   else if(!s.in&&d[q].kind==GROUND){size_t z=std::min(k,q+1+(size_t)d[q].count);ground();
    // Light strokes that mix with what is under them: as many as go on one sheet, in one go.
