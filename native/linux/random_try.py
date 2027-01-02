@@ -3,7 +3,7 @@
 the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
 seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part; DEEP=1: after every step the page is compared with the same painted from nothing. KIND=wet, erase, rub, pick, change, tablet, files or layers: mostly live watercolour and oil, erasers of every kind with every brush (rub: on a page that stays full), what is selected and then moved, resized or recoloured (change: by its grips, on blended layers, zoomed meanwhile), what a tablet does in the middle of a stroke (another size, turned, the pen taken away, save now), saving, opening, bringing in and sending out, or clipping, masks, folders and one layer alone. BRUSHES=FILE.abr brings those in first and
 paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
-import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
+import concurrent.futures as cf, json, math, os, random, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageFilter
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g"><stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#33e"/></linearGradient></defs><path d="M20 20h90v60h-90z" fill="url(#g)"/><circle cx="130" cy="120" r="45" fill="#2a7" fill-opacity=".6"/><path d="M10 190C60 90 120 250 190 110" fill="none" stroke="#111" stroke-width="7"/></svg>'
 
@@ -275,7 +275,7 @@ def show(picture): # the whole page, with nothing over it
     studio = tap(387, 26) + tap(661, 93) + tap(1253, 128) + shut # Brush Studio stays through that: its button in the list of brushes always opens it, the one on the right shuts it
     mirror = tap(1253, 174) + tap(968, 148) + shut # the line of a mirror is not kept with the drawing
     rest = f'99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\n' # all layers back, when one was shown alone: that is not kept either
-    return key(27) * 3 + rest + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
+    return key(27) * 3 + rest + shut + studio + mirror + key(66) + rest + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
 
 def smudges():
     """A coloured line, a smudge over it, a second smudge over the first but clear of the line. Then the line goes, and its colour with it, out of both: the second once kept it."""
@@ -455,6 +455,24 @@ def ran(program, folder):
     bad = [f'brush {v}: {w}' for v in range(2, 6) if (w := unlike(f'{F}{v}-a.png', f'{F}{v}-b.png'))]
     print('\n'.join(bad) if bad else 'water that runs under new strokes: right', flush=True); return bool(bad)
 
+def hiding():
+    """A few strokes, and over them two layers, the upper one clipped to the lower; that lower one is hidden, and seen all the same while the upper one is shown alone, from close by; then all are back, and the whole page with them, in one go. Nothing may be left of it."""
+    press = lambda n, w=100: [f'99 0 0 0 0 0 0 {ROBOT + n}', f'wait {w}']; o = press(9); lay = lambda k, more, w=100: press(LAYER + 24 * more + k, w)
+    def pen(a, b, n=12): return [f'10 0 1 0 {a[0]} {a[1]} 0', f'1 1 7 0 {a[0]} {a[1]} .6'] + [f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n:.1f} .7' for i in range(1, n + 1)] + [f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 60']
+    for v in range(4):
+        o += press(5, 300) + press(7, 300) + press(HAND + 8 * (v * 23 + 2), 200) + pen((200, 120), (420, 200)) + pen((900, 650), (1080, 690)) + lay(0, 0) + press(HAND + 8 * (v * 23 + 2), 200)
+        for i in range(9): o += pen((250 + i * 80, 130), (330 + i * 70, 690))
+        o += lay(0, 1) + press(HAND + 8 * (v * 31 + 4), 100)
+        for i in range(9): o += pen((220, 130 + i * 60), (1060, 160 + i * 60))
+        o += lay(11, 2, 1500) + press(7, 300) + lay(5, 1, 300) + press(HAND + 16 + 5, 300) + lay(19, 3, 4000) + press(1, 5000) + [f'snap {v}-a', 'anew 500', 'wait 300'] + press(1, 4000) + [f'snap {v}-b']
+    return o
+def hidden(program, folder):
+    T = tempfile.mkdtemp(); os.mkdir(T + '/d'); F = folder + '/hidden-'
+    with open(T + '/s', 'w') as f: f.write('wait 3000\n' + '\n'.join(f'snap {F}{l[5:]}.png' if l.startswith('snap ') else l for l in hiding()) + '\nwait 500\n')
+    env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800', DS_SCRIPT=T + '/s', DS_SPEED='15000'); subprocess.run([program], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300); shutil.rmtree(T, ignore_errors=True)
+    bad = [f'brush {v}: {w}' for v in range(4) if (w := unlike(f'{F}{v}-a.png', f'{F}{v}-b.png'))]
+    print('\n'.join(bad) if bad else 'a layer hidden on the way: right', flush=True); return bool(bad)
+
 MODES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
 def mixed(b, s, m):
     """What colour s on colour b gives in blend mode m (src/blends.blood), worked out by itself: the same formulas as blendf() in native/shaders.hlsl.h."""
@@ -589,22 +607,22 @@ def sent(program, folder, seed, steps):
         with open(f'{O}-{name}.log', 'w') as log: return subprocess.run([program, *more], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 600))).returncode
     try:
         with open(T + '/place.svg', 'w') as f: f.write(SVG)
-        r = play('screen', script(seed, steps) + show(f'{O}-screen.png') + c(KEEP + seed, 500) + ''.join(c(k, 20) for k in range(10, 17)) + 'wait 250000\n')
+        r = play('screen', script(seed, steps) + show(f'{O}-screen.png') + c(KEEP + seed, 500) + ''.join(c(k, 20) for k in range(10, 18)) + 'wait 250000\n')
         if r: return [f'ended with {r}']
         out += ['WRONG' + l.split('WRONG', 1)[1][:200].strip() for l in open(f'{O}-screen.log', errors='replace') if 'WRONG' in l]
         for n in os.listdir(K):
-            if n != 'all': shutil.copy(f'{K}/{n}', f'{O}-export.{n.split(".")[-1]}')
+            if n != 'all': shutil.copy(f'{K}/{n}', f'{O}-export.{n.split("-export.")[1]}')
         if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
-        X = lambda e: f'{O}-export.{e}'; gone = [e for e in ('png', 'jpg', 'svg', 'pdf', 'ai', 'slop', 'psd') if not os.path.exists(X(e))]
+        X = lambda e: f'{O}-export.{e}'; gone = [e for e in ('png', 'jpg', 'svg', 'pdf', 'ai', 'look.ai', 'slop', 'psd') if not os.path.exists(X(e))]
         if gone: return out + ['no export ' + ' '.join(gone)]
         png = Image.open(X('png')).convert('RGB'); W, H = png.size
         def beside(name, im, much=.0006, n=3, far=24):
             im = im.convert('RGB'); im = im if im.size == (W, H) else im.resize((W, H), Image.BOX); d = ImageChops.difference(png.filter(ImageFilter.BoxBlur(n)), im.filter(ImageFilter.BoxBlur(n))).convert('L'); k = sum(d.histogram()[far + 1:])
             if k > W * H * much: out.append(f'{name}: {k} of {W * H} dots are not as in the PNG, at {d.point(lambda v: 255 if v > far else 0).getbbox()}'); im.resize((W // 2, H // 2)).save(f'{O}-as-{name}.png')
         beside('jpg', Image.open(X('jpg'))); beside('psd', Image.open(X('psd')))
-        for e in ('pdf', 'ai'):
+        for e in ('pdf', 'ai', 'look.ai'):
             if subprocess.run(['pdftoppm', '-png', '-singlefile', '-scale-to-x', str(W), '-scale-to-y', str(H), X(e), f'{T}/{e}'], capture_output=True).returncode: out.append(f'{e}: can not be read'); continue
-            beside(e, Image.open(f'{T}/{e}.png'))
+            if e != 'ai': beside(e, Image.open(f'{T}/{e}.png'), .002) # for Illustrator the strokes are lines one can go on with, without what the brush makes of them
         if subprocess.run(['rsvg-convert', '--unlimited', '-w', str(W), '-h', str(H), '-b', 'white', '-o', T + '/svg.png', X('svg')], capture_output=True).returncode: out.append('svg: can not be read')
         else: beside('svg', Image.open(T + '/svg.png'))
         # The drawing that was sent out, opened in an app that never saw it.
@@ -617,12 +635,36 @@ def sent(program, folder, seed, steps):
         if sum(d[25:]) > 150: out.append(f'the page is another one in the drawing that was sent out: {sum(d[25:])} dots')
         # The page beside the picture of it: where the page lies is where the empty one is.
         z = png.resize((1034, round(1034 * H / W)), Image.BOX); s_ = Image.open(f'{O}-screen.png').convert('RGB'); x, y = 131, 83
-        if abs(W / H - 1.5) < .01: q = s_.crop((x, y, x + 1034, y + 689)); q2 = z.resize((1034, 689)); d = ImageChops.difference(q.filter(ImageFilter.BoxBlur(9)), q2.filter(ImageFilter.BoxBlur(9))).convert('L').crop((20, 20, 1014, 640)); k = sum(d.histogram()[25:])
+        photo = json.load(open(O + '.slop')).get('doc', {}).get('photo', {}).get('file') if os.path.exists(O + '.slop') else ''
+        if abs(W / H - 1.5) < .01 and not photo: q = s_.crop((x, y, x + 1034, y + 689)); q2 = z.resize((1034, 689)); d = ImageChops.difference(q.filter(ImageFilter.BoxBlur(9)), q2.filter(ImageFilter.BoxBlur(9))).convert('L').crop((20, 20, 1014, 640)); k = sum(d.histogram()[25:])
         else: k = 0
         if k > 900: out.append(f'the page is not as in the PNG: {k} dots at {d.point(lambda v: 255 if v > 24 else 0).getbbox()}')
         return out
     except subprocess.TimeoutExpired: return ['too long']
     finally: shutil.rmtree(T, ignore_errors=True)
+def gone(program, folder, seed):
+    """The graphics are taken away in the middle of a stroke, of any brush, a smudge or an eraser. What is opened after that has to be what somebody has who lifted the pen at that very place."""
+    R = random.Random(seed); hand = lambda k: f'99 0 0 0 0 0 0 {ROBOT + HAND + 8 * R.randrange(400000) + k}\nwait 60'; o = ['wait 1000']; n = R.randint(3, 6)
+    for i in range(n):
+        o.append(hand(R.choice([0, 0, 1])) if i < 3 or R.random() < .5 else '5 0 0 0 0 0 0 83\n6 0 0 0 0 0 0 83\nwait 60' if R.random() < .7 else hand(2)); a, b = ((R.uniform(200, 1080), R.uniform(120, 700)) for _ in 'ab'); m = R.randint(12, 40)
+        o.append(f'1 1 7 0 {a[0]:.0f} {a[1]:.0f} .5'); last = R.randint(6, m - 2) if i == n - 1 else m - 1
+        o.extend(f'2 1 7 0 {a[0] + (b[0] - a[0]) * k / m:.1f} {a[1] + (b[1] - a[1]) * k / m + 30 * math.sin(k / 5):.1f} .6' for k in range(1, last + 1)); at = o[-1].split()
+        if i < n - 1: o.append(f'3 1 7 0 {at[4]} {at[5]} 0\nwait {R.choice([0, 100, 900])}')
+    out = {}
+    for name, end in ('gone', 'lost'), ('lifted', f'3 1 7 0 {at[4]} {at[5]} 0\nwait 3000'):
+        T = tempfile.mkdtemp(); os.mkdir(T + '/d')
+        for part, s in ('a', '\n'.join(o + [end]) + '\n'), ('b', 'wait 3000\n' + show(f'{folder}/{seed}-{name}.png')):
+            with open(T + '/s', 'w') as f: f.write(s)
+            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+            with open(f'{folder}/{seed}-{name}-{part}.log', 'w') as log: r = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300).returncode
+            if r: return f'ended with {r} ({name}, {part})'
+        try: d = json.load(open(T + '/d/autosave.slop')); out[name] = sum(len(l['items']) for l in d['doc']['layers'])
+        except (OSError, ValueError): return f'no drawing ({name})'
+        shutil.rmtree(T, ignore_errors=True)
+    if 'device lost' not in open(f'{folder}/{seed}-gone-a.log').read(): return 'the graphics were not taken away'
+    a, b = (Image.open(f'{folder}/{seed}-{k}.png').convert('RGB').crop((160, 112, 1140, 744)) for k in ('gone', 'lifted')); d = ImageChops.difference(a, b).convert('L').filter(ImageFilter.BoxBlur(1)); k = sum(d.histogram()[25:])
+    if out['gone'] != out['lifted']: return f'{out["gone"]} strokes, not {out["lifted"]}'
+    return f'{k} dots are not the same, at {d.point(lambda v: 255 if v > 24 else 0).getbbox()}' if k > 200 else None
 def exported(screen, begin, export):
     """The page on the screen beside the exported picture, both a little blurred: how large a part is clearly another. begin: the empty page, to see where it lies."""
     a = Image.open(screen).convert('RGB'); page = Image.open(begin).convert('L').point(lambda v: 255 if v > 240 else 0); w, h = page.size
@@ -662,6 +704,11 @@ if __name__ == '__main__':
             if len(q) >= 7 and q[0].isdigit(): q[4], q[5] = (f'{float(v) * 2224 / float(w):.2f}' for v in q[4:6]); l = ' '.join(q)
             o.append(l)
         print('\n'.join(o)); sys.exit()
+    if sys.argv[1] == 'gone': # the graphics are taken away in the middle of a stroke
+        os.makedirs(sys.argv[3], exist_ok=True); bad = 0
+        with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
+            for s, f in [(s, x.submit(gone, os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), int(s))) for s in sys.argv[4:]]: print(f'{s}: {f.result() or "right"}', flush=True); bad += bool(f.result())
+        sys.exit(bad > 0)
     if sys.argv[1] == 'sent': # every export of a few sessions
         os.makedirs(sys.argv[3], exist_ok=True); bad = 0
         with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
@@ -675,6 +722,7 @@ if __name__ == '__main__':
     if grained(program, folder): bad = 1
     if holed(program, folder): bad = 1
     if sys.platform == 'darwin' and ran(program, folder): bad = 1
+    if sys.platform == 'darwin' and hidden(program, folder): bad = 1
     wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
     hung = 0
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
