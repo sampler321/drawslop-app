@@ -46,6 +46,15 @@ def quick(w):
     for a, b in ((230, 200), (620, 640)), ((900, 640), (420, 250)), ((180, 480), (980, 440)), ((700, 180), (860, 700)), ((1000, 300), (300, 660)), ((250, 700), (700, 320)):
         o += [f'1 1 7 0 {a[0]} {a[1]} .5', *(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / 24:.1f} {a[1] + (b[1] - a[1]) * i / 24:.1f} .7' for i in range(1, 24)), f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 8']
     return o
+def rubbed(w):
+    """An eraser through lines that lie under and beside smudges: what goes has to go everywhere."""
+    o = ['wait 20000']
+    for n in range(3):
+        o += ['5 0 0 0 0 0 0 69', '6 0 0 0 0 0 0 69', 'wait 60']
+        for a, b in (((330, 180), (420, 330)), ((560, 420), (640, 560)), ((780, 180), (860, 330)), ((1000, 400), (900, 560)))[n:n + 2]:
+            o += [f'1 1 7 0 {a[0]} {a[1]} .5', *(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / 16:.1f} {a[1] + (b[1] - a[1]) * i / 16:.1f} .7' for i in range(1, 16)), f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 8']
+        o += ['wait 400']
+    return o
 def reopened(program, w, what, **env):
     """How many dots are not the same when the drawing is opened again."""
     os.makedirs(w + '/d', exist_ok=True); drawing(w + '/d/autosave.slop'); o = what(w)
@@ -74,11 +83,11 @@ if __name__ == '__main__':
         if not late or late[3] >= one[3] or q: print(f'WRONG {way}: a smudge that was begun alone does not go on with others beside it'); bad += 1
         if not one[2] or now[3] * 3 > one[3] * 2: print(f'WRONG {way}: the chip is waited for too often'); bad += 1
     with ThreadPoolExecutor(int(os.environ.get('JOBS', '3'))) as pool:
-        again = {(way, what): pool.submit(reopened, program, f'{folder}/{way}-{what.__name__}', what, DS_SLOW=slow, **env) for way, env in (('pc', {}), ('tablet', {'DS_SOFT': '1'})) for what, slow in ((early, '1'), (quick, '3'))}
+        again = {(way, what): pool.submit(reopened, program, f'{folder}/{way}-{what.__name__}', what, DS_SLOW=slow, **env) for way, env in (('pc', {}), ('tablet', {'DS_SOFT': '1'})) for what, slow in ((early, '1'), (quick, '3'), (rubbed, '3'))}
     for (way, what), q in again.items():
         try: q = q.result()
         except OSError as e: q = f'{e} is missing:'
-        print(f'{way}, {"smudges right after each other" if what is quick else "lines under smudges that are not known yet, and those wider and back"}: {q} dots are not the same when it is opened again')
+        print(f'{way}, {"smudges right after each other" if what is quick else "lines rubbed out beside smudges" if what is rubbed else "lines under smudges that are not known yet, and those wider and back"}: {q} dots are not the same when it is opened again')
         if q: print(f'WRONG {way}: what is on the screen is not what is in the drawing'); bad += 1
     pen = got['pen']; print('pen:', pen)
     if 'away' not in pen or pen['near'][1]: print('WRONG pen: something was painted ahead while the pen was near'); bad += 1
