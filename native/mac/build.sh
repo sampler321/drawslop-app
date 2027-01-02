@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Drawslop.app for the Mac: target/mac/Drawslop.app and Drawslop-mac.zip. On a Mac with Xcode or its command line tools, and Blood.
+# Builds Drawslop.app for the Mac: target/mac/Drawslop.app, Drawslop-mac.dmg for people to download and Drawslop-mac.zip for the app to update itself from. On a Mac with Xcode or its command line tools, and Blood.
 #   IR=folder         has what Blood makes of the app already, in aarch64 and x86_64, made on another computer (see .github/workflows/mac.yml): Blood is not needed then
 #   VERSION=0.1.1761   what it calls itself      ARCHS="arm64 x86_64"   for which processors
 # It is signed without an Apple account ("ad hoc"), so a Mac asks before it opens one that was downloaded.
@@ -23,6 +23,6 @@ for A in ${ARCHS:-arm64 x86_64}; do
 done
 P=$O/Drawslop.app/Contents; mkdir -p $P/MacOS $P/Resources; lipo -create $BINS -output $P/MacOS/Drawslop
 sed "s/__VERSION__/$V/g; s/__MIN__/$MIN/" native/mac/Info.plist > $P/Info.plist; plutil -lint -s $P/Info.plist
-cp native/mac/Drawslop.icns LICENSE THIRD-PARTY.md $P/Resources/
+cp native/mac/Drawslop.icns native/mac/dmg/background.tiff LICENSE THIRD-PARTY.md $P/Resources/
 codesign --force --sign - --timestamp=none $O/Drawslop.app; codesign --verify --strict $O/Drawslop.app
-(cd $O && ditto -c -k --keepParent Drawslop.app Drawslop-mac.zip); echo "built $O/Drawslop.app: $(lipo -archs $P/MacOS/Drawslop), $(du -h $O/Drawslop-mac.zip | cut -f1)"
+(cd $O && ditto -c -k --keepParent Drawslop.app Drawslop-mac.zip); native/mac/dmg.sh $O/Drawslop.app $O/Drawslop-mac.dmg; echo "built $O/Drawslop.app: $(lipo -archs $P/MacOS/Drawslop), $(du -h $O/Drawslop-mac.zip | cut -f1)"
