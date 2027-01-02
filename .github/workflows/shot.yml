@@ -1,0 +1,51 @@
+name: Shot
+on:
+  push:
+    branches: ["shot/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  shot:
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm
+    timeout-minutes: 25
+    steps:
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends clang-19 lld-19 llvm-19 g++ pkg-config libwayland-bin wayland-protocols glslang-tools spirv-cross \
+            libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libfreetype-dev libfontconfig-dev libpng-dev libjpeg62-turbo-dev zlib1g-dev \
+            git file squashfs-tools desktop-file-utils curl ca-certificates libegl-mesa0 libgl1-mesa-dri libgles2 fonts-dejavu-core zenity \
+            libx11-dev libxi-dev xvfb openbox xdotool xclip sway wtype wl-clipboard python3 unifdef
+          for t in clang clang++ ld.lld llvm-strip; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Blood
+        run: |
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
+          echo "2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468  /tmp/blood.tgz" | sha256sum -c
+          mkdir -p /opt/blood && tar xzf /tmp/blood.tgz -C /opt/blood
+          curl -fsSL -o /tmp/runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64
+          echo "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  /tmp/runtime" | sha256sum -c
+      - name: Build
+        run: |
+          case "$GITHUB_REF" in refs/tags/linux-v*) export VERSION=${GITHUB_REF#refs/tags/linux-v};; esac
+          PORTABLE=1 BLOOD=/opt/blood/blood sh native/linux/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: app, path: target/linux/drawslop, retention-days: 1 }
+  play:
+    needs: shot
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: app, path: target/linux }
+      - name: Play
+        run: |
+          chmod +x target/linux/drawslop; mkdir -p /tmp/shots; sudo apt-get update -q > /dev/null; sudo apt-get install -y -q --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core python3-pil poppler-utils librsvg2-bin > /dev/null 2>&1
+          free -m | head -2; bash shot/play.in > /tmp/shots/said.txt 2>&1 || true; tail -5 /tmp/shots/said.txt; ls /tmp/shots | head
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: shots, path: /tmp/shots, retention-days: 1 }

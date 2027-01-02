@@ -1,0 +1,1 @@
+export LONGEST=14400; /usr/bin/python3 native/linux/long_try.py endure target/linux/drawslop /tmp/shots 120 42000
