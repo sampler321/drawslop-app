@@ -76,5 +76,5 @@ pub fn App.copy_picture(mut a: App) needs { Host, std.sys.Fs } {
     a.touch()
     let nil: Vec<u8> = []
     ok = ok && Host.clip(CLIP_GIVE, to, mut nil) > 0
-    a.say(if ok { if a.sel.len() > 0 { "Copied as a picture" } else { "The whole page is copied as a picture" } } else { "Could not copy that as a picture" })
+    a.say(if ok { if a.sel.len() > 0 { "Copied as a picture" } else { if a.alone() { "Copied as you see it: ${a.sole_words().replace("Only", "only")}" } else { "The whole page is copied as a picture" } } } else { "Could not copy that as a picture" })
 }

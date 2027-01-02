@@ -215,11 +215,11 @@ test "a clipped layer by itself still has the layer it is clipped to" {
         clips(mut a, [2])
         a.solo(2)
         let seen = ""
-        for l in a.doc.layers { seen = "$seen${if l.visible { "1" } else { "0" }}" }
+        for l in a.doc.layers { seen = "$seen${if a.sees(l) { "1" } else { "0" }}" }
         assert seen == "0110"
         a.solo(2)
-        for l in a.doc.layers { assert l.visible }
+        for l in a.doc.layers { assert a.sees(l) }
         a.solo(0)
-        assert a.doc.layers[0].visible && !a.doc.layers[1].visible
+        assert a.sees(a.doc.layers[0]) && !a.sees(a.doc.layers[1])
     }
 }
