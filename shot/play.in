@@ -1,0 +1,13 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1; mkdir -p /tmp/ro; cat > /tmp/go.py <<'Y'
+import sys,os,shutil,concurrent.futures as cf;sys.path.insert(0,'native/linux');import random_try as r
+from PIL import Image
+def full(n):
+    try: h=Image.open('/tmp/ro/%d-screen.png'%n).convert('L').crop((130,90,1150,740)).histogram();return 100-100*max(sum(h[max(0,i-3):i+4]) for i in range(256))/sum(h)
+    except OSError: return -1
+os.environ['KEEP']='1'
+with cf.ThreadPoolExecutor(4) as x:
+    for f in cf.as_completed([x.submit(r.one,'target/linux/drawslop','/tmp/ro',s,12) for s in range(int(sys.argv[1]),int(sys.argv[1])+10)]): print('%d: %s, %.0f s, %.1f%% painted'%(f.result()[0],f.result()[1] or 'the same',f.result()[2],full(f.result()[0])),flush=True)
+Y
+env KIND=tablet DEEP=1 DS_AHEAD=1 DS_SOFT=1 LONGEST=560 timeout 1110 python3 /tmp/go.py 22050 > $T/rnd.txt.png 2>&1; echo "ended $?" >> $T/rnd.txt.png
+grep -v "the same" $T/rnd.txt.png | grep -o '^[0-9]*' | while read s; do for f in /tmp/ro/$s*; do cp $f $T/$(basename $f).png; done; done; for f in /tmp/ro/22050-screen.png /tmp/ro/22051-screen.png; do [ -f $f ] && cp $f $T/; done
+echo "wait 10"
