@@ -69,8 +69,6 @@ pub fn strokes_of(mut f: FileDoc, l: Lists) -> Vec<Shape> {
 /// Puts the layers of a file on the canvas; its strokes are there already.
 pub fn App.put_doc(mut a: App, f: FileDoc) needs { Host, std.sys.Fs } {
     a.doc = f.doc.clone()
-    a.sole = Sole {}
-    a.rub = RubAt {}
     a.unfile_groups()
     // A document from elsewhere brings its photo along.
     if !a.unpack_photo(a.doc.photo.file, f.photo) { a.doc.photo = Photo {} }
