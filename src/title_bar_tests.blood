@@ -1,0 +1,57 @@
+namespace drawslop
+
+/// As on a Mac: 79 points of the bar belong to the window's own buttons.
+priv fn on_mac(w: f32) -> App needs { Host } {
+    let a = App { w: w, h: 800.0 }
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.title_bar.lights = 79.0
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a
+}
+priv fn buttons(a: App) -> Vec<Zone> {
+    let v: Vec<Zone> = []
+    for i in 0..a.title_bar.taken.len() / 4 { v.push(Zone { x: a.title_bar.taken[i * 4], y: a.title_bar.taken[i * 4 + 1], w: a.title_bar.taken[i * 4 + 2], h: a.title_bar.taken[i * 4 + 3] }) }
+    v
+}
+/// All in the bar, none under the window's own buttons, none under another.
+priv fn clear_of_all(a: App) -> bool {
+    let v = buttons(a)
+    for i in 0..v.len() {
+        if v[i].x + v[i].w > a.w || v[i].y < 0.0 || v[i].y + v[i].h > a.title_bar.tall { return false }
+        if v[i].x < a.title_bar.lights && v[i].y < 52.0 { return false }
+        for k in 0..i { if v[i].x + 0.5 < v[k].x + v[k].w && v[k].x + 0.5 < v[i].x + v[i].w && v[i].y + 0.5 < v[k].y + v[k].h && v[k].y + 0.5 < v[i].y + v[i].h { return false } }
+    }
+    true
+}
+test "the buttons in the bar keep clear of those of the window and of each other" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for w in [600.0f32, 700.0, 760.0, 838.0, 839.0, 860.0, 893.0, 895.0, 1000.0, 1280.0, 1900.0] {
+        let a = on_mac(w)
+        a.build_ui()
+        assert a.title_bar.tall == a.top() && buttons(a).len() >= 15 && clear_of_all(a)
+        a.home.on = true
+        for face in 0..4u64 {
+            a.home.finding = face == 1
+            a.home.choose = face == 2
+            a.home.bin = face == 3
+            a.build_ui()
+            assert a.title_bar.tall == 52.0 && buttons(a).len() > 0 && clear_of_all(a)
+        }
+    } }
+}
+test "the window is moved by the bar only while there is one with its buttons in it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = on_mac(1280.0)
+        a.zen = true
+        a.build_ui()
+        assert a.title_bar.tall == 0.0 && a.title_bar.taken.len() == 0
+        a.zen = false
+        a.title_bar.lights = 0.0
+        a.build_ui()
+        assert a.title_bar.tall == 0.0 && a.title_bar.taken.len() == 0
+    }
+}

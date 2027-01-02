@@ -23,10 +23,10 @@ jobs:
           tar czf parts.tgz -C target parts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: mac-parts, path: parts.tgz, retention-days: 1 }
-  # GitHub has far more Intel Macs free than others.
+  # GitHub has far more Intel Macs free than others. macOS 26, for its SDK: see native/mac/build.sh. The jobs below try the app on macOS 15.
   build:
     needs: parts
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

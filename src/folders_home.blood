@@ -388,7 +388,7 @@ pub fn App.lift_draw(mut a: App, x0: f32, y0: f32, cw: f32, ph: f32, sx: f32, sy
     }
     // Near the top or the bottom the page goes along.
     let edge = 50.0 * d
-    let v = if m.y < 64.0 * d + edge { 0.0 - (64.0 * d + edge - m.y) } else { if m.y > a.h - edge { m.y - a.h + edge } else { 0.0 } }
+    let v = if m.y < a.home_top() + edge { 0.0 - (a.home_top() + edge - m.y) } else { if m.y > a.h - edge { m.y - a.h + edge } else { 0.0 } }
     a.scroll[HOME_SCROLL] = fmax(a.scroll[HOME_SCROLL] + clampf(v * 0.25, -14.0 * d, 14.0 * d), 0.0)
     let w = cw * 0.6
     let h = ph * 0.6

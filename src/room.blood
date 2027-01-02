@@ -11,7 +11,9 @@ pub struct Lid { z: Zone = Zone {}, level: u64 = 0 }
 
 /// The narrowest window that has all tools next to the other buttons, in one row.
 pub const ONE_ROW: f32 = 760.0
-pub fn App.two_rows(a: App) -> bool { a.w < ONE_ROW * a.dpi }
+pub fn App.two_rows(a: App) -> bool { a.w - a.title_bar.lights < ONE_ROW * a.dpi }
+/// Whether the help button has room in the bar at the top; else it is at the side.
+pub fn App.help_on_top(a: App) -> bool { a.w - a.title_bar.lights > 815.0 * a.dpi }
 /// How tall the bar at the top is.
 pub fn App.top(a: App) -> f32 { if a.two_rows() { 98.0 * a.dpi } else { 52.0 * a.dpi } }
 /// Where a panel of the right side starts: next to the studio, or over it when there is no room for both.

@@ -1,0 +1,25 @@
+/// The bar at the top where it is the title bar too, as on a Mac: the window's own buttons lie in it, and the window is moved by its empty parts.
+namespace drawslop
+
+/// lights: how far the window's own buttons reach into the bar from the left, 0 where none lie in it.
+/// tall: how tall the bar is in this frame, 0 when the window can't be moved by it. taken: where it has buttons of the app, as x, y, width and height of each. open: the bar is being drawn.
+pub struct TitleBar { lights: f32 = 0.0, tall: f32 = 0.0, taken: Vec<f32> = [], open: bool = false }
+
+/// From here on every button belongs to the bar.
+pub fn App.title_begin(mut a: App, tall: f32) {
+    if a.title_bar.lights == 0.0 { return }
+    a.title_bar.tall = tall
+    a.title_bar.open = true
+}
+pub fn App.title_end(mut a: App) { a.title_bar.open = false }
+/// Notes that a button lies here. In a narrow window help is drawn with the bar, but lies below it.
+pub fn App.title_takes(mut a: App, x: f32, y: f32, w: f32, h: f32) {
+    if !a.title_bar.open || y >= a.title_bar.tall { return }
+    for v in [x, y, w, h] { a.title_bar.taken.push(v) }
+}
+/// Before anything is drawn: no bar yet.
+pub fn App.title_clear(mut a: App) {
+    a.title_bar.tall = 0.0
+    a.title_bar.taken.clear()
+    a.title_bar.open = false
+}
