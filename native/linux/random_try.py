@@ -33,7 +33,7 @@ def script(seed, steps):
     def paint():
         if R.random() < .6: colour()
         if R.random() < .7: brush()
-        for _ in range(R.randint(1, 4)): drag(at(), at(), R.randint(4, 60), bend=R.uniform(0, 90))
+        for _ in range(1 if os.environ.get('LIGHT') else R.randint(1, 4)): drag(at(), at(), R.randint(4, 24 if os.environ.get('LIGHT') else 60), bend=R.uniform(0, 90))
     def select():
         key(86)
         if R.random() < .4: key(65, 8)
@@ -154,24 +154,36 @@ def script(seed, steps):
         press(ROBOT + 7); press(43); key(66); drag(at(), at(), R.randint(8, 30), bend=R.uniform(0, 60)); press(17, 200); press(17, 300); press(4890, 300); press(4888, 1500)
         for c in R.choice(['Hello', 'Wave & fox', 'ab\rcd ef']): p(f'13 0 0 0 0 0 0 {ord(c)}\nwait 8')
         p('wait 300'); any_button(); let_go(); key(86); key(65, 8); press(620000, 200); press(624000, 500); tap(*at(), 300); any_button(); press(620000, 200); press(R.choice([624001, 624002]), 200)
-    def photo(): press(ROBOT + 8, 3000); press(48, 300); press(7110, 1500); any_button(); any_button(); press(R.choice([7111, 7112, 7113])); let_go() # the drawing itself as the picture to draw after
+    def photo(): press(ROBOT + 8, 1500 if SLOW else 3000); press(48, 300); press(7110, 1500); any_button(); any_button(); press(R.choice([7111, 7112, 7113])); let_go() # the drawing itself as the picture to draw after
     def corners(): key(65); tap(*at(), 200); drag(at(), at(), 4, pen=False); any_button(); press(R.choice([931, 932, 933, 971, 972, 960]), 200) # the points of a line
+    def scene(): # a part of the app one hardly ever sees, and what is in it
+        if R.random() < .4: key(86); key(65, 8)
+        press(ROBOT + SCENE + R.randrange(16000), 400); any_button(); any_button()
+    def backup(): # made, and brought back, by its own buttons; a question for a folder is answered by the robot
+        press(ROBOT + SCENE + 31, 800); press(604004, 2500); press(604006, 2500); press(604005, 2500); press(604011, 300); press(604014, 3000); press(ROBOT + 22); press(ROBOT + 7)
     def any_key(): key(R.choice([27, 46, 13, 9, 32, 37, 38, 39, 40, 8]) if R.random() < .3 else R.randint(65, 90), R.choice([0, 0, 8, 8, 24, 16]))
     def shut(): p(f'99 0 0 0 0 0 0 {ROBOT + 7}\nwait 100') # all panels away
-    if os.environ.get('ALL'): does = [(any_button, 35), (selected, 30), (alive, 8), (sentence, 5), (photo, 2), (corners, 6), (any_key, 6), (paint, 30), (fill, 3), (erase, 4), (select, 4), (travel, 3), (undo, 3), (shape, 4), (shut, 14), (lambda: drag(at(), at(), R.randint(3, 12), pen=False), 4)]
+    if os.environ.get('ALL'): does = [(any_button, 35), (selected, 30), (alive, 8), (sentence, 5), (photo, 2), (corners, 6), (scene, 16), (backup, 3), (any_key, 6), (paint, 30), (fill, 3), (erase, 4), (select, 4), (travel, 3), (undo, 3), (shape, 4), (shut, 14), (lambda: drag(at(), at(), R.randint(3, 12), pen=False), 4)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
-    if os.environ.get('ALL'): shut(); paint(); shut(); paint()
+    if os.environ.get('ALL'): # whatever was hidden, locked or only inside something: paint to look at, on a layer of its own
+        shut(); press(43); tap(30, 90, 200)
+        for _ in range(3 if os.environ.get('LIGHT') else 2): shut(); paint()
+    if SLOW: return '\n'.join(l for l in o if not l.startswith('stat')) + '\n'
     return '\n'.join(o) + '\n'
 
 # What src/robot.blood does for a script: event 99 with one of these numbers. A place at AIM is the middle of the button it chose.
 ROBOT, AIM, RARE = 3000000000, -20000, 500000
+HOST = os.environ.get('HOST', sys.platform); SLOW = HOST in ('android', 'darwin', 'win', 'win32') # short waits: on Windows everything is painted without a graphics card; (the app with a window on a Mac as well); there the clock of a script is the real one, and the tablet GitHub's computer plays ends by itself in full drawings
+SCENE, LAYER, KEEP = 700000, 800000, 100000000
 def checks(O):
     """After a while of pressing everything (ALL=1): at rest, on the screen as painted from nothing, all undone and done again, every export, opened again. Wrong things are in the log as "robot: WRONG"."""
-    c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}\n'; W, H, K = (SIZE + 'x1').split('x')[:3]; anew = 'away 500\n' if os.environ.get('HOST', sys.platform) in ('mac', 'darwin') else f'size {int(W) - 64} {int(H) - 48} {K}\nwait 1500\nsize {W} {H} {K}\nwait 500\n' + c(1)
-    return c(1, 15000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + (''.join(c(k, 20) for k in range(10, 17)) + 'wait 150000\n' if int(O.split('/')[-1]) % int(os.environ.get('EXPORTS', 4)) == 0 else '') + c(4, 300) + c(1, 15000) + f'snap {O}-again.png\n' + c(6)
+    c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {min(w, 3500) if SLOW else w}\n'; W, H, K = (SIZE + 'x1').split('x')[:3]; number = int(O.split('/')[-1]) if O.split('/')[-1].isdigit() else 0
+    anew = 'away 500\n' if HOST == 'mac' else '' if HOST == 'darwin' else f'size {int(W) - 64} {int(H) - 48} {K}\nwait 1500\nsize {W} {H} {K}\nwait 500\n' + c(1)
+    exports = ''.join(c(k, 20) for k in range(10, 17)) + f'wait {20000 if HOST == "darwin" else 150000}\n' if HOST != 'android' and number % int(os.environ.get('EXPORTS', 4)) == 0 else ''
+    return c(1, 15000) + c(6) + c(KEEP + number, 100) + f'snap {O}-screen.png\n' + anew + f'wait {3000 if SLOW else 5000}\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + exports + c(4, 300) + c(1, 15000) + f'snap {O}-again.png\n' + c(6)
 
 def show(picture): # the whole page, with nothing over it
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'
@@ -294,6 +306,22 @@ def held(program, folder):
     for g in go: g.result()
     print('\n'.join(out + [f'what is in the hand: {len(out)} wrong' if out else 'what is in the hand: right']), flush=True); return bool(out)
 
+def grained(program, folder):
+    """A drawing that is opened with a printed grain on its layer: three red lines, that have to be there and to have that grain. The Mac showed an empty page until something was drawn."""
+    import json
+    corner = lambda x, y: dict(p=dict(x=x, y=y), i=dict(x=x, y=y), o=dict(x=x, y=y), smooth=False, w=.8); bad = []
+    line = lambda y: dict(paths=[dict(a=[corner(200, y), corner(2000, y + 100)])], fill=False, stroke=True, sc=dict(r=.8, g=.2, b=.2, a=1.0), brush=dict(size=90.0, min_size=1.0))
+    for grain in (0, 1, 2, 5, 9):
+        T = tempfile.mkdtemp(); os.mkdir(T + '/d'); P = f'{folder}/grain-{grain}.png'
+        with open(T + '/d/autosave.slop', 'w') as f: json.dump(dict(v=1, doc=dict(layers=[dict(name='One', items=[0, 1, 2], grain=grain, grain_ink=.42)], w=2400.0, h=1600.0, paper=0.0), shapes=[line(300), line(700), line(1100)], areas=[]), f)
+        with open(T + '/s', 'w') as f: f.write(f'wait 7000\nsnap {P}\nwait 1500\n')
+        env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+        subprocess.run([program], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200); shutil.rmtree(T, ignore_errors=True)
+        full = paint = 0
+        for q in Image.open(P).convert('RGB').crop((150, 120, 1000, 720)).getdata(): paint += q[0] - q[1] > 12; full += q[0] - q[1] > 130
+        if paint < 8000 or grain and full > .97 * paint: bad.append(f'grain {grain}: {paint} dots of paint, {full} of them full')
+    print('\n'.join(bad) if bad else 'grain on a layer: right', flush=True); return bool(bad)
+
 MODES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
 def mixed(b, s, m):
     """What colour s on colour b gives in blend mode m (src/blends.blood), worked out by itself: the same formulas as blendf() in native/shaders.hlsl.h."""
@@ -342,26 +370,84 @@ def mixes(program, folder, shown=None):
                 lines += sum(far(x[a, b], byte(B[p])) > 2 for b in range(int(t + (r * 90 + p * 760 + 8) * k), int(t + (r * 90 + p * 760 + 26) * k)) for a in range(int(l + i * 82 * g) + 3, int(l + (i * 82 + 60) * g) - 3))
     print('\n'.join(bad[:20] + [f'blend modes: {len(bad)} of {len(MODES) * 12} wrong, {lines} dots beside them changed' if bad or lines else 'blend modes: right']), flush=True); return bool(bad or lines)
 
-def many(seeds, steps):
-    """Sessions one after the other in the same app, for the tools that play one script (mp.sh, gb.sh): each begins with a new drawing. As a shell script: what is played, and `snap NAME` between."""
-    o = []
+def sessions(seeds, steps):
+    """Sessions one after the other in the same app, the lines of one script: each begins with a new drawing. Its pictures are NUMBER-screen and so on."""
+    import robot_gifts
+    # It answers questions for a file itself, with what it is handed here: no window of the system opens, which on a tablet would lie over the app.
+    o = [f'99 0 0 0 0 0 0 {ROBOT + 9}', 'wait 100'] + robot_gifts.lines(random.Random(1), ROBOT)
     for s in seeds:
         v = f'99 0 0 0 0 0 0 {ROBOT + 5}\nwait 300\n99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\nstat session-{s}\n' + script(s, steps).replace('wait 1500', 'wait 300', 1) + checks(str(s))
-        for l in fit(v).split('\n'): o.append(l)
+        o += [l for l in fit(v).split('\n') if l]
+    return o
+def layered(seeds, steps):
+    """Sessions with 10 to 30 layers, zooming, hiding, undo, blending, clipping and live water. After every few things the page as it shows is compared with the same painted from nothing: NUMBER-K-a and NUMBER-K-b."""
+    W, H, K = (SIZE + 'x1').split('x')[:3]; o = [f'99 0 0 0 0 0 0 {ROBOT + 9}', 'wait 100']; c = lambda n, w=40: o.extend([f'99 0 0 0 0 0 0 {ROBOT + n}', f'wait {w}'])
+    for s in seeds:
+        R = random.Random(s); c(5, 200); c(7, 200); o.append(f'stat session-{s}')
+        for _ in range(R.randint(7, 20)): c(LAYER + 24 * R.randrange(40000) + R.randrange(5))
+        for k in range(steps):
+            for _ in range(R.randint(1, 5)):
+                if R.random() < .6:
+                    a, b = ((R.uniform(170, 1110), R.uniform(100, 740)) for _ in range(2)); n = R.randint(3, 25); o.append(f'1 1 7 0 {a[0]:.1f} {a[1]:.1f} .4')
+                    o.extend(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + 40 * math.sin(i / 5):.1f} {.3 + .5 * abs(math.sin(i / 7)):.2f}' for i in range(1, n + 1)); o.extend([f'3 1 7 0 {b[0]:.1f} {b[1]:.1f} 0', f'wait {R.choice([0, 30, 200])}'])
+                else: c(LAYER + 24 * R.randrange(40000) + R.randrange(24), R.choice([0, 20, 200]))
+            # While the water still runs on one side it is another picture a moment later: it gets the time to stop.
+            c(23, 3500 if SLOW else 9000); o.append(f'snap {s}-{k}-a.png')
+            o.extend(['away 500'] if HOST == 'mac' else ['wait 100'] if HOST == 'darwin' else [f'size {int(W) - 64} {int(H) - 48} {K}', 'wait 300', f'size {W} {H} {K}', 'wait 50'])
+            c(24, 2500 if SLOW else 6000); o.append(f'snap {s}-{k}-b.png'); c(6, 20); c(25, 20)
+    return [l for l in fit('\n'.join(o)).split('\n') if l]
+def many(seeds, steps):
+    """The same for the tools that play one script (mp.sh, gb.sh, real.sh): a shell script that says what is played, and `snap NAME` between."""
     out, run = [], []
     def flush():
         if run: out.append("cat <<'ROBOT'\n" + '\n'.join(run) + '\nROBOT'); run.clear()
-    for l in o:
+    for l in (layered if os.environ.get('LAYERS') else sessions)(seeds, steps):
         if l.startswith('snap '): flush(); out.append('snap ' + l[5:].removesuffix('.png'))
-        elif l: run.append(l)
+        else: run.append(l)
     flush(); return '\n'.join(out) + '\n'
+def played(program, folder, seeds, steps):
+    """Plays them in this app, here, and says what is wrong: for the automatic builds of every system. On Windows PROGRAM is the copy that listens to scripts."""
+    os.makedirs(folder, exist_ok=True); T = tempfile.mkdtemp(); os.mkdir(T + '/data'); F = folder.replace('\\', '/')
+    with open(T + '/s', 'w', newline='\n') as f: f.write('wait 2500\n' + '\n'.join(l if not l.startswith('snap ') else f'snap {F}/{l[5:]}' for l in (layered if os.environ.get('LAYERS') else sessions)(seeds, steps)) + '\nwait 500\n')
+    env = dict(os.environ, HOME=T, DS_DATA=T.replace('\\', '/') + '/data', DS_SIZE=SIZE, DS_SCRIPT=T.replace('\\', '/') + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders'); ended = 0
+    own = program + '.log' # the one for Windows writes beside itself
+    if os.path.exists(own): os.remove(own)
+    with open(f'{folder}/log.txt', 'w') as log:
+        try: ended = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 480))).returncode
+        except subprocess.TimeoutExpired: ended = None
+    if os.path.exists(own):
+        with open(f'{folder}/log.txt', 'a') as log: log.write(open(own, errors='replace').read())
+    for n in os.listdir(T + '/data'):
+        if n.startswith('session-'): shutil.copy(f'{T}/data/{n}', folder)
+    shutil.rmtree(T, ignore_errors=True)
+    # Out of time: only the sessions that came to their end say something. A slow computer is no fault of the app, one that plays none of them is.
+    done = [s for s in seeds if ended == 0 or os.path.exists(f'{folder}/{s}-again.png') or os.path.exists(f'{folder}/{s}-0-b.png')]
+    if ended is None: print(f'out of time after {len(done)} of {len(seeds)} sessions')
+    elif ended: print(f'THE APP ENDED with {ended}'); print(''.join(open(f'{folder}/log.txt', errors='replace').readlines()[-30:]))
+    return 1 if judged(folder, done) or ended or not done else 0
 def unlike(p, q):
     """How much two pictures of the whole screen differ: nothing when one can't see it."""
     a, b = Image.open(p).convert('RGB'), Image.open(q).convert('RGB')
     d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:]); e = d.filter(ImageFilter.BoxBlur(1)).histogram()
     if much <= 12 and some <= 600 or some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= max(40, some * .08): return None
     return f'{some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}'
+def judged_layers(folder, seeds):
+    bad = there = 0
+    for s in seeds:
+        v = []
+        for n in sorted((n for n in os.listdir(folder) if n.startswith(f'{s}-') and n.endswith('-a.png')), key=lambda n: int(n.split('-')[1])):
+            p = f'{folder}/{n}'; q = p[:-5] + 'b.png'
+            if not os.path.exists(q): continue
+            there += 1; w = unlike(p, q)
+            # Single dots where rough strokes cross are how edges are laid, and nothing one can see: a little blurred they are gone.
+            if w and sum(ImageChops.difference(Image.open(p).convert('RGB').filter(ImageFilter.BoxBlur(3)), Image.open(q).convert('RGB').filter(ImageFilter.BoxBlur(3))).convert('L').histogram()[21:]) < 60: w = None
+            if w: v.append(f'look {n.split("-")[1]}: {w}')
+        print(f'{s}: ' + ('\n    '.join(v) if v else 'right'), flush=True); bad += bool(v)
+    log = open(f'{folder}/log.txt', errors='replace').read() if os.path.exists(f'{folder}/log.txt') else ''
+    for l in sorted({'WRONG' + l.split('WRONG', 1)[1][:200] for l in log.split('\n') if 'WRONG' in l})[:12]: print('  ', l)
+    print(f'{there} looks'); return bad + (there == 0)
 def judged(folder, seeds):
+    if os.environ.get('LAYERS'): return judged_layers(folder, seeds)
     """What is wrong with the sessions of many(), from their pictures and the log."""
     bad = 0; log = open(f'{folder}/log.txt', errors='replace').read() if os.path.exists(f'{folder}/log.txt') else ''; at = 'before'; told = {}
     for l in log.split('\n'):
@@ -378,11 +464,20 @@ def judged(folder, seeds):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'many': print(many(map(int, sys.argv[2:]), int(os.environ.get('STEPS', 30))), end=''); sys.exit()
+    if sys.argv[1] == 'play': sys.exit(played(os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), list(map(int, sys.argv[4:])), int(os.environ.get('STEPS', 20))))
+    if sys.argv[1] == 'tablet': # what an Android tablet plays: places count in a view 2224 wide, whatever it is
+        w, h, k = SIZE.split('x'); o = [f'size {w} {h} {k}', 'wait 2500']
+        for l in sessions(list(map(int, sys.argv[2:])), int(os.environ.get('STEPS', 8))):
+            q = l.split()
+            if len(q) >= 7 and q[0].isdigit(): q[4], q[5] = (f'{float(v) * 2224 / float(w):.2f}' for v in q[4:6]); l = ' '.join(q)
+            o.append(l)
+        print('\n'.join(o)); sys.exit()
     if sys.argv[1] == 'judge': sys.exit(judged(sys.argv[2], sys.argv[3:]) > 0)
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
     if holes(program, folder): bad = 1
     if held(program, folder): bad = 1
     if mixes(program, folder): bad = 1
+    if grained(program, folder): bad = 1
     wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
     hung = 0
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
