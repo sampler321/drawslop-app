@@ -51,7 +51,6 @@ pub fn explain(id: u64, label: str, tool: Tool) -> (str, str) {
     if id < 100 { return bar_words(id, tool) }
     let rest = rest_words(id, label)
     if !rest.1.is_empty() { return rest }
-    if id >= 660000 && id < 660100 { return find_words(id) }
     if id >= 3870 && id < 3880 { return panel_words(id, label) }
     if id >= 611500 && id < 611600 { return quick_words(id) }
     if id >= 611000 && id < 612000 { return press_words(id, label) }

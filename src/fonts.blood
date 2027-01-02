@@ -46,12 +46,12 @@ fn font_rows_in(path: str) -> Vec<FontRow> needs { std.sys.Fs } {
         // What cannot be drawn is not offered: pictures of emoji, and lists without letters.
         let (at, len) = table_in(head, base, "name")
         if at == 0 || len == 0 || len > 1000000 || at + len > size { continue }
-        if table_in(head, base, "glyf").0 == 0 && table_in(head, base, "CFF ").0 == 0 && table_in(head, base, "CFF2").0 == 0 || table_in(head, base, "cmap").0 == 0 { continue }
+        if table_in(head, base, "glyf").0 == 0 && table_in(head, base, "CFF ").0 == 0 || table_in(head, base, "cmap").0 == 0 { continue }
         let t = (try std.sys.Fs.read_exact_at(fd, at, len)).ok() ?? []
         let q = names_at(t, 0)
         // Names with a dot in front are for the system itself.
         if q.0.is_empty() || q.0.starts_with(".") { continue }
-        o.push(FontRow { file: path.clone(), which: k, family: q.0.clone(), style: if q.1.is_empty() || table_in(head, base, "CFF2").0 > 0 { "Regular" } else { q.1.clone() } })
+        o.push(FontRow { file: path.clone(), which: k, family: q.0.clone(), style: if q.1.is_empty() { "Regular" } else { q.1.clone() } })
     }
     let _ = try std.sys.Fs.close(move fd)
     o

@@ -102,13 +102,6 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         WindowInsetsController c = getWindow().getInsetsController();
         if (on && c != null) { c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(WindowInsets.Type.systemBars()); }
     }
-    /** Whether work that only helps later had better wait: the tablet saves power, or its battery is under a fifth and it is not plugged in. */
-    boolean saving() {
-        PowerManager p = getSystemService(PowerManager.class); if (p != null && p.isPowerSaveMode()) return true;
-        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); if (b == null) return false;
-        int left = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), of = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-        return b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == 0 && left >= 0 && left * 5 < of;
-    }
     // See native/android/leave.h.
     @Override protected void onStart() { super.onStart(); away(3); }
     @Override protected void onResume() { super.onResume(); away(1); Update.front(this, true); }
