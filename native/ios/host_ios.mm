@@ -1029,6 +1029,8 @@ API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float
  std::vector<DsLayer>v(ll);if(o[5]>=0)for(size_t i=0,base=0;i<v.size();i++){if(!v[i].clip)base=i;if(i==(size_t)o[5]){v[i].visible=1;if(v[i].clip&&base<i)v[base].visible=2;}else v[i].visible=0;}if(m>11&&o[11]>0)for(auto&e:v){e.opacity=1;e.blend=0;if(o[11]<2){e.clip=0;if(e.visible==2)e.visible=0;}}/* a layer for a file with layers: that says itself how strong it is and what it stays within; 2: within the one below it here already */
  if(m>9&&o[9]>0){Set s;s.file=true;size(s,(int)w,(int)h);scene(s,f,v.data(),v.size(),ld.data(),ld.size(),true,1e12f);pngLater(str(p,n),s.ac);return 1;}
  bool steps=m>10&&o[10]>0;int band=bandOf((int)w,(int)h,v);if(steps&&band<(int)h)band=std::min(band,1024);/* what fits goes in one go: every band works out the mixing strokes in it anew */if(leftMem()&&band<(int)h){olds.clear();past.clear();aheadOff();}
+ // One made in one go, as for the clipboard, may come while an export goes on step by step: that goes on after it.
+ struct Keep{Large was;bool on;~Keep(){if(on)large_=std::move(was);}}keep{Large{},!steps};if(!steps)keep.was=std::move(large_);
  large_=Large{};large_.f=f;large_.v=std::move(v);large_.d=ld;large_.w=(int)w;large_.h=(int)h;large_.band=band;large_.tall=std::min((int)h,band+2*BAND_RIM);large_.path=str(p,n);large_.alpha=o[7]<=0;large_.dpi=o[6];large_.quality=o[7];
  large_.b=[D newBufferWithLength:(NSUInteger)w*h*4 options:MTLResourceStorageModeShared];if(!large_.b){large_=Large{};return 0;}large_.s.file=true;size(large_.s,(int)w,large_.tall);
  if(steps)return 2;int32_t r;while((r=largeOn())>1)if(r>=100)usleep(2000);return r;}}
