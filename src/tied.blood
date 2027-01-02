@@ -87,7 +87,7 @@ pub fn App.tie_at(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     let line: Option<u64> = .None
     for slack in [0.0f32, 7.0 * a.px() * a.dpi] { for k in 0..n {
         let l = n - 1 - k
-        if !a.doc.layers[l].visible || a.doc.layers[l].ghost { continue }
+        if !a.sees(a.doc.layers[l]) { continue }
         let m = a.doc.layers[l].items.len()
         for j in 0..m {
             let i = a.doc.layers[l].items[m - 1 - j]

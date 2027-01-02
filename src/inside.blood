@@ -56,6 +56,7 @@ pub fn App.toggle_ghost(mut a: App, l: u64) {
     a.mark()
     a.doc.layers[l].ghost = !a.doc.layers[l].ghost
     a.doc.layers[l].visible = true
+    for q in mut a.sole.v { if q.0 == a.doc.layers[l].tex { q.1 = a.doc.layers[l].ghost } }
     a.touch()
     a.say(if a.doc.layers[l].ghost { "Its paint is hidden, its shape still clips the layers above" } else { "Shown again" })
 }

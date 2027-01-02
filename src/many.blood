@@ -353,6 +353,8 @@ pub fn App.put_many_by(mut a: App, hide: bool) needs { Host } {
     let ls = a.many_layers()
     if ls.len() == 0 && a.sel.len() == 0 { return a.say("Tap the layers you want first") }
     let before = a.undo.len()
+    // This is about the eyes in the drawing: then all of it has to be in sight.
+    if hide { a.all_again() }
     if ls.len() > 0 {
         a.mark()
         let all = true

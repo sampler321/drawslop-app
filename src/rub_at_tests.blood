@@ -1,0 +1,108 @@
+namespace drawslop
+
+/// Lines on two layers: at 120 on One, at 200 on Two, which is in use.
+fn two_sheets(how: u64) -> App needs { Host } {
+    let a = with_eraser([120.0], how)
+    a.new_layer("Two")
+    a.doc.layers[1].items.push(a.alloc(beam(200.0)))
+    a.undo.clear()
+    a.cur = 1
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a
+}
+fn dab_at(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
+    let q = a.screen(p)
+    a.press_canvas(Ev { kind: 1, x: q.x, y: q.y, p: 0.5 }, false)
+    if a.drag != .None { a.release_canvas(Ev { kind: 3, x: q.x, y: q.y, p: 0.5 }, false) }
+}
+test "a stroke is chosen with the eraser, on any layer, and only that one is erased" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = two_sheets(1)
+        let (one, two) = (a.doc.layers[0].items[0], a.doc.layers[1].items[0])
+        assert a.rub_words() == "Erases on Two"
+        a.rub_ask(false)
+        assert a.rub_words() == "Tap the stroke to erase in"
+        // Beside everything: it goes on asking, and nothing is erased.
+        dab_at(mut a, pt(110.0, 300.0))
+        assert a.rub.ask && a.undo.len() == 0
+        dab_at(mut a, pt(110.0, 120.0))
+        assert !a.rub.ask && a.sel == [one] && a.cur == 0 && a.undo.len() == 0
+        wipe_by(mut a, pt(110.0, 20.0), pt(110.0, 300.0))
+        assert a.doc.layers[0].items.len() == 2 && a.doc.layers[1].items == [two]
+        // Another one besides.
+        a.rub_ask(true)
+        dab_at(mut a, pt(60.0, 200.0))
+        assert a.sel.len() == 3 && a.sel.contains(two)
+        a.rub_layer()
+        assert !a.picky() && !a.rub.ask && a.rub_words() == "Erases on Two"
+    }
+}
+test "a second finger takes the choice back, and so does another tool" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = two_sheets(1)
+        a.rub_ask(false)
+        a.rub_tap(pt(110.0, 120.0))
+        assert a.sel.len() == 1
+        a.rub_untap()
+        assert a.sel.len() == 0 && a.rub.ask
+        a.tool = .Brush
+        a.only_bar()
+        assert !a.rub.ask
+    }
+}
+test "a stroke on a locked or hidden layer can't be chosen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = two_sheets(1)
+        a.doc.layers[0].locked = true
+        assert a.rub_find(pt(110.0, 120.0)).is_none()
+        a.doc.layers[0].locked = false
+        a.solo(1)
+        assert a.rub_find(pt(110.0, 120.0)).is_none() && a.rub_find(pt(110.0, 200.0)).is_some()
+    }
+}
+test "erasing over paint of another layer says where it is, once, in every way of erasing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for how in [0u64, 1, 2] {
+            let a = two_sheets(how)
+            let q = (a.doc.layers[1].tex, a.doc.layers[0].tex)
+            // Nothing there at all: nothing to say.
+            wipe_by(mut a, pt(60.0, 300.0), pt(160.0, 300.0))
+            assert a.rub.note.is_none()
+            wipe_by(mut a, pt(60.0, 120.0), pt(160.0, 120.0))
+            assert a.rub.note == .Some(q) && a.undo.len() == 0
+            a.rub_note()
+            assert a.rub.note.is_some()
+            // After a while it goes, and is not said again.
+            a.now += 10000.0
+            a.rub_note()
+            assert a.rub.note.is_none()
+            wipe_by(mut a, pt(60.0, 120.0), pt(160.0, 120.0))
+            assert a.rub.note.is_none()
+            // On the layer in use it erases and says nothing.
+            a.rub.told.clear()
+            wipe_by(mut a, pt(110.0, 180.0), pt(110.0, 220.0))
+            assert a.rub.note.is_none() && a.undo.len() == 1
+        }
+    }
+}
+test "paint that was rubbed out on the other layer, or that is out of sight, is not pointed at" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = two_sheets(0)
+        a.cur = 0
+        wipe_by(mut a, pt(80.0, 120.0), pt(140.0, 120.0))
+        assert a.undo.len() == 1
+        a.cur = 1
+        wipe_by(mut a, pt(105.0, 120.0), pt(115.0, 120.0))
+        assert a.rub.note.is_none()
+        let b = two_sheets(0)
+        b.doc.layers[0].visible = false
+        wipe_by(mut b, pt(60.0, 120.0), pt(160.0, 120.0))
+        assert b.rub.note.is_none()
+        // Only what was chosen: that has words of its own.
+        let c = two_sheets(1)
+        c.sel = [c.doc.layers[1].items[0]]
+        wipe_by(mut c, pt(60.0, 120.0), pt(160.0, 120.0))
+        assert c.rub.note.is_none()
+    }
+}

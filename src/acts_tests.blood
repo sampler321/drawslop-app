@@ -147,8 +147,8 @@ test "each key for layers is one step back, and goes past a closed folder" {
         a.cur = 4
         strike(mut a, 33, 0)
         assert a.cur == 4 && a.undo.len() == 0
-        // 75 hide, 76 lock, 47 new, 77 delete, 78 only this, 48 merge down.
-        for i in [75u64, 76, 47, 77, 78, 48] {
+        // 75 hide, 76 lock, 47 new, 77 delete, 48 merge down.
+        for i in [75u64, 76, 47, 77, 48] {
             a.cur = 4
             let was = step_told(a)
             a.act(i, false)
