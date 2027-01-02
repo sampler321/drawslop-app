@@ -1,0 +1,229 @@
+/// Ends, corners, dashes and arrowheads of plain lines.
+namespace drawslop
+
+priv fn mono(l: LineStyle) -> Brush { Brush { size: 10.0, min_size: 1.0, smooth: 0.0, line: .Some(l) } }
+priv fn straight(long: f32) -> Path { Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(long, 0.0))] } }
+priv fn bow() -> Path { Path { a: [Anchor { p: pt(0.0, 0.0), i: pt(0.0, 0.0), o: pt(80.0, -90.0) }, Anchor { p: pt(200.0, 40.0), i: pt(120.0, 120.0), o: pt(200.0, 40.0) }] } }
+priv fn box_path() -> Path { poly_path([pt(0.0, 0.0), pt(100.0, 0.0), pt(100.0, 100.0), pt(0.0, 100.0)]) }
+/// How much paint there is, going by the clean outlines.
+priv fn paint_of(q: Path, b: Brush) -> f32 {
+    let sum: f32 = 0.0
+    for r in solid_stroke(Shape { paths: [q.clone()], brush: b }) { sum += area(r) }
+    std.f32.abs(sum)
+}
+priv fn close_by(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
+/// Whether the triangles of a mesh lie over a place.
+priv fn mesh_over(m: Mesh, p: P) -> bool {
+    for k in 0..m.v.len() / 3 {
+        let a = pt(m.v[k * 3].x, m.v[k * 3].y)
+        let b = pt(m.v[k * 3 + 1].x, m.v[k * 3 + 1].y)
+        let c = pt(m.v[k * 3 + 2].x, m.v[k * 3 + 2].y)
+        let u = b.sub(a).cross(p.sub(a))
+        let v = c.sub(b).cross(p.sub(b))
+        let w = a.sub(c).cross(p.sub(c))
+        if u > 0.0 && v > 0.0 && w > 0.0 || u < 0.0 && v < 0.0 && w < 0.0 { return true }
+    }
+    false
+}
+priv fn bits_same(a: Mesh, b: Mesh) -> bool {
+    if a.v.len() != b.v.len() { return false }
+    for k in 0..a.v.len() {
+        let x = a.v[k]
+        let y = b.v[k]
+        for e in [(x.x, y.x), (x.y, y.y), (x.u, y.u), (x.v, y.v), (x.a, y.a), (x.w, y.w), (x.t, y.t)] { if std.f32.to_bits(e.0) != std.f32.to_bits(e.1) { return false } }
+    }
+    true
+}
+
+test "a line with the style that changes nothing covers what a line without one covers" {
+    for q in [straight(200.0), bow(), box_path()] {
+        let plain = paint_of(q, Brush { line: .None, ..mono(LineStyle {}) })
+        assert close_by(paint_of(q, mono(LineStyle {})), plain, plain * 0.012)
+    }
+}
+test "presets have no style, and nothing about one is written down" {
+    for p in presets() {
+        assert p.b.line.is_none()
+        assert !std.json.encode(p.b).contains("line")
+    }
+    let b = mono(LineStyle { dash: 3.0, gap: 2.0, head: 1 })
+    let .Some(z) = (try std.json.decode<Brush>(std.json.encode(b))).ok() else { assert false }
+    assert std.json.encode(z) == std.json.encode(b)
+}
+test "ends are round, flat or square" {
+    let base: f32 = 1000.0
+    assert close_by(paint_of(straight(100.0), mono(LineStyle { cap: 1 })), base, 0.5)
+    assert close_by(paint_of(straight(100.0), mono(LineStyle { cap: 2 })), base + 100.0, 0.5)
+    assert close_by(paint_of(straight(100.0), mono(LineStyle { cap: 0 })), base + 78.54, 1.0)
+}
+test "corners are round, sharp or cut, and a sharp one that gets too long is cut" {
+    let corner = Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(100.0, 0.0)), corner_at(pt(100.0, 100.0))] }
+    let cut = paint_of(corner, mono(LineStyle { cap: 1, join: 2 }))
+    let sharp = paint_of(corner, mono(LineStyle { cap: 1, join: 1 }))
+    let round = paint_of(corner, mono(LineStyle { cap: 1, join: 0 }))
+    assert close_by(sharp, 2000.0, 1.0) && close_by(sharp - cut, 12.5, 0.5) && close_by(round - cut, 19.63 - 12.5, 0.6)
+    let spike = Path { a: [corner_at(pt(0.0, 0.0)), corner_at(pt(100.0, 0.0)), corner_at(pt(0.0, 10.0))] }
+    assert close_by(paint_of(spike, mono(LineStyle { cap: 1, join: 1 })), paint_of(spike, mono(LineStyle { cap: 1, join: 2 })), 0.5)
+    assert paint_of(spike, mono(LineStyle { cap: 1, join: 1, miter: 50.0 })) > paint_of(spike, mono(LineStyle { cap: 1, join: 2 })) + 100.0
+}
+test "a closed line has the same corner where it begins as everywhere else" {
+    // A frame of a hundred, ten wide, with four sharp corners.
+    assert close_by(paint_of(box_path(), mono(LineStyle { join: 1 })), 110.0 * 110.0 - 90.0 * 90.0, 1.0)
+    assert close_by(paint_of(box_path(), mono(LineStyle { join: 2 })), 110.0 * 110.0 - 90.0 * 90.0 - 50.0, 1.0)
+}
+test "dashes and gaps are as long as they say, in line widths" {
+    // Dashes of 20, gaps of 10: from 0, 30, 60 and 90.
+    let b = mono(LineStyle { cap: 1, dash: 2.0, gap: 1.0 })
+    let rs = solid_stroke(Shape { paths: [straight(110.0)], brush: b })
+    assert rs.len() == 4 && close_by(paint_of(straight(110.0), b), 800.0, 0.5)
+    // Begun half a dash on, and with two kinds of dashes.
+    assert close_by(paint_of(straight(30.0), mono(LineStyle { cap: 1, dash: 2.0, gap: 1.0, off: 1.0 })), 200.0, 0.5)
+    assert close_by(paint_of(straight(60.0), mono(LineStyle { cap: 1, dash: 2.0, gap: 1.0, dash2: 1.0, gap2: 2.0 })), 300.0, 0.5)
+    // Dots: no length, round ends.
+    let dots = mono(LineStyle { dash: 0.0, gap: 2.0 })
+    assert solid_stroke(Shape { paths: [straight(100.0)], brush: dots }).len() == 6
+    assert close_by(paint_of(straight(100.0), dots), 6.0 * 78.54, 6.0)
+}
+test "around a closed line the dashes meet, unless they must be exact" {
+    let b = mono(LineStyle { cap: 1, dash: 3.0, gap: 1.7 })
+    let o = ellipse_path(pt(0.0, 0.0), 50.0, 50.0)
+    let rs = solid_stroke(Shape { paths: [o.clone()], brush: b })
+    // 314 round, 47 each: seven.
+    assert rs.len() == 7
+    let all: Vec<f32> = rs.map { r => std.f32.abs(area(r)) }
+    for v in all { assert close_by(v, all[0], all[0] * 0.02) }
+    assert close_by(all[0] * 7.0, 3141.6 * 3.0 / 4.7, 30.0)
+    // Begun half way a dash, the one over the seam is still one.
+    assert solid_stroke(Shape { paths: [o.clone()], brush: mono(LineStyle { cap: 1, dash: 3.0, gap: 1.7, off: 1.5 }) }).len() == 7
+    // One part of a ring, as a meter has it.
+    let part = mono(LineStyle { cap: 1, dash: 10.0, gap: 100.0, exact: true })
+    assert close_by(paint_of(o, part), 1000.0, 8.0)
+}
+test "an arrow has its tip on the end of the line, and the line stops under it" {
+    for kind in [1u64, 2] {
+        let s = Shape { paths: [straight(200.0)], brush: mono(LineStyle { cap: 1, head: kind, head_size: 4.0 }) }
+        let b = bounds(solid_stroke(s))
+        assert close_by(b.1.x, 200.0, 0.05) && close_by(b.0.x, 0.0, 0.05) && close_by(b.1.y, 20.0, if kind == 1 { 0.1 } else { 4.0 }) && close_by(b.0.y, 0.0 - b.1.y, 0.05)
+        // Half a width from the tip there is nothing but the tip itself.
+        let m = Mesh {}
+        stroke_mesh(mut m, samples(s.paths[0], 0.01, 8), s.brush, false, 0, 1, [])
+        assert mesh_over(m, pt(197.0, 0.3)) && !mesh_over(m, pt(198.0, 3.5)) && mesh_over(m, pt(100.0, 4.5))
+        assert solid_stroke(s).len() == 1
+    }
+    let two = bounds(solid_stroke(Shape { paths: [straight(200.0)], brush: mono(LineStyle { head: 3, tail: 4, head_size: 4.0 }) }))
+    assert close_by(two.1.x, 220.0, 0.1) && close_by(two.0.x, -5.0, 0.1) && close_by(two.1.y, 20.0, 0.1)
+}
+test "a line shorter than its arrows, a tap and numbers that make no sense do no harm" {
+    let b = mono(LineStyle { cap: 1, head: 1, tail: 1, head_size: 6.0 })
+    let e = bounds(solid_stroke(Shape { paths: [straight(20.0)], brush: b }))
+    assert e.0.x > -0.1 && e.1.x < 20.1 && e.1.y < 31.0
+    assert close_by(paint_of(Path { a: [corner_at(pt(5.0, 5.0))] }, b), 78.54, 1.0)
+    let bad = 0.0 / 0.0
+    for l in [LineStyle { dash: bad, gap: bad, off: bad, miter: bad, head_size: bad }, LineStyle { dash: -3.0, gap: -1.0 }, LineStyle { dash: 0.000001, gap: 0.000001 }, LineStyle { cap: 99, join: 99, head: 99, tail: 99 }] {
+        assert close_by(paint_of(straight(100.0), mono(l)), paint_of(straight(100.0), mono(LineStyle {})), 110.0)
+    }
+    // So many dashes that they could not be told apart: a whole line.
+    let many = solid_stroke(Shape { paths: [straight(9000.0)], brush: Brush { size: 0.5, min_size: 1.0, line: .Some(LineStyle { cap: 1, dash: 1.0, gap: 1.0 }) } })
+    assert many.len() == 1
+}
+test "the screen, the outline and a mask cover the same" {
+    for l in [LineStyle { cap: 1, join: 1, dash: 2.0, gap: 1.3 }, LineStyle { cap: 0, dash: 0.0, gap: 2.1, tail: 1 }, LineStyle { cap: 2, join: 2, head: 2, tail: 3, dash: 4.0, gap: 2.0 }] {
+        for q in [bow(), box_path(), straight(150.0)] {
+            let s = Shape { paths: [q.clone()], brush: mono(l) }
+            let m = Mesh {}
+            stroke_mesh(mut m, samples(q, 0.012, 8), s.brush, q.closed, 0, 1, [])
+            let o = solid_stroke(s)
+            let k = ink_rings_by(s, 0.0, 0.05, 4)
+            let off: u64 = 0
+            let n: u64 = 0
+            for i in 0..45u64 { for j in 0..40u64 {
+                let p = pt(i.to_f32() * 5.31 - 21.0, j.to_f32() * 4.37 - 41.0)
+                let x = mesh_over(m, p)
+                if x { n += 1 }
+                if x != inside_all(o, p) || x != inside_all(k, p) { off += 1 }
+            } }
+            assert n > 20 && off < 4
+        }
+    }
+}
+test "a dashed line that is cut keeps its dashes where they were, and the cut gets no arrow" {
+    let q = bow()
+    let s = Shape { paths: [q.clone()], brush: mono(LineStyle { cap: 1, dash: 1.5, gap: 1.0, head: 1, tail: 1 }) }
+    let whole = solid_stroke(s)
+    let a = sub_path(q, 0.0, 0.5)
+    let b = sub_path(q, 0.5, 1.0)
+    let x = solid_stroke(piece_of(s, q, a))
+    let y = solid_stroke(piece_of(s, q, b))
+    let off: u64 = 0
+    for i in 0..60u64 { for j in 0..50u64 {
+        let p = pt(i.to_f32() * 4.1 - 21.0, j.to_f32() * 4.3 - 91.0)
+        if inside_all(whole, p) != (inside_all(x, p) || inside_all(y, p)) { off += 1 }
+    } }
+    assert off < 3
+    // Reshaped by hand a piece goes on by itself, and still has no arrow where it was cut.
+    let_go(mut a)
+    let r = drawn_run(a, s.brush, 0.05, 6)
+    let end = r[r.len() - 1].p
+    for z in solid_stroke(Shape { paths: [a.clone()], ..s.clone() }) { for p in z { assert p.dist(end) > 12.0 || std.f32.abs(p.sub(end).dot(r[r.len() - 1].d.perp())) < 5.2 } }
+}
+test "a closed line that is cut open gets no arrows" {
+    let q = box_path()
+    let s = Shape { paths: [q.clone()], brush: mono(LineStyle { head: 1, tail: 1 }) }
+    let .Some(l) = piece_of(s, q, sub_path(q, 0.5, 1.5)).brush.line else { assert false }
+    assert l.head == 0 && l.tail == 0
+}
+test "a larger line has larger dashes, as many as before" {
+    let l = LineStyle { cap: 1, dash: 2.0, gap: 1.0 }
+    let big = Shape { paths: [straight(1100.0)], brush: Brush { size: 100.0, ..mono(l) } }
+    assert solid_stroke(big).len() == 4
+}
+test "fill and keep inside see a dashed line as a whole one, masks do not" {
+    let s = Shape { paths: [box_path()], brush: mono(LineStyle { cap: 1, dash: 2.0, gap: 2.0 }) }
+    assert ink_rings_by(unbroken(s), 0.0, 0.05, 2).len() == 2 && ink_rings_by(s, 0.0, 0.05, 2).len() == 10
+}
+test "a brush that is no plain line takes no notice of a style" {
+    let b = Brush { size: 20.0, mode: MODE_STAMP, spacing: 0.4 }
+    let x = Mesh {}
+    let y = Mesh {}
+    stroke_mesh(mut x, samples(bow(), 0.03, 8), b, false, 0, 1, [])
+    stroke_mesh(mut y, samples(bow(), 0.03, 8), Brush { line: .Some(LineStyle { dash: 1.0, gap: 1.0, head: 1 }), ..b }, false, 0, 1, [])
+    assert x.v.len() > 0 && bits_same(x, y)
+    assert can_run(mono(LineStyle {}), []) == false && can_run(Brush { line: .None, ..mono(LineStyle {}) }, [])
+}
+test "a closed dashed line keeps its dashes where they were when it is cut, also over the place where it closes" {
+    let q = ellipse_path(pt(100.0, 60.0), 80.0, 60.0)
+    let s = Shape { paths: [q.clone()], brush: mono(LineStyle { cap: 1, dash: 1.9, gap: 1.2, off: 0.7 }) }
+    let whole = solid_stroke(s)
+    let x = solid_stroke(piece_of(s, q, sub_path(q, 2.3, 4.6)))
+    let y = solid_stroke(piece_of(s, q, sub_path(q, 0.6, 2.3)))
+    let off: u64 = 0
+    let n: u64 = 0
+    for i in 0..60u64 { for j in 0..50u64 {
+        let p = pt(i.to_f32() * 3.3 + 2.1, j.to_f32() * 3.1 - 11.0)
+        if inside_all(whole, p) { n += 1 }
+        if inside_all(whole, p) != (inside_all(x, p) || inside_all(y, p)) { off += 1 }
+    } }
+    assert n > 80 && off < 4
+}
+test "no stub of a dash sticks out from under an arrowhead" {
+    // The last dash would begin at 150, just before the arrow: the line stops in the gap before it.
+    for long in [170.0f32, 188.0, 190.0, 194.0] {
+        let b = mono(LineStyle { cap: 1, dash: 3.0, gap: 2.0, head: 1, head_size: 4.0 })
+        for r in solid_stroke(Shape { paths: [straight(long)], brush: b }) {
+            let e = bounds([r.clone()])
+            assert e.1.x - e.0.x > 9.0
+        }
+    }
+    // Two dots that touch the large one at the end are not drawn, the others stay.
+    let v = solid_stroke(Shape { paths: [straight(100.0)], brush: mono(LineStyle { gap: 2.0, head: 3, tail: 3 }) })
+    assert v.len() == 4
+    // Nor does one touch the legs of an open arrow, whichever end it is at.
+    let arrow: f32 = 0.0
+    for q in solid_stroke(Shape { paths: [straight(500.0)], brush: mono(LineStyle { gap: 40.0, off: 1.0, head: 2 }) }) { arrow = fmax(arrow, std.f32.abs(area(q))) }
+    for long in [100.0f32, 104.0, 108.0, 112.0, 116.0] {
+        let a = solid_stroke(Shape { paths: [straight(long)], brush: mono(LineStyle { gap: 2.0, head: 2 }) })
+        let b = solid_stroke(Shape { paths: [straight(long)], brush: mono(LineStyle { gap: 2.0, tail: 2, off: 0.3 }) })
+// The arrow is no larger than an arrow by itself.
+        for r in [a, b] { for q in r { assert std.f32.abs(area(q)) < 80.0 || close_by(std.f32.abs(area(q)), arrow, 2.0) } }
+    }
+}

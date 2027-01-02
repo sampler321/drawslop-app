@@ -17,13 +17,14 @@
     F(XGetEventData) F(XFreeEventData) F(XSetErrorHandler) F(XSetIOErrorHandler) F(XOpenIM) F(XCloseIM) F(XCreateIC) F(XDestroyIC) F(XSetICFocus) F(XUnsetICFocus) F(XGetIMValues) \
     F(Xutf8LookupString) F(XSetLocaleModifiers) F(XkbSetDetectableAutoRepeat) F(XkbGetAutoRepeatRate) F(XkbLookupKeySym) F(XkbKeycodeToKeysym) F(XkbKeysymToModifiers) F(XCreateColormap) \
     F(XGetSelectionOwner) F(XSetSelectionOwner) F(XConvertSelection) F(XCheckTypedWindowEvent) F(XDeleteProperty) F(XMaxRequestSize) F(XExtendedMaxRequestSize)
-#define XI_ALL(F) F(XIQueryVersion) F(XISelectEvents) F(XIQueryDevice) F(XIFreeDeviceInfo)
+#define XI_ALL(F) F(XIQueryVersion) F(XISelectEvents) F(XIQueryDevice) F(XIFreeDeviceInfo) F(XIGetProperty)
 #define X_KEEP(n) __typeof__(&n) n;
 
 #define X_DEVS 64
 struct x_dev {
     int id, pen, eraser, pad, touch, rolls, turns;
     struct pen_tool tool;
+    Time told; /* when it last said something */
     int at[4]; double lo[4], hi[4], now[4]; /* pressure, tilt both ways, turned; at: which valuator, -1 none */
     int roll_at[2]; double roll_by[2], roll_was[2]; int roll_known[2]; /* across, down */
 };
@@ -129,9 +130,13 @@ static void x_devices(void) {
         q->eraser = q->pen && x_named(v[i].name, "eraser");
         /* An art pen turns from -900 to 899; the wheel of an airbrush starts at 0. */
         q->turns = q->at[3] >= 0 && q->lo[3] < 0;
+        q->tool.has_turn = q->turns;
         q->pad = q->rolls && (x_named(v[i].name, "touchpad") || x_named(v[i].name, "trackpad") || x_named(v[i].name, "glidepoint") || x_named(v[i].name, "synaptics"));
         q->tool.is_eraser = q->eraser;
         q->tool.has_pressure = 1;
+        /* One driver makes a device of every pen, with its number at the end of the name: "... Pen (0x8012b3c4)". */
+        const char *no = q->pen && v[i].name ? strstr(v[i].name, "(0x") : NULL;
+        if (no) q->tool.key = (uint32_t)strtoul(no + 1, NULL, 16);
     }
     g_x.f.XIFreeDeviceInfo(v);
 }
@@ -156,7 +161,20 @@ static void x_mods(uint32_t m) { g_wl.mods = (m & ControlMask ? 8u : 0) | (m & S
 /* Where the pointer is, rounded as ptr_motion does it: a hair of difference would be one more move. */
 static void x_at(double x, double y) { g_wl.ptr_x = (float)wl_fixed_to_double(x_fix(x)) * g_wl.scale; g_wl.ptr_y = (float)wl_fixed_to_double(x_fix(y)) * g_wl.scale; }
 
+/* The other driver has one device for all pens, and says beside it which of them is near: tablet, last number, last kind, number now, kind now. */
+static void x_which(struct x_dev *q) {
+    Atom type = None, of = g_x.f.XInternAtom(g_x.d, "Wacom Serial IDs", True);
+    int form = 0;
+    unsigned long n = 0, more = 0;
+    unsigned char *v = NULL;
+    if (of == None || g_x.f.XIGetProperty(g_x.d, q->id, of, 0, 5, False, AnyPropertyType, &type, &form, &n, &more, &v) != Success) return;
+    if (v && form == 32 && n >= 4 && ((const uint32_t *)v)[3]) q->tool.key = ((const uint32_t *)v)[3];
+    if (v) g_x.f.XFree(v);
+}
 static void x_pen(struct x_dev *q, const XIDeviceEvent *e) {
+    /* Asked when it comes near or has been still for a while, never while it draws. */
+    if (g_x.d && (!q->told || e->time - q->told > 400) && !g_wl.pen_down) x_which(q);
+    q->told = e->time ? e->time : 1;
     /* Only what changed is told, so the rest is as it was. */
     const double *v = e->valuators.values;
     for (int i = 0; i < e->valuators.mask_len * 8; i++) {
@@ -178,7 +196,7 @@ static void x_pen(struct x_dev *q, const XIDeviceEvent *e) {
     if (e->evtype == XI_ButtonPress || e->evtype == XI_ButtonRelease) {
         const int down = e->evtype == XI_ButtonPress;
         if (e->detail == 1) { if (down) tool_down(&q->tool, NULL, 0); else tool_up(&q->tool, NULL); }
-        else if (e->detail == 2 || e->detail == 3) tool_button(&q->tool, NULL, 0, BTN_STYLUS, (uint32_t)down);
+        else if (e->detail == 2 || e->detail == 3) tool_button(&q->tool, NULL, 0, e->detail == 3 ? BTN_STYLUS2 : BTN_STYLUS, (uint32_t)down);
     }
     tool_frame(&q->tool, NULL, (uint32_t)e->time);
 }
@@ -266,6 +284,7 @@ static void x_input(const XGenericEventCookie *c) {
         ptr_frame(NULL, NULL);
         return;
     }
+    if (e->detail == 8 || e->detail == 9) ptr_button(NULL, NULL, 0, t, e->detail == 8 ? BTN_SIDE : BTN_EXTRA, down);
     if (e->detail >= 1 && e->detail <= 3) ptr_button(NULL, NULL, 0, t, e->detail == 1 ? BTN_LEFT : e->detail == 2 ? BTN_MIDDLE : BTN_RIGHT, down);
 }
 
@@ -280,7 +299,11 @@ static void x_text(const char *s, uint32_t t) {
         if ((c >= 32 && c != 127) || c == 8 || c == 13 || c == 27) key_say(13, c, g_wl.mods, t);
     }
 }
+static uint32_t x_sign(uint32_t key) {
+    return xkb_keysym_to_utf32(xkb_keysym_to_upper((xkb_keysym_t)g_x.f.XkbKeycodeToKeysym(g_x.d, (KeyCode)(key + 8), 0, 0)));
+}
 static void x_key(XKeyEvent *e) {
+    g_wl.sign_of = x_sign;
     const uint32_t code = e->keycode & 255, key = code - 8;
     const int down = e->type == KeyPress;
     KeySym sym = 0;
@@ -296,6 +319,8 @@ static void x_key(XKeyEvent *e) {
     g_x.down[code] = (unsigned char)down;
     g_x.f.XkbLookupKeySym(g_x.d, (KeyCode)code, e->state, &used, &sym);
     uint32_t vk = xkb_keysym_to_vk((xkb_keysym_t)sym);
+    if (!vk && xkb_keysym_to_utf32((xkb_keysym_t)sym) < 128) vk = xkb_keysym_to_vk((xkb_keysym_t)g_x.f.XkbKeycodeToKeysym(g_x.d, (KeyCode)code, (e->state >> 13) & 3, 0));
+    if (key_fixed(key, vk)) vk = key_fixed(key, vk);
     if (!vk && xkb_keysym_to_utf32((xkb_keysym_t)sym) >= 128) {
         for (unsigned g = 0; g < 4 && !vk; g++) vk = xkb_keysym_to_vk((xkb_keysym_t)g_x.f.XkbKeycodeToKeysym(g_x.d, (KeyCode)code, g, 0));
         if (!vk) vk = key_place(key);

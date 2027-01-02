@@ -4,8 +4,9 @@ namespace drawslop
 /// All there is to see of a drawing, but for the numbers its shapes happen to have.
 fn step_told(a: App) -> str {
     let o = std.bytes.Bytes.new()
+    for q in a.doc.folders { o.push_str("${q.id} ${q.name} ") }
     for l in a.doc.layers {
-        o.push_str("\n${l.name} ${l.visible} ${l.locked} ${l.clip} ${l.opacity} ${l.blend}")
+        o.push_str("\n${l.name} ${l.visible} ${l.locked} ${l.clip} ${l.opacity} ${l.blend} ${l.folder} ${l.hid}")
         for i in l.items {
             let s = a.pool[i].sh.clone()
             // The space a mask gives is worked out again whenever that is needed.
@@ -58,6 +59,18 @@ fn unsound(a: App) -> str {
             }
         }
     }
+    let runs: Vec<u64> = []
+    let d = a.doc.clone()
+    d.tidy_folders()
+    if d.folders.len() != a.doc.folders.len() { return "a folder with nothing in it" }
+    for l in 0..d.layers.len() {
+        let f = a.doc.layers[l].folder
+        if d.layers[l].folder != f { return "${d.layers[l].name} is in a folder it can't be in" }
+        if f > 0 && (l == 0 || a.doc.layers[l - 1].folder != f) {
+            if runs.contains(f) { return "a folder in two parts" }
+            runs.push(f)
+        }
+    }
     let at = a.homes()
     for i in a.sel { if at[i] == 0 { return "something is selected that is on no layer" } }
     ""
@@ -84,7 +97,7 @@ test "whatever is done, each step back gives what was there, and each step forwa
                 let r = rand01(n * 31)
                 let q = rand01(n * 57 + 1)
                 let p = pt(100.0 + rand01(n * 7) * 1800.0, 100.0 + rand01(n * 9 + 4) * 1200.0)
-                let what = (r * 49.999).to_u64()
+                let what = (r * 57.999).to_u64()
                 story = "$story $what"
                 let any = a.sel.len() > 0
                 match what {
@@ -153,13 +166,7 @@ test "whatever is done, each step back gives what was there, and each step forwa
                         if a.undo.len() == steps { a.merge_down() }
                     }
                     30 => if a.sel.len() > 1 { a.join_sel() }
-                    31 => if a.doc.layers.len() > 1 {
-                        a.mark()
-                        let _ = a.doc.layers.remove(a.cur) ?? Layer {}
-                        if a.cur > 0 { a.cur -= 1 }
-                        a.sel.clear()
-                        a.touch()
-                    }
+                    31 => a.bin_layer()
                     32 => {
                         a.mark()
                         let _ = a.add(Shape { paths: [Path { a: [corner_at(p), corner_at(pt(p.x + 400.0, p.y + 100.0))] }], brush: rubber(60.0) })
@@ -237,6 +244,23 @@ test "whatever is done, each step back gives what was there, and each step forwa
                         a.typing = false
                         a.text_.field = false
                     }
+                    50 | 51 | 52 => {
+                        for l in 0..a.doc.layers.len() { if rand01(n * 77 + l) > 0.45 { a.book.many.push(a.doc.layers[l].tex) } }
+                        a.folder_many()
+                        a.book.many.clear()
+                    }
+                    53 | 54 | 55 => if a.doc.folders.len() > 0 {
+                        let f = a.doc.folders[(q * (a.doc.folders.len().to_f32() - 0.01)).to_u64()].id
+                        a.folder_tap(f, false)
+                        if what == 53 { a.folder_eye(f) } else { if what == 54 { a.step_many(q > 0.5) } else { if q > 0.5 { a.copy_many() } else { a.bin_many() } } }
+                        a.book.many.clear()
+                    }
+                    56 => a.step_layer(a.cur, q > 0.5)
+                    57 => {
+                        let l = (q * (a.doc.layers.len().to_f32() - 0.01)).to_u64()
+                        let to = (rand01(n * 91) * (a.doc.layers.len().to_f32() + 0.99)).to_u64()
+                        let _ = a.lay_move(a.lay_with(l), to)
+                    }
                     _ => {
                         a.tool = .Fill
                         hand_over(mut a, p, p, 1)
@@ -278,10 +302,13 @@ test "whatever is done, each step back gives what was there, and each step forwa
             }
             // All the way back, and forward again.
             let now: Vec<str> = []
+            let (all, in_hand) = (a.undo.len(), a.cur)
+            let seen: Vec<(str, u64, u64)> = [(step_told(a), a.cur, a.marks)]
             while a.undo.len() > 0 {
                 let k = a.undo.len() - 1
                 now.push(step_told(a))
                 a.do_undo()
+                seen.push((step_told(a), a.cur, a.marks))
                 if !was[k].is_empty() && step_told(a) != was[k] {
                     bad = "$bad\nseed $seed: step back to $k is not what was there, all:$story"
                     break
@@ -295,6 +322,22 @@ test "whatever is done, each step back gives what was there, and each step forwa
                     break
                 }
             }
+            // A jump to any step gives what as many single steps gave, and so does the one back to the end.
+            if a.undo.len() < all { continue }
+            for z in 0..6u64 {
+                let k = if z == 0 { 0 } else { (rand01(seed * 40 + z) * (all.to_f32() - 0.01)).to_u64() }
+                a.cur = in_hand
+                if k < all { let _ = a.step_to(k) }
+                let q: view (str, u64, u64) = seen[all - k]
+                if step_told(a) != q.0 || a.cur != q.1 || a.marks != q.2 || a.undo.len() != k { bad = "$bad\nseed $seed: a jump to $k is not what single steps give, all:$story" }
+                let wrong = unsound(a)
+                if !wrong.is_empty() { bad = "$bad\nseed $seed: after a jump to $k $wrong, all:$story" }
+                if z % 2 == 1 { a.tidy_now() }
+                if k < all { let _ = a.step_to(all) }
+                if step_told(a) != seen[0].0 || a.marks != seen[0].2 { bad = "$bad\nseed $seed: a jump back to the end is not what was there, all:$story" }
+            }
+            let _ = a.name_steps(1.0e9)
+            for k in 1..a.steps.rows.len() { if a.steps.rows[k].w is .Some(w) { if w.says().is_empty() || w.says().contains("#") { bad = "$bad\nseed $seed: step $k has no name, all:$story" } } else { bad = "$bad\nseed $seed: step $k was not named, all:$story" } }
         }
         assert bad == ""
     }

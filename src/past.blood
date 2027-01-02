@@ -3,14 +3,14 @@ namespace drawslop
 
 /// Where the drawing on the canvas belongs. Kept inside the autosave, so the two can never get out of step.
 /// name: its file in Drawings. path: a file elsewhere it was opened from or saved to, at: when that file was last written, by the clock of the disk.
-/// changed: Drawings does not have the latest yet. off: the file elsewhere does not. layer: the one in use, -1 when nobody said.
+/// changed: Drawings does not have the latest yet. off: the file elsewhere does not. layer: the one in use, -1 when nobody said. into: the folder on the home page it will go in, while it has no file yet.
 @derive(std.Json)
-pub struct Here { name: str = "", path: str = "", at: i64 = 0, changed: bool = false, off: bool = false, layer: i64 = -1 }
+pub struct Here { name: str = "", path: str = "", at: i64 = 0, changed: bool = false, off: bool = false, layer: i64 = -1, @std.Json(omit_empty) into: Vec<u64> = [] }
 /// Which drawings belong to a file elsewhere, and when drawings were deleted. Only a memory: without it nothing is lost but the link.
 @derive(std.Json)
 pub struct Link { name: str = "", path: str = "", at: i64 = 0, off: bool = false }
 @derive(std.Json)
-pub struct Gone { name: str = "", at: i64 = 0, link: Option<Link> = .None }
+pub struct Gone { name: str = "", at: i64 = 0, link: Option<Link> = .None, pile: u64 = 0 }
 @derive(std.Json)
 pub struct Ties { links: Vec<Link> = [], gone: Vec<Gone> = [] }
 
@@ -97,13 +97,14 @@ fn App.keep_link(a: App) needs { std.sys.Fs } {
     if !a.path.is_empty() { t.links.push(Link { name: name, path: a.short_path(a.path), at: a.path_at, off: a.path_off }) }
     a.keep_ties(t)
 }
-pub fn App.here(a: App) -> Here { Here { name: a.kept_as.clone(), path: a.short_path(a.path), at: a.path_at, changed: a.stale(), off: a.path_off, layer: a.cur.to_i64() } }
+pub fn App.here(a: App) -> Here { Here { name: a.kept_as.clone(), path: a.short_path(a.path), at: a.path_at, changed: a.stale(), off: a.path_off, layer: a.cur.to_i64(), into: if a.kept_as.is_empty() && a.home.into > 0 { [a.home.into] } else { [] } } }
 pub fn App.back_here(mut a: App, h: Here) needs { std.sys.Fs } {
     a.kept_as = h.name.clone()
     a.path = a.long_path(h.path)
     a.path_at = h.at
     a.path_off = h.off
     a.changed = h.changed
+    a.home.into = h.into.get(0) ?? 0
     // The layer that was drawn on.
     if h.layer >= 0 && h.layer < a.doc.layers.len().to_i64() { a.cur = h.layer.to_u64() }
     // A drawing on the shelf that is newer than the autosave was written just before the app stopped: this one gets a place of its own then.
@@ -131,12 +132,15 @@ pub fn App.set_aside(mut a: App) -> bool needs { Host, std.sys.Fs } {
         let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
         let had = a.kept_as.clone()
         if had.is_empty() { a.kept_as = a.next_name() }
-        if !keep_over(a.file_of(a.kept_as, false), a.early_dir(a.kept_as, false), a.wall, a.encode(true)) {
+        if !keep_over(a.file_of(a.kept_as, false), a.early_to(), a.wall, a.encode(true)) {
             a.kept_as = move had
             a.say("Could not keep this drawing, so it stays open")
             return false
         }
-        if had.is_empty() { move_early(a.early_dir("", false), a.early_dir(a.kept_as, false)) }
+        if had.is_empty() {
+            move_early(a.early_dir("", false), a.early_dir(a.kept_as, false))
+            a.put_new(a.kept_as, a.home.into)
+        }
         a.kept_now()
         return true
     }
@@ -149,7 +153,9 @@ fn App.kept_now(mut a: App) needs { Host, std.sys.Fs } {
     a.changed = false
     a.kept_mark = a.doc_mark()
     a.take_preview()
+    a.backup.want = true
     a.keep_link()
+    a.hist.rev += 1
     a.autosave_soon()
 }
 /// The same as set_aside, but the file is written on the other thread. Until that is done nothing else happens: whoever touches anything waits for it, see `rounds`.
@@ -166,12 +172,15 @@ pub fn App.aside_soon(mut a: App) needs { Host, std.sys.Fs } {
     a.save_end(mut q)
     q.wall = a.wall
     a.arrive.keeping = true
-    a.arrive.jobs.push(.Keep { q: move q, to: a.file_of(a.kept_as, false), dir: a.early_dir(a.kept_as, false) })
+    a.arrive.jobs.push(.Keep { q: move q, to: a.file_of(a.kept_as, false), dir: a.early_to() })
 }
 pub fn App.aside_done(mut a: App, ok: bool) needs { Host, std.sys.Fs } {
     a.arrive.keeping = false
     if ok {
-        if a.arrive.had.is_empty() { move_early(a.early_dir("", false), a.early_dir(a.kept_as, false)) }
+        if a.arrive.had.is_empty() {
+            move_early(a.early_dir("", false), a.early_dir(a.kept_as, false))
+            a.put_new(a.kept_as, a.home.into)
+        }
         a.kept_now()
     } else {
         a.kept_as = a.arrive.had.clone()
@@ -185,12 +194,14 @@ pub fn App.aside_done(mut a: App, ok: bool) needs { Host, std.sys.Fs } {
 /// The last frame in small, as the preview of the drawing on the canvas. Without one it is made later.
 fn App.take_preview(mut a: App) needs { Host, std.sys.Fs } { 
     if !a.drawn { return }
-    let to = a.preview_of(a.kept_as, false)
-    // From the screen, when all of it is there: that costs next to nothing.
+    a.shot_to(a.preview_of(a.kept_as, false))
+}
+/// The drawing on the canvas as a small picture in this file. From the screen, when all of it is there: that costs next to nothing.
+pub fn App.shot_to(mut a: App, to: str) needs { Host, std.sys.Fs } {
     let _ = try std.sys.Fs.make_dir_all("${a.data}/Previews/$BIN")
     if !a.doc.clear && Host.export_as(to, 1600, 1600, [a.doc.x, a.doc.y, a.doc.w, a.doc.h, 0.0, -1.0, 0.0, 0.9, 0.0, 2.0]) != 0 { return }
     a.picture_to(to, true)
- }
+}
 /// `later`: nobody waits for the file, it is there a moment later.
 pub fn App.picture_to(mut a: App, p: str, later: bool) needs { Host, std.sys.Fs } {
     let _ = try std.sys.Fs.make_dir_all("${a.data}/Previews/$BIN")
@@ -212,6 +223,7 @@ fn App.no_home(mut a: App) {
     a.path_at = 0
     a.path_off = false
     a.kept_as = ""
+    a.home.into = 0
     a.kept_mark = a.doc_mark()
     a.drawn = false
     a.early_at = 0
@@ -219,28 +231,40 @@ fn App.no_home(mut a: App) {
 /// Opens one of your drawings. The one on the canvas is kept first.
 pub fn App.open_past(mut a: App, name: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if name == a.kept_as { return }
-    if a.scribe.there && !a.arrive.on { return a.send_past(name) }
-    let .Some(t) = drawn_text(a.file_of(name, false)) else { return a.say("Could not read that drawing") }
-    if !a.set_aside() { return }
-    if !a.load_text(t) { return a.say("Could not read that drawing") }
+    let _ = a.load_past(name, a.file_of(name, false), a.preview_of(name, false))
+}
+/// Puts what is in this file on the canvas, as the drawing `name`: its own file, or an earlier version of it. False when it can't be read or the one on the canvas could not be kept.
+pub fn App.load_past(mut a: App, name: str, file: str, seen: str) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.scribe.there && !a.arrive.on { return a.send_past(name, file, seen) }
+    let .Some(t) = drawn_text(file) else {
+        a.say("Could not read that drawing")
+        return false
+    }
+    if !a.set_aside() { return false }
+    if !a.load_text(t) {
+        a.say("Could not read that drawing")
+        return false
+    }
     a.opening = true
     // Its preview stands in until the paint is there, when it was made from this very file.
-    let seen = a.preview_of(name, false)
-    if written(seen) >= written(a.file_of(name, false)) { let _ = a.look_up(seen) }
+    if written(seen) >= written(file) { let _ = a.look_up(seen) }
     a.past_in(name)
+    true
 }
 /// The same while the app goes on answering: the drawing comes in in steps, see arrive.blood.
-fn App.send_past(mut a: App, name: str) needs { Host, std.sys.Fs } {
-    let file = a.file_of(name, false)
-    if !there(file) { return a.say("Could not read that drawing") }
-    if !a.set_aside() { return }
+fn App.send_past(mut a: App, name: str, file: str, seen: str) -> bool needs { Host, std.sys.Fs } {
+    if !there(file) {
+        a.say("Could not read that drawing")
+        return false
+    }
+    if !a.set_aside() { return false }
     a.reset()
     a.no_home()
     a.kept_as = name.clone()
     a.arrive.past = name.clone()
-    let seen = a.preview_of(name, false)
     if written(seen) >= written(file) { let _ = a.look_past(seen) }
     a.send_for(file)
+    true
 }
 /// A drawing from the shelf is on the canvas: what goes with it.
 pub fn App.past_in(mut a: App, name: str) needs { Host, std.sys.Fs } {
@@ -252,7 +276,12 @@ pub fn App.past_in(mut a: App, name: str) needs { Host, std.sys.Fs } {
         a.path_at = q.at
         a.path_off = q.off
     } }
+    // An earlier version: its own file does not have that yet.
+    let land = a.hist.land == name && !name.is_empty()
+    a.hist.land = ""
+    if land { a.changed = true }
     a.autosave_soon()
+    if land { a.landed() }
 }
 
 // ---- Files elsewhere
@@ -264,7 +293,7 @@ pub fn App.open(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
 /// A drawing that was tapped outside the app, or sent to it.
 pub fn App.open_sent(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     // Not while another drawing is still coming in, or being written: it would land on top of this one.
-    if a.job.on || a.merge.on || a.drag != .None || a.arrive.on || a.arrive.keeping { return }
+    if a.job.on || a.outing.on || a.merge.on || a.drag != .None || a.arrive.on || a.arrive.keeping { return }
     let b: Vec<u8> = Vec.filled(1024, 0)
     let n = Host.opened(mut b)
     if n <= 0 { return }
@@ -279,7 +308,7 @@ pub fn App.take_file(mut a: App, p: str, copy: bool) needs { Host, std.sys.Fs, s
         a.leave_home()
         return a.place_svg_file(p)
     }
-    if q.ends_with(".ai") || q.ends_with(".abr") || q.ends_with(".slopbrush") {
+    if q.ends_with(".ai") || q.ends_with(".abr") || q.ends_with(".slopbrush") || is_procreate(p) {
         a.leave_home()
         return a.load_brush_file(p, MODE_ART)
     }
@@ -317,7 +346,11 @@ fn App.open_file(mut a: App, from: str, copy: bool) needs { Host, std.sys.Fs, st
     let name = ""
     // The file has to be the one that was written or opened then: another drawing with the same name and place took the first one's, which was gone for good.
     for q in a.ties().links { if a.long_path(q.path) == p && !q.off && q.at != 0 && q.at == written(p) && there(a.file_of(q.name, false)) { name = q.name.clone() } }
-    if name.is_empty() { name = a.free_name(stem_of(p)) }
+    if name.is_empty() {
+        name = a.free_name(stem_of(p))
+        // Opened from within a folder it belongs there.
+        if a.home.on { a.put_new(name, a.home.pile) }
+    }
     a.no_home()
     a.kept_as = move name
     a.changed = true
@@ -325,7 +358,7 @@ fn App.open_file(mut a: App, from: str, copy: bool) needs { Host, std.sys.Fs, st
         let _ = a.set_aside()
         a.autosave()
         a.leave_home()
-        return a.say("Opened, and kept in your drawings")
+        return a.say_opened("Opened, and kept in your drawings")
     }
     a.path = p.clone()
     a.path_at = written(p)
@@ -333,7 +366,7 @@ fn App.open_file(mut a: App, from: str, copy: bool) needs { Host, std.sys.Fs, st
     a.keep_link()
     a.autosave()
     a.leave_home()
-    a.say("Opened. Save writes back to ${place_of(p, a.data)}")
+    a.say_opened("Opened. Save writes back to ${place_of(p, a.data)}")
 }
 /// Where a file is, in words a person uses.
 pub fn place_of(p: str, data: str) -> str {
@@ -434,6 +467,7 @@ pub fn App.rename_past(mut a: App, name: str, want: str) -> str needs { Host, st
         return name.clone()
     }
     a.move_preview(name, false, to, false)
+    a.place_moves(name, to)
     move_early(a.early_dir(name, false), a.early_dir(to, false))
     let t = a.ties()
     for k in 0..t.links.len() { if t.links[k].name == name { t.links[k].name = to.clone() } }
@@ -455,11 +489,39 @@ pub fn App.copy_past(mut a: App, name: str) -> str needs { std.sys.Fs } {
         return ""
     }
     if (try std.sys.Fs.read(a.preview_of(name, false))).ok() is .Some(p) { let _ = try std.sys.Fs.write_atomic(a.preview_of(to, false), p) }
+    a.place_copied(name, to)
     to
 }
 /// Puts a drawing in Recently deleted. The one on the canvas goes with its latest strokes, and leaves an empty canvas.
-pub fn App.bin_past(mut a: App, name: str) -> bool needs { Host, std.sys.Fs } {
-    if a.kept_as == name && !a.set_aside() { return false }
+pub fn App.bin_past(mut a: App, name: str) -> bool needs { Host, std.sys.Fs } { a.bin_all([name.clone()]) == 1 }
+/// The same for several at once. Returns how many went.
+pub fn App.bin_all(mut a: App, names: Vec<str>) -> u64 needs { Host, std.sys.Fs } {
+    let here = !a.kept_as.is_empty() && names.contains(a.kept_as)
+    // One that could not be kept stays where it is.
+    let safe = !here || a.set_aside()
+    let t = a.ties()
+    let g = a.gallery()
+    let had = g.places.len()
+    let n: u64 = 0
+    let bare = false
+    for name in names {
+        if here && name == a.kept_as && !safe { continue }
+        if !a.bin_one(name, g.pile_of(name), mut t) { continue }
+        g.put(name, 0)
+        n += 1
+        if here && name == a.kept_as { bare = true }
+    }
+    if n > 0 { a.keep_ties(t) }
+    if g.places.len() < had { let _ = a.keep_gallery(g) }
+    if bare {
+        a.reset()
+        a.no_home()
+        a.fit_view()
+        a.autosave()
+    }
+    n
+}
+fn App.bin_one(mut a: App, name: str, pile: u64, mut t: Ties) -> bool needs { Host, std.sys.Fs } {
     let _ = try std.sys.Fs.create_dir("${a.data}/$BIN")
     let to = name.clone()
     let n: u64 = 1
@@ -473,40 +535,72 @@ pub fn App.bin_past(mut a: App, name: str) -> bool needs { Host, std.sys.Fs } {
     }
     a.move_preview(name, false, to, true)
     move_early(a.early_dir(name, false), a.early_dir(to, true))
-    let t = a.ties()
     let link: Option<Link> = .None
     for q in t.links { if q.name == name { link = .Some(q.clone()) } }
     t.links.retain { q => q.name != name }
     t.gone.retain { q => q.name != to }
-    t.gone.push(Gone { name: to.clone(), at: a.wall, link: link })
-    a.keep_ties(t)
-    if a.kept_as == name {
-        a.reset()
-        a.no_home()
-        a.fit_view()
-        a.autosave()
-    }
+    t.gone.push(Gone { name: to.clone(), at: a.wall, link: link, pile: pile })
     true
 }
 pub fn App.unbin_past(mut a: App, name: str) -> str needs { std.sys.Fs } {
+    let v = a.unbin_all([name.clone()])
+    if v.len() == 0 { "" } else { v[0].clone() }
+}
+/// Puts several back. Returns the names they have now.
+pub fn App.unbin_all(mut a: App, names: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
     let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
-    let to = name.clone()
-    let n: u64 = 1
-    while there(a.file_of(to, false)) {
-        n += 1
-        to = "$name $n"
-    }
-    if !(try std.sys.Fs.rename(a.file_of(name, true), a.file_of(to, false))).is_ok() {
-        a.say("Could not put it back")
-        return ""
-    }
-    a.move_preview(name, true, to, false)
-    move_early(a.early_dir(name, true), a.early_dir(to, false))
     let t = a.ties()
-    for q in t.gone { if q.name == name { if q.link is .Some(l) { t.links.push(Link { name: to.clone(), path: l.path.clone(), at: l.at, off: l.off }) } } }
-    t.gone.retain { q => q.name != name }
-    a.keep_ties(t)
-    to
+    let g = a.gallery()
+    let in_one = false
+    let v: Vec<str> = []
+    for name in names {
+        let to = name.clone()
+        let n: u64 = 1
+        while there(a.file_of(to, false)) {
+            n += 1
+            to = "$name $n"
+        }
+        if !(try std.sys.Fs.rename(a.file_of(name, true), a.file_of(to, false))).is_ok() {
+            a.say("Could not put it back")
+            continue
+        }
+        a.move_preview(name, true, to, false)
+        move_early(a.early_dir(name, true), a.early_dir(to, false))
+        let back: Option<Link> = .None
+        for q in t.gone { if q.name == name {
+            // In the folder it was in, when that is still there.
+            if q.pile > 0 && g.drawer(q.pile).is_some() {
+                g.put(to, q.pile)
+                in_one = true
+            }
+            if q.link is .Some(l) { back = .Some(Link { name: to.clone(), path: l.path.clone(), at: l.at, off: l.off }) } } }
+        if back is .Some(l) { t.links.push(l.clone()) }
+        t.gone.retain { q => q.name != name }
+        v.push(move to)
+    }
+    if v.len() > 0 { a.keep_ties(t) }
+    if in_one { let _ = a.keep_gallery(g) }
+    v
+}
+/// Removes these from Recently deleted, with their earlier versions. Returns how many are gone: one that could not be removed stays in the list.
+pub fn App.gone_for_good(mut a: App, names: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let t = a.ties()
+    let n = a.clear_out(names, mut t)
+    if n > 0 { a.keep_ties(t) }
+    n
+}
+fn App.clear_out(a: App, names: Vec<str>, mut t: Ties) -> u64 needs { std.sys.Fs } {
+    let g: u64 = 0
+    for n in names {
+        if n.is_empty() { continue }
+        let _ = try std.sys.Fs.remove(a.file_of(n, true))
+        if there(a.file_of(n, true)) { continue }
+        let _ = try std.sys.Fs.remove(a.preview_of(n, true))
+        let _ = try std.sys.Fs.remove_tree(a.early_dir(n, true))
+        t.gone.retain { q => q.name != n }
+        g += 1
+    }
+    g
 }
 /// Clears out what was deleted more than 30 days ago. A drawing of which nobody knows when it was deleted starts its 30 days now.
 pub fn App.empty_bin(mut a: App) needs { std.sys.Fs } {
@@ -528,13 +622,7 @@ pub fn App.empty_bin(mut a: App) needs { std.sys.Fs } {
         }
         if a.wall - at > BIN_DAYS * DAY_NS { out.push(n.clone()) }
     }
-    for n in out {
-        let _ = try std.sys.Fs.remove(a.file_of(n, true))
-        let _ = try std.sys.Fs.remove(a.preview_of(n, true))
-        let _ = try std.sys.Fs.remove_tree(a.early_dir(n, true))
-        t.gone.retain { q => q.name != n }
-        new = true
-    }
+    if a.clear_out(out, mut t) > 0 { new = true }
     if new { a.keep_ties(t) }
 }
 /// Whole days until a deleted drawing is cleared out.

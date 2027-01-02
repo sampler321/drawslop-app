@@ -1,0 +1,230 @@
+namespace drawslop
+
+/// A drawing board with the brushes that stretch and repeat in its list.
+fn stretch_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App { w: 1280.0, h: 900.0 }
+    a.presets = presets()
+    a.add_drawn_brushes()
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.now = 10000.0
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a
+}
+fn brush_called(a: App, name: str) -> Brush {
+    for p in a.presets { if p.name == name { return p.b } }
+    Brush {}
+}
+fn stretch_line(len: f32) -> Vec<S> {
+    let v: Vec<S> = []
+    for i in 0..=40u64 { v.push(S { p: pt(len * i.to_f32() / 40.0, 0.0), w: 1.0, f: 1.0 }) }
+    v
+}
+fn art_points(a: Art) -> u64 {
+    let n: u64 = 0
+    for p in a.parts { n += p.q.len() / 2 }
+    n
+}
+fn stretch_same(a: Mesh, b: Mesh) -> bool {
+    if a.v.len() != b.v.len() { return false }
+    for i in 0..a.v.len() { if a.v[i].x != b.v[i].x || a.v[i].y != b.v[i].y || a.v[i].a != b.v[i].a { return false } }
+    true
+}
+const DRAWN_NAMES: [str; 8] = ["Ink Swash", "Dry Sweep", "Ribbon Fold", "Chalk Sweep", "Blade Stroke", "Feather", "Rope", "Lace"]
+
+test "eight drawn brushes are in the list, each with a drawing of its own that fits its box" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        let keys: Vec<u64> = []
+        assert a.presets.len() == presets().len() + 8 && a.art.len() == 8
+        for n in DRAWN_NAMES {
+            let b = brush_called(a, n)
+            assert (b.mode == MODE_ART || b.mode == MODE_PATTERN) && b.tip >= 6 && b.at == b.size
+            let q = a.art[b.tip - 6].clone()
+            assert q.name == n && !keys.contains(q.key)
+            keys.push(q.key)
+            // Few enough to be worked out again for every frame under the pen.
+            assert art_points(q) > 150 && art_points(q) < 2000
+            assert q.tris.len() > 30
+            assert q.cols.len() == 0 || q.cols.len() == q.parts.len() && q.tint.len() == q.tris.len() / 3
+            assert b.mine == (q.cols.len() > 0) && b.own == b.mine
+            for p in q.parts {
+                let sum: u64 = 0
+                for c in p.n { sum += c }
+                assert sum * 2 == p.q.len() && p.n.len() > 0
+                for i in 0..p.q.len() / 2 {
+                    assert std.f32.abs(p.q[i * 2].to_f32()) <= ART_Q * q.aspect + 1.0
+                    assert std.f32.abs(p.q[i * 2 + 1].to_f32()) <= ART_Q * 1.06
+                }
+            }
+        }
+        // Nobody's brush has the same name, and asking twice doesn't store the drawings twice.
+        for n in DRAWN_NAMES {
+            let same: u64 = 0
+            for p in a.presets { if p.name == n { same += 1 } }
+            assert same == 1
+        }
+        a.add_drawn_brushes()
+        assert a.art.len() == 8
+    }
+}
+test "a drawn brush takes the colour of the stroke, whatever its shades" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        let c = rgb(0x2f6fd0)
+        for n in DRAWN_NAMES {
+            let b = brush_called(a, n)
+            if !b.mine { continue }
+            let q = a.art[b.tip - 6].clone()
+            let near: f32 = 9.0
+            for e in inked(q, b.dyed(c), q.cols) {
+                let u = unpacked(e)
+                near = fmin(near, std.f32.abs(u.r - c.r) + std.f32.abs(u.g - c.g) + std.f32.abs(u.b - c.b))
+            }
+            assert near < 0.025
+        }
+    }
+}
+test "without a word about its ends a stretched brush is what it always was" {
+    assert !std.json.encode(Brush { mode: MODE_ART }).contains("keep")
+    assert Brush {}.kept() == 0.22
+    let old = (try std.json.decode<Brush>("{\"mode\":2,\"tip\":6}")).ok() ?? Brush {}
+    assert old.keep is .None
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        for n in ["Ink Swash", "Feather"] {
+            let b = Brush { keep: .None, ..brush_called(a, n) }
+            let m = Mesh {}
+            let k = Mesh {}
+            stroke_mesh(mut m, stretch_line(2400.0), b, false, 1, 5, a.art)
+            stroke_mesh(mut k, stretch_line(2400.0), Brush { keep: .Some(0.22), ..b }, false, 1, 5, a.art)
+            assert m.v.len() > 100 && stretch_same(m, k)
+            let far = Mesh {}
+            stroke_mesh(mut far, stretch_line(2400.0), Brush { keep: .Some(0.4), ..b }, false, 1, 5, a.art)
+            assert !stretch_same(m, far)
+        }
+    }
+}
+test "the ends keep their length however long the stroke is, and the middle joins them" (seed: u64) {
+    let keep = 0.02 + 0.43 * rand01(seed)
+    for times in [2.0f32, 5.0, 20.0] {
+        let natural: f32 = 300.0
+        let len = natural * times
+        for i in 0..=10u64 {
+            let x = keep * i.to_f32() / 10.0
+            assert std.f32.abs(reach(x, len, natural, keep) - x * natural) < 0.02
+            assert std.f32.abs(len - reach(1.0 - x, len, natural, keep) - x * natural) < 0.02
+        }
+        let was: f32 = -1.0
+        for i in 0..=200u64 {
+            let y = reach(i.to_f32() / 200.0, len, natural, keep)
+            assert y > was
+            was = y
+        }
+    }
+}
+test "odd numbers for the ends and odd strokes do no harm" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        assert Brush { keep: .Some(-3.0) }.kept() == 0.02 && Brush { keep: .Some(9.0) }.kept() == 0.45
+        for n in DRAWN_NAMES { for len in [0.0f32, 0.01, 3.0, 40.0] { for k in [-1.0f32, 0.0, 0.5, 7.0] {
+            let b = Brush { keep: .Some(k), ..brush_called(a, n) }
+            let m = Mesh {}
+            stroke_mesh(mut m, stretch_line(len), b, false, 1, 5, a.art)
+            stroke_mesh(mut m, [S { p: pt(5.0, 5.0), w: 1.0, f: 1.0 }], b, false, 1, 5, a.art)
+            for v in m.v { assert std.f32.abs(v.x) < 1000.0 && std.f32.abs(v.y) < 1000.0 }
+        } } }
+    }
+}
+test "a long stroke of a drawn brush stays light" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        for n in DRAWN_NAMES {
+            let b = brush_called(a, n)
+            let m = Mesh {}
+            stroke_mesh(mut m, stretch_line(b.size * 40.0), b, false, 1, 5, a.art)
+            assert m.v.len() > 300 && m.v.len() < 70000
+        }
+    }
+}
+test "a drawing made with these brushes opens where nobody has them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        for n in DRAWN_NAMES { let _ = a.add(Shape { paths: [poly_path([pt(0.0, 0.0), pt(900.0, 50.0)])], brush: brush_called(a, n) }) }
+        let t = a.encode(true)
+        let b = App {}
+        b.sync_dirty()
+        b.reset()
+        assert b.art.len() == 0 && b.load_text(t)
+        assert b.art.len() == 8
+        let v = b.doc.layers[0].items.clone()
+        for i in 0..8u64 {
+            let s = b.pool[v[i]].sh.clone()
+            let w = brush_called(a, DRAWN_NAMES[i])
+            assert s.brush.keep == w.keep && s.brush.ends == w.ends
+            assert b.art[s.brush.tip - 6].key == a.art[w.tip - 6].key
+            assert std.json.encode(b.art[s.brush.tip - 6].parts) == std.json.encode(a.art[w.tip - 6].parts)
+        }
+        // And where they are there already, nothing is stored twice.
+        let c = stretch_desk()
+        assert c.load_text(t) && c.art.len() == 8
+    }
+}
+test "two brushes with other ends are two brushes in Illustrator" {
+    let b = Brush { mode: MODE_ART, tip: 6 }
+    assert kind_key("Feather", b) != kind_key("Feather", Brush { keep: .Some(0.3), ..b })
+}
+test "Keep the ends is there for a stretched brush only, and moves" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        assert !explain(T_KEEP, "", .Brush).1.is_empty()
+        let a = stretch_desk()
+        let b = brush_called(a, "Feather")
+        assert a.keep_slider(b, 0.0, 0.0, 200.0).keep == b.keep
+        // On the page Type, where it is pulled all the way to the left.
+        for n in ["Feather", "Rope"] {
+            let q = brush_called(a, n)
+            let moved = false
+            for y in 0..40u64 { if !moved {
+                a.mouse = pt(3.0, 100.0 + y.to_f32() * 10.0)
+                a.press = true
+                a.down = true
+                let p = Rows { x: 0.0, y: 0.0, w: 300.0 }
+                let e = a.type_page(q, mut p, false)
+                moved = e.keep != q.keep
+                a.press = false
+                a.down = false
+                a.rel = true
+                let p2 = Rows { x: 0.0, y: 0.0, w: 300.0 }
+                let _ = a.type_page(q, mut p2, false)
+                a.rel = false
+                a.hot = 0
+            } }
+            assert moved == (n == "Feather")
+        }
+        // Only looking leaves a brush that says nothing as it is.
+        assert a.keep_slider(Brush { mode: MODE_ART }, 0.0, 0.0, 200.0).keep is .None
+    }
+}
+test "the two ends of a rope are in Illustrator once, and only what lies between them repeats" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stretch_desk()
+        let b = brush_called(a, "Rope")
+        let asks: Vec<Asked> = []
+        let k = AiKind { how: LIVE_PATTERN, b: b, name: "Rope" }
+        let _ = a.ai_look(mut k, 1.0, 20000, mut asks)
+        let natural = a.art[b.tip - 6].aspect * b.size
+        assert std.f32.abs(k.cap - natural * b.ends) < 0.01 && std.f32.abs(k.long + k.cap * 2.0 - natural) < 0.01
+        assert k.first.len() == 4 && k.final.len() == 4 && k.bits.len() == 3
+        for e in [(k.first.clone(), k.cap), (k.bits.clone(), k.long), (k.final.clone(), k.cap)] { for t in e.0 { for q in t.q { for p in q.a { assert p.p.x > -0.01 && p.p.x < e.1 + 0.01 } } } }
+        // One without end pieces is one piece, as before.
+        let l = AiKind { how: LIVE_PATTERN, b: brush_called(a, "Lace"), name: "Lace" }
+        let _ = a.ai_look(mut l, 1.0, 20000, mut asks)
+        assert l.cap == 0.0 && l.first.len() == 0 && l.bits.len() == 1
+        // And a stretched one keeps as much of its ends as the app does.
+        let f = AiKind { how: LIVE_ART, b: brush_called(a, "Feather"), name: "Feather" }
+        let _ = a.ai_look(mut f, 1.0, 20000, mut asks)
+        assert std.f32.abs(f.ends - f.long * 0.3) < 0.01
+    }
+}

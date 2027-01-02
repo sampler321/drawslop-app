@@ -22,3 +22,13 @@ Fractions are along the line between two colours in the pigment space of `to_pig
 The chunky preset ships at Mixing 65, so its own colour returns after about six widths and painting over wet ground does not use it up; 100 is what was filmed.
 
 `mixing()` turns the Mixing slider into these lengths. Between the two ends measured, its course is a guess.
+
+## Heads
+A brush may have a head (`Brush.head`, `src/head.blood`): a kind and a few measures. Oil brushes from before have none, and nothing about them changed.
+- Three sums say what a head is like: `bundle()` how near the middle of a bundle of hairs a spot is, `parted()` below which value it stays dry, and `past()` how far
+  the paint reaches beyond the line. They stand twice, in Blood for what is picked up and laid down, in the shader (`bundle`, `parted`, `headed`) for what one sees.
+  `src/head_tests.blood` has a table of values taken from the shader's text: change both, or that test fails.
+- The head travels in the last row of a stroke (`head_row()`), in places the grain leaves free: `follow` kind, `scale` bundles, `rough` split, `angle` slant, `seed` reach,
+  `amount` how much canvas stays bare. Kind 0 takes the old branch everywhere.
+- Gaps finer than a pixel turn into an even, thinner tone, so a fan does not flicker when one zooms out.
+- Two colours are kept in `Shape.oil` like paint the brush met. `dye_oil()` changes them afterwards.

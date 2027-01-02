@@ -15,9 +15,9 @@ pub fn Brush.solid_dabs(b: Brush) -> bool {
     let d = b.dab
     let t = d.main
     if d.ps is .Some(_) { return false }
-    let full = t.flow >= 0.999 && t.flow_jit == 0.0 && d.p_flow == 0.0 && d.t_flow == 0.0 && b.lead <= 0.0
+    let full = t.flow >= 0.999 && t.flow_jit == 0.0 && d.p_flow == 0.0 && d.t_flow == 0.0 && b.lead <= 0.0 && d.steered(FEEL_FLOW).is_none()
     let dry = t.grain == 0 && d.wet == 0.0 && d.burnt == 0.0 && d.gran == 0.0 && d.relief == 0.0
-    full && dry && d.dual == 0 && (d.tool == 0 || d.tool == 3) && solid_tip(t.tip)
+    full && dry && b.stays_solid() && d.dual == 0 && (d.tool == 0 || d.tool == 3) && solid_tip(t.tip)
 }
 
 /// Issue 174. Photoshop's hard texture modes put a step on the tip, at 100%. On the finer tip of a closer look more paint passes it, and a pencil grows

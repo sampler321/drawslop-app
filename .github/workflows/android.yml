@@ -25,6 +25,17 @@ jobs:
           case "$GITHUB_REF" in refs/tags/android-v*) V=${GITHUB_REF#refs/tags/android-v};; *) V=0.1.1;; esac
           UNSIGNED=1 RELEASE=1 VERSION=$V CODE=${V##*.} JOBS=4 BLOOD=/tmp/blood/blood native/android/build.sh
           "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/aapt2" dump badging target/android/Drawslop-unsigned.apk | head -12; ls -l target/android/*.apk
+      - name: The same with a higher number, only to try whether the app renews itself
+        run: |
+          case "$GITHUB_REF" in refs/tags/android-v*) V=${GITHUB_REF#refs/tags/android-v};; *) V=0.1.1;; esac; N=$((${V##*.} + 1))
+          mkdir -p next keep; mv target/android/Drawslop-unsigned.apk target/android/symbols keep/
+          UNSIGNED=1 RELEASE=1 VERSION=0.1.$N CODE=$N JOBS=4 BLOOD=/tmp/blood/blood native/android/build.sh
+          mv target/android/Drawslop-unsigned.apk next/Drawslop-next.apk; rm -r target/android/symbols; mv keep/* target/android/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Drawslop-android-next
+          path: next/*
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Drawslop-android
@@ -36,19 +47,28 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Side by side, each on a tablet of its own: drawing, and whether it renews itself.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [draws, renews]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: Drawslop-android
           path: in
-      - name: Start, draw, go back, open again
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Drawslop-android-next
+          path: next
+      - name: Start, draw, go back, open again; or renew itself
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          native/android/emu_smoke.sh "$(find in -name 'Drawslop-unsigned.apk')" out
+          native/android/emu_smoke.sh "$(find in -name 'Drawslop-unsigned.apk')" out ${{ matrix.part == 'renews' && 'next/Drawslop-next.apk' || '' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: Drawslop-android-tried
+          name: Drawslop-android-tried-${{ matrix.part }}
           path: out/*

@@ -1,0 +1,156 @@
+/// The settings of rendering.blood in Brush Studio: the six ways marks add up, as a row of pictures on the page Stroke, and the rim, the light and the
+/// hard edge on the page Finish.
+namespace drawslop
+
+pub const T_RENDER: u64 = 628000
+const T_BURN: u64 = 628010
+const T_LIGHT: u64 = 628011
+const T_CUT: u64 = 628012
+const T_BURN_ROWS: u64 = 628100
+
+const RENDER_WORDS: [str; 6] = [
+    "Going over a spot again in one stroke adds nothing. Even, thin paint."
+    "Paint adds up, but only as far as you press. As in Photoshop."
+    "Paint adds up. A light touch is pale, and fills when you go over it."
+    "Paint adds up slowly, so soft tones stay apart."
+    "As Heavy glaze, and opacity thins every touch: go over it for more."
+    "As Intense glaze, and opacity thins every touch: go over it for more."
+]
+/// The brush of the six pictures: clear marks of middling strength, that answer to the pen.
+fn render_sample(mode: u64, size: f32) -> Brush {
+    let d = Dab { main: Tip { tip: 1, spacing: 0.2, flow: 0.26, follow: 0.0 }, p_size: 0.0, p_flow: 0.75 }
+    d.set_lays(Lays { mode: mode })
+    Brush { mode: MODE_DAB, size: size, min_size: 1.0, opacity: 0.8, dab: d }
+}
+/// One stroke that comes back over itself, from a light touch to a firm one, in a box of w by h: where it crosses one sees what the mode does.
+fn loop_over(w: f32, h: f32, r: f32) -> Vec<S> {
+    let o: Vec<S> = []
+    for i in 0..=40u64 {
+        let t = i.to_f32() / 40.0
+        let u = 1.0 - t
+        let x = u * u * u * 0.0 + 3.0 * u * u * t * 1.55 - 3.0 * u * t * t * 0.55 + t * t * t
+        let y = u * u * u + t * t * t - 3.0 * u * t * 0.32
+        o.push(S { p: pt(r + x * (w - r * 2.0), r + clampf(y, 0.0, 1.0) * (h - r * 2.0)), w: 1.0, f: 0.3 + 0.7 * t })
+    }
+    o
+}
+fn App.render_picture(mut a: App, mode: u64, x: f32, y: f32, w: f32, h: f32, c: Col) {
+    if a.slot + ROWS > UI_ROWS || y > a.h || y + h < 0.0 { return }
+    flush(mut a, 0, 0)
+    // Thin enough to see the crossing, and no wider than it is clear.
+    let size = h * 0.21
+    let wide = fmin(w, h * 1.3)
+    let b = render_sample(mode, size)
+    let id = a.slot
+    a.slot += ROWS
+    a.brush_rows(id, c, c, b, 0.3, [])
+    let m = Mesh {}
+    stroke_mesh(mut m, loop_over(wide, h, size * 0.55), b, false, id.to_u32(), 11, a.art)
+    let ox = std.f32.round(x + (w - wide) * 0.5)
+    let oy = std.f32.round(y)
+    for i in 0..m.v.len() {
+        m.v[i].x += ox
+        m.v[i].y += oy
+    }
+    mesh_ui(mut a, m)
+}
+/// The row of six. A tap on the one in use lets go of it: then a brush has its own setting, Build-up, and one from Photoshop does as it did there. Nothing for
+/// a brush whose marks do not add up. Plain lines and stamps get marks with it, and lose them again.
+pub fn App.render_row(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let plain = can_lay(from)
+    if !lays_marks(from) && !plain { return from }
+    let b = from
+    let d = a.dpi
+    let t = a.theme()
+    let q = b.lays()
+    let ps = b.dab.ps.is_some()
+    let y = p.next(78.0)
+    a.text(0, p.x, y + 10.0 * d, "How paint adds up", t.ink)
+    let name = if q.mode > 0 && q.mode < 7 { RENDER_NAMES[q.mode - 1].clone() } else { if ps { "As it came" } else { if plain { "Evenly" } else { "As set below" } } }
+    a.text(0, p.x + p.w - a.text_w(0, name), y + 10.0 * d, name, t.dim)
+    let cw = p.w / 6.0
+    let top = y + 22.0 * d
+    for i in 0..6u64 {
+        let bx = p.x + cw * i.to_f32()
+        let on = q.mode == i + 1
+        a.box(bx + 1.0 * d, top, cw - 3.0 * d, 46.0 * d, 9.0 * d, if on { t.on } else { t.field })
+        a.box(bx + 3.5 * d, top + 2.5 * d, cw - 8.0 * d, 41.0 * d, 7.0 * d, rgb(0xf4f3f0))
+        a.render_picture(i + 1, bx + 5.0 * d, top + 4.0 * d, cw - 11.0 * d, 38.0 * d, rgb(0x24252b))
+        let hit = a.tap(T_RENDER + i, bx, top, cw, 46.0 * d)
+        a.bare(T_RENDER + i)
+        if hit {
+            if plain { b = a.with_marks(b) }
+            b.dab.set_lays(Lays { mode: if on { 0 } else { i + 1 }, ..q })
+            b = sans_marks(b)
+            // Stroke is the first page of a plain brush and the second of one with marks.
+            if (b.mode == MODE_DAB) != (from.mode == MODE_DAB) {
+                a.page = if b.mode == MODE_DAB { 1 } else { 0 }
+                return b
+            }
+        }
+    }
+    if q.mode > 0 && q.mode < 7 {
+        a.small_words(mut p, RENDER_WORDS[q.mode - 1])
+        return b
+    }
+    if !ps && !plain { b.dab.main.build = a.slider(1031, p.x, p.next(ROW), p.w, "Build-up in one stroke", b.dab.main.build, 0.0, 1.0, 1.0, 0) }
+    b
+}
+/// What the rim does to the paint under it: a button with the way it has now, which opens all the ways there are. Brushes from Photoshop have no dark rim
+/// of their own: theirs only burns.
+pub fn App.rim_row(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let b = from
+    if !lays_marks(b) || b.dab.tool == 3 { return b }
+    let d = a.dpi
+    let ps = b.dab.ps.is_some()
+    if ps {
+        let was = if b.lays().rim > 0 { b.dab.burnt } else { 0.0 }
+        let now = a.slider(T_BURN + 3, p.x, p.next(ROW), p.w, "Burning rim", was, 0.0, 1.0, 1.0, 0)
+        if now != was {
+            b.dab.burnt = now
+            b.dab.set_lays(Lays { rim: if now <= 0.0 { 0 } else { if b.lays().rim > 0 { b.lays().rim } else { 2 } }, ..b.lays() })
+        }
+        if now <= 0.0 { return b }
+    }
+    if b.dab.burnt <= 0.0 { return b }
+    let q = b.lays()
+    let y = p.next(44.0)
+    a.text(0, p.x, y + 17.0 * d, "The rim", a.theme().ink)
+    let bw = fmin(p.w * 0.62, 210.0 * d)
+    if a.btn(T_BURN, p.x + p.w - bw, y, bw, 34.0 * d, if q.rim == 0 { "Is darker by itself" } else { "Burns: ${blend_name(q.rim - 1)}" }, a.rim_open) { a.rim_open = !a.rim_open }
+    if !a.rim_open { return b }
+    let half = (p.w + 6.0 * d) * 0.5
+    let list: Vec<u64> = if ps { [] } else { [0] }
+    for m in BLEND_LIST { if m != 99 && m != 0 { list.push(m + 1) } }
+    list.push(LAST_BLEND + 1)
+    for k in 0..list.len() {
+        if a.btn(T_BURN_ROWS + list[k], p.x + (k % 2).to_f32() * half, p.y + (k / 2).to_f32() * 38.0 * d, half - 6.0 * d, 34.0 * d, if list[k] == 0 { "Darker by itself" } else { blend_name(list[k] - 1) }, q.rim == list[k]) {
+            b.dab.set_lays(Lays { rim: list[k], ..q })
+            a.rim_open = false
+        }
+    }
+    p.y += (((list.len() + 1) / 2).to_f32() * 38.0 + 6.0) * d
+    b
+}
+/// The two last settings. An eraser has only the hard edge: it lays no colour.
+pub fn App.edge_rows(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let b = from
+    if !lays_marks(b) { return b }
+    let q = b.lays()
+    q.cut = a.slider(T_CUT, p.x, p.next(ROW), p.w, "Hard edge", q.cut, 0.0, 0.98, 1.0, 0)
+    if b.dab.tool == 0 && a.switch(T_LIGHT, p.x, p.next(ROW_ON), p.w, "Colours mix like light", q.light) { q.light = !q.light }
+    b.dab.set_lays(q)
+    b
+}
+pub fn render_words(id: u64) -> (str, str) {
+    if id >= T_RENDER && id < T_RENDER + 6 { return said(RENDER_NAMES[id - T_RENDER], "${RENDER_WORDS[id - T_RENDER]} Tap it again to let go of it.") }
+    if id == T_BURN_ROWS { return said("", "The stroke gets a darker line around it, also on empty paper.") }
+    if id > T_BURN_ROWS && id <= T_BURN_ROWS + BLENDS.len() { return said("", "The rim does this to the paint under it: ${BLEND_WORDS[id - T_BURN_ROWS - 1]}") }
+    match id {
+        628010 => said("", "Whether the rim is darker by itself, or burns the paint it crosses. Burning only shows where there is paint under it, on the same layer.")
+        628011 => said("", "Where paint is thin, its colour mixes with the one below as light does: bright, without a muddy edge.")
+        628013 => said("", "Lets the edge of the stroke burn the paint it crosses, on the same layer.")
+        628012 => said("", "Thin paint disappears and the rest becomes full, so a soft or grainy brush gets crisp edges. Higher leaves less. All the way down is off.")
+        _ => said("", "")
+    }
+}

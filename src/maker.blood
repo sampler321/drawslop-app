@@ -89,13 +89,14 @@ pub fn App.brush_from(mut a: App, shapes: Vec<Shape>, mode: u64, name: str) -> b
     true
 }
 pub fn App.new_preset(mut a: App, name: str, b: Brush) {
+    a.sync_trio()
     a.presets.push(Preset { name: name.clone(), group: 5, b: homed(b) })
     a.remember()
     a.preset = a.presets.len() - 1
     a.held = a.key_of(a.preset)
     a.group = 5
     a.brush = homed(b)
-    a.tool = .Brush
+    a.tool = a.brush_tool()
 }
 fn median_edge(px: Vec<u8>) -> f32 {
     let bins: Vec<u64> = Vec.filled(256, 0)

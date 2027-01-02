@@ -1,0 +1,126 @@
+/// The small settings of a brush: gaps at random, a stroke that fades as it gets longer or at its ends, a start turn that differs from stroke to
+/// stroke, tips mirrored one way only, and so on. They lie together in one place that is not there at all while none of them is used: files
+/// without them stay as they were, and so does every old brush.
+namespace drawslop
+
+@derive(Copy, Eq, std.Json)
+pub struct Quirks {
+    // How uneven the gaps between marks are; how soon a stroke runs pale, 0 never
+    gap: f32 = 0.0, fall: f32 = 0.0
+    // How long it takes to get strong and to get pale again at its ends, counted as tapers are; and how thick tapered ends stay
+    fade_in: f32 = 0.0, fade_out: f32 = 0.0, blunt: f32 = 0.0
+    // Only while drawing: how much the pressure is calmed
+    calm: f32 = 0.0
+    // A fast stroke is paler, below 0 stronger
+    quick: f32 = 0.0
+    // How far the tip is turned at random for the whole stroke; it turns against the line; mirrored at random 0 as the tip says, 1 sideways only, 2 upside down only, 3 both
+    spin: f32 = 0.0, against: bool = false, flips: u64 = 0
+    // How much narrower some marks are
+    slim: f32 = 0.0
+    // The colour of a whole stroke: its strength, how much of the second colour; and whether its marks are rather darker (below 0) or lighter
+    s_sat: f32 = 0.0, s_mix: f32 = 0.0, shade: f32 = 0.0
+    // The sliders beside the canvas go no further than these, 0 for as far as any brush
+    least: f32 = 0.0, most: f32 = 0.0, op_least: f32 = 0.0, op_most: f32 = 0.0
+}
+pub fn Quirks.idle(x: Quirks) -> bool {
+    let all = std.f32.abs(x.gap) + std.f32.abs(x.fall) + x.fade_in + x.fade_out + x.blunt + x.calm + std.f32.abs(x.quick) + x.spin + x.slim + x.s_sat + x.s_mix + std.f32.abs(x.shade) + x.least + x.most + x.op_least + x.op_most
+    all <= 0.0 && !x.against && x.flips == 0
+}
+/// The brush with these, or with none when they all do nothing.
+pub fn Brush.with_small(b: Brush, x: Quirks) -> Brush { Brush { small: if x.idle() { .None } else { .Some(x) }, ..b } }
+/// The same brush, without what belongs to one whole stroke: for a print of it, or artwork that many strokes share.
+pub fn Brush.small_print(b: Brush) -> Brush {
+    let .Some(x) = b.small else { return b }
+    b.with_small(Quirks { fall: 0.0, fade_in: 0.0, fade_out: 0.0, blunt: 0.0, calm: 0.0, quick: 0.0, s_sat: 0.0, s_mix: 0.0, least: 0.0, most: 0.0, op_least: 0.0, op_most: 0.0, ..x })
+}
+/// And without what only counts while the pen is down.
+pub fn Brush.small_laid(b: Brush) -> Brush {
+    let .Some(x) = b.small else { return b }
+    b.with_small(Quirks { calm: 0.0, least: 0.0, most: 0.0, op_least: 0.0, op_most: 0.0, ..x })
+}
+
+// ---- Strength along the line
+/// Whether a stroke is stronger here and paler there, whatever the pen does.
+pub fn Brush.pales(b: Brush) -> bool {
+    let .Some(x) = b.small else { return false }
+    b.mode != MODE_WATER && b.mode != MODE_OIL && (x.fall > 0.0 || x.fade_in + x.fade_out > 0.0 || x.quick != 0.0)
+}
+/// How far from its ends the strength of a line depends on where it ends.
+pub fn Brush.fade_ends(b: Brush) -> (f32, f32) {
+    let .Some(x) = b.small else { return (0.0, 0.0) }
+    if b.pales() { (fmax(x.fade_in, 0.0) * b.size * 2.0, fmax(x.fade_out, 0.0) * b.size * 2.0) } else { (0.0, 0.0) }
+}
+/// Where a stroke is gone. At the top of the slider after three widths of the brush, at a tenth of it after some ninety.
+pub fn fall_far(b: Brush, fall: f32) -> f32 { if fall <= 0.0 { 1.0e30 } else { b.size * 3.0 / std.f32.pow(fmin(fall, 1.0), 1.5) } }
+/// How strong the line is at `s` of `len`. point: 0 for a tap, which has no ends to fade, 1 for a line. closed: a ring has neither start nor end.
+pub fn Brush.pale_at(b: Brush, s: f32, len: f32, v: f32, point: f32, closed: bool) -> f32 {
+    let .Some(x) = b.small else { return 1.0 }
+    let k: f32 = 1.0
+    if x.quick > 0.0 { k = 1.0 - fmin(x.quick, 1.0) * clampf(v, 0.0, 1.0) }
+    if x.quick < 0.0 { k = 1.0 + fmax(x.quick, -1.0) * (1.0 - clampf(v, 0.0, 1.0)) }
+    if closed { return k }
+    if x.fall > 0.0 { k = k * (1.0 - soft_step(s / fall_far(b, x.fall))) }
+    let e = b.fade_ends()
+    let all = e.0 + e.1
+    if all <= 0.0 { return k }
+    let z = if all > len * 0.9 { len * 0.9 / all } else { 1.0 }
+    if e.0 * z > 0.0 { k = k * mixf(1.0, soft_step(s / (e.0 * z)), point) }
+    if e.1 * z > 0.0 { k = k * mixf(1.0, soft_step((len - s) / (e.1 * z)), point) }
+    k
+}
+/// From 0 to 1 without a corner at either end.
+fn soft_step(t: f32) -> f32 {
+    let u = clampf(t, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+/// How much the pen decides about the strength of a line. Brushes of dabs have flow for that and never showed this setting: for them the strength of the
+/// line is only what it fades by itself.
+pub fn press_of(b: Brush) -> f32 {
+    if b.mode == MODE_DAB && b.pales() { return 0.0 }
+    // Print ink answers to pressure with fewer specks, so it wants to know it whatever the opacity does.
+    if b.mode != MODE_DAB && b.look.prints() { fmax(b.press_op, b.look.grit) } else { b.press_op }
+}
+/// The width a taper leaves, when it goes down to `k` at this spot.
+@inline pub fn blunted(b: Brush, k: f32) -> f32 { if b.small is .Some(x) { mixf(k, 1.0, clampf(x.blunt, 0.0, 1.0)) } else { k } }
+
+// ---- Marks
+/// How much longer or shorter than usual the step after mark `z` is. The marks of a line are numbered, so the line under the pen and the finished one have the same gaps.
+@inline pub fn Quirks.step(x: Quirks, z: u64) -> f32 { if x.gap > 0.0 { 1.0 + fmin(x.gap, 1.0) * 0.9 * (rand01(z + 7368787) * 2.0 - 1.0) } else { 1.0 } }
+/// How far the tip is turned all through this stroke.
+pub fn Quirks.start_turn(x: Quirks, seed: u64) -> f32 { if x.spin > 0.0 { (rand01(seed * 104729 + 15485863) - 0.5) * 6.2831853 * fmin(x.spin, 1.0) } else { 0.0 } }
+/// Whether a stamp is mirrored: sideways, upside down. z: its number.
+@inline pub fn Quirks.stamp_flips(x: Quirks, z: u64) -> (bool, bool) { ((x.flips == 1 || x.flips == 3) && rand01(z + 6) < 0.5, (x.flips == 2 || x.flips == 3) && rand01(z + 7) < 0.5) }
+
+// ---- The sliders beside the canvas
+/// From which size to which a brush goes; the same for its opacity.
+pub fn Brush.size_span(b: Brush) -> (f32, f32) {
+    let x = b.small ?? Quirks {}
+    let lo = clampf(fmax(x.least, 0.5), 0.5, SIZE_MAX)
+    (lo, if x.most > 0.0 { clampf(x.most, lo, SIZE_MAX) } else { SIZE_MAX })
+}
+pub fn Brush.op_span(b: Brush) -> (f32, f32) {
+    let x = b.small ?? Quirks {}
+    let lo = clampf(fmax(x.op_least, 0.02), 0.02, 1.0)
+    (lo, if x.op_most > 0.0 { clampf(x.op_most, lo, 1.0) } else { 1.0 })
+}
+/// Where a value stands on a slider from lo to hi, and back. bend: how much room small values get.
+pub fn in_span(v: f32, e: (f32, f32), bend: f32) -> f32 { if e.1 - e.0 < 0.0001 { 1.0 } else { std.f32.pow(clampf((v - e.0) / (e.1 - e.0), 0.0, 1.0), 1.0 / bend) } }
+pub fn from_span(k: f32, e: (f32, f32), bend: f32) -> f32 { e.0 + (e.1 - e.0) * std.f32.pow(clampf(k, 0.0, 1.0), bend) }
+
+/// The opacity as that slider shows it: for most brushes just what it is.
+pub fn Brush.op_on_slider(b: Brush) -> f32 { let e = b.op_span(); if e.0 <= 0.02 && e.1 >= 1.0 { b.opacity } else { in_span(b.opacity, e, 1.0) } }
+pub fn Brush.op_from_slider(b: Brush, v: f32) -> f32 { let e = b.op_span(); if e.0 <= 0.02 && e.1 >= 1.0 { fmax(v, 0.02) } else { from_span(v, e, 1.0) } }
+
+// ---- Colour
+/// The colour a stroke of this brush has, before its marks differ.
+pub fn stroke_ink(c: Col, two: Col, b: Brush, seed: f32) -> Col {
+    let o = stroke_tint(c, b.dab, seed)
+    let .Some(x) = b.small else { return o }
+    let k = (seed * 100000.0).to_u64()
+    if x.s_mix > 0.0 { o = Col { a: o.a, ..o.mix(two, clampf(x.s_mix, 0.0, 1.0) * rand01(k + 4)) } }
+    if x.s_sat > 0.0 {
+        let q = o.to_hsv()
+        o = Col { a: o.a, ..hsv(q.0, clampf(q.1 + (rand01(k + 5) - 0.5) * 2.0 * x.s_sat * q.1, 0.0, 1.0), q.2) }
+    }
+    o
+}

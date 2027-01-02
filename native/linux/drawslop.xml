@@ -4,4 +4,14 @@
     <comment>Drawslop drawing</comment>
     <glob pattern="*.slop"/>
   </mime-type>
+  <mime-type type="application/x-drawslop-brushes">
+    <comment>Drawslop brushes</comment>
+    <glob pattern="*.slopbrush"/>
+  </mime-type>
+  <mime-type type="application/x-procreate-brushes">
+    <comment>Procreate brushes</comment>
+    <glob pattern="*.brush"/>
+    <glob pattern="*.brushset"/>
+    <glob pattern="*.brushlibrary"/>
+  </mime-type>
 </mime-info>

@@ -1136,7 +1136,7 @@ fn own_wants(j: StrokeJob, s: Shape, id: u64) -> bool {
     if j.kinds[i].dot && s.brush.mode == MODE_RIBBON { return false }
     // Two crisp colours along or across are a gradient there, that can be changed.
     if shaded(s.brush) || inky(s.brush) { return false }
-    !(s.brush.mode == MODE_RIBBON && plain_mat(s.brush.look) && s.brush.round >= 0.8 && s.brush.press_op <= 0.001) && j.kinds[i].b.mode == s.brush.mode
+    !(s.brush.mode == MODE_RIBBON && plain_mat(s.brush.look) && s.brush.round >= 0.8 && s.brush.press_op <= 0.001 && !s.brush.pales()) && j.kinds[i].b.mode == s.brush.mode
 }
 /// Half as far off again is the shared brush: then a little more paint missing is no reason against it, for that is in how far off it is already. Faint
 /// pencils lose some of their loosest specks in any artwork, and with the shared brush they were an even grey.

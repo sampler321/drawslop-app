@@ -1,0 +1,498 @@
+/// Looking after sets of brushes: move, copy, put in another order, delete, and take any of that back. Everything goes one way: the list of brushes is
+/// laid out anew (relay), and the stars, sizes and brushes used lately go along with their brush. What a file gains is written before another file loses it,
+/// and what is deleted is written to the folder Brushes/Removed first: whatever happens in between, a brush can be there twice, never be gone.
+namespace drawslop
+
+/// Not there: no number of a brush or a set is this large.
+const NO_ONE: u64 = 1000000000
+/// A place in the new list: brush i of the old one, or p when that is NO_ONE. twin: a copy, the stars stay with the first.
+pub struct BrushSpot { i: u64 = NO_ONE, p: Preset = Preset {}, g: u64 = 0, twin: bool = false }
+/// What the brushes that left had: where in the list of stars and the other lists, and which brush.
+pub struct Parted { fav: Vec<(u64, u64)> = [], recent: Vec<(u64, u64)> = [], hands: Vec<(u64, u64, Hand)> = [], bends: Vec<(u64, u64, Bent)> = [], held: u64 = NO_ONE }
+/// How to take back the last change. at: where every old brush is now, gs: the group it was in, kept: those that left. n, s: how many brushes and sets there were after it;
+/// what came later stays. sets: the old sets by number now and by name. first, last: groups to write, in that order. file: what was written for it, moved: the set whose file
+/// went to Removed under that name.
+pub struct WayBack { at: Vec<u64> = [], gs: Vec<u64> = [], kept: Vec<(u64, Preset)> = [], n: u64 = 0, s: u64 = 0, sets: Vec<(u64, str)> = [], left: Parted = Parted {}, group: u64 = 0, first: Vec<u64> = [], last: Vec<u64> = [], file: str = "", moved: str = "", said: str = ""
+    // more: what else was written, when brushes of several sets went at once. empties: the sets without brushes there were. order: the order the sets had, when that is all that changed.
+    more: Vec<str> = [], empties: Vec<str> = [], order: Option<Vec<str>> = .None
+}
+/// The change that was made last, as long as undo is about that.
+pub struct GoneBrush { on: bool = false, steps: u64 = 0, back: bool = false, way: WayBack = WayBack {} }
+
+/// The names all brushes have on the shelf, as key_of gives them, in one go.
+pub fn App.brush_keys(a: App) -> Vec<str> {
+    let v: Vec<str> = []
+    let seen: Map<str, u64> = Map.new()
+    for p in a.presets {
+        let k = "${if p.group < 5 { "*" } else { a.group_name(p.group) }}$NUMB${p.name}"
+        let n = seen.lookup(k) ?? 0
+        seen.insert(k.clone(), n + 1)
+        v.push(if n > 0 { "$k$NUMB$n" } else { move k })
+    }
+    v
+}
+/// Lays all brushes out anew. `sets` are the names the groups from 6 on have then; those that end up empty go. Returns the new number of each of them.
+/// away: what the set part of the names becomes of brushes that leave. Without it their stars go, and `left` says where those were.
+fn App.relay(mut a: App, v: Vec<BrushSpot>, sets: Vec<str>, away: str, mut left: Parted) -> Vec<u64> {
+    a.remember()
+    let old = a.brush_keys()
+    let full: Vec<bool> = Vec.filled(sets.len(), false)
+    // One that was made and has no brushes yet stays.
+    for i in 0..sets.len() { full[i] = a.tidy.empties.contains(sets[i]) }
+    for q in v { if q.g >= 6 { full[q.g - 6] = true } }
+    let to_set: Vec<u64> = []
+    let names: Vec<str> = []
+    for i in 0..sets.len() {
+        to_set.push(if full[i] { names.len() } else { NO_ONE })
+        if full[i] { names.push(sets[i].clone()) }
+    }
+    let stays: Vec<bool> = Vec.filled(a.presets.len(), false)
+    let list: Vec<Preset> = []
+    let hand: u64 = 0
+    for k in 0..v.len() {
+        let p = if v[k].i < a.presets.len() { a.presets[v[k].i].clone() } else { v[k].p.clone() }
+        p.group = if v[k].g >= 6 { 6 + to_set[v[k].g - 6] } else { v[k].g }
+        list.push(move p)
+        if v[k].i < stays.len() && !v[k].twin {
+            stays[v[k].i] = true
+            if v[k].i == a.preset { hand = k }
+        }
+    }
+    if a.preset < stays.len() && !stays[a.preset] { left.held = a.preset }
+    a.presets = move list
+    a.sets = move names
+    a.preset = hand
+    let new = a.brush_keys()
+    let to: Map<str, str> = Map.new()
+    let gone: Map<str, u64> = Map.new()
+    for k in 0..v.len() { if v[k].i < old.len() && !v[k].twin { to.insert(old[v[k].i].clone(), new[k].clone()) } }
+    for i in 0..old.len() { if !stays[i] {
+        if away.is_empty() { gone.insert(old[i].clone(), i) } else { if (try old[i].split_once(NUMB)).ok() is .Some(q) { to.insert(old[i].clone(), "$away$NUMB${q.after}") } }
+    } }
+    let fav: Vec<str> = []
+    for i in 0..a.shelf.fav.len() {
+        let k = a.shelf.fav[i].clone()
+        if gone.lookup(k) is .Some(b) { left.fav.push((i, b)) } else { fav.push(to.lookup(k) ?? k) }
+    }
+    a.shelf.fav = move fav
+    let recent: Vec<str> = []
+    for i in 0..a.shelf.recent.len() {
+        let k = a.shelf.recent[i].clone()
+        if gone.lookup(k) is .Some(b) { left.recent.push((i, b)) } else { recent.push(to.lookup(k) ?? k) }
+    }
+    a.shelf.recent = move recent
+    let hands: Vec<Hand> = []
+    for i in 0..a.shelf.hands.len() {
+        let h = a.shelf.hands[i].clone()
+        if gone.lookup(h.key) is .Some(b) { left.hands.push((i, b, h.clone())) } else { hands.push(Hand { key: to.lookup(h.key) ?? h.key.clone(), ..h.clone() }) }
+    }
+    a.shelf.hands = move hands
+    let bends: Vec<Bent> = []
+    for i in 0..a.shelf.bends.len() {
+        let h = a.shelf.bends[i].clone()
+        if gone.lookup(h.key) is .Some(b) { left.bends.push((i, b, h.clone())) } else { bends.push(Bent { key: to.lookup(h.key) ?? h.key.clone(), ..h.clone() }) }
+    }
+    a.shelf.bends = move bends
+    if gone.contains(a.held) { a.held = "" } else { a.held = to.lookup(a.held) ?? a.held.clone() }
+    a.tidy.picks.clear()
+    a.tidy.drag = .None
+    a.shelf_rev += 1
+    a.shelf_new = true
+    to_set
+}
+/// All brushes as they lie.
+fn App.places(a: App) -> Vec<BrushSpot> {
+    let v: Vec<BrushSpot> = []
+    for i in 0..a.presets.len() { v.push(BrushSpot { i: i, g: a.presets[i].group }) }
+    v
+}
+/// Changes the list and the files. gains: groups that get something, written first; losses: groups that lose something. True when it is done; when the first could not be
+/// written everything is as it was.
+fn App.change(mut a: App, v: Vec<BrushSpot>, sets: Vec<str>, gains: Vec<u64>, losses: Vec<u64>, move w: WayBack) -> bool needs { std.sys.Fs } {
+    w.group = a.group
+    w.at = Vec.filled(a.presets.len(), NO_ONE)
+    for p in a.presets { w.gs.push(p.group) }
+    for k in 0..v.len() { if v[k].i < w.at.len() && !v[k].twin { w.at[v[k].i] = k } }
+    for i in 0..w.at.len() { if w.at[i] == NO_ONE { w.kept.push((i, a.presets[i].clone())) } }
+    let names = a.sets.clone()
+    // Some brushes are sorted by the name of their set: they keep the kind they had.
+    a.place_brushes()
+    let kinds = a.placed.clone()
+    let away = if w.moved.is_empty() { "" } else { away_key(w.file) }
+    let m = a.relay(v, sets, away, mut w.left)
+    for k in 0..v.len() { if v[k].i < w.gs.len() && a.presets[k].med == 0 && (v[k].twin || w.gs[v[k].i] != v[k].g) {
+        let was = kinds[v[k].i]
+        if was <= 18 && medium_of(a.presets[k], a.group_name(a.presets[k].group)) != was { a.presets[k].med = was }
+    } }
+    w.n = a.presets.len()
+    w.s = a.sets.len()
+    for s in a.tidy.empties { if !w.empties.contains(s) { w.empties.push(s.clone()) } }
+    a.settle_empties()
+    for i in 0..names.len() { w.sets.push((m[i], names[i].clone())) }
+    for g in losses { w.first.push(g) }
+    for g in gains { if g < 6 || g - 6 < names.len() { w.last.push(g) } }
+    for g in gains {
+        let q = if g < 6 { g } else { 6 + m[g - 6] }
+        if !a.keep_group(q) {
+            let said = a.toast.clone()
+            a.lay_back(w)
+            a.say(said)
+            return false
+        }
+    }
+    let ok = true
+    for g in losses { ok = (if g >= 6 && m[g - 6] == NO_ONE { a.drop_file(names[g - 6]) } else { a.keep_group(if g < 6 { g } else { 6 + m[g - 6] }) }) && ok }
+    if a.group >= 6 && a.group < G_FAV {
+        let q = if a.group - 6 < m.len() { m[a.group - 6] } else { NO_ONE }
+        // Where the brush in hand is, when this set is no more.
+        a.group = if q == NO_ONE { 0 } else { 6 + q }
+    }
+    a.gone = GoneBrush { on: true, steps: a.undo.len() + a.marks, way: move w }
+    a.keep_shelf()
+    a.frames = 3
+    ok
+}
+/// The file of a set that has no brushes any more.
+fn App.drop_file(a: App, name: str) -> bool needs { std.sys.Fs } {
+    if a.data.is_empty() || !there(a.set_file(name)) { return true }
+    (try std.sys.Fs.remove(a.set_file(name))).is_ok()
+}
+/// Takes a change back in the list. What was added or changed in the meantime stays. Returns the new numbers of the sets there were before it.
+fn App.lay_back(mut a: App, w: WayBack) -> Vec<u64> {
+    let sets: Vec<str> = []
+    // Where each set of now goes.
+    let to: Vec<u64> = Vec.filled(a.sets.len(), NO_ONE)
+    for i in 0..w.sets.len() {
+        let t = w.sets[i].0
+        if t < to.len() { to[t] = i }
+        sets.push(if t < a.sets.len() { a.sets[t].clone() } else { w.sets[i].1.clone() })
+    }
+    // Sets without brushes: those of then, and those that were made since.
+    for i in 0..a.sets.len() { if to[i] == NO_ONE && a.tidy.empties.contains(a.sets[i]) {
+        to[i] = sets.len()
+        sets.push(a.sets[i].clone())
+    } }
+    for s in w.empties { if !a.tidy.empties.contains(s) { a.tidy.empties.push(s.clone()) } }
+    let v: Vec<BrushSpot> = []
+    for i in 0..w.at.len() { v.push(BrushSpot { i: w.at[i], g: w.gs[i] }) }
+    for q in w.kept { v[q.0].p = q.1.clone() }
+    for j in w.n..a.presets.len() {
+        let g = a.presets[j].group
+        if g >= 6 {
+            if to[g - 6] == NO_ONE {
+                to[g - 6] = sets.len()
+                sets.push(a.sets[g - 6].clone())
+            }
+            g = 6 + to[g - 6]
+        }
+        v.push(BrushSpot { i: j, g: g })
+    }
+    let none = Parted {}
+    let m = a.relay(v, sets, "", mut none)
+    a.settle_empties()
+    let keys = a.brush_keys()
+    for q in w.left.fav { a.shelf.fav.insert(if q.0 < a.shelf.fav.len() { q.0 } else { a.shelf.fav.len() }, keys[q.1].clone()) ?? () }
+    for q in w.left.recent { a.shelf.recent.insert(if q.0 < a.shelf.recent.len() { q.0 } else { a.shelf.recent.len() }, keys[q.1].clone()) ?? () }
+    for q in w.left.hands { a.shelf.hands.insert(if q.0 < a.shelf.hands.len() { q.0 } else { a.shelf.hands.len() }, Hand { key: keys[q.1].clone(), ..q.2.clone() }) ?? () }
+    for q in w.left.bends { a.shelf.bends.push(Bent { key: keys[q.1].clone(), ..q.2.clone() }) }
+    if a.held.is_empty() && w.left.held < keys.len() {
+        a.held = keys[w.left.held].clone()
+        a.preset = w.left.held
+    }
+    let out: Vec<u64> = []
+    for i in 0..w.sets.len() { out.push(m[i]) }
+    out
+}
+/// Whether undo is about the brushes, and not about the drawing: nothing was done to that since.
+pub fn App.gone_first(a: App) -> bool { a.gone.on && a.gone.steps == a.undo.len() + a.marks }
+/// Undo of the last change to the brushes, with its files.
+pub fn App.brush_back(mut a: App) needs { std.sys.Fs } {
+    if !a.gone.back { return }
+    let w = std.mem.replace(mut a.gone, GoneBrush {}).way
+    if w.order is .Some(v) {
+        a.shelf.order = v.clone()
+        a.shelf_rev += 1
+        a.shelf_new = true
+        a.keep_shelf()
+        a.frames = 3
+        return a.say("The sets are in the order they had")
+    }
+    // A set that was deleted gets its file back before anything else. Another one may have its name by now.
+    let name = w.moved.clone()
+    if !w.moved.is_empty() && !a.data.is_empty() {
+        name = a.free_set(w.moved)
+        if !(try std.sys.Fs.rename("${a.removed_dir()}/${w.file}.slopbrush", a.set_file(name))).is_ok() { return a.say("Could not bring that set back. It is still under Deleted") }
+        for i in 0..w.sets.len() { if w.sets[i].1 == w.moved && w.sets[i].0 == NO_ONE { w.sets[i].1 = name.clone() } }
+        if w.empties.contains(w.moved) { w.empties.push(name.clone()) }
+    }
+    let before = a.sets.clone()
+    let m = a.lay_back(w)
+    if !w.moved.is_empty() { a.move_keys(away_key(w.file), name) }
+    let ok = true
+    for v in [w.first.clone(), w.last.clone()] { for g in v { if ok && (g < 6 || m[g - 6] != NO_ONE) { ok = a.keep_group(if g < 6 { g } else { 6 + m[g - 6] }) } } }
+    if ok {
+        // The brushes are in their own files again: what was made for the change goes.
+        for s in before { if !a.sets.contains(s) { let _ = a.drop_file(s) } }
+        if w.moved.is_empty() && !w.file.is_empty() && !a.data.is_empty() {
+            let _ = try std.sys.Fs.remove("${a.removed_dir()}/$BIN_LOOSE/${w.file}.slopbrush")
+            for s in w.more { let _ = try std.sys.Fs.remove("${a.removed_dir()}/$BIN_LOOSE/$s.slopbrush") }
+        }
+        a.say(if w.said.is_empty() { "The brushes are as they were" } else { w.said.clone() })
+    }
+    a.group = if w.group >= 6 && w.group - 6 < m.len() { 6 + m[w.group - 6] } else { w.group }
+    if a.group == G_BIN { a.group = G_RECENT }
+    a.bin_look()
+    a.keep_shelf()
+    a.frames = 3
+}
+/// Another name for the set in what the shelf remembers.
+fn App.move_keys(mut a: App, was: str, now: str) {
+    let from = "$was$NUMB"
+    let to = "$now$NUMB"
+    for i in 0..a.shelf.fav.len() { a.shelf.fav[i] = moved_key(a.shelf.fav[i], from, to) }
+    for i in 0..a.shelf.recent.len() { a.shelf.recent[i] = moved_key(a.shelf.recent[i], from, to) }
+    for i in 0..a.shelf.hands.len() { a.shelf.hands[i].key = moved_key(a.shelf.hands[i].key, from, to) }
+    for i in 0..a.shelf.bends.len() { a.shelf.bends[i].key = moved_key(a.shelf.bends[i].key, from, to) }
+    a.held = moved_key(a.held, from, to)
+    if a.brush_at(a.held) is .Some(i) { a.preset = i }
+    a.shelf_rev += 1
+    a.shelf_new = true
+}
+
+// ---- What can be done
+fn some_brushes(n: u64) -> str { if n == 1 { "1 brush" } else { "$n brushes" } }
+/// Only brushes that are not the app's own can be moved or deleted.
+fn App.own_ones(a: App, ids: Vec<u64>) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for i in 0..a.presets.len() { if a.presets[i].group >= 5 && ids.contains(i) { v.push(i) } }
+    v
+}
+/// A brush as it is when it is no longer one of those that came with the app: what it is called here and the place it has here go along.
+fn App.as_own(a: App, i: u64) -> Preset {
+    let p = a.presets[i].clone()
+    if p.group >= 5 { return p }
+    p.name = first_name(p)
+    if p.med == 0 {
+        let m = medium_of(a.presets[i], a.group_name(p.group))
+        if m <= 18 { p.med = m }
+    }
+    p.group = 5
+    p
+}
+/// Sets that got brushes are like all others from then on.
+fn App.settle_empties(mut a: App) {
+    if a.tidy.empties.len() == 0 { return }
+    let full: std.Set<u64> = std.Set.new()
+    for p in a.presets { let _ = full.insert(p.group) }
+    let v: Vec<str> = []
+    for i in 0..a.sets.len() { if !full.contains(6 + i) { v.push(a.sets[i].clone()) } }
+    a.tidy.empties = move v
+}
+/// Moves or copies brushes to the end of another set. g: 5 for your own, a set, or NO_ONE for a new one with this name. Those that came with the app can only be copied.
+pub fn App.bring_to(mut a: App, ids: Vec<u64>, g: u64, name: str, copy: bool) -> bool needs { std.sys.Fs } {
+    let all = a.own_ones(ids)
+    let kit: Vec<u64> = []
+    if copy { for i in 0..a.presets.len() { if a.presets[i].group < 5 && ids.contains(i) { kit.push(i) } } }
+    let sets = a.sets.clone()
+    let to = g
+    if g == NO_ONE {
+        to = 6 + sets.len()
+        sets.push(a.free_set(if set_name(name).is_empty() { "New set" } else { safe_name(name) }))
+    }
+    let v: Vec<BrushSpot> = []
+    let losses: Vec<u64> = []
+    for i in 0..a.presets.len() {
+        let q = a.presets[i].group
+        if copy || !all.contains(i) { v.push(BrushSpot { i: i, g: q }) } else { if q != to && !losses.contains(q) { losses.push(q) } }
+    }
+    for i in kit { v.push(BrushSpot { p: a.as_own(i), g: to }) }
+    for i in all { v.push(BrushSpot { i: i, g: to, twin: copy }) }
+    if all.len() + kit.len() == 0 || !copy && losses.len() == 0 || to >= 6 && to - 6 >= sets.len() { return false }
+    let called = if to == 5 { "Made by me" } else { sets[to - 6].clone() }
+    let was = a.group
+    if !a.change(v, sets, [to], losses, WayBack {}) { return false }
+    // A set that was emptied is no more: then to where they went.
+    if was >= 6 && was < G_FAV && a.group == 0 || g == NO_ONE { a.group = a.group_called(called) }
+    a.say("${some_brushes(all.len() + kit.len())} ${if copy { "copied" } else { "moved" }} to $called. Undo takes it back.")
+    true
+}
+fn App.group_called(a: App, s: str) -> u64 {
+    for i in 0..a.sets.len() { if a.sets[i] == s { return 6 + i } }
+    5
+}
+/// Puts brushes of one group in front of what is row `gap` of it now, or at the end.
+pub fn App.reorder(mut a: App, g: u64, ids: Vec<u64>, gap: u64) -> bool needs { std.sys.Fs } {
+    let rows: Vec<u64> = []
+    for i in 0..a.presets.len() { if a.presets[i].group == g { rows.push(i) } }
+    let order: Vec<u64> = []
+    for k in 0..rows.len() { if k < gap && !ids.contains(rows[k]) { order.push(rows[k]) } }
+    for i in rows { if ids.contains(i) { order.push(i) } }
+    for k in 0..rows.len() { if k >= gap && !ids.contains(rows[k]) { order.push(rows[k]) } }
+    if order == rows || g < 5 { return false }
+    let v = a.places()
+    for k in 0..rows.len() { v[rows[k]].i = order[k] }
+    let sets = a.sets.clone()
+    a.change(v, sets, [g], [], WayBack { said: "The brushes are in the order they had" })
+}
+/// Takes brushes of your own, or that were brought in, off the list. They are kept in the folder Removed. The brush in hand stays what it is.
+pub fn App.drop_brushes(mut a: App, ids: Vec<u64>) needs { std.sys.Fs } {
+    let all = a.own_ones(ids)
+    if all.len() == 0 { return }
+    // Brushes of several sets each go in a file with the name of their set, so that they can go back there.
+    let groups: Vec<u64> = []
+    for i in all { if !groups.contains(a.presets[i].group) { groups.push(a.presets[i].group) } }
+    let files: Vec<str> = []
+    if !a.data.is_empty() {
+        let dir = "${a.removed_dir()}/$BIN_LOOSE"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        for g in groups {
+            let gone: Vec<Preset> = []
+            for i in all { if a.presets[i].group == g { gone.push(a.presets[i].clone()) } }
+            let home = if g == 5 { "Made by me" } else { a.group_name(g) }
+            let what = if gone.len() == 1 { shown_name(gone[0]) } else { some_brushes(gone.len()) }
+            let file = free_file(dir, safe_name("${short_to(what, 80)}, from ${short_to(home, 90)}"))
+            // First there, then no more here.
+            if !keep_file("$dir/$file.slopbrush", std.json.encode(a.brush_pack(BrushFile { set: .Some(if g == 5 { "Mine" } else { home.clone() }) }, gone))) {
+                for q in files { let _ = try std.sys.Fs.remove("$dir/$q.slopbrush") }
+                return a.say("Could not write to the disk, so nothing was deleted")
+            }
+            files.push(move file)
+        }
+    }
+    let file = if files.len() > 0 { files.remove(0) ?? "" } else { "" }
+    let v: Vec<BrushSpot> = []
+    for i in 0..a.presets.len() { if !all.contains(i) { v.push(BrushSpot { i: i, g: a.presets[i].group }) } }
+    let sets = a.sets.clone()
+    let one = all.len() == 1
+    let ok = a.change(v, sets, [], groups, WayBack { file: move file, more: move files, said: if one { "Brush is back" } else { "The brushes are back" } })
+    a.bin_look()
+    if ok { a.say(if one { "Brush deleted. Undo brings it back." } else { "${some_brushes(all.len())} deleted. Undo brings them back." }) }
+}
+pub fn App.drop_brush(mut a: App, i: u64) needs { std.sys.Fs } { a.drop_brushes([i]) }
+/// Takes a whole set off the list. Its file goes to the folder Removed as it is.
+pub fn App.drop_set(mut a: App, g: u64) needs { std.sys.Fs } {
+    if g < 6 || g - 6 >= a.sets.len() { return }
+    let name = a.group_name(g)
+    let file = name.clone()
+    if !a.data.is_empty() {
+        let dir = a.removed_dir()
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        file = free_file(dir, name)
+        if !there(a.set_file(name)) && !a.keep_group(g) { return }
+        if !(try std.sys.Fs.rename(a.set_file(name), "$dir/$file.slopbrush")).is_ok() { return a.say("Could not delete that set") }
+        // A file of an older version of the same set, which that one hid, would come forward at the next start.
+        for e in (try std.sys.Fs.list("${a.data}/Brushes")).ok() ?? [] {
+            if !e.name.ends_with(".slopbrush") || e.name.starts_with(".") { continue }
+            let s = stem_name(e.name)
+            if s != name && s.replace("_", " ") == name && !a.sets.contains(s) { let _ = try std.sys.Fs.rename("${a.data}/Brushes/${e.name}", "$dir/${free_file(dir, s)}.slopbrush") }
+        }
+    }
+    let v: Vec<BrushSpot> = []
+    for i in 0..a.presets.len() { if a.presets[i].group != g { v.push(BrushSpot { i: i, g: a.presets[i].group }) } }
+    let sets = a.sets.clone()
+    let bare = a.tidy.empties.clone()
+    a.tidy.empties.retain { q => q != name }
+    let _ = a.change(v, sets, [], [], WayBack { file: move file, moved: name.clone(), said: "${name} is back", empties: move bare })
+    a.bin_look()
+    a.say("$name deleted. Undo brings it back.")
+}
+/// No longer than this many bytes, at a whole letter.
+fn short_to(s: str, n: u64) -> str { if s.len() <= n { s.clone() } else { cut_text(s, 0, s.floor_char_boundary(n)) } }
+
+// ---- What was deleted
+/// A group of its own at the bottom of the list, once there is something in it.
+pub const G_BIN: u64 = 90004
+const BIN_LOOSE: str = "Brushes"
+/// One thing that was deleted: a whole set, or brushes that were taken out of one.
+pub struct Binned { name: str = "", loose: bool = false }
+fn App.removed_dir(a: App) -> str { "${a.data}/Brushes/Removed" }
+/// How the shelf calls a deleted set: no set can have a name with a / in it.
+fn away_key(file: str) -> str { "Removed/$file" }
+/// A name that no file in this folder has.
+fn free_file(dir: str, name: str) -> str needs { std.sys.Fs } {
+    let to = name.clone()
+    let n: u64 = 1
+    while there("$dir/$to.slopbrush") {
+        n += 1
+        to = "$name $n"
+    }
+    to
+}
+/// Looks up what there is, for the list.
+pub fn App.bin_look(mut a: App) needs { std.sys.Fs } {
+    let v: Vec<Binned> = []
+    if !a.data.is_empty() { for loose in [false, true] {
+        let names: Vec<str> = []
+        for e in (try std.sys.Fs.list(if loose { "${a.removed_dir()}/$BIN_LOOSE" } else { a.removed_dir() })).ok() ?? [] { if e.name.ends_with(".slopbrush") && !e.name.starts_with(".") { names.push(stem_name(e.name)) } }
+        names.sort()
+        for n in names { v.push(Binned { name: n.clone(), loose: loose }) }
+    } }
+    a.tidy.bin = move v
+    if a.tidy.bin.len() == 0 && a.group == G_BIN { a.group = G_RECENT }
+    a.shelf_rev += 1
+}
+/// Puts something deleted back: a set as it was, brushes in the set they were in.
+pub fn App.brushes_back(mut a: App, k: u64) needs { std.sys.Fs } {
+    if k >= a.tidy.bin.len() { return }
+    let q = a.tidy.bin[k].clone()
+    let from = "${a.removed_dir()}/${if q.loose { "$BIN_LOOSE/" } else { "" }}${q.name}.slopbrush"
+    let .Some(t) = (try std.sys.Fs.read_text(from)).ok() else { return a.say("Could not read that file") }
+    let .Some(f) = read_set(t) else { return a.say("Could not read that file") }
+    // Undo would put them back a second time.
+    a.gone = GoneBrush {}
+    let g: u64 = 5
+    if q.loose {
+        let s = f.set ?? "Mine"
+        if s != "Mine" {
+            g = a.group_called(s)
+            if g == 5 { g = a.set_group(a.free_set(safe_name(s))) }
+        }
+        let n = a.presets.len()
+        let _ = a.add_pack(f, g)
+        a.shelf_rev += 1
+        a.settle_empties()
+        if !a.keep_group(g) {
+            // Still in the folder, so not here as well.
+            a.presets.truncate(n)
+            return
+        }
+        let _ = try std.sys.Fs.remove(from)
+    } else {
+        let name = a.free_set(q.name)
+        if !(try std.sys.Fs.rename(from, a.set_file(name))).is_ok() { return a.say("Could not put that set back") }
+        g = a.set_group(name)
+        if a.add_pack(f, g) == 0 { a.tidy.empties.push(name.clone()) }
+        a.move_keys(away_key(q.name), name)
+        a.show_set(g)
+    }
+    a.group = g
+    a.query = ""
+    a.scroll[0] = 0.0
+    a.bin_look()
+    a.keep_shelf()
+    a.say("Back in ${if g == 5 { "Made by me" } else { a.group_name(g) }}")
+}
+/// Deletes for good what is in the list of what was deleted.
+pub fn App.bin_empty(mut a: App) needs { std.sys.Fs } {
+    let left: u64 = 0
+    for q in a.tidy.bin {
+        if !(try std.sys.Fs.remove("${a.removed_dir()}/${if q.loose { "$BIN_LOOSE/" } else { "" }}${q.name}.slopbrush")).is_ok() {
+            left += 1
+            continue
+        }
+        // Nor does anything remember its stars.
+        if !q.loose {
+            let from = "${away_key(q.name)}$NUMB"
+            a.shelf.fav.retain { s => !s.starts_with(from) }
+            a.shelf.recent.retain { s => !s.starts_with(from) }
+            a.shelf.hands.retain { h => !h.key.starts_with(from) }
+            a.shelf.bends.retain { h => !h.key.starts_with(from) }
+        }
+    }
+    // Undo would look for what is no longer there.
+    if a.gone.way.order.is_none() { a.gone = GoneBrush {} }
+    a.shelf_new = true
+    a.bin_look()
+    a.keep_shelf()
+    a.say(if left == 0 { "What was deleted is gone for good" } else { "Some of it could not be deleted" })
+}

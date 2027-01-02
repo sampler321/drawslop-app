@@ -1,0 +1,64 @@
+/// A colour that follows the pen: each mark of a textured brush turns its hue, gets stronger, lighter or nearer to the second colour the harder one
+/// presses, the further the pen leans or the faster it goes. How far is in the number a mark has for its chance, in steps of a sixty-fourth.
+namespace drawslop
+
+/// What steers it, and how far each part of the colour goes at the most, -1 .. 1. mix only goes one way, towards the second colour.
+@derive(Copy, Eq, std.Json)
+pub struct Tinge { by: Steer = Steer {}, hue: f32 = 0.0, sat: f32 = 0.0, light: f32 = 0.0, mix: f32 = 0.0 }
+/// Brushes that only move paint, or take it away, have no colour to change; Photoshop's have their own way to the second colour.
+pub fn Dab.tinged(d: Dab) -> bool {
+    let .Some(q) = d.tinge else { return false }
+    (q.hue != 0.0 || q.sat != 0.0 || q.light != 0.0 || q.mix != 0.0) && d.tool == 0 && d.ps.is_none()
+}
+/// The mark's row, its chance and how far it goes. Never 0 for the chance: that says a mark has no number.
+pub fn tinge_tag(id: u32, z: u64, d: Dab, b: Brush, e: R) -> u32 {
+    let .Some(q) = d.tinge else { return id }
+    let far = if q.by.by == BY_LEAN && e.t.len() < 0.001 || q.by.by == BY_TURN && e.k.len() < 0.01 { 0.0 } else { q.by.at(b, e) }
+    let n = 1u32 + (rand01(z + 11) * 62.0).to_u32()
+    id | (n + (clampf(far, 0.0, 1.0) * 63.0 + 0.5).to_u32() * 64) << 20
+}
+/// The colour so far along, step by step as vsdab() does it in native/shaders.hlsl.h.
+pub fn Tinge.on(q: Tinge, from: Col, two: Col, far: f32) -> Col {
+    let c = from.mix(two, clampf(far * q.mix, 0.0, 1.0))
+    if q.hue != 0.0 { c = chip_hue(c, far * 3.1416 * q.hue) }
+    if q.sat != 0.0 {
+        let g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11
+        c = (Col { r: g, g: g, b: g }).mix(c, 1.0 + far * q.sat)
+    }
+    let g = far * q.light
+    if g < 0.0 { Col { r: c.r * (1.0 + g), g: c.g * (1.0 + g), b: c.b * (1.0 + g) } } else { c.mix(Col { r: 1.0, g: 1.0, b: 1.0 }, g * 0.75) }
+}
+
+/// For the message after an export: a live stroke in Illustrator has one colour, so it gets the mean of what was painted.
+pub fn App.tinges_lost(a: App) -> str {
+    if a.job.set.kind != OUT_AI || !a.job.set.strokes { return "" }
+    for l in a.doc.layers { if l.visible { for i in l.items { if a.pool[i].sh.stroke && a.pool[i].sh.brush.mode == MODE_DAB && a.pool[i].sh.brush.dab.tinged() { return ". Lines whose colour follows the pen got one colour each" } } } }
+    ""
+}
+
+// ---- In the Brush Studio
+/// What the page Colour has for it, under the colours by chance. Returns the brush's new setting and how high this was.
+pub fn App.tinge_rows(mut a: App, b: Brush, x: f32, q: f32, w: f32) -> (Option<Tinge>, f32) {
+    let d = a.dpi
+    let r = 50.0 * d
+    let now = b.dab.tinge
+    a.text(1, x, q + 12.0 * d, "Colour follows the pen", a.theme().ink)
+    let at: u64 = if now is .Some(v) { v.by.by + 1 } else { 0 }
+    let to = a.steer_chips(611140, at, x, q + 30.0 * d, w)
+    if to == 0 { return (.None, 78.0 * d) }
+    // Fresh, it goes half way to the second colour: then one sees at once that it does something.
+    let v = now ?? Tinge { mix: 0.5 }
+    v.by.by = to - 1
+    let z = q + 78.0 * d
+    v.hue = both_ways(a.slider(611150, x, z, w, "Hue turns", v.hue, -1.0, 1.0, 1.0, 611))
+    v.sat = both_ways(a.slider(611151, x, z + r, w, "Greyer - stronger", v.sat, -1.0, 1.0, 1.0, 611))
+    v.light = both_ways(a.slider(611152, x, z + r * 2.0, w, "Darker - lighter", v.light, -1.0, 1.0, 1.0, 611))
+    v.mix = a.slider(611153, x, z + r * 3.0, w, "To the second colour", v.mix, 0.0, 1.0, 1.0, 0)
+    for k in 0..3u64 { a.box(x + w * 0.5 - 0.75 * d, z + r * k.to_f32() + 36.0 * d, 1.5 * d, 5.0 * d, 0.0, a.theme().dim) }
+    let c = a.steer_curve(611003, v.by, b, x, z + r * 4.0, w)
+    if !nearly_same(c, v.by.bend) { v.by.bend = c }
+    if a.switch(611154, x, z + r * 4.0 + 184.0 * d, w, "The other way round", v.by.flip) { v.by.flip = !v.by.flip }
+    (.Some(v), z + r * 4.0 + 230.0 * d - q)
+}
+/// From a slider with nothing in the middle, which holds on there.
+fn both_ways(v: f32) -> f32 { if std.f32.abs(v) < 0.06 { 0.0 } else { v } }

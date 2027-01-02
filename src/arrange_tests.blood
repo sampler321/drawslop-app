@@ -1,0 +1,364 @@
+namespace drawslop
+
+/// Two sets, and one brush of one's own. In the first are twins.
+fn shelf_desk(name: str) -> App needs { Host, std.sys.Fs } {
+    let a = share_room(name)
+    a.presets = [Preset { name: "Round", group: 0 }, Preset { name: "Own", group: 5 }]
+    for s in ["Inks", "Chalks", "Oils"] {
+        let g = a.set_group(s)
+        for n in ["A", "B", "B", "C"] { a.presets.push(Preset { name: n.clone(), group: g, b: Brush { size: 10.0 + a.presets.len().to_f32() } }) }
+        assert a.keep_group(g)
+    }
+    assert a.keep_brushes()
+    a
+}
+/// What a start from these files finds: "set/name size" for each.
+fn on_disk(a: App) -> Vec<str> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let b = App { data: a.data.clone() }
+    b.load_kept()
+    let v: Vec<str> = []
+    for p in b.presets { v.push("${b.group_name(p.group)}/${p.name} ${p.b.size.to_u64()}") }
+    v.sort()
+    v
+}
+fn in_hand(a: App) -> Vec<str> {
+    let v: Vec<str> = []
+    for p in a.presets { if p.group >= 5 { v.push("${a.group_name(p.group)}/${p.name} ${p.b.size.to_u64()}") } }
+    v.sort()
+    v
+}
+fn take_back(mut a: App) needs { std.sys.Fs } {
+    assert a.gone_first()
+    a.do_undo()
+    a.brush_back()
+    assert !a.gone_first()
+}
+fn starred(a: App) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for k in a.shelf.fav { if a.brush_at(k) is .Some(i) { v.push(a.presets[i].b.size.to_u64()) } else { v.push(0) } }
+    v
+}
+test "all names at once are the names one by one" {
+    provide { Host, std.sys.Host } {
+        let a = shelf_desk("keys")
+        a.presets.push(Preset { name: "Round", group: 3 })
+        let v = a.brush_keys()
+        for i in 0..a.presets.len() { assert v[i] == a.key_of(i) }
+    }
+}
+test "brushes move to another set with their stars and sizes, on the disk too, and undo brings all back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("move")
+        let was = on_disk(a)
+        // The second of the twins has the star: sizes tell who is who.
+        a.pick_brush(4)
+        a.brush.size = 99.0
+        a.star(4)
+        a.star(3)
+        let stars = starred(a)
+        let fav = a.shelf.fav.clone()
+        a.group = 6
+        assert a.bring_to([3, 2], 7, "", false)
+        assert starred(a) == stars && on_disk(a) == in_hand(a) && a.sets.len() == 3
+        let n: u64 = 0
+        for p in a.presets { if p.group == 7 { n += 1 } }
+        assert n == 6 && a.presets[a.preset].b.size == 14.0 && a.held == a.key_of(a.preset)
+        let hit = false
+        for h in a.shelf.hands { if h.key == a.held { hit = h.size == 99.0 } }
+        assert hit
+        take_back(mut a)
+        assert on_disk(a) == was && in_hand(a) == was && a.shelf.fav == fav && a.preset == 4 && a.held == a.key_of(4) && a.group == 6
+    }
+}
+test "a set that is emptied is no more, its name is free, and undo makes it again" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("empty")
+        let was = on_disk(a)
+        a.group = 6
+        assert a.bring_to([2, 3, 4, 5], NO_ONE, "../Mix", false)
+        assert a.sets.len() == 3 && !a.sets.contains("Inks") && !there(a.set_file("Inks")) && on_disk(a) == in_hand(a)
+        assert !a.sets[a.group - 6].contains("/") && !a.sets[a.group - 6].starts_with(".")
+        let mix = a.sets[a.group - 6].clone()
+        // The new set gets another name before undo is asked for.
+        a.name_it(3, a.group)
+        for c in letters("Later") { let _ = a.type_in(c) }
+        a.name_done(true)
+        take_back(mut a)
+        assert a.sets == ["Inks", "Chalks", "Oils"] && on_disk(a) == was && !there(a.set_file(mix)) && !there(a.set_file("Later"))
+    }
+}
+test "copies leave the first ones alone, with their stars" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("copy")
+        let was = on_disk(a)
+        a.star(2)
+        assert a.bring_to([2, 3], 5, "", true)
+        assert in_hand(a).len() == was.len() + 2 && on_disk(a) == in_hand(a) && starred(a) == [12] && a.brush_at(a.shelf.fav[0]) == .Some(2)
+        take_back(mut a)
+        assert on_disk(a) == was && starred(a) == [12]
+        // Those of the app stay where they are.
+        assert !a.bring_to([0], 7, "", false) && !a.bring_to([2], 6, "", false)
+    }
+}
+test "brushes in another order keep that order, and twins their stars" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("order")
+        a.star(4)
+        let sizes: Vec<u64> = []
+        assert a.reorder(6, [4], 0)
+        for p in a.presets { if p.group == 6 { sizes.push(p.b.size.to_u64()) } }
+        assert sizes == [14, 12, 13, 15] && starred(a) == [14]
+        let b = App { data: a.data.clone() }
+        b.load_sets()
+        let same: Vec<u64> = []
+        for p in b.presets { if b.group_name(p.group) == "Inks" { same.push(p.b.size.to_u64()) } }
+        assert same == sizes
+        // To the end, and where it is already.
+        assert a.reorder(6, [2], 4) && a.presets[5].b.size == 14.0 && !a.reorder(6, [5], 4) && !a.reorder(6, [5], 3)
+        take_back(mut a)
+        assert a.presets[2].b.size == 14.0 && starred(a) == [14]
+    }
+}
+test "the star of a twin stays with its brush when the other one is deleted, and undo gives each its own back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("twin")
+        let was = on_disk(a)
+        a.star(3)
+        a.star(4)
+        a.pick_brush(3)
+        a.drop_brush(3)
+        assert starred(a) == [14] && a.held.is_empty() && on_disk(a) == in_hand(a) && a.tidy.bin.len() == 1 && a.tidy.bin[0].loose
+        // A new brush in the meantime is not lost by undo.
+        a.new_preset("Fresh", Brush { size: 70.0 })
+        assert a.keep_brushes()
+        take_back(mut a)
+        assert starred(a) == [13, 14] && in_hand(a).len() == was.len() + 1 && on_disk(a) == in_hand(a) && a.tidy.bin.len() == 0
+    }
+}
+test "deleted brushes can be put back after a start, in the set they were in, also when that is gone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("loose")
+        let was = on_disk(a)
+        a.drop_brushes([2, 3])
+        a.drop_brushes([1])
+        let b = App { data: a.data.clone() }
+        b.load_kept()
+        assert b.tidy.bin.len() == 2 && b.presets.len() == was.len() - 3
+        b.brushes_back(0)
+        b.brushes_back(0)
+        assert on_disk(b) == was && in_hand(b) == was && b.tidy.bin.len() == 0
+        // All of a set, one after the other: it is made again.
+        let g = b.group_called("Inks")
+        let ids: Vec<u64> = []
+        for i in 0..b.presets.len() { if b.presets[i].group == g { ids.push(i) } }
+        b.drop_brushes(ids)
+        assert !b.sets.contains("Inks") && !there(b.set_file("Inks"))
+        b.brushes_back(0)
+        assert on_disk(b) == was && b.sets.contains("Inks")
+    }
+}
+test "the middle one of three sets goes and comes back, by undo or after a start, with its stars" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("sets")
+        let was = on_disk(a)
+        a.pick_brush(6)
+        a.star(6)
+        a.star(10)
+        a.group = 7
+        a.drop_set(7)
+        assert a.sets == ["Inks", "Oils"] && starred(a) == [0, 20] && a.presets.len() == 10 && !there(a.set_file("Chalks")) && on_disk(a) == in_hand(a)
+        a.place_brushes()
+        assert a.group != 7 && a.tidy.bin.len() == 1
+        take_back(mut a)
+        assert on_disk(a) == was && in_hand(a) == was && starred(a) == [16, 20] && a.preset == 6 && a.held == a.key_of(6) && a.tidy.bin.len() == 0
+        // Gone again, and another set gets the name.
+        a.drop_set(7)
+        let _ = a.unload(Crate { name: "Chalks", file: .Some(BrushFile { presets: [Preset { name: "A" }, Preset { name: "Z" }] }) })
+        // By undo, with the name taken.
+        take_back(mut a)
+        assert a.sets.contains("Chalks 2") && a.sets.contains("Chalks") && starred(a) == [16, 20] && on_disk(a) == in_hand(a)
+        // Once more, and then after a start.
+        a.drop_set(a.group_called("Chalks 2"))
+        a.keep_shelf()
+        let b = App { data: a.data.clone() }
+        b.load_kept()
+        b.load_shelf()
+        b.brushes_back(0)
+        assert b.sets.contains("Chalks 2") && b.sets.contains("Chalks") && starred(b) == [16, 20] && b.presets.len() == was.len() + 2 && b.tidy.bin.len() == 0
+    }
+}
+test "what can not be written changes nothing, and no brush is lost" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_desk("fail")
+        let was = on_disk(a)
+        let hand = in_hand(a)
+        // A folder in the place of the file: that one can not be written.
+        let _ = try std.sys.Fs.remove(a.set_file("Chalks"))
+        let _ = try std.sys.Fs.make_dir_all("${a.set_file("Chalks")}/x")
+        a.star(2)
+        assert !a.bring_to([2, 3], 7, "", false)
+        assert in_hand(a) == hand && starred(a) == [12] && a.toast.starts_with("Could not save your brushes") && !a.gone_first()
+        for s in was { if s.starts_with("Inks/") { assert on_disk(a).contains(s) } }
+        // No room for what is deleted: then it is not deleted.
+        let _ = try std.sys.write_text("${a.data}/Brushes/Removed", "in the way")
+        a.drop_brush(2)
+        a.drop_set(6)
+        assert in_hand(a) == hand && there(a.set_file("Inks")) && a.toast.starts_with("Could not")
+    }
+}
+test "a picture that two sets use is still there when one of them is deleted" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = share_room("pics")
+        let g = share_three(mut a)
+        assert a.keep_group(g)
+        assert a.bring_to([2], NO_ONE, "Second", true)
+        a.drop_set(a.group_called("Old Inks"))
+        let b = App { data: a.data.clone() }
+        b.load_sets()
+        assert b.sets == ["Second"] && b.presets.len() == 1 && b.tips.len() == 1 && b.tips[0].key == 4711 && there(pic_path(b.data, 4711))
+        b.brushes_back(0)
+        assert b.presets.len() == 4 && b.tips.len() == 1
+    }
+}
+test "a brush that moves keeps its kind, and a kind can be chosen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = share_room("kind")
+        for s in ["Charcoal", "Other"] {
+            let g = a.set_group(s)
+            a.presets.push(Preset { name: "Xyz", group: g })
+            assert a.keep_group(g)
+        }
+        a.place_brushes()
+        assert a.placed[0] == 2 && a.placed[1] == 9
+        assert a.bring_to([0], 7, "", false)
+        a.place_brushes()
+        assert a.sets == ["Other"] && a.presets.len() == 2 && a.placed[0] == 9 && a.placed[1] == 2
+        a.set_kind(0, 5)
+        a.place_brushes()
+        assert a.placed[0] == 5
+        let b = App { data: a.data.clone() }
+        b.load_sets()
+        assert b.presets[0].med == 5
+        a.set_kind(0, 0)
+        a.place_brushes()
+        assert a.placed[0] == 9
+        // An eraser is one by what it does.
+        assert !kind_free(Preset { group: 5, b: Brush { mode: MODE_DAB, dab: Dab { tool: 3 } } }) && !kind_free(Preset { name: "Round", group: 0 }) && kind_free(Preset { name: "Oil", group: 5 })
+    }
+}
+test "a brush that was used lately is shown in its set" {
+    provide { Host, std.sys.Host } {
+        let a = shelf_desk("home")
+        a.dpi = 1.0
+        a.pick_brush(8)
+        a.group = G_RECENT
+        a.show_home(8)
+        assert a.group == 7 && a.pop == .Brushes && a.rows == [6, 7, 8, 9] && a.scroll[0] == 156.0
+        a.show_home(0)
+        assert a.group > G_MED && a.rows.contains(0)
+    }
+}
+
+// ---- On the screen
+fn press_it(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.press = false
+    a.rel = false
+    a.tell.poke = id
+    a.build_ui()
+    assert a.tell.poke == 0
+    a.build_ui()
+}
+fn mouse_to(mut a: App, kind: u32, x: f32, y: f32) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.press = false
+    a.rel = false
+    a.now += 30.0
+    let _ = a.event(Ev { kind: kind, dev: 0, id: 1, x: x, y: y, p: 0.5 })
+    a.build_ui()
+    if a.rel { a.hot = 0 }
+}
+fn shelf_screen(name: str) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = shelf_desk(name)
+    a.w = 1200.0
+    a.h = 800.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.pop = .Brushes
+    a.group = 6
+    a.build_ui()
+    a
+}
+test "a set is arranged by tapping: tick, move to a new set with a name, undo, delete, put back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("taps")
+        let was = on_disk(a)
+        press_it(mut a, 605001)
+        assert a.tidy.menu
+        press_it(mut a, 605012)
+        assert a.tidy.on && !a.tidy.menu
+        press_it(mut a, 605200)
+        press_it(mut a, 605202)
+        assert a.tidy.picks == [2, 4]
+        press_it(mut a, 605030)
+        assert a.tidy.ask == 1
+        // The first line is a new set.
+        press_it(mut a, 605200)
+        assert a.naming.what == NEW_SET
+        for c in letters("Best") { let _ = a.type_in(c) }
+        press_it(mut a, 7303)
+        assert a.naming.what == 0 && a.sets == ["Inks", "Chalks", "Oils", "Best"] && a.group == 9 && !a.tidy.on && on_disk(a) == in_hand(a)
+        take_back(mut a)
+        assert on_disk(a) == was
+        a.group = 6
+        a.arrange(6)
+        press_it(mut a, 605021)
+        assert a.tidy.picks.len() == 4
+        press_it(mut a, 605033)
+        assert !a.sets.contains("Inks") && a.tidy.bin.len() == 1 && !a.tidy.on
+        a.group = G_BIN
+        press_it(mut a, 605800)
+        assert on_disk(a) == was && a.sets.contains("Inks") && a.group != G_BIN
+    }
+}
+test "a brush goes to another place by its handle, and a drag next to it only scrolls" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("drag")
+        a.arrange(6)
+        a.build_ui()
+        // Where the right side of the panel begins, as in library().
+        let x = std.f32.round(clampf(a.w * 0.5 - 230.0 - 290.0, 62.0, a.w))
+        let lx = std.f32.round(x + 208.0 + 18.0)
+        let hx = lx + 344.0 - 30.0
+        let y0 = a.top() + 8.0 + 66.0 + 42.0
+        for hx2 in [lx + 100.0, hx] {
+            mouse_to(mut a, 1, hx2, y0 + 22.0)
+            mouse_to(mut a, 2, hx2, y0 + 60.0)
+            mouse_to(mut a, 2, hx2, y0 + 108.0)
+            mouse_to(mut a, 3, hx2, y0 + 108.0)
+            let sizes: Vec<u64> = []
+            for p in a.presets { if p.group == 6 { sizes.push(p.b.size.to_u64()) } }
+            assert sizes == (if hx2 == hx { [13u64, 12, 14, 15] } else { [12u64, 13, 14, 15] })
+        }
+        assert a.tidy.drag.is_none() && a.tidy.picks.len() == 0
+    }
+}
+test "the window for a brush's name chooses its kind, and fits in a low window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("window")
+        a.group = G_RECENT
+        a.name_it(2, 2)
+        press_it(mut a, 605040)
+        assert a.tidy.kinds
+        press_it(mut a, 605105)
+        assert !a.tidy.kinds && a.presets[2].med == 5 && a.naming.what == 2
+        press_it(mut a, 605041)
+        assert a.naming.what == 0 && a.group == 6
+        for h in [330.0f32, 480.0, 800.0] {
+            a.h = h
+            assert 64.0 + 178.0 + a.kinds_tall() <= a.h
+        }
+    }
+}

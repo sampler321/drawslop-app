@@ -189,7 +189,7 @@ pub fn parse_path(s: str) -> Vec<Path> {
 
 // ---- Artwork import
 /// What a style says counts before what the tag says itself.
-priv fn attr(tag: str, name: str) -> Option<str> {
+fn attr(tag: str, name: str) -> Option<str> {
     if tag.contains(":") { if svg_told(tag, name, ':') is .Some(v) { return .Some(v) } }
     svg_told(tag, name, '=')
 }
@@ -218,7 +218,7 @@ priv fn svg_told(tag: str, name: str, by: u8) -> Option<str> {
     }
     .None
 }
-priv fn num_attr(tag: str, name: str, d: f32) -> f32 {
+fn num_attr(tag: str, name: str, d: f32) -> f32 {
     match attr(tag, name) {
         .Some(v) => {
             let k = Scan {}
@@ -351,14 +351,16 @@ priv fn transform(v: str) -> Mat {
     m
 }
 @derive(Copy)
-struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0, gone: bool = false, grad: Option<u64> = .None, line: Option<u64> = .None, clip: Option<u64> = .None, even: bool = false, cap: u8 = 0, dash: Option<u64> = .None, fop: f32 = 1.0, sop: f32 = 1.0 }
+struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0, gone: bool = false, grad: Option<u64> = .None, line: Option<u64> = .None, clip: Option<u64> = .None, even: bool = false, cap: u8 = 0, dash: Option<u64> = .None, fop: f32 = 1.0, sop: f32 = 1.0
+    // How its lines turn corners, where its markers begin in the file, and inside one the colours of the line it is on, see svg_lines.blood
+    join: u8 = 0, miter: f32 = 4.0, first: Option<u64> = .None, mid: Option<u64> = .None, last: Option<u64> = .None, line_c: Option<Col> = .None, fill_c: Option<Col> = .None }
 /// A gradient as it is told: `tag` holds its numbers, and what it does not say another one may, whose name is `from`.
-priv struct Shades { round: bool = false, tag: str = "", from: str = "", stops: Vec<Shade> = [] }
+struct Shades { round: bool = false, tag: str = "", from: str = "", stops: Vec<Shade> = [] }
 /// What is known of the whole file before any of it is drawn. room: how wide and high a symbol is wanted where it is used, less than 0 when that is not said. dims: how much shows for the most part in each of the clips, for a mask can be see-through all over. at: where each named thing begins, only when something is used again.
-priv struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, clips: Vec<Vec<Path>> = [], dims: Vec<f32> = [], cut: Map<str, u64>, dashes: Vec<Vec<f32>> = [], room: Option<(f32, f32)> = .None, w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
+struct SvgBook { rules: Vec<Rule> = [], shades: Vec<Shades> = [], by: Map<str, u64>, at: Map<str, u64>, clips: Vec<Vec<Path>> = [], dims: Vec<f32> = [], cut: Map<str, u64>, dashes: Vec<Vec<f32>> = [], room: Option<(f32, f32)> = .None, w: f32 = 100.0, h: f32 = 100.0, left: u64 = 100000 }
 
 /// The name in `url(#name)`, or in `#name`.
-priv fn named(v: str) -> str {
+fn named(v: str) -> str {
     let i = (v.find("#") ?? v.len()) + 1
     let e = i
     while e < v.len() && v.byte(e) != ')' && v.byte(e) != '"' && v.byte(e) != '\'' && v.byte(e) != '&' { e += 1 }
@@ -415,7 +417,7 @@ priv fn SvgBook.dress(b: SvgBook, k: u64, lo: P, hi: P, m: Mat) -> Grad {
 }
 fn sane(p: P) -> bool { std.f32.abs(p.x) + std.f32.abs(p.y) < 1.0e9 }
 
-priv fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
+fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
     let n = c
     if attr(tag, "transform") is .Some(v) { n.m = transform(v).then(c.m) }
     if attr(tag, "fill") is .Some(v) { if v != "inherit" {
@@ -430,7 +432,7 @@ priv fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
                 let i = (v.find(")") ?? v.len()) + 1
                 if i < v.len() { n.fill = color(v[i..].trim()) }
             }
-        } else { n.fill = color(v) }
+        } else { n.fill = if v == "context-stroke" { c.line_c } else { if v == "context-fill" { c.fill_c } else { color(v) } } }
     } }
     if attr(tag, "stroke") is .Some(v) { if v != "inherit" {
         n.line = .None
@@ -440,7 +442,7 @@ priv fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
                 n.stroke = mean_of(b.follow(k).0)
                 if n.stroke.is_some() { n.line = .Some(k) }
             }
-        } else { n.stroke = color(v) }
+        } else { n.stroke = if v == "context-stroke" { c.line_c } else { if v == "context-fill" { c.fill_c } else { color(v) } } }
     } }
     if attr(tag, "fill-rule") is .Some(v) { n.even = v == "evenodd" }
     n.fop = part_attr(tag, "fill-opacity", c.fop, 1.0)
@@ -452,7 +454,7 @@ priv fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
 }
 /// One rule of a style sheet: `.name`, `#name` or the name of a tag, and what it sets.
 /// weight: how closely it says what it is about: a name counts for more than a class, and a class for more than a kind of tag.
-priv struct Rule { name: str = "", body: str = "", weight: u64 = 0 }
+struct Rule { name: str = "", body: str = "", weight: u64 = 0 }
 priv fn rules_of(sheet: str, mut to: Vec<Rule>) {
     let css = sheet.replace("<![CDATA[", "")
     let i: u64 = 0
@@ -485,7 +487,7 @@ priv fn rules_of(sheet: str, mut to: Vec<Rule>) {
     }
 }
 /// The tag with what the style sheet says about it at its end: what it says itself comes first and counts.
-priv fn by_rules(tag: str, rules: Vec<Rule>) -> str {
+fn by_rules(tag: str, rules: Vec<Rule>) -> str {
     if rules.len() == 0 { return tag.clone() }
     let mine: Vec<str> = []
     if attr(tag, "class") is .Some(v) { for w in v.split(" ") { if !w.is_empty() { mine.push(".$w") } } }
@@ -509,7 +511,7 @@ priv fn by_rules(tag: str, rules: Vec<Rule>) -> str {
     out
 }
 /// Whether that is the tag's name: Inkscape goes on to the next line right after it.
-priv fn is_tag(tag: str, name: str) -> bool {
+fn is_tag(tag: str, name: str) -> bool {
     if name.is_empty() || !tag.starts_with(name) { return false }
     tag.len() == name.len() || tag.byte(name.len()) <= 32 || tag.byte(name.len()) == '/'
 }
@@ -589,7 +591,7 @@ priv fn book_of(s: str) -> SvgBook {
         if s.byte(o - 1) != '/' { rules_of(s[o + 1..e], mut b.rules) }
         i = o + 1
     }
-    let again = s.contains("<use") || s.contains("clip-path") || s.contains("<mask") || s.contains("<filter")
+    let again = s.contains("<use") || s.contains("clip-path") || s.contains("<mask") || s.contains("<filter") || s.contains("<marker")
     let sized = false
     // The gradient whose colours are being told.
     let now: Option<u64> = .None
@@ -637,7 +639,7 @@ priv fn book_of(s: str) -> SvgBook {
     b
 }
 /// Where the thing ends that begins at `at`.
-priv fn end_of(s: str, at: u64) -> u64 {
+fn end_of(s: str, at: u64) -> u64 {
     let gt = s.find_from(">", at) ?? s.len()
     if gt >= s.len() || s.byte(gt - 1) == '/' { return if gt < s.len() { gt + 1 } else { s.len() } }
     let e = at + 1
@@ -657,7 +659,7 @@ priv fn end_of(s: str, at: u64) -> u64 {
     s.len()
 }
 /// Draws what stands between two places of the file. deep: how many times it was sent on from elsewhere.
-priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64, mut out: Vec<Shape>) {
+fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64, mut out: Vec<Shape>) {
     let stack: Vec<Ctx> = [base]
     // Where the shapes of each of those begin.
     let first: Vec<u64> = [out.len()]
@@ -709,6 +711,14 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
         tag = by_rules(tag, b.rules)
         let c = b.enter(stack[stack.len() - 1], tag)
         if attr(tag, "stroke-linecap") is .Some(v) { c.cap = if v == "round" { 1 } else { if v == "square" { 2 } else { 0 } } }
+        if attr(tag, "stroke-linejoin") is .Some(v) { c.join = if v == "round" { 1 } else { if v == "bevel" { 2 } else { 0 } } }
+        c.miter = num_attr(tag, "stroke-miterlimit", c.miter)
+        for z in [("marker", 3u64), ("marker-start", 0), ("marker-mid", 1), ("marker-end", 2)] { if attr(tag, z.0) is .Some(v) { if v != "inherit" {
+            let at = b.at.lookup(named(v))
+            if z.1 == 0 || z.1 == 3 { c.first = at }
+            if z.1 == 1 || z.1 == 3 { c.mid = at }
+            if z.1 == 2 || z.1 == 3 { c.last = at }
+        } } }
         if attr(tag, "stroke-dasharray") is .Some(v) {
             let d = dashes_of(v, num_attr(tag, "stroke-dashoffset", 0.0))
             c.dash = if d.len() == 0 { .None } else { .Some(b.dashes.len()) }
@@ -789,6 +799,22 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
             if c.grad is .Some(n) { g = b.dress(n, e.0, e.1, c.m) }
             if c.line is .Some(n) { along = b.dress(n, e.0, e.1, c.m) }
         }
+        let k = std.f32.sqrt(std.f32.abs(c.m.a * c.m.d - c.m.b * c.m.c))
+        // How its line is finished. What is too much for a style, or nothing but flat ends, is cut into pieces below.
+        let d: Vec<f32> = if c.dash is .Some(n) { b.dashes[n].clone() } else { [] }
+        let told = part_attr(tag, "pathLength", 0.0, 1.0)
+        if d.len() > 0 && told > 0.0 {
+            let long: f32 = 0.0
+            for q in ps { long += ruler(q).len }
+            for i in 0..d.len() { d[i] = d[i] * long / told }
+        }
+        let sum: f32 = 0.0
+        for i in 0..d.len() { if i % 2 == 1 { sum += d[i] } }
+        let pieces = d.len() > 7 || d.len() > 2 && c.cap == 0 && sum <= 0.0
+        let line = if c.stroke.is_some() && c.w > 0.0 { svg_style(ps, c.cap, c.join, c.miter, if pieces { [] } else { d }, c.w) } else { Option<LineStyle>.None }
+        // Only these can have markers.
+        let can = tag.starts_with("path") || tag.starts_with("poly") || tag.starts_with("line")
+        let marks: Vec<Shape> = if can && deep < 8 && (c.first.is_some() || c.mid.is_some() || c.last.is_some()) && k < 1.0e6 { b.markers(s, ps, c, c.w * k, mut line, deep) } else { [] }
         for q in mut ps {
             q.map(c.m)
             for k in 0..q.a.len() {
@@ -799,12 +825,11 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
                 q.a[k].o = reined(e.o)
             }
         }
-        let k = std.f32.sqrt(std.f32.abs(c.m.a * c.m.d - c.m.b * c.m.c))
         if !(k < 1.0e6) || !(std.f32.abs(c.m.e) + std.f32.abs(c.m.f) < 1.0e9) { continue }
         // With a gradient only how far it lets through is told apart.
         let f = c.fill ?? Col {}
         if g.kind > 0 { f.a = 1.0 }
-        let all = Shape { paths: move ps, fill: c.fill.is_some(), fc: f.fade(c.op * c.fop), grad: move g, stroke: c.stroke.is_some(), sc: (c.stroke ?? Col {}).fade(c.op * c.sop), brush: Brush { size: c.w * k, min_size: 1.0 } }
+        let all = Shape { paths: move ps, fill: c.fill.is_some(), fc: f.fade(c.op * c.fop), grad: move g, stroke: c.stroke.is_some(), sc: (c.stroke ?? Col {}).fade(c.op * c.sop), brush: Brush { size: c.w * k, min_size: 1.0, line: line } }
         // What winds around a place twice the same way is inside there, unless told otherwise. Here every second time is a hole.
         if all.fill && !c.even { if svg_wound(all.paths) is .Some(v) {
             if all.stroke {
@@ -813,23 +838,26 @@ priv fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep
                 all.grad = Grad {}
             } else { all.paths = move v }
         } }
-        // A broken line comes in as its pieces, a line in many colours as its outline.
-        if all.stroke && all.brush.size > 0.001 && all.brush.size < 100000.0 { if c.dash is .Some(d) { if broken(all.paths, b.dashes[d], k, all.brush.size, c.cap) is .Some(v) {
+        // A line broken in a way of its own comes in as its pieces, a line in many colours as its outline.
+        if all.stroke && all.brush.size > 0.001 && all.brush.size < 100000.0 { if pieces { if broken(all.paths, d, k, all.brush.size, c.cap) is .Some(v) {
             if all.fill { b.show(c, mut out, Shape { stroke: false, ..all.clone() }) }
             if v.len() > 0 { b.show(c, mut out, Shape { paths: move v, fill: true, fc: if along.kind > 0 { Col { a: 1.0, ..all.sc }.fade(c.op * c.sop) } else { all.sc }, grad: move along, stroke: false }) }
+            for q in marks { out.push(q.clone()) }
             continue
         } } }
         if all.stroke && along.kind > 0 && all.brush.size > 0.001 && all.brush.size < 100000.0 {
             let way = solid_paths(Shape { fill: false, ..all.clone() })
             if all.fill { b.show(c, mut out, Shape { stroke: false, ..all.clone() }) }
             b.show(c, mut out, Shape { paths: move way, fill: true, fc: Col { a: 1.0, ..all.sc }.fade(c.op * c.sop), grad: move along, stroke: false })
+            for q in marks { out.push(q.clone()) }
             continue
         }
         b.show(c, mut out, move all)
+        for q in marks { out.push(q.clone()) }
     }
 }
 /// How far into them a broken line begins, and its lengths: paint, gap, paint, gap.
-priv fn numbers_of(v: str) -> Vec<f32> {
+fn numbers_of(v: str) -> Vec<f32> {
     let n: Vec<f32> = []
     let k = Scan {}
     while n.len() < 200 {
@@ -1228,7 +1256,7 @@ fn xy(mut o: std.bytes.Bytes, p: P) {
     o.push_byte(' ')
     num(mut o, p.y)
 }
-priv fn put_path(mut o: std.bytes.Bytes, q: Path) {
+fn put_path(mut o: std.bytes.Bytes, q: Path) {
     let n = q.a.len()
     if n == 0 { return }
     o.push_byte('M')
@@ -1311,6 +1339,7 @@ pub fn put_shape(mut o: std.bytes.Bytes, s: Shape) {
         if s.grad.kind == G_LINE || s.grad.kind == G_ROUND { paint_grad(mut o, s.grad, s.fc.a) } else { paint(mut o, s.fc, 1.0) }
     }
     if s.stroke {
+        if lines_out(s) is .Some(v) { return put_even_lines(mut o, s, v) }
         o.push_str("<path fill-rule=\"evenodd\" d=\"")
         for q in solid_paths(s) { put_path(mut o, q) }
         paint(mut o, s.sc, s.brush.opacity)

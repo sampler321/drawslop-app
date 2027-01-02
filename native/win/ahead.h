@@ -32,9 +32,9 @@ struct Laying{uint64_t key=0;Fine f={};UINT at=0,w=0,h=0;};static Laying laying;
 /// Goes on with it for about `left` pixels. True once it lies there. msT holds what is under it, every time anew.
 static bool mixAhead(const DsFrame*f,const DsDraw*d,size_t q,float&left){const DsDraw&x=d[q];D3D11_RECT r;if(!x.count||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,r))return true;auto k=carries.find(keyOf(d,q));if(k==carries.end())return true;k->second->used=stamp;
  float size[2]={(float)tw,(float)th};uint64_t key=hash(size,8,hash(f->m,24,keyOf(d,q)))|1;if(laying.w!=tw||laying.h!=th){laying.f.drop();laying.w=tw;laying.h=th;laying.key=0;}
- if(laying.key!=key){laying.key=0;if(!under()||!fineTex(laying.f)){left=0;return true;}over(udV,laying.f.r,r);laying.key=key;laying.at=0;}
+ if(laying.key!=key){laying.key=0;Boxes in;reachOf(f->m,x,r,in);if(!under(in.data(),in.size())||!fineTex(laying.f)){left=0;return true;}for(auto&b:in)over(udV,laying.f.r,b);laying.key=key;laying.at=0;}
  float per=std::max(2000.f,(drawCost(x,f->m)-60000-x.count*4000.f)/x.count);UINT n=std::min<UINT>(x.count-laying.at,std::max<UINT>(1,(UINT)(std::max(left,0.f)/per)));left-=n*per;mixDabs(laying.f.r,r,vbS,x.start+laying.at,n,x.row&RM,*k->second);laying.at+=n;if(laying.at<x.count)return false;
- over(laying.f.v,msR,r);laying.key=0;return true;}
+ Boxes in;reachOf(f->m,x,r,in);for(auto&b:in)over(laying.f.v,msR,b);laying.key=0;return true;}
 static void layingGone(){laying.f.drop();laying.key=0;laying.w=laying.h=0;}
 static bool lines(const DsDraw&x){return x.kind<4||x.kind==6;}
 /// Where the shape ends that begins at `q`: outlines (6, 1) and the paint that fills them (2) are only right together, or that paint finds no outline and nothing is
@@ -83,4 +83,4 @@ static bool fillAhead(const DsFrame*f,const DsDraw&x,const DsDraw*y,float&left){
  auto lay=[&](const DsDraw&z,int to,UINT&at,uint32_t row){if(at>=z.count||left<=0)return;float per=std::max(200.f,(drawCost(z,f->m)-60000)/z.count);UINT n=std::min<UINT>(z.count-at,std::max<UINT>(1,(UINT)(left/per)));did.dab+=n;paint(z.src?vbL:vbS,z.start+at,n,to,q,row,!at);at+=n;left-=n*per;};
  if(ok){lay(x,0,filling.at,x.row&RM);if(y&&filling.at>=x.count)lay(*y,2,filling.at2,(x.row&RM)+2);}std::swap(pt,filling.p);again(f);/* dabs are drawn as strips; whoever comes next draws triangles */return !ok||(filling.at>=x.count&&(!y||filling.at2>=y->count));}
 /// Lays it on the picture in msT.
-static void fillDone(const DsFrame*f,const DsDraw&x,const DsDraw*y){D3D11_RECT q,all={0,0,(LONG)tw,(LONG)th};if(!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,q))return;std::swap(pt,filling.p);dabStroke(vbS,x.start,x.count,x.row,vbS,y?y->start:0,y?y->count:0,q,all,msR,x.row>>30&1,true);std::swap(pt,filling.p);filling.key=0;}
+static void fillDone(const DsFrame*f,const DsDraw&x,const DsDraw*y){D3D11_RECT q,all={0,0,(LONG)tw,(LONG)th};if(!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,q))return;Boxes in;reachOf(f->m,x,q,in);std::swap(pt,filling.p);dabStroke(vbS,x.start,x.count,x.row,vbS,y?y->start:0,y?y->count:0,q,all,msR,x.row>>30&1,true,&in);std::swap(pt,filling.p);filling.key=0;}

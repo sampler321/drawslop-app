@@ -1,0 +1,277 @@
+/// Lining up while something is dragged, see near_lines.blood. The boxes lie on a page of 1000 by 600, seen at twice its size or less.
+namespace drawslop
+
+fn near_room() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = lined_up_room()
+    a.now = 10000.0
+    a
+}
+/// The hand goes from here to there on the page, and stays down.
+fn near_drag(mut a: App, from: P, to: P) needs { Host, std.sys.Fs, std.sys.Host, std.tasks.Tasks } {
+    let (p, q) = (a.screen(from), a.screen(to))
+    a.now += 1000.0
+    drag_at(mut a, 1, 0, p.x, p.y)
+    drag_at(mut a, 2, 0, p.mix(q, 0.5).x, p.mix(q, 0.5).y)
+    drag_at(mut a, 2, 0, q.x, q.y)
+}
+fn near_let_go(mut a: App, at: P) needs { Host, std.sys.Fs, std.sys.Host, std.tasks.Tasks } {
+    let q = a.screen(at)
+    drag_at(mut a, 3, 0, q.x, q.y)
+}
+/// One whole drag.
+fn near_pull(mut a: App, from: P, to: P) needs { Host, std.sys.Fs, std.sys.Host, std.tasks.Tasks } {
+    near_drag(mut a, from, to)
+    near_let_go(mut a, to)
+}
+fn near_lo(a: App) -> P { a.sel_box().0 }
+fn near_hi(a: App) -> P { a.sel_box().1 }
+fn is_close(x: f32, y: f32) -> bool { std.f32.abs(x - y) < 0.03 }
+
+test "what is moved goes to the edge and the middle of another thing and of the page, in one step to undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = near_room()
+        let _ = lined_block(mut a, 100.0, 50.0, 100.0, 80.0)
+        let q = lined_block(mut a, 400.0, 300.0, 60.0, 40.0)
+        a.sel = [q]
+        let steps = a.undo.len()
+        // Its left edge comes two off that of the other.
+        near_drag(mut a, pt(430.0, 320.0), pt(132.0, 420.0))
+        assert is_close(near_lo(a).x, 100.0) && is_close(near_lo(a).y, 400.0)
+        assert a.near_.marks.len() == 1 && is_close(a.near_.marks[0].p.x, 100.0) && is_close(a.near_.marks[0].p.y, 50.0) && is_close(a.near_.marks[0].q.y, 440.0)
+        assert a.near_said().0 == "300 left, 100 down"
+        near_let_go(mut a, pt(132.0, 420.0))
+        assert a.undo.len() == steps + 1 && is_close(near_lo(a).x, 100.0)
+        a.do_undo()
+        a.sel = [q]
+        assert is_close(near_lo(a).x, 400.0)
+        // Middle to middle, 150 of the other.
+        near_pull(mut a, pt(430.0, 320.0), pt(152.0, 420.0))
+        assert is_close((near_lo(a).x + near_hi(a).x) * 0.5, 150.0)
+        // The middle of the page, both ways.
+        near_pull(mut a, pt(150.0, 420.0), pt(501.5, 298.5))
+        assert is_close(near_lo(a).x, 470.0) && is_close(near_lo(a).y, 280.0)
+        // And its edge.
+        near_pull(mut a, pt(500.0, 300.0), pt(968.0, 420.0))
+        assert is_close(near_hi(a).x, 1000.0)
+    }
+}
+test "nothing jumps when it is far from everything, with Shift or Add held, or with the switch off" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for how in 0..6u64 {
+            let a = near_room()
+            let _ = lined_block(mut a, 100.0, 50.0, 100.0, 80.0)
+            a.sel = [lined_block(mut a, 400.0, 300.0, 60.0, 40.0)]
+            if how == 3 { a.near_.on = false }
+            let to = if how == 4 { pt(260.0, 420.0) } else { pt(132.0, 420.0) }
+            let (p, q) = (a.screen(pt(430.0, 320.0)), a.screen(to))
+            drag_at(mut a, 1, 0, p.x, p.y)
+            if how == 2 { a.circ_lock = true }
+            let _ = a.event(Ev { kind: 2, dev: 0, id: 3, x: q.x, y: q.y, p: 0.5, flags: if how == 1 { 16 } else { if how == 5 { 32 } else { 0 } } })
+            assert is_close(near_lo(a).x, if how == 0 { 100.0 } else { to.x - 30.0 })
+            assert (a.near_.marks.len() > 0) == (how == 0)
+        }
+    }
+}
+test "the same space on both sides, and the space two others have between them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // Between two.
+        let a = near_room()
+        let _ = lined_block(mut a, 100.0, 100.0, 50.0, 90.0)
+        let _ = lined_block(mut a, 391.0, 100.0, 60.0, 90.0)
+        a.sel = [lined_block(mut a, 600.0, 400.0, 41.0, 30.0)]
+        near_drag(mut a, pt(620.0, 415.0), pt(272.0, 161.0))
+        assert is_close(near_lo(a).x - 150.0, 391.0 - near_hi(a).x)
+        let n: u64 = 0
+        for z in a.near_.marks { if z.gap { n += 1 } }
+        assert n == 2
+        // After two, 30 further on each time.
+        let b = near_room()
+        let _ = lined_block(mut b, 100.0, 100.0, 50.0, 90.0)
+        let _ = lined_block(mut b, 180.0, 100.0, 70.0, 90.0)
+        b.sel = [lined_block(mut b, 600.0, 400.0, 41.0, 30.0)]
+        near_drag(mut b, pt(620.0, 415.0), pt(302.0, 161.0))
+        assert is_close(near_lo(b).x, 280.0)
+        // Downwards it goes the same way.
+        let c = near_room()
+        let _ = lined_block(mut c, 100.0, 40.0, 190.0, 50.0)
+        let _ = lined_block(mut c, 100.0, 120.0, 190.0, 70.0)
+        c.sel = [lined_block(mut c, 600.0, 400.0, 41.0, 31.0)]
+        near_drag(mut c, pt(620.0, 415.0), pt(171.0, 237.0))
+        assert is_close(near_lo(c).y, 220.0)
+    }
+}
+test "turned and mirrored the page still counts, not the screen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for how in 0..3u64 {
+            let a = near_room()
+            let _ = lined_block(mut a, 300.0, 150.0, 100.0, 80.0)
+            a.sel = [lined_block(mut a, 500.0, 300.0, 60.0, 40.0)]
+            if how > 0 { a.turn_view(pt(640.0, 400.0), 0.5) }
+            if how != 1 { a.mirror_view() }
+            near_drag(mut a, pt(530.0, 320.0), pt(332.0, 383.0))
+            assert is_close(near_lo(a).x, 300.0) && is_close(near_lo(a).y, 363.0)
+            assert a.near_said().0 == (if how == 1 { "200 left, 63 down" } else { "200 right, 63 down" })
+        }
+    }
+}
+test "a group is one thing, and what is masked counts as far as it shows" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = near_room()
+        let p = lined_block(mut a, 100.0, 50.0, 100.0, 80.0)
+        let q = lined_block(mut a, 230.0, 50.0, 47.0, 80.0)
+        a.sel = [p, q]
+        a.group_sel()
+        a.within = .None
+        a.sel = [lined_block(mut a, 400.0, 300.0, 60.0, 40.0)]
+        // The edge of the second one within the group means nothing.
+        near_drag(mut a, pt(430.0, 320.0), pt(262.0, 420.0))
+        assert is_close(near_lo(a).x, 232.0) && a.near_.boxes.len() == 2
+        near_let_go(mut a, pt(262.0, 420.0))
+        // Its right side does.
+        near_drag(mut a, pt(262.0, 420.0), pt(249.0, 420.0))
+        assert is_close(near_hi(a).x, 277.0)
+        // A wide thing of which only the part from 300 to 360 shows.
+        let b = near_room()
+        let s = flat_box(200.0, 100.0, 300.0, 50.0)
+        s.area = [[pt(300.0, 80.0), pt(360.0, 80.0), pt(360.0, 200.0), pt(300.0, 200.0)]]
+        let _ = b.add(move s)
+        b.sel = [lined_block(mut b, 600.0, 300.0, 50.0, 40.0)]
+        near_drag(mut b, pt(620.0, 320.0), pt(322.0, 420.0))
+        assert is_close(near_lo(b).x, 300.0)
+        near_let_go(mut b, pt(322.0, 420.0))
+        near_drag(mut b, pt(320.0, 420.0), pt(222.0, 420.0))
+        assert is_close(near_lo(b).x, 202.0)
+    }
+}
+test "hidden layers, erasers and a page full of loose strokes are left alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = near_room()
+        let _ = lined_block(mut a, 100.0, 50.0, 100.0, 80.0)
+        a.new_layer("B")
+        a.doc.layers[0].visible = false
+        for k in 0..50u64 { let _ = a.add(Shape { paths: [poly_path([pt(203.0 + k.to_f32() * 11.0, 20.0), pt(207.0 + k.to_f32() * 11.0, 60.0)])], stroke: true }) }
+        let w = flat_box(120.0, 50.0, 30.0, 30.0)
+        w.wipe = true
+        let _ = a.add(move w)
+        a.sel = [lined_block(mut a, 400.0, 300.0, 60.0, 40.0)]
+        near_drag(mut a, pt(430.0, 320.0), pt(132.0, 420.0))
+        assert a.near_.boxes.len() == 1 && is_close(near_lo(a).x, 102.0)
+    }
+}
+test "the side in the hand goes into line while resizing, also of a line that gets thicker by it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // By the corner, in proportion: 60 by 40 from 400, 300 until its right side is at 520.
+        let a = near_room()
+        let _ = lined_block(mut a, 520.0, 50.0, 100.0, 80.0)
+        a.sel = [lined_block(mut a, 400.0, 300.0, 60.0, 40.0)]
+        a.build_ui()
+        let steps = a.undo.len()
+        near_drag(mut a, pt(460.0, 340.0), pt(522.0, 381.0))
+        assert is_close(near_hi(a).x, 520.0) && is_close(near_hi(a).y, 380.0) && is_close(near_lo(a).x, 400.0)
+        assert a.near_said().0 == "120 x 80" && a.near_.marks.len() == 1
+        near_let_go(mut a, pt(522.0, 381.0))
+        assert a.undo.len() == steps + 1 && is_close(near_hi(a).x, 520.0)
+        // By the middle of a side.
+        let b = near_room()
+        let _ = lined_block(mut b, 620.0, 50.0, 100.0, 80.0)
+        b.sel = [b.add(Shape { paths: [poly_path([pt(400.0, 300.0), pt(480.0, 340.0)])], stroke: true, brush: Brush { size: 14.0 } })]
+        b.build_ui()
+        let (lo, hi) = b.sel_box()
+        let y = (lo.y + hi.y) * 0.5
+        near_drag(mut b, pt(hi.x, y), pt(622.0, y))
+        assert is_close(near_hi(b).x, 620.0)
+        // Never turned over or made to nothing by it.
+        let c = near_room()
+        c.sel = [lined_block(mut c, 400.0, 300.0, 60.0, 40.0)]
+        let _ = lined_block(mut c, 400.0, 50.0, 100.0, 80.0)
+        c.build_ui()
+        near_drag(mut c, pt(460.0, 320.0), pt(402.0, 320.0))
+        assert near_hi(c).x - near_lo(c).x > 0.5
+    }
+}
+test "pen points, shapes and nodes meet corners and lines, and the grid goes before that" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = near_room()
+        let _ = lined_block(mut a, 100.0, 50.0, 100.0, 80.0)
+        a.tool = .Pen
+        // Close to a corner: exactly there. Then straight under it, and level with the point before.
+        near_pull(mut a, pt(202.0, 132.0), pt(202.0, 132.0))
+        assert a.pen.a[0].p.dist(pt(200.0, 130.0)) < 0.01
+        near_pull(mut a, pt(198.0, 300.0), pt(198.0, 300.0))
+        assert is_close(a.pen.a[1].p.x, 200.0) && is_close(a.pen.a[1].p.y, 300.0)
+        near_pull(mut a, pt(333.0, 302.0), pt(333.0, 302.0))
+        assert is_close(a.pen.a[2].p.x, 333.0) && is_close(a.pen.a[2].p.y, 300.0)
+        // A shape from a corner to in line with the middle of the page.
+        let b = near_room()
+        let _ = lined_block(mut b, 100.0, 50.0, 100.0, 80.0)
+        b.tool = .Shape
+        near_drag(mut b, pt(201.0, 131.0), pt(498.0, 231.0))
+        assert b.from.dist(pt(200.0, 130.0)) < 0.01 && is_close(b.last.x, 500.0) && b.near_said().0 == "300 x 101"
+        near_let_go(mut b, pt(498.0, 231.0))
+        let made = b.doc.layers[0].items[b.doc.layers[0].items.len() - 1]
+        assert bounds([[b.pool[made].sh.paths[0].a[0].p, b.pool[made].sh.paths[0].a[2].p]]).1.dist(pt(500.0, 231.0)) < 0.05
+        // A node goes level with the one before it.
+        let c = near_room()
+        c.sel = [c.add(Shape { paths: [poly_path([pt(300.0, 200.0), pt(420.0, 260.0), pt(540.0, 170.0)])], stroke: true })]
+        c.pool[c.sel[0]].sh.paths[0].closed = false
+        c.tool = .Node
+        near_pull(mut c, pt(540.0, 170.0), pt(545.0, 262.0))
+        assert c.pool[c.sel[0]].sh.paths[0].a[2].p.dist(pt(545.0, 260.0)) < 0.05
+        // Two lines are worked on at once: a point of the one meets the end of the other.
+        let e = near_room()
+        let u = e.add(Shape { paths: [Path { a: [corner_at(pt(300.0, 200.0)), corner_at(pt(420.0, 260.0))] }], stroke: true })
+        let v = e.add(Shape { paths: [Path { a: [corner_at(pt(600.0, 400.0)), corner_at(pt(700.0, 450.0))] }], stroke: true })
+        e.sel = [u, v]
+        e.tool = .Node
+        near_pull(mut e, pt(600.0, 400.0), pt(422.0, 263.0))
+        assert e.sel.len() == 2 && e.pool[e.sel[1]].sh.paths[0].a[0].p.dist(pt(420.0, 260.0)) < 0.01
+        // The grid.
+        c.tool = .Pen
+        c.sel = []
+        c.snap = true
+        c.doc.guide = Guide { kind: G_SQUARE, step: 50.0 }
+        near_pull(mut c, pt(208.0, 313.0), pt(208.0, 313.0))
+        assert c.pen.a[0].p.dist(pt(200.0, 300.0)) < 0.01
+    }
+}
+test "an empty page, a closed line with one point and a tap do no harm, and the switch is remembered" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = near_room()
+        a.near_take(true, false)
+        assert a.near_move(pt(3.0, 4.0)).dist(pt(3.0, 4.0)) < 0.001 && a.near_.marks.len() == 0
+        a.sel = [a.add(Shape { paths: [Path { a: [corner_at(pt(300.0, 300.0))], closed: true }], stroke: true })]
+        a.tool = .Node
+        near_pull(mut a, pt(300.0, 300.0), pt(333.0, 317.0))
+        a.tool = .Select
+        // A tap moves nothing, however close to a line.
+        let _ = lined_block(mut a, 100.0, 100.0, 80.0, 80.0)
+        a.sel = [lined_block(mut a, 102.0, 400.0, 90.0, 90.0)]
+        let steps = a.undo.len()
+        near_pull(mut a, pt(147.0, 430.0), pt(147.0, 430.0))
+        assert is_close(near_lo(a).x, 102.0)
+        assert a.undo.len() == steps
+        assert a.kit().line_up
+        a.near_.on = false
+        assert !a.kit().line_up
+        let .Some(k) = (try std.json.decode<Kit>("{}")).ok() else { assert false }
+        assert k.line_up
+        assert explain(618000, "", .Select).1.len() > 20
+    }
+}
+test "a large selection that moves as a picture comes exactly in line, and then is painted anew; else it goes by whole dots and stays as it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for close in [true, false] {
+            let a = near_room()
+            let _ = lined_block(mut a, 100.3, 50.0, 100.0, 80.0)
+            a.sel = [lined_block(mut a, 400.0, 300.0, 60.0, 40.0)]
+            a.drag = .Move
+            a.near_.ready = false
+            a.lift = Lift { on: true, split: true }
+            let by = a.near_step(if close { pt(-298.0, 90.0) } else { pt(-130.0, 90.0) })
+            a.lift.m = Mat.shift(by.x, by.y)
+            a.put_down()
+            assert a.hand.exact == !close
+            if close { assert is_close(near_lo(a).x, 100.3) } else { assert a.whole_dots(by).dist(by) < 0.001 }
+        }
+    }
+}

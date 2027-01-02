@@ -1,0 +1,212 @@
+/// The names of steps, and going to any of them at once.
+namespace drawslop
+
+/// The name of the last step.
+fn last_word(a: App) -> str { step_word(a.undo[a.undo.len() - 1], a.doc, a.pool, a.steps.rows[a.undo.len()].hand).says() }
+fn bar_shape(x: f32, fill: bool) -> Shape { Shape { paths: [Path { a: [corner_at(pt(x, 100.0)), corner_at(pt(x + 90.0, 300.0)), corner_at(pt(x + 40.0, 400.0))] }], fill: fill, stroke: !fill } }
+test "each step says what it did" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.tool = .Brush
+        hand_over(mut a, pt(100.0, 100.0), pt(600.0, 300.0), 12)
+        assert last_word(a) == "Brush stroke"
+        a.tool = .Select
+        a.sel = [a.doc.layers[0].items[0]]
+        a.map_sel(Mat.shift(10.0, 0.0))
+        assert last_word(a) == "Moved a shape"
+        a.map_sel(Mat.turn_at(pt(100.0, 100.0), 0.5))
+        assert last_word(a) == "Turned a shape"
+        a.map_sel(Mat.scale_at(pt(100.0, 100.0), 2.0, 2.0))
+        assert last_word(a) == "Resized a shape"
+        a.map_sel(Mat.scale_at(pt(100.0, 100.0), -1.0, 1.0))
+        assert last_word(a) == "Flipped a shape"
+        // What only undo needs sleeps, and has no lines then: the names stay.
+        a.tidy_now()
+        assert a.naps > 0 && last_word(a) == "Flipped a shape"
+        a.edit_sel()
+        a.pool[a.sel[0]].sh.sc = Col { g: 1.0 }
+        assert last_word(a) == "Changed a colour"
+        a.mark()
+        let x = a.add(bar_shape(300.0, true))
+        assert last_word(a) == "Shape"
+        a.sel = a.doc.layers[0].items.clone()
+        a.group_sel()
+        assert last_word(a) == "Grouped"
+        let g = a.doc.layers[0].groups[0].id
+        a.hide_group(g, true)
+        assert last_word(a) == "Hid a group"
+        a.hide_group(g, false)
+        assert last_word(a) == "Showed a group"
+        a.sel = a.doc.layers[0].items.clone()
+        a.map_sel(Mat.shift(5.0, 5.0))
+        assert last_word(a) == "Moved 2 shapes"
+        a.ungroup_sel()
+        assert last_word(a) == "Ungrouped"
+        a.sel = [a.doc.layers[0].items[0]]
+        a.order_sel(true)
+        assert last_word(a) == "Changed the order"
+        a.delete_sel()
+        assert last_word(a) == "Deleted a shape"
+        a.tool = .Eraser
+        a.erase_how = 0
+        hand_over(mut a, pt(100.0, 100.0), pt(600.0, 300.0), 12)
+        assert last_word(a) == "Erased"
+        assert x < a.pool.len()
+    }
+}
+test "steps on layers and the canvas have their own words" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(3)
+        a.mark()
+        a.new_layer("Ink")
+        assert last_word(a) == "New layer"
+        a.mark()
+        let _ = a.add(bar_shape(100.0, true))
+        a.copy_layer(a.cur)
+        assert last_word(a) == "Copied a layer"
+        a.bin_layer()
+        assert last_word(a) == "Deleted a layer"
+        a.step_layer(1, true)
+        assert last_word(a) == "Moved a layer"
+        a.mark()
+        a.doc.layers[0].visible = false
+        assert last_word(a) == "Hid a layer"
+        a.mark()
+        a.doc.layers[0].name = "Sky"
+        assert last_word(a) == "Renamed a layer"
+        a.mark()
+        for l in mut a.doc.layers { l.opacity = 0.5 }
+        assert last_word(a) == "Faded 4 layers"
+        a.give_ground(Col { b: 1.0 }, false)
+        assert last_word(a) == "Canvas colour"
+        a.mark()
+        a.doc.w += 10.0
+        assert last_word(a) == "Canvas size"
+        // A step that did nothing has a word too.
+        a.mark()
+        assert last_word(a) == "Change"
+    }
+}
+test "the texture of the paper is a step of its own, one for the whole slider" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        a.pop = .Canvas
+        a.build_ui()
+        let was = a.doc.paper
+        // The slider is found by what the pointer is on.
+        let at = P {}
+        for y in 0..90u64 { if at.x == 0.0 {
+            let p = pt(a.w - 200.0, 10.0 + y.to_f32() * 10.0)
+            drag_at(mut a, 10, 0, p.x, p.y)
+            if a.tell.id == 629 { at = pt(p.x, p.y + 20.0) }
+        } }
+        assert at.x > 0.0
+        drag_at(mut a, 1, 0, at.x, at.y)
+        for k in 0..5u64 { drag_at(mut a, 2, 0, at.x - 10.0 * k.to_f32(), at.y) }
+        drag_at(mut a, 3, 0, at.x - 40.0, at.y)
+        assert a.doc.paper != was && a.undo.len() == 1 && last_word(a) == "Paper texture"
+        a.do_undo()
+        assert a.doc.paper == was
+    }
+}
+/// A drawing with many steps of all kinds.
+fn many_steps(seed: u64) -> App needs { Host, std.sys.Fs, std.sys.Host, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.now = 50000.0
+    let n = seed * 1000
+    for _ in 0..40u64 {
+        n += 1
+        a.now += 700.0
+        a.tool = .Select
+        let q = rand01(n * 57 + 1)
+        let p = pt(100.0 + rand01(n * 7) * 1800.0, 100.0 + rand01(n * 9 + 4) * 1200.0)
+        let any = a.sel.len() > 0
+        match (rand01(n * 31) * 15.999).to_u64() {
+            0 | 1 | 2 => {
+                a.mark()
+                let _ = a.add(bar_shape(p.x, q < 0.5))
+            }
+            3 => {
+                a.sel.clear()
+                for i in a.free_items(a.cur) { if rand01(n * 91 + i) < 0.5 { for z in a.taken_with(i) { if !a.sel.contains(z) { a.sel.push(z) } } } }
+            }
+            4 => if any { a.map_sel(Mat.shift(q * 100.0, 20.0)) }
+            5 => if any { a.map_sel(Mat.turn_at(p, q)) }
+            6 => if any { a.duplicate_sel() }
+            7 => a.delete_sel()
+            8 => if a.sel.len() > 1 { a.group_sel() }
+            9 => {
+                a.mark()
+                a.new_layer("L$n")
+            }
+            10 => a.copy_layer(a.cur)
+            11 => a.bin_layer()
+            12 => a.tidy_now()
+            13 => {
+                a.tool = .Eraser
+                a.erase_how = (q * 2.999).to_u64()
+                hand_over(mut a, p, pt(p.x + 300.0, p.y + 300.0), 12)
+            }
+            14 => {
+                for l in 0..a.doc.layers.len() { if rand01(n * 77 + l) > 0.45 { a.book.many.push(a.doc.layers[l].tex) } }
+                a.folder_many()
+                a.book.many.clear()
+            }
+            _ => {
+                a.tool = .Brush
+                a.brush.size = 6.0 + 60.0 * q
+                hand_over(mut a, p, pt(p.x + 500.0 * q, p.y + 250.0), 14)
+            }
+        }
+        a.tool = .Select
+        a.fill_bare()
+    }
+    a
+}
+test "a jump gives just the drawing that as many single steps give, back and forward" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for seed in 0..5u64 {
+            // The same twice: one goes step by step, the other jumps.
+            let a = many_steps(seed)
+            let b = many_steps(seed)
+            assert step_told(a) == step_told(b) && a.undo.len() == b.undo.len()
+            let all = a.undo.len()
+            for k in 0..12u64 {
+                let n = (rand01(seed * 50 + k * 3 + 1) * (all.to_f32() + 0.99)).to_u64()
+                while a.undo.len() > n { a.do_undo() }
+                while a.undo.len() < n { a.do_redo() }
+                let was = b.undo.len()
+                assert b.step_to(n) == (was != n)
+                if k % 4 == 1 { b.tidy_now() }
+                b.fill_bare()
+                a.fill_bare()
+                if step_told(a) != step_told(b) { bad = "$bad\nseed $seed: another drawing at step $n, from $was" }
+                if a.cur != b.cur || a.marks != b.marks || a.undo.len() != b.undo.len() || a.redo.len() != b.redo.len() { bad = "$bad\nseed $seed: at step $n in layer ${b.cur}, not ${a.cur}, marks ${b.marks} and ${a.marks}" }
+                let wrong = unsound(b)
+                if !wrong.is_empty() { bad = "$bad\nseed $seed: $wrong at step $n" }
+            }
+            // Every step has a word.
+            assert b.name_steps(1.0e9)
+            for k in 1..b.steps.rows.len() { if b.steps.rows[k].w is .Some(w) { if w.says().is_empty() || w.says().contains("#") { bad = "$bad\nseed $seed: step $k has no name" } } else { bad = "$bad\nseed $seed: step $k was not named" } }
+        }
+        assert bad == ""
+    }
+}
+test "one can't jump past the ends, nor with a path in the hand" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        assert !a.step_to(0) && !a.step_to(1)
+        for k in 0..3u64 {
+            a.mark()
+            let _ = a.add(bar_shape(k.to_f32() * 100.0, true))
+        }
+        assert !a.step_to(4) && !a.step_to(3)
+        a.pen_live = true
+        assert !a.step_to(1) && a.undo.len() == 3
+        a.pen_live = false
+        assert a.step_to(0) && count_all(a) == 0 && a.step_to(2) && count_all(a) == 2
+        a.mark()
+        assert a.redo.len() == 0 && a.undo.len() == 3
+    }
+}

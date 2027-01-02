@@ -1,0 +1,88 @@
+/// Reads zip files of others piece by piece: first the list of what is in one, then only what is wanted. Nothing is ever written under a name out of a zip,
+/// and every number in it may be a lie.
+namespace drawslop
+
+/// A zip on the disk, or one that lay inside another and is in memory. left: how much may still be unpacked; a small file that grows without end is no brush.
+pub struct ZipBox { path: str = "", b: Vec<u8> = [], size: u64 = 0, left: u64 = 0 }
+/// One thing in it. how: 0 as it is, 8 deflated. size: packed, full: unpacked, at: where its own head begins.
+pub struct ZipItem { name: str = "", how: u64 = 0, size: u64 = 0, full: u64 = 0, at: u64 = 0 }
+const ZIP_ITEMS: u64 = 20000
+/// The most one thing may be unpacked, and the most of all together for a small file. A large file may have more in all.
+pub const ZIP_ONE: u64 = 64000000
+const ZIP_ALL: u64 = 1000000000
+/// The list of names itself: 20 000 of them, each of a fair length.
+const ZIP_LIST: u64 = 8000000
+
+pub fn is_zip(b: [u8]) -> bool { b.len() > 3 && b[0] == 80 && b[1] == 75 && (b[2] == 3 && b[3] == 4 || b[2] == 5 && b[3] == 6) }
+/// Whether the file begins as a zip does, whatever it is called.
+pub fn zip_file(path: str) -> bool needs { std.sys.Fs } {
+    let z = ZipBox { path: path.clone(), size: 4 }
+    is_zip(z.piece(0, 4))
+}
+fn zip_room(size: u64) -> u64 { if size > ZIP_ALL / 4 { size * 4 } else { ZIP_ALL } }
+pub fn zip_open(path: str) -> Option<ZipBox> needs { std.sys.Fs } {
+    let .Some(fd) = (try std.sys.Fs.open(path, .Read)).ok() else { return .None }
+    let size = (try std.sys.Fs.size(fd)).ok() ?? 0
+    let _ = try std.sys.Fs.close(move fd)
+    .Some(ZipBox { path: path.clone(), size: size, left: zip_room(size) })
+}
+pub fn zip_inside(move b: Vec<u8>) -> ZipBox {
+    let n = b.len()
+    ZipBox { b: move b, size: n, left: zip_room(n) }
+}
+/// `n` bytes from `at`, or nothing at all.
+fn ZipBox.piece(z: ZipBox, at: u64, n: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if at > z.size || n > z.size - at || n == 0 { return [] }
+    if z.path.is_empty() { return z.b[at..at + n].to_vec() }
+    let .Some(fd) = (try std.sys.Fs.open(z.path, .Read)).ok() else { return [] }
+    let v = (try std.sys.Fs.read_exact_at(fd, at, n)).ok() ?? []
+    let _ = try std.sys.Fs.close(move fd)
+    if v.len() == n { v } else { [] }
+}
+/// A name that stays inside the folder it is unpacked to. Others are not even listed.
+fn zip_name_ok(s: str) -> bool {
+    if s.is_empty() || s.len() > 1000 || s.starts_with("/") || s.contains("\\") || s.contains(":") && s.len() > 1 && s.byte(1) == 58 { return false }
+    for p in s.split("/") { if p == ".." { return false } }
+    let b: [u8] = s
+    for c in b { if c < 32 { return false } }
+    true
+}
+/// What is in it: files only, in the order of the list. Locked ones, and ones packed in a way nobody uses for brushes, are left out.
+pub fn zip_list(z: ZipBox) -> Vec<ZipItem> needs { std.sys.Fs } {
+    let o: Vec<ZipItem> = []
+    if z.size < 22 { return o }
+    // The list is at the end, behind it a note of any length.
+    let from: u64 = if z.size > 66000 { z.size - 66000 } else { 0 }
+    let tail = z.piece(from, z.size - from)
+    if tail.len() < 22 { return o }
+    let i = tail.len() - 22
+    while i > 0 && !(tail[i] == 80 && tail[i + 1] == 75 && tail[i + 2] == 5 && tail[i + 3] == 6) { i -= 1 }
+    if !(tail[i] == 80 && tail[i + 1] == 75 && tail[i + 2] == 5 && tail[i + 3] == 6) { return o }
+    let long = le4(tail, i + 12)
+    let b = z.piece(le4(tail, i + 16), if long > ZIP_LIST { ZIP_LIST } else { long })
+    let at: u64 = 0
+    while at + 46 <= b.len() && o.len() < ZIP_ITEMS {
+        if le4(b, at) != 0x02014b50 { break }
+        let len = le2(b, at + 28)
+        if at + 46 + len > b.len() { break }
+        let name = std.text.from_utf8_lossy(b[at + 46..at + 46 + len])
+        let e = ZipItem { name: name, how: le2(b, at + 10), size: le4(b, at + 20), full: le4(b, at + 24), at: le4(b, at + 42) }
+        let locked = le2(b, at + 8) % 2 == 1
+        if !locked && (e.how == 0 || e.how == 8) && !e.name.ends_with("/") && zip_name_ok(e.name) { o.push(move e) }
+        at += 46 + len + le2(b, at + 30) + le2(b, at + 32)
+    }
+    o
+}
+/// One thing unpacked; nothing when it is not exactly what the list says, or larger than `most`.
+pub fn zip_read(mut z: ZipBox, e: ZipItem, most: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if e.full == 0 || e.full > most || e.full > z.left || e.size > z.size { return [] }
+    let head = z.piece(e.at, 30)
+    if head.len() < 30 || le4(head, 0) != 0x04034b50 { return [] }
+    let raw = z.piece(e.at + 30 + le2(head, 26) + le2(head, 28), e.size)
+    if raw.len() == 0 { return [] }
+    // Counted before it is known to be good: a thousand broken ones take time as well.
+    z.left -= e.full
+    if e.how == 0 { return if raw.len() == e.full { raw } else { [] } }
+    let v = (try std.compress.deflate.inflate(raw, std.compress.deflate.Options { max_out: e.full })).ok() ?? []
+    if v.len() == e.full { v } else { [] }
+}

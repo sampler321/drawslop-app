@@ -12,7 +12,7 @@ pub fn App.back(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if (e.flags & 64) != 0 { return }
     let esc = Ev { key: 27, ..e }
     if a.home.on {
-        if !a.job.on && a.job.done.is_empty() && !a.typing && a.home.asks == 0 && a.home.menu.is_empty() && !a.home.bin && a.home.old.is_empty() { return Host.leave() }
+        if !a.job.on && !a.outing.on && a.job.done.is_empty() && !a.typing && a.home.asks == 0 && a.backup.sheet == 0 && a.home.menu.is_empty() && !a.home.bin && a.home.old.is_empty() && !a.home.inside() { return Host.leave() }
         let _ = a.event(esc)
         return
     }
@@ -20,6 +20,11 @@ pub fn App.back(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.drag != .None { return }
     let waits = a.job.on || !a.job.done.is_empty() || a.merge.on || a.pour.on || a.help || a.naming.what > 0 || a.typing || a.pen_live
     if !waits {
+        if a.hist.look != 0 {
+            a.hist.look = 0
+            a.frames = 3
+            return
+        }
         // One thing at a time: what lies on top first, and what is selected stays for the next time.
         if a.book.more is .Some(_) {
             a.book.more = .None
@@ -36,6 +41,21 @@ pub fn App.back(mut a: App, e: Ev) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.frames = 3
             return
         }
+        if a.reshape.ask {
+            a.reshape.ask = false
+            a.frames = 3
+            return
+        }
+        if a.build.on {
+            a.build_close()
+            return
+        }
+        if a.gest_for.is_some() {
+            a.gest_for = .None
+            a.frames = 3
+            return
+        }
+        if a.manage_back() { return }
         if a.pop != .None {
             a.pop = .None
             a.frames = 3

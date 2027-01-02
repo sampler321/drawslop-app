@@ -1,0 +1,174 @@
+/// The ways colours mix with what lies under them, for layers and strokes alike. The numbers are in drawings and brushes, and the shaders know them (blendf in
+/// native/shaders.hlsl.h), so they never change: 0 to 11 were there first, 12 to 17 came with Photoshop's brushes, the rest makes it all that Procreate has.
+/// 8 is a soft light of our own, a little lighter in the dark: drawings that have it keep it, and the list gives 29, the one all others have.
+/// 15 (Dissolve), 16 (Behind) and 17 (Clear) are for strokes only.
+namespace drawslop
+
+pub const BLENDS: [str; 30] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Color dodge", "Color burn", "Soft light", "Difference", "Color", "Luminosity", "Hard light", "Linear burn", "Add", "Dissolve", "Behind", "Clear", "Darker color", "Lighter color", "Vivid light", "Linear light", "Pin light", "Hard mix", "Exclusion", "Subtract", "Divide", "Hue", "Saturation", "Soft light"]
+/// The list as it is shown: what darkens, what lightens, both, what compares, and what only changes the colour. 99 begins another part.
+pub const BLEND_LIST: [u64; 30] = [0, 99, 1, 4, 7, 13, 18, 99, 5, 2, 6, 14, 19, 99, 3, 29, 12, 20, 21, 22, 23, 99, 9, 24, 25, 26, 99, 27, 28, 10]
+const LAST_BLEND: u64 = 11
+pub const BLEND_WORDS: [str; 30] = [
+    "Covers what is below."
+    "Darkens, like a see-through marker. White disappears. Good for shadows."
+    "Lightens. Black disappears. Good for light and mist."
+    "Makes lights lighter and darks darker."
+    "Keeps the darker colour."
+    "Keeps the lighter colour."
+    "Brightens strongly. Good for glow."
+    "Darkens strongly, with rich colour."
+    "Like Overlay, but gentler."
+    "Shows how far two colours are apart. Gives odd, negative colours."
+    "Adds its colour, and keeps the light and dark from below."
+    "Adds its light and dark, and keeps the colour from below."
+    "Like Overlay, but goes by the light and dark of this layer. Like a hard lamp."
+    "Darkens evenly. Darker than Multiply."
+    "Adds its light to what is below. Good for fire, sparks and neon."
+    "Scatters."
+    "Paints only where nothing is yet."
+    "Takes paint away."
+    "Keeps the darker of the two colours as a whole."
+    "Keeps the lighter of the two colours as a whole."
+    "Burns the darks and dodges the lights. Very strong."
+    "Makes lighter or darker evenly, and strongly."
+    "Changes only what is very light or very dark."
+    "Leaves only the brightest colours. For posters."
+    "Like Difference, but softer."
+    "Takes its colour away from what is below."
+    "Divides what is below by its colour. Lightens a lot."
+    "Takes only the kind of colour from this layer."
+    "Takes only how strong the colour is from this layer."
+    "Like Overlay, but gentler."
+]
+/// As CSS and SVG call them, and PDF; empty where they have none.
+pub const CSS_BLENDS: [str; 30] = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "soft-light", "difference", "color", "luminosity", "hard-light", "", "", "", "", "", "", "", "", "", "", "", "exclusion", "", "", "hue", "saturation", "soft-light"]
+const PDF_BLENDS: [str; 30] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "SoftLight", "Difference", "Color", "Luminosity", "HardLight", "", "", "", "", "", "", "", "", "", "", "", "Exclusion", "", "", "Hue", "Saturation", "SoftLight"]
+const PSD_BLENDS: [str; 30] = ["norm", "mul ", "scrn", "over", "dark", "lite", "div ", "idiv", "sLit", "diff", "colr", "lum ", "hLit", "lbrn", "lddg", "diss", "norm", "norm", "dkCl", "lgCl", "vLit", "lLit", "pLit", "hMix", "smud", "fsub", "fdiv", "hue ", "sat ", "sLit"]
+/// As Illustrator numbers them, where it has them.
+const AI_BLENDS: [u64; 30] = [0, 1, 2, 3, 8, 9, 6, 7, 4, 10, 14, 15, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 12, 13, 4]
+
+pub fn blend_name(b: u64) -> str { BLENDS[if b < BLENDS.len() { b } else { 0 }].clone() }
+/// Whether SVG, PDF and Illustrator have it too.
+pub fn blend_known(b: u64) -> bool { b < CSS_BLENDS.len() && !CSS_BLENDS[b].is_empty() }
+/// The nearest that SVG, PDF and Illustrator have.
+pub fn near_blend(b: u64) -> u64 {
+    if blend_known(b) { return b }
+    match b {
+        // Adding and taking away light straight: these two are never more than a quarter off, dodge and burn can miss altogether on black and white.
+        13 => 1
+        14 => 2
+        18 => 4
+        19 => 5
+        20 | 21 | 22 | 23 => 12
+        25 => 9
+        26 => 2
+        _ => 0
+    }
+}
+pub fn css_blend(b: u64) -> str { CSS_BLENDS[near_blend(b)].clone() }
+
+/// The list, for the layer in use or all that are picked; while something inside the layer is picked it is about that, unless Layer is tapped.
+fn App.blend_menu(mut a: App, x: f32, by: f32, w: f32) needs { Host, std.tasks.Tasks } {
+    if a.pop != .Blend {
+        a.mixing.layer = false
+        return
+    }
+    let inner = !a.wide() && a.picked_inside()
+    let picked = inner && !a.mixing.layer
+    let d = a.dpi
+    a.level = 6
+    let head = if inner { 42.0 * d } else { 0.0 }
+    let m = a.blend_table(a.beside(x, BLEND_WIDE * d, w), by, if picked { a.picked_mode() } else { Option.Some(a.doc.layers[a.cur].blend) }, if picked { T_MIX_ROWS } else { 560 }, if picked { a.shelf.mixes.clone() } else { [] }, head)
+    if inner {
+        let z = a.lids_new[a.lids_new.len() - 1].z
+        let hw = (z.w - 18.0 * d) * 0.5
+        if a.btn(T_MIX + 2, z.x + 6.0 * d, z.y + 8.0 * d, hw, 34.0 * d, "Picked", picked) { a.mixing.layer = false }
+        if a.btn(T_MIX + 3, z.x + 12.0 * d + hw, z.y + 8.0 * d, hw, 34.0 * d, "Layer", !picked) { a.mixing.layer = true }
+    }
+    // Only a layer can show what it would be: strokes are painted again for it.
+    if picked { a.blend_try = .None }
+    let .Some(i) = m else { return }
+    a.pop = .Layers
+    if picked { return a.blend_picked(i) }
+    if i == a.doc.layers[a.cur].blend || i == 29 && a.doc.layers[a.cur].blend == 8 { return }
+    a.mark()
+    a.doc.layers[a.cur].blend = i
+    for l in 0..a.doc.layers.len() { if a.has_picked(l) { a.doc.layers[l].blend = i } }
+}
+const BLEND_WIDE: f32 = 278.0
+/// Draws the list, `head` lower than its panel begins, and says what was tapped. now: what there is, none when they differ. ids: the number of its first button,
+/// which also tells whether it is for strokes: they can paint behind too, and have the last ones used on top.
+fn App.blend_table(mut a: App, x: f32, by: f32, now: Option<u64>, ids: u64, late: Vec<u64>, head: f32) -> Option<u64> {
+    let d = a.dpi
+    let t = a.theme()
+    // Two columns: to the thirteenth row, and what comes after it.
+    let cw = 132.0 * d
+    // In a low window the rows are lower.
+    let gap = 9.0 * d
+    let top = head + (if late.len() > 0 { 42.0 * d } else { 0.0 })
+    let rh = clampf((a.h - a.top() - 56.0 * d - top) / 15.0, 17.0 * d, 30.0 * d)
+    let bw = BLEND_WIDE * d
+    let bh = rh * 15.0 + gap * 2.0 + 16.0 * d + top
+    let yy = fmax(fmin(by, a.h - bh - 12.0 * d), a.top() + 10.0 * d)
+    a.panel(x, yy, bw, bh)
+    a.blend_try = .None
+    let out: Option<u64> = .None
+    for k in 0..late.len() {
+        let w3 = (bw - 24.0 * d) / 3.0
+        let bx = x + 6.0 * d + (w3 + 6.0 * d) * k.to_f32()
+        let name = blend_name(late[k])
+        // A long name in smaller letters.
+        let small = a.text_w(1, name) > w3 - 12.0 * d
+        if a.btn(T_MIX_LATE + k, bx, yy + 8.0 * d + head, w3, 34.0 * d, if small { "" } else { name }, now == .Some(late[k])) { out = .Some(late[k]) }
+        if small {
+            a.reads(T_MIX_LATE + k, name)
+            a.text_mid(3, bx + w3 * 0.5, yy + 25.0 * d + head, name, if now == .Some(late[k]) { rgb(0xffffff) } else { t.ink })
+        }
+    }
+    let cx = x + 6.0 * d
+    let y = yy + 8.0 * d + top
+    for k in 0..=BLEND_LIST.len() {
+        let i = if k < BLEND_LIST.len() { BLEND_LIST[k] } else { LAST_BLEND }
+        if i == 99 {
+            if k == 13 {
+                if ids != 560 {
+                    a.box(cx + 8.0 * d, y + gap * 0.5, cw - 16.0 * d, fmax(1.0, 0.8 * d), 0.0, t.line)
+                    if a.blend_row(ids + PAINT_BEHIND, PAINT_BEHIND, now == .Some(PAINT_BEHIND), cx, y + gap, cw, rh) { out = .Some(PAINT_BEHIND) }
+                }
+                cx += cw + 2.0 * d
+                y = yy + 8.0 * d + top
+            } else {
+                a.box(cx + 8.0 * d, y + gap * 0.5, cw - 16.0 * d, fmax(1.0, 0.8 * d), 0.0, t.line)
+                y += gap
+            }
+            continue
+        }
+        if a.blend_row(ids + i, i, now == .Some(i) || i == 29 && now == .Some(8), cx, y, cw, rh) { out = .Some(i) }
+        y += rh
+    }
+    out
+}
+/// How a layer mixes on the screen: while the list is open, the mode under the pen or the pointer is tried out. The drawing itself has nothing of it.
+pub fn App.blend_shown(a: App, k: u64) -> u64 {
+    if a.pop == .Blend && !a.help { if a.blend_try is .Some(b) { if if a.wide() { a.has_picked(k) } else { k == a.cur } { return b } } }
+    a.doc.layers[k].blend
+}
+/// For the message after an export: which modes that kind of file has not, and what they became.
+fn App.blends_lost(a: App) -> str {
+    let o = ""
+    let seen: Vec<u64> = []
+    for l in a.doc.layers {
+        if !l.visible || l.items.len() == 0 || blend_known(l.blend) || seen.contains(l.blend) { continue }
+        seen.push(l.blend)
+        o = "$o. ${blend_name(l.blend)} became ${blend_name(near_blend(l.blend))}, the nearest such a file can have"
+    }
+    "$o${a.rims_lost()}"
+}
+fn App.blend_row(mut a: App, id: u64, i: u64, on: bool, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let d = a.dpi
+    let t = a.theme()
+    if a.over(x, y, w, h) { a.blend_try = .Some(i) }
+    if on || a.over(x, y, w, h) { a.box(x, y, w, h, 7.0 * d, if on { t.on } else { t.field }) }
+    a.text(0, x + 10.0 * d, y + h * 0.5, BLENDS[i], if on { rgb(0xffffff) } else { t.ink })
+    a.tap(id, x, y, w, h)
+}

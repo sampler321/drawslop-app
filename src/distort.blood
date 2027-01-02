@@ -151,6 +151,8 @@ pub fn seen_shape(s: Shape, w: View) -> Shape {
         c.brush.size = c.brush.size * std.f32.sqrt(std.f32.abs(m.a * m.d - m.b * m.c))
         return c
     }
+    // Seen in perspective no two are alike any more: what a live group made is a shape by itself then.
+    c.twin.clear()
     let all: Vec<P> = []
     for q in s.paths { for e in q.a { all.push(e.p) } }
     if !s.tex.is_empty() || s.burn.len() > 0 {

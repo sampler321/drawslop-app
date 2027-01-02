@@ -185,6 +185,8 @@ API int32_t ds_put(const uint8_t *p, size_t n, const uint8_t *d, size_t m) {
   return -1; // Direct filesystem writes work on Linux, same as Windows.
 }
 
+API int32_t ds_backup(uint32_t, const uint8_t *, size_t, const uint8_t *, size_t) { return -1; }
+
 #include "one.h"
 
 /// Asks before a file is written over that the file window did not ask about: it was picked as "foo", and "foo.slop" is there.
@@ -202,6 +204,14 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
     return env && *env ? out(std::string(env), o, n) : 0;
   }
 
+  if (k == 14) { // a folder, for backups or an export
+    std::string dir;
+    int rc = linuxRunCapture({"zenity", "--file-selection", "--directory", "--title=Choose a folder"}, dir);
+    if (rc == 127) rc = linuxRunCapture({"kdialog", "--getexistingdirectory", ".", "--title", "Choose a folder"}, dir);
+    if (rc == 127) logf("no file window: install zenity or kdialog");
+    return rc == 0 && !dir.empty() ? out(dir, o, n) : 0;
+  }
+
   k = std::min(k, 13u);
   const bool save = (k == 0 || k == 2 || k == 3 || k == 6 || (k >= 8 && k < 12));
   static const char *titles[14] = {
@@ -216,7 +226,7 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
       "SVG artwork | *.svg",
       "Images | *.png *.jpg *.jpeg *.jfif *.bmp *.gif *.webp *.tif *.tiff *.heic *.heif *.avif",
       "Drawslop brush | *.slopbrush",
-      "Brushes and artwork | *.abr *.slopbrush *.ai *.svg",
+      "Brushes and artwork | *.brushset *.brush *.brushlibrary *.abr *.slopbrush *.ai *.svg",
       "PDF | *.pdf",
       "JPG image | *.jpg *.jpeg",
       "Illustrator | *.ai",
@@ -231,7 +241,7 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
       "*.svg|SVG artwork",
       "*.png *.jpg *.jpeg *.jfif *.bmp *.gif *.webp *.tif *.tiff *.heic *.heif *.avif|Images",
       "*.slopbrush|Drawslop brush",
-      "*.abr *.slopbrush *.ai *.svg|Brushes and artwork",
+      "*.brushset *.brush *.brushlibrary *.abr *.slopbrush *.ai *.svg|Brushes and artwork",
       "*.pdf|PDF",
       "*.jpg *.jpeg|JPG image",
       "*.ai|Illustrator",

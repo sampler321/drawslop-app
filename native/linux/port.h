@@ -25,8 +25,9 @@ static FILE*script;static ID3D11Texture2D*shotT;static double gpuNow;
 static bool openWindow();static void noGraphics();
 static bool has(const char*x){GLint n=0;glGetIntegerv(GL_NUM_EXTENSIONS,&n);for(GLint i=0;i<n;i++)if(!strcmp((const char*)glGetStringi(GL_EXTENSIONS,(GLuint)i),x))return true;return false;}
 static void swapIn(std::string&s,const std::string&a,const std::string&b){size_t i=s.find(a);if(i!=std::string::npos)s.replace(i,a.size(),b);}
+#include "../android/fetch.h"
 /// Finds a shader by the name it has on Windows. The sources are HLSL there and were turned into GLSL while building.
-static ID3DBlob*comp(const std::string&s,const char*e,const char*t,std::string*err){(void)err;std::string v=!s.compare(0,17,"#define ISPS true")?"1":!s.compare(0,18,"#define ISPS false")?"0":"x",n=v+"."+e+(t[0]=='v'?".vert":t[0]=='p'?".frag":".comp");for(auto&g:GLSL)if(n==g.name){auto*b=new ID3DBlob;std::string&q=b->s;q=g.src;
+static ID3DBlob*comp(const std::string&s,const char*e,const char*t,std::string*err){(void)err;std::string v=!s.compare(0,17,"#define ISPS true")?"1":!s.compare(0,18,"#define ISPS false")?"0":"x",n=v+"."+(strcmp(e,"pscovf")?e:"pscovb")+(t[0]=='v'?".vert":t[0]=='p'?".frag":".comp");for(auto&g:GLSL)if(n==g.name){auto*b=new ID3DBlob;std::string&q=b->s;q=g.src;if(!strcmp(e,"pscovf")&&!fetchIn(q)){b->Release();return 0;}
   if(!strcmp(e,"psmix")){const std::string a="layout(location = 0) out highp vec4 _entryPointOutput_c;",k="layout(location = 1) out highp vec4 _entryPointOutput_k;",top="#version 320 es\n";
    if(dualSrc){swapIn(q,top,top+"#extension GL_EXT_blend_func_extended : require\n");swapIn(q,a,"layout(location = 0, index = 0) out highp vec4 _entryPointOutput_c;");swapIn(q,k,"layout(location = 0, index = 1) out highp vec4 _entryPointOutput_k;");}
    else if(!fetchKind){ // neither: DrawInstanced lays every dab in two halves

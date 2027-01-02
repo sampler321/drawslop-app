@@ -24,7 +24,7 @@ int32_t ds_texture(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
 int64_t ds_shader(const uint8_t*s,size_t n,uint8_t*e,size_t m){(void)s;(void)n;(void)e;(void)m;return 0;}
 void ds_reveal(const uint8_t*p,size_t n){(void)p;(void)n;} int64_t ds_datadir(uint8_t*o,size_t n){(void)o;(void)n;return 0;}
 uint64_t ds_mtime(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
-void ds_cursor(uint32_t k){(void)k;} void ds_typing(uint32_t k){(void)k;} int32_t ds_fullscreen(void){return 0;} void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
+void ds_menu(uint32_t r,uint32_t k,uint32_t f){(void)r;(void)k;(void)f;} int64_t ds_key_name(uint32_t k,uint8_t*o,size_t n){(void)k;(void)o;(void)n;return 0;} void ds_cursor(uint32_t k){(void)k;} void ds_typing(uint32_t k){(void)k;} int32_t ds_fullscreen(void){return 0;} void ds_title(const uint8_t*p,size_t n){(void)p;(void)n;}
 int32_t ds_tile(uint32_t k,uint32_t i,uint32_t w,uint32_t h,const uint8_t*p,size_t n){(void)k;(void)i;(void)w;(void)h;(void)p;(void)n;return 1;} int32_t ds_water(uint32_t s,uint32_t w,uint32_t h,uint32_t a,uint32_t b,uint32_t c,uint32_t d,const uint8_t*p,size_t n){(void)s;(void)w;(void)h;(void)a;(void)b;(void)c;(void)d;(void)p;(void)n;return 1;} int32_t ds_image(uint32_t k,const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)k;(void)p;(void)n;(void)o;(void)m;return 0;}
 
 int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){(void)p;(void)n;(void)o;(void)m;return 0;}
@@ -32,11 +32,13 @@ int32_t ds_sheet(uint32_t w,uint32_t h,const uint8_t*p,size_t n){(void)w;(void)h
 int32_t ds_grey(const uint8_t*p,size_t n,uint32_t t,uint8_t*o,size_t m,float*z,size_t k){(void)p;(void)n;(void)t;(void)o;(void)m;(void)z;(void)k;return 0;}
 int32_t ds_pic(uint32_t s,const uint8_t*p,size_t n){(void)s;(void)p;(void)n;return 0;}
 int32_t ds_put(const uint8_t*p,size_t n,const uint8_t*d,size_t m){(void)p;(void)n;(void)d;(void)m;return -1;}
+int32_t ds_backup(uint32_t k,const uint8_t*p,size_t n,const uint8_t*q,size_t m){(void)k;(void)p;(void)n;(void)q;(void)m;return -1;}
 int32_t ds_look(uint32_t x,uint32_t y,uint32_t r,float*o,size_t n){(void)x;(void)y;(void)r;(void)o;(void)n;return 0;}
 int32_t ds_photo(const uint8_t*p,size_t n,float*s,size_t m){(void)p;(void)n;(void)s;(void)m;return 0;}
 uint32_t ds_left(void){return 0;} void ds_leave(void){}
 void ds_exporting(uint32_t o){(void)o;}
 float ds_painted(void){return 1;}
+void ds_note(const uint8_t*p,size_t n){(void)p;(void)n;}
 void ds_doing(const uint8_t*p,size_t n){(void)p;(void)n;}
 void ds_export_log(const uint8_t*p,size_t n,const uint8_t*f,size_t m){(void)p;(void)n;(void)f;(void)m;}
 int64_t ds_update(uint32_t k,uint8_t*o,size_t n){(void)k;(void)o;(void)n;return 0;}

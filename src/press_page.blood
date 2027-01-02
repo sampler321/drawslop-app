@@ -1,0 +1,93 @@
+/// On the page Pressure of the Brush Studio: how the brush answers a light and a firm hand as a curve one can bend, and from where to where a lean counts.
+namespace drawslop
+
+const T_PRESS: u64 = 611000
+const T_REACH: u64 = 611001
+const T_EVEN: u64 = 611100
+/// What is dragged up and down as well as sideways has a number below this: the list it stands in stays where it is meanwhile.
+const T_LOOSE: u64 = 611100
+pub fn App.list_waits(a: App) -> bool { a.down && (a.hot >= T_PRESS && a.hot < T_LOOSE || a.hot == 611501) }
+
+pub fn press_words(id: u64, label: str) -> (str, str) {
+    match id {
+        T_PRESS => said("Pressure curve", "From a light touch on the left to a firm one on the right. Drag a point up and the brush gives more there, down and it gives less. The dot shows your pen while you try the brush.")
+        T_EVEN => said("", "Makes the curve straight again: twice as firm is twice as much.")
+        T_REACH => said("Lean range", "How far the pen must lean before the brush does anything, and where it does all it can. 0 is a pen held straight up.")
+        _ => feed_words(id, label)
+    }
+}
+/// How hard the pen presses now in the field for trying out, below 0 when it doesn't.
+pub fn App.pad_press(a: App) -> f32 { if a.pad_on && a.pad_real { a.pad_p } else { -1.0 } }
+/// And how far it leans, in degrees.
+pub fn App.pad_lean(a: App) -> f32 { if a.pad_on && a.pad_real { a.pad_ink.last.lean.len() * 75.0 } else { -1.0 } }
+
+/// Whether how far the pen leans makes a difference to this brush; `done` for strokes that are there, where the width by the lean is worked in already.
+pub fn Brush.reaches(b: Brush, done: bool) -> bool {
+    if b.tilt > 0.0 && !done || b.lead > 0.0 { return true }
+    if b.mode != MODE_DAB { return false }
+    if b.dab.ps is .Some(_) { return b.leans() }
+    b.dab.t_size > 0.0 || b.dab.t_flow > 0.0 || b.dab.feels(BY_LEAN)
+}
+/// From where to where the lean counts now, in degrees.
+pub fn Brush.reach_now(b: Brush) -> P {
+    if b.reach is .Some(r) { return r }
+    if b.mode == MODE_DAB && b.dab.ps is .Some(_) && b.lead <= 0.0 { return pt(0.0, 75.0) }
+    if b.lead > 0.0 { pt(30.0, 66.0) } else { if b.mode == MODE_DAB { REACH } else { pt(25.0, 75.0) } }
+}
+/// One bar with two grips.
+pub fn App.reach_bar(mut a: App, b: Brush, done: bool, mut p: Rows) -> Brush {
+    if !b.reaches(done) { return b }
+    let x = p.x
+    let y = p.next(56.0)
+    let w = p.w
+    let d = a.dpi
+    let t = a.theme()
+    let r = b.reach_now()
+    let (lo, hi) = (x + 9.0 * d, w - 18.0 * d)
+    let ty = y + 32.0 * d
+    if a.grabs(T_REACH, x - 8.0 * d, y + 12.0 * d, w + 16.0 * d, 38.0 * d, "Lean range") {
+        a.hot = T_REACH
+        let at = (a.mouse.x - lo) / hi * 75.0
+        a.bent = if at > (r.x + r.y) * 0.5 { 1 } else { 0 }
+        a.grab = pt(at - (if a.bent == 1 { r.y } else { r.x }), 0.0)
+    }
+    let out = b
+    if a.hot == T_REACH && a.down {
+        let at = std.f32.round((a.mouse.x - lo) / hi * 75.0 - a.grab.x)
+        let n = if a.bent == 1 { pt(r.x, clampf(at, r.x + 5.0, 75.0)) } else { pt(clampf(at, 0.0, r.y - 5.0), r.y) }
+        if n.x != r.x || n.y != r.y { out.reach = .Some(n) }
+        r = n
+        a.busy = true
+    }
+    a.text(0, x, y + 10.0 * d, "Lean counts", t.ink)
+    let say = "from ${std.f32.round(r.x).to_i64()}° to ${std.f32.round(r.y).to_i64()}°"
+    a.text(0, x + w - a.text_w(0, say), y + 10.0 * d, say, t.dim)
+    a.box(x, ty - 2.0 * d, w, 4.0 * d, 2.0 * d, t.field.mix(t.ink, 0.1))
+    a.box(lo + r.x / 75.0 * hi, ty - 2.0 * d, (r.y - r.x) / 75.0 * hi, 4.0 * d, 2.0 * d, t.on)
+    let now = a.pad_lean()
+    if now >= 0.0 { a.box(lo + fmin(now / 75.0, 1.0) * hi - 1.0 * d, ty - 11.0 * d, 2.0 * d, 22.0 * d, 1.0 * d, t.ink) }
+    for k in 0..2u64 {
+        let v = if k == 0 { r.x } else { r.y }
+        a.dot(pt(lo + v / 75.0 * hi, ty), (if a.hot == T_REACH && a.down && a.bent == k { 9.0 } else { 7.0 }) * d, if a.light { t.on } else { rgb(0xffffff) })
+    }
+    out
+}
+/// The curve that says what a light touch and a firm hand do.
+pub fn App.press_curve(mut a: App, from: Brush, mut p: Rows) -> Brush {
+    let d = a.dpi
+    let b = from
+    let was = b.answer()
+    let y = p.next(38.0)
+    a.text(0, p.x, y + 15.0 * d, "Light touch to firm hand", a.theme().ink)
+    if !was.plain() && a.btn(T_EVEN, p.x + p.w - 92.0 * d, y - 2.0 * d, 92.0 * d, 34.0 * d, "Straight", false) {
+        b = Brush { bend: .None, curve: 1.0, ..b }
+        was = Curve {}
+    }
+    let c = a.curve_box(T_PRESS, p.x, p.next(170.0), p.w, 156.0 * d, "Pressure curve", was, a.pad_press())
+    if nearly_same(c, was) { b } else { b.bent(c) }
+}
+/// Taken hold of and let go, a point may lie a hair off where it was: that is no change.
+pub fn nearly_same(a: Curve, b: Curve) -> bool {
+    for e in [(a.lo, b.lo), (a.a, b.a), (a.b, b.b), (a.hi, b.hi)] { if std.f32.abs(e.0.x - e.1.x) + std.f32.abs(e.0.y - e.1.y) > 0.0005 { return false } }
+    true
+}

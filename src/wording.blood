@@ -4,8 +4,9 @@ namespace drawslop
 
 /// s: the words, lines apart. file, which: the font; name: how it is called, should the file not be there. size: of its square, in units of the page. side: 0 to the left,
 /// 1 in the middle, 2 to the right. lead: from line to line, in sizes; space: between letters, in sizes. a, b, c: where the corners (0, 0), (size, 0) and (0, size) of it lie.
+/// way: the line it stands on, see way.blood.
 @derive(std.Json)
-pub struct Said { s: str = "", file: str = "", which: u64 = 0, name: str = "", size: f32 = 120.0, side: u64 = 0, lead: f32 = 1.2, space: f32 = 0.0, a: P = P {}, b: P = P {}, c: P = P {} }
+pub struct Said { s: str = "", file: str = "", which: u64 = 0, name: str = "", size: f32 = 120.0, side: u64 = 0, lead: f32 = 1.2, space: f32 = 0.0, a: P = P {}, b: P = P {}, c: P = P {}, @std.Json(omit_empty) way: Vec<OnLine> = [] }
 /// The most letters of one text.
 pub const SAID_MOST: u64 = 2000
 
@@ -45,8 +46,12 @@ fn laid_out(f: Font, q: Said) -> Vec<(u64, P)> {
     o
 }
 /// The letters as outlines on the page, one list for each that can be seen.
-pub fn said_rings(f: Font, q: Said) -> Vec<Vec<Path>> {
+pub fn said_rings(f: Font, q: Said) -> Vec<Vec<Path>> { said_laid(f, q).0 }
+/// The same, and for each of them its middle, its line and its width, in sizes.
+fn said_laid(f: Font, q: Said) -> (Vec<Vec<Path>>, Vec<f32>) {
     let m = q.place()
+    let road = q.road()
+    let spots: Vec<f32> = []
     let o: Vec<Vec<Path>> = []
     let had: Map<u64, u64> = Map.new()
     let drawn: Vec<Vec<Path>> = []
@@ -65,8 +70,11 @@ pub fn said_rings(f: Font, q: Said) -> Vec<Vec<Path>> {
         if drawn[k].len() == 0 { continue }
         let v = drawn[k].clone()
         let at = Mat { a: q.size * 0.001, b: 0.0, c: 0.0, d: q.size * 0.001, e: e.1.x * q.size, f: e.1.y * q.size }.then(m)
+        let w = f.step(e.0)
+        spots.append_copy([e.1.x + w * 0.5, e.1.y, w])
+        if q.way.len() > 0 { at = Mat { a: 0.001, b: 0.0, c: 0.0, d: 0.001, e: w * -0.5, f: 0.0 }.then(q.stand(road, e.1.x + w * 0.5, e.1.y, w)).then(m) }
         for r in mut v { r.map(at) }
         o.push(move v)
     }
-    o
+    (o, spots)
 }

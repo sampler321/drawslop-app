@@ -1,0 +1,130 @@
+namespace drawslop
+
+fn share_room(name: str) -> App needs { Host, std.sys.Fs } {
+    let a = App { data: "${test_room()}/share-$name" }
+    let _ = try std.sys.Fs.remove_tree(a.data)
+    let _ = try std.sys.Fs.make_dir_all("${a.data}/Brushes/pics")
+    a
+}
+/// A set of three; the last one has a tip that lies in a file of its own.
+fn share_three(mut a: App) -> u64 needs { Host, std.sys.Fs } {
+    let g = a.set_group("Old Inks")
+    a.presets.push(Preset { name: "Maker's Nib Brushes - One", group: g, b: Brush { size: 11.0 }, ink: .Some(rgb(0x336699)), med: 7, label: "My one", from: .Some(Origin { app: "Procreate", by: "Ann" }) })
+    a.presets.push(Preset { name: "Two", group: g, b: Brush { size: 22.0 } })
+    let raw: Vec<u8> = Vec.filled(300, 77)
+    let _ = try std.sys.Fs.write(pic_path(a.data, 4711), raw)
+    let t = a.take_tip(Pic { name: "Far", key: 4711, w: 64, h: 64, nw: 64, nh: 64, far: true })
+    a.presets.push(Preset { name: "Three", group: g, b: Brush { mode: MODE_DAB, dab: Dab { main: Tip { tip: t } } } })
+    g
+}
+fn share_pack(a: App, g: u64, to: str) -> SetPacked needs { std.sys.Fs } {
+    let v: Vec<Preset> = []
+    for p in a.presets { if p.group == g { v.push(p.clone()) } }
+    packed_up(Packing { f: a.brush_pack(BrushFile { set: .Some(a.group_name(g)) }, v), data: a.data.clone(), to: to.clone() })
+}
+test "a whole set goes along with colour, kind, names, maker and pictures, whatever the file is called" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = share_room("from")
+        let g = share_three(mut a)
+        let to = "${a.data}/Inks (1).SlopBrush"
+        let r = share_pack(a, g, to)
+        assert r.why.is_empty() && r.lost == 0
+        let b = share_room("to")
+        let _ = b.import_set(to)
+        assert b.sets == ["Old Inks"] && b.presets.len() == 3
+        let p = b.presets[0].clone()
+        assert p.group == 6 && p.ink.is_some() && (p.ink ?? Col {}).b == rgb(0x336699).b && p.med == 7 && p.label == "My one" && p.name == "Maker's Nib Brushes - One" && p.b.size == 11.0
+        let .Some(o) = p.from else { assert false; return }
+        assert o.app == "Procreate" && o.by == "Ann"
+        let raw: Vec<u8> = Vec.filled(300, 77)
+        let want = std.enc.base64_str(raw, .Standard)
+        assert b.tips.len() == 1 && !b.tips[0].far && b.tips[0].data == want
+        // And at the next start there.
+        let c = App { data: b.data.clone() }
+        c.load_sets()
+        assert c.presets.len() == 3 && c.presets[0].from.is_some() && c.presets[0].ink.is_some()
+        // The same once more is the same set.
+        let _ = b.import_set(to)
+        assert b.sets.len() == 1 && b.presets.len() == 3
+    }
+}
+test "a picture that is missing is told, and the rest still goes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = share_room("lost")
+        let g = share_three(mut a)
+        let _ = try std.sys.Fs.remove(pic_path(a.data, 4711))
+        let r = share_pack(a, g, "${a.data}/x.slopbrush")
+        assert r.why.is_empty() && r.lost == 1 && there("${a.data}/x.slopbrush")
+        a.arrive.packed.push(r.clone())
+        a.hand_on()
+        assert a.toast.contains("A picture they need could not be found")
+        // Nowhere to write it.
+        assert share_pack(a, g, "/dev/null/no/x.slopbrush").why == "Export failed"
+    }
+}
+test "the name of a set inside a file is never a path, and never hides the set" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for bad in ["../../x", ".hidden", "..", "Mine", "a/b\\c:d", "   "] {
+            let a = share_room("names")
+            let p = "${a.data}/Given.slopbrush"
+            let _ = try std.sys.write_text(p, std.json.encode(BrushFile { set: .Some(bad.clone()), presets: [Preset { name: "One" }] }))
+            let _ = a.import_set(p)
+            assert a.sets.len() == 1 && a.presets.len() == 1 && a.presets[0].group == 6
+            let n = a.sets[0].clone()
+            assert !n.contains("/") && !n.contains("\\") && !n.starts_with(".") && !n.is_empty() && n != "Mine"
+            let b = App { data: a.data.clone() }
+            b.load_sets()
+            assert b.sets == [n] && b.presets.len() == 1
+        }
+    }
+}
+test "files without the new fields read as before, and brushes without them are written as before" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.json.encode(BrushFile { presets: [Preset { name: "One", med: 3 }] })
+        assert !t.contains("\"from\"") && !t.contains("\"set\"")
+        let a = share_room("old")
+        let p = "${a.data}/Old.slopbrush"
+        let _ = try std.sys.write_text(p, t)
+        // One brush without a set is one of your own.
+        assert a.import_set(p) == "Brush added to Mine"
+        assert a.sets.len() == 0 && a.presets[0].group == 5 && a.presets[0].med == 3 && a.presets[0].from.is_none()
+    }
+}
+test "the brush in hand is shared as it is now, with what belongs to it" {
+    let a = App {}
+    a.presets = presets()
+    a.presets.push(Preset { name: "Dry", group: 5, ink: .Some(rgb(0xff0000)), med: 8, label: "Wet", from: .Some(Origin { app: "Procreate" }) })
+    a.preset = a.presets.len() - 1
+    a.brush = Brush { size: 33.0 }
+    let p = a.for_others()
+    assert p.b.size == 33.0 && p.ink.is_some() && p.med == 8 && p.label == "Wet" && p.name == "Dry" && p.from.is_some() && from_others(p)
+    // One of the app keeps its kind among somebody else's own brushes.
+    for i in 0..a.presets.len() { if a.presets[i].name == "Oil" && a.presets[i].group < 5 {
+        a.preset = i
+        let q = a.for_others()
+        assert q.group == 5 && medium_of(q, "Mine") == 8 && !from_others(q)
+    } }
+}
+test "a set that could not be read is not written over by another one with its name" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = share_room("broken")
+        let _ = try std.sys.write_text("${a.data}/Brushes/Inks.slopbrush", "{\"half")
+        a.load_sets()
+        assert a.sets.len() == 0
+        let _ = a.unload(Crate { name: "Inks", file: .Some(BrushFile { presets: [Preset { name: "One" }, Preset { name: "Two" }] }) })
+        assert a.sets == ["Inks 2"] && ((try std.sys.Fs.read_text("${a.data}/Brushes/Inks.slopbrush")).ok() ?? "") == "{\"half"
+    }
+}
+test "brushes that can not be written are told" {
+    provide { Host, std.sys.Host } {
+        let a = App { data: "/dev/null/nowhere" }
+        a.presets.push(Preset { name: "One", group: 5 })
+        assert !a.keep_brushes() && a.toast.starts_with("Could not save your brushes")
+        a.toast = ""
+        let _ = a.set_group("Inks")
+        assert !a.keep_group(6) && a.toast.starts_with("Could not save your brushes")
+        // Without a folder there is nothing to write, and nothing wrong.
+        a.data = ""
+        assert a.keep_brushes() && a.keep_group(6)
+    }
+}

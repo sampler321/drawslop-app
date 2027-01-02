@@ -185,7 +185,7 @@ pub fn App.line_up(mut a: App, how: u64) needs { Host, std.tasks.Tasks } {
 /// The panel above the bars of the selection.
 pub fn App.line_menu(mut a: App) needs { Host, std.tasks.Tasks } {
     if !a.lined.ask { return }
-    if a.sel.len() == 0 || a.tool != .Select && a.tool != .Node && a.tool != .Cut || a.to_layer || a.same.ask || a.placing.is_some() || a.grad.on {
+    if a.sel.len() == 0 || a.tool != .Select && a.tool != .Node && a.tool != .Cut || a.to_layer || a.same.ask || a.placing.is_some() || a.grad.on || a.lives.on {
         a.lined.ask = false
         return
     }
@@ -195,7 +195,7 @@ pub fn App.line_menu(mut a: App) needs { Host, std.tasks.Tasks } {
     let s = 42.0 * d
     let w = s * 6.0 + 49.0 * d
     let h = 189.0 * d
-    let x = clampf(a.lined.mid - w * 0.5, 74.0 * d, fmax(a.bar_end() - w - 6.0 * d, 74.0 * d))
+    let x = clampf(a.lined.mid - w * 0.5, a.bar_from(), fmax(a.bar_end() - w - 6.0 * d, a.bar_from()))
     let y = fmax(a.h - a.bar_new - h - 8.0 * d, a.top() + 8.0 * d)
     a.panel(x, y, w, h)
     let n = a.line_things().len()
