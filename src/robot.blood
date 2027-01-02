@@ -5,7 +5,7 @@ namespace drawslop
 /// files: it answers questions for a file by itself, with what lies in its own folder; gift: a file that comes in through the script, a few bytes at a time.
 /// `seen`: every control that was drawn in this picture, with its place; `aim`: the middle of the one that was chosen; `begin`: the drawing as it was when
 /// there was nothing to undo; `end`: as it was before all was undone.
-pub struct Robot { on: bool = false, seen: Vec<(u64, Zone)> = [], aim: P = P {}, last: u64 = 0, begin: str = "", end: str = "", steps: u64 = 0, pressed: str = "", times: Map<u64, u64> = Map.new(), said: Vec<str> = [], was_marks: u64 = 0, was_steps: u64 = 0, was_layers: u64 = 0, first: u64 = 0, files: bool = false, gift: Vec<u8> = [], gift_kind: u64 = 0, view: (f32, f32, f32, f32, bool) = ROBOT_VIEW, told: Tool = .Brush, number: u64 = 0 }
+pub struct Robot { on: bool = false, seen: Vec<(u64, Zone)> = [], aim: P = P {}, last: u64 = 0, begin: str = "", end: str = "", steps: u64 = 0, pressed: str = "", times: Map<u64, u64> = Map.new(), said: Vec<str> = [], was_marks: u64 = 0, was_steps: u64 = 0, was_layers: u64 = 0, first: u64 = 0, files: bool = false, gift: Vec<u8> = [], gift_kind: u64 = 0, view: (f32, f32, f32, f32, bool) = ROBOT_VIEW, told: Tool = .Brush, number: u64 = 0, waits: bool = false }
 const ROBOT_VIEW: (f32, f32, f32, f32, bool) = (1.0, 0.0, 0.0, 0.0, false)
 /// Event BY_NUMBER with this or more as its key is for the robot.
 pub const ROBOT: u32 = 3000000000
@@ -17,6 +17,10 @@ pub const ROBOT_LAYER: u64 = 800000
 pub const ROBOT_KEEP: u64 = 100000000
 /// With this much or more: a brush, an eraser or a way of looking at the layers is taken, see robot_hand.
 pub const ROBOT_HAND: u64 = 50000000
+/// With this much or more: something is picked, or the next place is a grip of what is picked, see robot_grip.
+pub const ROBOT_GRIP: u64 = 60000000
+/// With this much or more: something with files, see robot_filed.
+pub const ROBOT_FILED: u64 = 70000000
 /// A place so far to the left is counted from `aim`, whose own place is here.
 pub const AIM_X: f32 = -20000.0
 
@@ -71,6 +75,11 @@ pub fn App.robot_exported(mut a: App) needs { Host, std.sys.Fs } {
         // Somebody wants to lay it beside what was on the screen.
         if (try std.sys.Fs.read(a.errand.to)).ok() is .Some(b) { let _ = try std.sys.Fs.write("${a.data}/kept/${a.robot.number}-export.png", b) }
     }
+    // Or all of them beside each other.
+    if a.errand.to.starts_with("${a.data}/robot.") && ((try std.sys.Fs.exists("${a.data}/kept/all")).ok() ?? false) {
+        let end = a.errand.to.split(".")
+        if (try std.sys.Fs.read(a.errand.to)).ok() is .Some(b) { let _ = try std.sys.Fs.write("${a.data}/kept/${a.robot.number}-export.${end[end.len() - 1]}", b) }
+    }
     if a.errand.to.starts_with("${a.data}/robot.") { let _ = try std.sys.Fs.remove(a.errand.to) }
     a.job = SvgJob {}
 }
@@ -109,11 +118,20 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
         return .Some(e)
     }
     a.robot.on = true
+    a.robot.waits = false
     a.frames = 3
     let n = (e.key - ROBOT).to_u64()
     if n >= ROBOT_KEEP {
         let _ = try std.sys.write_text("${a.data}/session-${n - ROBOT_KEEP}.slop", a.encode(true))
         a.robot.number = n - ROBOT_KEEP
+        return .None
+    }
+    if n >= ROBOT_FILED {
+        a.robot_filed(n - ROBOT_FILED)
+        return .None
+    }
+    if n >= ROBOT_GRIP {
+        a.robot_grip(n - ROBOT_GRIP)
         return .None
     }
     if n >= ROBOT_HAND {
@@ -137,6 +155,7 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
         // A file for it: what kind, then three bytes each time; the next kind, or none, ends the one before.
         // Only the page shows, where it is now: for a picture, and for the same one painted from nothing. The window gets another size for that, and the view goes back to what it was.
         23 => {
+            a.robot.waits = true
             a.late_step(-1.0)
             a.robot.told = a.tool
             a.tool = .Brush
@@ -172,7 +191,20 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
             a.robot.gift_kind = std.f32.round(e.p).to_u64()
         }
         21 => for v in [e.tx, e.ty, e.tw] { if v >= 0.0 { a.robot.gift.push(std.f32.round(v).to_u64().to_u8()) } }
-        1 => a.robot_rest()
+        // A brush of the app by its number, as large as it says: for a look at every one of them, see native/linux/flash_try.py.
+        26 => if a.presets.len() > 0 && e.tx >= 0.0 {
+            let k = std.f32.round(e.tx).to_u64() % a.presets.len()
+            a.tool = .Brush
+            a.preset = k
+            a.brush = a.presets[k].b
+            if e.ty > 0.0 { a.size_to(e.ty) }
+            a.col = rgb(0x000000)
+            a.robot_says("brush $k of ${a.presets.len()}: ${a.presets[k].name}")
+        }
+        1 => {
+            a.robot_rest()
+            a.robot.waits = true
+        }
         // The same, and on it goes with all the buttons there.
         7 => {
             a.robot_rest()
@@ -182,7 +214,10 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
         3 => a.robot_on()
         4 => a.robot_again()
         5 => a.start_new()
-        6 => a.robot_state()
+        6 => {
+            a.robot_state()
+            a.robot.waits = true
+        }
         // A picture where the next question for a file finds it, so there is a photo to draw after.
         8 => if a.ask_as(3, "picture") is .Some(p) { if !p.is_empty() {
             if a.errand.v.len() == 0 { a.errand = Errand { stay: true } }
@@ -386,6 +421,67 @@ fn App.robot_layers(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Task
     a.nav_new = true
     a.frames = 3
 }
+/// Files: saved, saved elsewhere, opened, brought in, an export that stays in the robot's folder, and that one brought in again.
+fn App.robot_filed(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let more = n / 16
+    let dir = "${a.data}/Robot"
+    a.frames = 3
+    // While an export is on its way the app takes nothing else.
+    if n % 16 != 9 && (a.job.on || a.errand.v.len() > 0) { return }
+    let take = match n % 16 {
+        3 => "gift.svg"
+        4 => "gift.abr"
+        5 => "gift.brushset"
+        6 => "out.png"
+        7 => "gift.gpl"
+        10 => "out.svg"
+        11 => "out.slop"
+        12 => "out.jpg"
+        _ => ""
+    }
+    match n % 16 {
+        0 => a.save(false)
+        1 | 2 => a.save(true)
+        8 => a.copy_picture()
+        9 | 14 | 15 => {
+            if a.errand.v.len() == 0 { a.errand = Errand { stay: true } }
+            let k = more % OUT_ENDS.len()
+            a.errand.v.push((ExportSet { kind: k }, "$dir/out.${OUT_ENDS[k]}"))
+        }
+        13 => a.open()
+        _ => {}
+    }
+    // An export of a page goes on a page of its own.
+    if n % 16 == 10 { a.start_new() }
+    if !take.is_empty() && ((try std.sys.Fs.exists("$dir/$take")).ok() ?? false) { a.take_file("$dir/$take", false) }
+}
+/// What is picked is changed by its grips. 0 to 2: a corner or a side; 3: the dot that turns it; 4: a point of a stroke among it; 5: a point of a stroke for the tool that makes it wider there;
+/// 6: everything on all layers; 7: some strokes, of any layer.
+fn App.robot_grip(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let more = n / 8
+    a.frames = 3
+    let all: Vec<u64> = []
+    for l in a.doc.layers { if a.sees(l) && !l.locked { for i in l.items { all.push(i) } } }
+    if all.len() == 0 { return }
+    let k = n % 8
+    if k > 5 || a.sel.len() == 0 {
+        a.tool = .Select
+        a.nodes.clear()
+        a.sel.clear()
+        if k == 6 { a.sel = all.clone() } else { for z in 0..1 + more % 6 { let i = all[(more / 6 + z * 7) % all.len()]; if !a.sel.contains(i) { a.sel.push(i) } } }
+    }
+    let of = a.pool[a.sel[more % a.sel.len()]].sh.clone()
+    a.tool = if k == 5 { .Width } else { .Select }
+    let b = a.sel_box()
+    let c = b.0.mix(b.1, 0.5)
+    let at: [P; 8] = [b.0, pt(b.1.x, b.0.y), b.1, pt(b.0.x, b.1.y), pt(c.x, b.0.y), pt(b.1.x, c.y), pt(c.x, b.1.y), pt(b.0.x, c.y)]
+    a.robot.aim = a.screen(at[more % 8])
+    if k == 3 {
+        let top = a.screen(pt(c.x, b.0.y))
+        a.robot.aim = top.sub(a.screen(c).sub(top).unit().mul(34.0 * a.dpi))
+    }
+    if (k == 4 || k == 5) && of.paths.len() > 0 && of.paths[0].a.len() > 0 { a.robot.aim = a.screen(of.paths[0].a[more % of.paths[0].a.len()].p) }
+}
 /// A brush of any kind, one that stays wet, an eraser of any kind with any brush, or another way to look at the layers.
 fn App.robot_hand(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let more = n / 8
@@ -421,6 +517,11 @@ fn App.robot_hand(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks 
         a.preset = i
     }
     a.frames = 3
+}
+/// Whether a pool is on another thread.
+pub fn App.water_out(a: App) -> bool {
+    for w in a.wets { if w.away { return true } }
+    false
 }
 /// Everything that is open is shut, and the whole page shows with nothing over it.
 fn App.robot_rest(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
