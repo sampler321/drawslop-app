@@ -1,0 +1,74 @@
+name: Real
+on:
+  push:
+    branches: ["real/**"]
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  objects:
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm
+    steps:
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: c
+        with: { path: target/win/test, key: win-27c80db08f0991028cdf7dbe3c0c089cb850cf98, lookup-only: true }
+      - name: Packages
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 git curl ca-certificates
+          for t in clang clang++ ld.lld; do ln -s /usr/bin/$t-19 /usr/local/bin/$t; done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.c.outputs.cache-hit != 'true'
+      - name: Blood
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
+          echo "2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468  /tmp/blood.tgz" | sha256sum -c
+          mkdir -p /opt/blood && tar xzf /tmp/blood.tgz -C /opt/blood
+      - name: Objects
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p target/obj
+          /opt/blood/blood build drawslop.main --emit-ir --target x86_64-pc-windows-msvc -o target/ir
+          (cd target/ir && ls *.ll | xargs -P 4 -n1 sh ../../tools/cc.sh ../obj)
+          [ "$(ls target/obj | wc -l)" = "$(ls target/ir/*.ll | wc -l)" ]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.c.outputs.cache-hit != 'true'
+        with: { name: win-objects, path: target/obj/*, retention-days: 1 }
+  win:
+    needs: objects
+    runs-on: windows-2022
+    defaults: { run: { shell: bash } }
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: c
+        with: { path: target/win/test, key: win-27c80db08f0991028cdf7dbe3c0c089cb850cf98 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.c.outputs.cache-hit != 'true'
+        with: { name: win-objects, path: target/win/obj }
+      - name: Build
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          case "$GITHUB_REF" in refs/tags/win-v*) V=${GITHUB_REF#refs/tags/win-v};; *) V=0.1.1;; esac
+          echo "V=$V" >> "$GITHUB_ENV"; N=${V##*.}
+          cd target/win; mkdir native files test
+          cp ../../native/host.h ../../native/host_win.cpp ../../native/shaders.hlsl.h ../../native/update.h ../../native/letters.h native/; cp -r ../../native/win native/; rm -rf native/win/installer
+          cp ../../native/win/env_ci.bat env.bat; cp ../../native/win/installer/release.bat ../../native/app.ico .
+          sed "s/@N@/$N/g" ../../native/win/installer/drawslop.rc > app.rc
+          for n in Drawslop-test Drawslop; do cmd //c "release.bat $n"; done
+          cp Drawslop.exe files/; cp Drawslop-test.exe test/; ls -l files test
+      - name: Play
+        run: |
+          mkdir -p shots data; T=$(cygpath -m "$PWD/shots"); [ ! -f shot/open.slop ] || cp shot/open.slop data/autosave.slop
+          sed "s#@T@#$T#" shot/lines.txt > lines.txt; DS_DATA=$(cygpath -m "$PWD/data") DS_SIZE=$(cat shot/size) DS_SCRIPT=$(cygpath -m "$PWD/lines.txt") timeout 600 target/win/test/Drawslop-test.exe > shots/log.txt 2>&1 || echo "ended $?"
+          cp data/autosave.slop shots/after.slop || true; n=$(grep -c ^snap lines.txt); m=$(ls shots/*.png | wc -l); echo "PLAY: $m of $n pictures"; [ $m -ge $n ]
+      - name: Extra
+        if: always()
+        run: |
+          [ -f shot/extra.sh ] || exit 0; mkdir -p shots; export APP="$PWD/target/win/test/Drawslop-test.exe" OUT="$PWD/shots"; timeout 900 bash shot/extra.sh 2>&1 | tee shots/extra.txt; r=${PIPESTATUS[0]}; echo "EXTRA: ended $r"; exit $r
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: { name: win, path: shots, retention-days: 1 }
