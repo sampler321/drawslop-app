@@ -1615,6 +1615,7 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                     a.was_zoom = a.zoom
                     a.was_rot = a.rot
                     a.gest_moved = false
+                    a.gest_lost = false
                     a.palm = false
                 }
                 if n > a.gest { a.gest = n }
@@ -1713,7 +1714,7 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                     if a.touches.len() == 0 {
                         if a.pad_on { pad_done(mut a) }
                         // Held, it has done its work already.
-                        if !a.gest_moved && a.hold_on.done == 0 && (a.gst.taps || a.gest > 3) && since(a.gest_at, a.gest_t, e, a.now) < 380.0 {
+                        if !a.gest_moved && !a.gest_lost && a.hold_on.done == 0 && (a.gst.taps || a.gest > 3) && since(a.gest_at, a.gest_t, e, a.now) < 380.0 {
                             if a.gest == 2 {
                                 a.do_undo()
                                 a.say("Undo")
@@ -1811,7 +1812,11 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 for t in a.touches { if t.id == e.id { a.palm = true } }
             }
             // The system takes back what was no finger but a hand.
-            if e.dev == 2 { a.hold_back() }
+            if e.dev == 2 {
+                a.hold_back()
+                // Nor are the others a tap then: with one of two taken back and the other lifted, the last line was undone.
+                a.gest_lost = true
+            }
             a.touches.retain { t => t.id != e.id }
             if a.touches.len() == 0 { a.gest = 0 }
             // The system took the pointer away and it will never lift. A pen line stays as far as it came; a touch taken back was a palm and leaves nothing.

@@ -82,6 +82,12 @@ fn robot_drag(mut a: App, dev: u32, from: P, to: P, far: u64) needs { Host, Depo
     if dev < 2 { robot_round(mut a, [Ev { kind: 10, dev: dev, id: 7, x: from.x, y: from.y }]) }
     robot_round(mut a, [Ev { kind: 1, dev: dev, id: 7, x: from.x, y: from.y, p: 0.4 }])
     for k in 1..=far {
+        // A key in the middle of it: another tool, a new layer, undo, whatever.
+        if far > 3 && k == far / 2 && rand01((from.x * 31.0 + to.y * 7.0).to_u64()) < 0.25 {
+            let key: [(u32, u32); 14] = [(90, 8), (90, 24), (78, 24), (69, 0), (66, 0), (86, 0), (87, 0), (65, 0), (46, 0), (27, 0), (68, 8), (71, 8), (77, 0), (13, 0)]
+            let q = key[(rand01((from.y * 13.0 + to.x * 3.0).to_u64()) * 13.99).to_u64()]
+            robot_round(mut a, [Ev { kind: 5, key: q.0, flags: q.1 }, Ev { kind: 6, key: q.0, flags: q.1 }])
+        }
         let p = from.mix(to, k.to_f32() / far.to_f32())
         robot_round(mut a, [Ev { kind: 2, dev: dev, id: 7, x: p.x, y: p.y, p: 0.3 + 0.4 * rand01(k) }])
     }
@@ -123,7 +129,18 @@ fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, st
         // Something is selected: most of what the bars at the bottom can do is only there then.
         robot_round(mut a, [Ev { kind: 5, key: 86 }, Ev { kind: 6, key: 86 }])
         if r < 0.82 { robot_round(mut a, [Ev { kind: 5, key: 65, flags: 8 }, Ev { kind: 6, key: 65, flags: 8 }]) } else { robot_drag(mut a, 0, p, q, 5) }
-        for _ in 0..3u64 {
+        // Repeats, outlines and blends that follow their first, and words, also along a line: by chance alone one hardly gets there.
+        let deep: [u32; 8] = [623050, 623051, 623052, 624000, 4888, 7110, 606, 620002]
+        if lot(mut n) < 0.5 {
+            let w = deep[lot_of(mut n, 8)]
+            for id in [if w == 4888 { 4890u32 } else { 620000 }, w] {
+                robot_round(mut a, [Ev { kind: BY_NUMBER, key: id }])
+                for _ in 0..4u64 { robot_round(mut a, []) }
+            }
+            if w == 4888 { for c in letters("Fox 8") { robot_round(mut a, [Ev { kind: 13, key: c }]) } }
+            story = " do$w"
+        }
+        for _ in 0..4u64 {
             robot_round(mut a, [robot_key(ROBOT_RARE + lot_of(mut n, 100000))])
             let at = a.robot.aim
             robot_drag(mut a, 0, at, at, 1)

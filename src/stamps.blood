@@ -463,7 +463,7 @@ fn App.undo_placing(mut a: App) { a.undo.truncate(if a.placing_step > 0 { a.plac
 /// The words under a texture that is being placed. True while there is one: the usual bars then stay away.
 pub fn App.stamp_bar(mut a: App) -> bool needs { Host, std.tasks.Tasks } {
     let .Some(from) = a.placing else { return false }
-    if a.tool != .Select || a.sel.len() != 1 || a.marks < from || a.undo.len() < a.placing_step || a.pool[a.sel[0]].sh.tex.is_empty() {
+    if a.tool != .Select || a.sel.len() != 1 || a.marks < from || a.undo.len() < a.placing_step || a.doc.layers.len() != a.before.layers.len() || a.pool[a.sel[0]].sh.tex.is_empty() {
         a.settle_stamp()
         return false
     }

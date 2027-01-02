@@ -103,7 +103,7 @@ pub struct App {
     // What the wheel has turned since the last stop: a touchpad and a fine wheel come in small parts of a step
     wheel_turn: f32 = 0.0
     // Two fingers only shift the canvas until they clearly zoom or turn. loose: the canvas was moved, and still has to come to rest on whole dots of the screen
-    gest_k: f32 = 1.0, gest_turn: f32 = 0.0, gest_free: bool = false, gest_over: bool = false, gest_held: P = P {}, gest_at: u32 = 0, more: bool = false, early: Option<Touch> = .None, palm: bool = false, loose: bool = false
+    gest_k: f32 = 1.0, gest_turn: f32 = 0.0, gest_free: bool = false, gest_over: bool = false, gest_lost: bool = false, gest_held: P = P {}, gest_at: u32 = 0, more: bool = false, early: Option<Touch> = .None, palm: bool = false, loose: bool = false
     // The page stays where it is, whatever fingers and palms do
     still: bool = false
     // A large selection in the hand, see lifted.blood, places on the graphics card that are free again, and how much of the eraser's way is done
@@ -125,7 +125,7 @@ pub struct App {
     hold_id: u64 = 0, hold_n: u64 = 0, hold_t: f32 = 0.0
     merge: Merge = Merge {}, warned: f32 = -100000.0
     clips: Vec<Shape> = [], clip_groups: Vec<Group> = [], book: Book = Book {}, pasted: u64 = 0, was_cut: bool = false, clip_layer: u64 = 9999, to_layer: bool = false
-    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
+    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, wet_slow: bool = false, wet_key: u64 = 0, wet_key_t: f32 = 0.0, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
     // Wet strokes painted for the interface, by what they look like, and how many were made in which frame, see water_show.blood
     wet_pics: Map<u64, Vec<Vtx>> = Map.new(), wet_pic_at: u64 = 0, wet_pic_n: u64 = 0
     // Live oil, see oil.blood
