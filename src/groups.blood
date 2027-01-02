@@ -31,7 +31,7 @@ fn App.inside_of(a: App) -> Option<(u64, u64)> {
     let .Some(id) = a.within else { return .None }
     let .Some(q) = a.group_at(id) else { return .None }
     let l: view Layer = a.doc.layers[q.0]
-    if l.groups[q.1].hide || l.groups[q.1].lock || !a.sees(l) || l.locked { return .None }
+    if l.groups[q.1].hide || l.groups[q.1].lock || !l.visible || l.ghost || l.locked { return .None }
     .Some(q)
 }
 /// Shapes of a layer that stay as they are: those of locked groups, and in a live group that is worked in what it makes by itself.

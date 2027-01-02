@@ -54,12 +54,11 @@ static void miniStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left,Cha
  while(a+w.at<c&&(left>0||(on&&holdOn(d,a+w.at,c)))){const UINT q=a+w.at,e=(UINT)portion(d,q,c,g.m,left);drawRun(&g,d,q,e);w.at=e-a;on=true;}
  const bool done=a+w.at>=c;if(done){finish(ex.backT);D3D11_BOX b={(UINT)part.left,(UINT)part.top,0,(UINT)part.right,(UINT)part.bottom,1};C->CopySubresourceRegion(w.on,0,w.r.left,w.r.top,0,ex.backT,0,&b);}
  partly=false;swapset(w.set);job=oj;again(f);if(done){ls[w.t].due=true;changed.spot(w.t,w.r);const int t=w.t;if(!w.owed)spotDone(t);w.t=-1;w.was.clear();if(w.owed)oweDone(t);}else pending=true;}
-static void wholeLayer(int t,bool keep); // a part of it is only painted in a picture that has all of it, see win/fit.h
 /// Begins with it. False: not possible, or it would not be less than all of the layer.
 static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RECT&r,LONG&p,LONG*X=0,LONG*Y=0,UINT*w=0,UINT*h=0);
 static bool miniBegin(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,const D3D11_RECT&r){if(mini.t>=0&&mini.t!=t)return false;LONG p,X,Y;UINT w,h;if(!miniFits(f,d,a,c,r,p,&X,&Y,&w,&h))return false;
  const auto oj=job;swapset(mini.set);if(tw!=w||th!=h||!msR||!dsV){tw=w;th=h;drop();texs(false);}resolved(ex.backT,ex.backV);const bool ok=msR&&dsV&&ex.backT&&ex.backV;swapset(mini.set);job=oj;if(!ok)return false;
- wholeLayer(t,true);if(!lyT[t])return false;mini.t=t;mini.at=0;mini.n=c-a;mini.X=X;mini.Y=Y;mini.r=r;memcpy(mini.m,f->m,24);mini.on=lyT[t];mini.was=items[t];mini.owed=false;return true;}
+ mini.t=t;mini.at=0;mini.n=c-a;mini.X=X;mini.Y=Y;mini.r=r;memcpy(mini.m,f->m,24);mini.on=lyT[t];mini.was=items[t];mini.owed=false;return true;}
 /// Whether it can be done, and in what box: `p` more than what is wanted on all sides.
 static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RECT&r,LONG&p,LONG*oX,LONG*oY,UINT*ow,UINT*oh){
  p=16;for(UINT q=a;q<c;q++){const DsDraw&x=d[q];D3D11_RECT v;if(!x.count||x.kind==8||!screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v)||!inPart(v))continue;if(x.kind==9||x.kind==GROUND)return false;if(x.kind==7){if(unknownMix(d,q,q+1))return false;continue;}/* a smudge that is worked out carries its paint along on a grid of the drawing: laid down it is like any other stroke. One in sight made every push of the page paint all of its layer */
@@ -109,7 +108,7 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
   if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;s.waits=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}
   {if(est>std::max(left,MEND))return false;
-  resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);wholeLayer(t,true);if(!lyT[t])return false;D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=true;changed.spot(t,r);}}
+  resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=true;changed.spot(t,r);}}
  z.n=c-a;items[t]=std::move(now);spotDone(t);if(job.t==t)job.t=-1;return true;}
 /// Keeps what is on a layer that is up to date. Draws that were there already stay as they are until the app says that it changed.
 static void noteItems(const DsDraw*d,UINT a,UINT c,int t){auto&v=items[t];v.resize(std::min<size_t>(v.size(),c-a));for(UINT q=a+(UINT)v.size();q<c;q++)v.push_back(itemOf(d,q));}

@@ -28,12 +28,11 @@ static bool lineRuns(Set&s,const Con&c,const DsFrame&f,const DsDraw*d,size_t k,s
  for(const Box&q:bits){[e setScissorRect:rect(q)];if(over){[e setFragmentBytes:wk length:64 atIndex:2];[e setFragmentTexture:s.ly[t]atIndex:0];quad(e,pWarp[0]);}else quad(e,pZero);[e setFragmentTexture:s.tmp atIndex:0];if(how){const float w[16]={1,(float)how};[e setFragmentBytes:w length:64 atIndex:2];quad(e,pMixed);}else quad(e,zap?pZap:d[b-1].more&1?pAtop:pOver);}
  [e endEncoding];return true;}
 #include "turns.h"
-/// Live draws [k,b) with the points of those that came as runs in one row.
-static std::vector<DsDraw>asRow(const DsDraw*d,size_t k,size_t b){std::vector<DsDraw>o(d+k,d+b);for(auto&x:o){Run*r=x.kind==0||x.kind==3||x.kind==2?runOf(x):nullptr;if(!r)continue;size_t n=x.count,need=(liveN+n)*sizeof(DsVtx);if(need>vbL[ring].length){id<MTLBuffer>g=[D newBufferWithLength:need*2 options:MTLResourceStorageModeShared];if(!g){x.count=0;continue;}memcpy(g.contents,vbL[ring].contents,liveN*sizeof(DsVtx));vbL[ring]=g;}
-  DsVtx*v=(DsVtx*)vbL[ring].contents+liveN;if(x.kind==0&&!x.cost)for(size_t i=0;i+2<n;i+=3)memcpy(v+i,r->v.data()+n-3-i,3*sizeof(DsVtx));else memcpy(v,r->v.data(),n*sizeof(DsVtx));x.start=(uint32_t)liveN;x.ver=0;liveN+=n;}return o;}
 /// The ordinary way to paint what is under the pen, for what liveRuns() can't: lines and stamps that came as runs get their corners back in one row first, as when they stay in an area.
 static void runAsked(Set&s,const Con&c,const float*m,const DsDraw*d,size_t k,size_t b,id<MTLTexture>to,bool keep){bool any=false;for(size_t q=k;q<b&&!any;q++)any=(d[q].kind==0||d[q].kind==3||d[q].kind==2)&&runOf(d[q]);if(!any){run(s,c,m,d,k,b,to,keep);return;}
- auto o=asRow(d,k,b);run(s,c,m,o.data(),0,o.size(),to,keep);}
+ std::vector<DsDraw>o(d+k,d+b);for(auto&x:o){Run*r=x.kind==0||x.kind==3||x.kind==2?runOf(x):nullptr;if(!r)continue;size_t n=x.count,need=(liveN+n)*sizeof(DsVtx);if(need>vbL[ring].length){id<MTLBuffer>g=[D newBufferWithLength:need*2 options:MTLResourceStorageModeShared];if(!g){x.count=0;continue;}memcpy(g.contents,vbL[ring].contents,liveN*sizeof(DsVtx));vbL[ring]=g;}
+  DsVtx*v=(DsVtx*)vbL[ring].contents+liveN;if(x.kind==0&&!x.cost)for(size_t i=0;i+2<n;i+=3)memcpy(v+i,r->v.data()+n-3-i,3*sizeof(DsVtx));else memcpy(v,r->v.data(),n*sizeof(DsVtx));x.start=(uint32_t)liveN;x.ver=0;liveN+=n;}
+ run(s,c,m,o.data(),0,o.size(),to,keep);}
 /// Brings s.live up to date. True when `bits` tells all that changed on the screen.
 static bool liveRunsAt(Set&s,const Con&c,const DsFrame&f,const DsDraw*d,size_t k,size_t b,int t,bool over,bool changed,std::vector<Box>&bits){Box scr={0,0,s.w,s.h};const LState&z=s.ls[t];
  if(d[b-1].kind==0||d[b-1].kind==3){bool w=changed||lvWas.at!=stamp-1||lvWas.t!=t||lvWas.over!=over||lvWas.n!=b-k||memcmp(lvWas.m,f.m,24)||memcmp(z.m,f.m,24)||lvWas.gen!=s.mip[t].gen;lvWas.at=stamp;lvWas.t=t;lvWas.over=over;lvWas.n=b-k;lvWas.gen=s.mip[t].gen;memcpy(lvWas.m,f.m,24);return lineRuns(s,c,f,d,k,b,t,over,w,bits);}
