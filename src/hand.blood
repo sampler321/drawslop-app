@@ -3,9 +3,9 @@
 /// put down the picture stays, when every dot of it falls on a dot of the screen.
 namespace drawslop
 
-/// loose: strokes that stay inside paint that isn't picked: in the hand they show whole.
+/// waits: the last step of a change went to the layer itself. loose: strokes that stay inside paint that isn't picked: in the hand they show whole.
 /// of: the layers there were then, with how many strokes each had. under: other paint lies over it, and it is light enough to move the strokes themselves, see under_paint. ready: this selection was looked at. ok: it can move this way. layers: whose, with how it lies on the rest. state: 1 in the hand, 2 just put down. over: what lies over it in layer over_of, see paint_over. laid: the stroke whose points, in was, are the ones on the graphics card, see lay_news.
-pub struct InHand { sel: Vec<u64> = [], ready: bool = false, ok: bool = false, layers: Vec<(u64, u32, bool)> = [], has: Vec<bool> = [], loose: Vec<bool> = [], state: u32 = 0, m: Mat = Mat {}, exact: bool = false, live: GLayer = GLayer {}, base: f32 = 1.0, fades: bool = false, owed: Vec<u64> = [], redo_t: f32 = 0.0, took: f32 = 0.0, shown: bool = false, most: i32 = -1, under: bool = false, over: Vec<u64> = [], over_of: u64 = 0, of: Vec<(u64, u64)> = [], laid: u64 = 0, was: Vec<Vtx> = [] }
+pub struct InHand { sel: Vec<u64> = [], ready: bool = false, ok: bool = false, layers: Vec<(u64, u32, bool)> = [], has: Vec<bool> = [], loose: Vec<bool> = [], state: u32 = 0, m: Mat = Mat {}, exact: bool = false, live: GLayer = GLayer {}, base: f32 = 1.0, fades: bool = false, owed: Vec<u64> = [], redo_t: f32 = 0.0, waits: bool = false, took: f32 = 0.0, shown: bool = false, most: i32 = -1, under: bool = false, over: Vec<u64> = [], over_of: u64 = 0, of: Vec<(u64, u64)> = [], laid: u64 = 0, was: Vec<Vtx> = [] }
 
 /// The draws of these strokes, in this order. `top`: the one that is drawn apart from its layer; `pour`: the stroke under the pen joins the last pool.
 fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut ds: Vec<GDraw>) {
@@ -96,7 +96,7 @@ fn App.look_at_hand(mut a: App) needs { Host } {
     let most = a.hand.most & 255
     let every = a.hand.most
     let owed = std.mem.replace(mut a.hand.owed, [])
-    a.hand = InHand { most: every, ready: true, sel: a.sel.clone(), of: a.sheets_now(), owed: move owed, took: a.hand.took, redo_t: a.hand.redo_t }
+    a.hand = InHand { most: every, ready: true, sel: a.sel.clone(), of: a.sheets_now(), owed: move owed, took: a.hand.took, redo_t: a.hand.redo_t, waits: a.hand.waits }
     if most == 0 || a.sel.len() == 0 { return }
     let has: Vec<bool> = Vec.filled(a.pool.len(), false)
     for i in a.sel { if i < has.len() { has[i] = true } }
@@ -118,11 +118,8 @@ fn App.look_at_hand(mut a: App) needs { Host } {
         let rub: u64 = 0
         let rubbed: u64 = 0
         let odd = false
-        let sheets = false
         for i in a.doc.layers[l].items { if has[i] {
             n += 1
-            // In the hand it would look as if it covered: then the strokes themselves are moved.
-            if a.pool[i].sh.sheet_mode() > 0 || a.mixes_ground(i) { sheets = true }
             if own.len() > 0 && own[i] > 0 { continue }
             if a.pool[i].sh.wipe { wipe += 1 } else { if a.pool[i].sh.atop { atop += 1 } }
             if smears(a.pool[i].sh) || (erases(a.pool[i].sh) && !a.pool[i].sh.wipe) { bare += 1 }
@@ -132,7 +129,6 @@ fn App.look_at_hand(mut a: App) needs { Host } {
         } }
         if n == 0 { continue }
         let whole = n == a.doc.layers[l].items.len()
-        if sheets && !whole { return }
         // Smudges by themselves have no paint of their own: what follows the hand is the paint as they left it. Along with paint they do to that what they did.
         let rubs = rub == n && wipe < n
         let smudge = rubbed == n && !whole
@@ -164,7 +160,7 @@ const UNDER_MOST: f32 = 4.0e7
 const UNDER_PLAIN: f32 = 1.5e7
 /// Whether other paint lies over what is picked, and all of it is light enough to move the strokes themselves. In the hand they lie on top of everything, and went under that
 /// again where they were let go. Live water and oil stay a picture: those are worked out anew wherever they come. So do smudges
-/// by themselves, which show the paint as they left it.
+/// by themselves, which show the paint as they left it. Paint that blends with what is under it looks as if it covered in the hand, so that counts the same.
 fn App.under_paint(a: App, has: Vec<bool>) -> bool {
     if a.points_of(a.sel) >= LIFT_FROM { return false }
     let most = if a.plain_hand() { UNDER_PLAIN } else { UNDER_MOST }
@@ -173,12 +169,19 @@ fn App.under_paint(a: App, has: Vec<bool>) -> bool {
     let (lo, hi) = a.in_sight()
     for l in a.doc.layers {
         let some = false
+        let blends = false
+        let rest = false
         for i in l.items { if has[i] {
             some = true
+            if a.mixes_ground(i) { blends = true }
             let s: view Shape = a.pool[i].sh
             if is_wet(s) || s.stroke && s.brush.mode == MODE_OIL { return false }
             if !smears(s) { paint = true }
-        } else { if some && a.pool[i].hi.x >= a.pool[i].lo.x { over = true } } }
+        } else {
+            rest = true
+            if some && a.pool[i].hi.x >= a.pool[i].lo.x { over = true }
+        } }
+        if blends && rest { over = true }
         if some { for i in l.items {
             // Only what is on the screen is painted.
             let (p, q) = (a.pool[i].lo, a.pool[i].hi)
@@ -306,11 +309,19 @@ fn App.lay_news(mut a: App, i: u64) needs { Host } {
     // Handed on as it is: a copy of so many points took longer than what it saves.
     if a.drag != .None { a.hand.was = std.mem.replace(mut w.m.v, []) }
 }
+/// Whether the next step of a slider or a width has to wait. What changes in the layer itself and not in the hand, such as a smudge, waits until the last step is painted
+/// (`tick` is 2 as long as it is not): each step began the layer anew, and on a slow tablet with a full drawing none was seen before the hand rested.
+fn App.redo_waits(a: App, tick: f32) -> bool { a.hand_busy() && (a.now - a.hand.redo_t < a.hand.took * 2.0 || a.hand.waits && tick > 1.0 && a.now - a.hand.redo_t < REDO_MOST) }
+const REDO_MOST: f32 = 4000.0
 fn App.redo_step(mut a: App) needs { Host, std.tasks.Tasks } {
-    if a.hand.owed.len() == 0 || (a.hand_busy() && a.now - a.hand.redo_t < a.hand.took * 2.0) { return }
-    let ids = std.mem.replace(mut a.hand.owed, [])
+    if a.hand.owed.len() == 0 { return }
     let info = GInfo {}
     Host.info(mut info)
+    if a.redo_waits(info.tick) {
+        a.frames = 3
+        return
+    }
+    let ids = std.mem.replace(mut a.hand.owed, [])
     let from = info.ms
     if ids.len() == 1 { a.lay_news(ids[0]) } else { a.rebuild_all(ids) }
     a.soil_all(ids)
@@ -321,6 +332,7 @@ fn App.redo_step(mut a: App) needs { Host, std.tasks.Tasks } {
     let all = true
     for i in ids { if !mine[i] { all = false } }
     if all { a.hand_redo() }
+    a.hand.waits = a.hand.state == 0
 }
 /// Its picture is seen from an angle while the hand pulls at a corner. False when that can't be shown: then the strokes themselves have to follow.
 pub fn App.hand_bent(mut a: App, from: View, to: View) -> bool {

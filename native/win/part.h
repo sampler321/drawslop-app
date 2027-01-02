@@ -43,7 +43,7 @@ static float partCost(const DsDraw&x,const float*m){D3D11_RECT r;if(!x.count||x.
 static const float MEND=3e7f;
 /// Works out the smudges among these that are not known yet, a bit every frame for about `left`. True once all of them are. In a group with a ground of its own that is done along with the group.
 static int unknownMixes(const DsDraw*d,UINT a,UINT c){int n=0;for(UINT q=a;q<c;q++)n+=d[q].kind==7&&d[q].count&&!d[q].src&&!carries.count(keyOf(d,q));return n;}
-static bool knowMixes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left){bool all=true;for(UINT q=a;q<c&&all;q++){if(d[q].kind==10)q=(UINT)pastGround(d,q,c)-1;else if(d[q].kind==7&&d[q].count&&!d[q].src)all=carryAhead(d,q,left);}again(f);return all;}
+static bool knowMixes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left){bool all=true;baseRoomy=true;for(UINT q=a;q<c&&all;q++){if(d[q].kind==10)q=(UINT)pastGround(d,q,c)-1;else if(d[q].kind==7&&d[q].count&&!d[q].src)all=carryAhead(d,q,left);}baseRoomy=false;again(f);return all;}
 /// A box `r` of layer `t` that is painted anew in a picture of its own, hardly larger, some of it every frame; the layer shows what it was until that is done. Every stroke that is
 /// kept within an outline goes over all of its picture several times: over the whole screen a small cut through a hundred of them took 0.8 s. Moved by whole dots, so it comes out
 /// the same. `was`: what lies on the layer until then.
