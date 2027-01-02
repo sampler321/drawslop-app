@@ -77,8 +77,7 @@ pub fn App.robot_exported(mut a: App) needs { Host, std.sys.Fs } {
     }
     // Or all of them beside each other.
     if a.errand.to.starts_with("${a.data}/robot.") && ((try std.sys.Fs.exists("${a.data}/kept/all")).ok() ?? false) {
-        let end = a.errand.to.split(".")
-        if (try std.sys.Fs.read(a.errand.to)).ok() is .Some(b) { let _ = try std.sys.Fs.write("${a.data}/kept/${a.robot.number}-export.${end[end.len() - 1]}", b) }
+        if (try std.sys.Fs.read(a.errand.to)).ok() is .Some(b) { let _ = try std.sys.Fs.write("${a.data}/kept/${a.robot.number}-export.${a.errand.to.replace("${a.data}/robot.", "")}", b) }
     }
     if a.errand.to.starts_with("${a.data}/robot.") { let _ = try std.sys.Fs.remove(a.errand.to) }
     a.job = SvgJob {}
@@ -199,6 +198,8 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
             a.brush = a.presets[k].b
             if e.ty > 0.0 { a.size_to(e.ty) }
             a.col = rgb(0x000000)
+            // So little steadying that nothing changes, but then a pen that waits for a picture is not taken for one that is held still.
+            a.brush.stab = 0.011
             a.robot_says("brush $k of ${a.presets.len()}: ${a.presets[k].name}")
         }
         1 => {
@@ -219,6 +220,11 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
             a.robot.waits = true
         }
         // A picture where the next question for a file finds it, so there is a photo to draw after.
+        // For Illustrator as it looks, not as lines to go on with.
+        17 => {
+            if a.errand.v.len() == 0 { a.errand = Errand { stay: true } }
+            a.errand.v.push((ExportSet { kind: 4, strokes: false }, "${a.data}/robot.look.ai"))
+        }
         8 => if a.ask_as(3, "picture") is .Some(p) { if !p.is_empty() {
             if a.errand.v.len() == 0 { a.errand = Errand { stay: true } }
             a.errand.v.push((ExportSet {}, p))
@@ -538,6 +544,7 @@ fn App.robot_rest(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.late_step(-1.0)
     a.pop = .None
     a.studio = false
+    a.nav = false
     a.typing = false
     a.sel.clear()
     a.nodes.clear()
