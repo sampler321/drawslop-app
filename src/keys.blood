@@ -45,7 +45,7 @@ const KEY_LIST: [str; 87] = [
     "1|Favourite brush 1|0|", "1|Favourite brush 2|0|", "1|Favourite brush 3|0|", "1|Favourite brush 4|0|", "1|Favourite brush 5|0|", "1|Black and white|68|"
     "2|Zoom in|187|cr", "2|Zoom out|189|cr", "2|Normal size, 100%|49|c", "2|Straighten the page|82|s", "2|Zoom to what is selected|50|c", "2|Turn left|0|r", "2|Turn right|0|r"
     "3|Layers|76|", "1|Brush Studio|116|", "2|Navigator|78|"
-    "3|Layer above|33|r", "3|Layer below|34|r", "3|Hide layer|72|cs", "3|Lock layer|76|cs", "3|Delete layer|0|", "3|Show only this layer|76|s"
+    "3|Layer above|33|r", "3|Layer below|34|r", "3|Hide layer|72|cs", "3|Lock layer|76|cs", "3|Delete layer|0|", "3|Show only this layer|0|"
     "4|One step back|219|cr", "4|One step forward|221|cr", "4|Select nothing|65|cs"
     "7|Take a colour|1018|x", "7|Even shapes, straight steps|1016|x", "7|Drag for brush size|70|", "7|Drag to zoom|90|", "7|Drag to turn the page|82|"
 ]

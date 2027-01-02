@@ -1,4 +1,4 @@
-/// Moving a whole layer a little, for the look of a print whose inks don't quite meet. Showing one by itself: sole.blood.
+/// Moving a whole layer a little, for the look of a print whose inks don't quite meet, and showing one layer by itself.
 namespace drawslop
 
 /// What the last push of an arrow made: these shapes are in no step of undo yet, so the next one of the same push may move them as they are.
@@ -40,6 +40,19 @@ pub fn App.shift_layer(mut a: App, by: P, more: bool) needs { Host, std.tasks.Ta
     a.sel = move keep
     a.pushed = Pushed { ids: a.doc.layers[a.cur].items.clone(), marks: a.marks }
 }
+/// Only this layer, or everything again when it was alone already.
+pub fn App.solo(mut a: App, l: u64) {
+    if l >= a.doc.layers.len() { return }
+    a.mark()
+    // One that is clipped shows nowhere without the layer it is clipped to.
+    let base = if l > 0 && a.doc.layers[l].clip { a.base_of(l) ?? l } else { l }
+    let alone = a.doc.layers[l].visible && a.doc.layers[base].visible
+    for k in 0..a.doc.layers.len() { if k != l && k != base && a.doc.layers[k].visible { alone = false } }
+    for k in 0..a.doc.layers.len() { a.doc.layers[k].visible = alone || k == l || k == base }
+    if !alone { a.doc.layers[l].ghost = false }
+    a.touch()
+    a.say(if alone { "All layers" } else { "Only ${a.doc.layers[l].name}${if base != l { " and ${a.doc.layers[base].name}" } else { "" }}. Hold the eye again for all" })
+}
 /// True once when a button is held for `ms`, and with `again` over and over from then on.
 pub fn App.held(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, ms: f32, again: f32) -> bool {
     if a.help { return false }
@@ -59,7 +72,7 @@ pub fn App.held(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, ms: f32, ag
 /// The row in the layer list: everything on the layer, and four arrows.
 pub fn App.take_layer(mut a: App) {
     let v = a.free_items(a.cur)
-    if a.doc.layers[a.cur].locked || !a.sees(a.doc.layers[a.cur]) { return a.say("This layer is locked or hidden") }
+    if a.doc.layers[a.cur].locked || !a.doc.layers[a.cur].visible { return a.say("This layer is locked or hidden") }
     if v.len() == 0 { return a.say("There is nothing on this layer yet") }
     a.sel = move v
     a.within = .None
