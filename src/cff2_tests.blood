@@ -1,0 +1,30 @@
+/// Fonts with all weights in one file, in the newer form of the other curves. Of a real one (Noto Sans KR, 265 letters) boxes and widths were the same as FreeType's at weight 400.
+namespace drawslop
+
+/// A font of one letter, A, made by hand: a box from 100 to 400 and 400 wide at weight 100, from 150 to 650 and 500 wide at weight 900.
+const TINY: str = "4f54544f000800000000000043464632000000000000008c0000007948564152000000000000010800000036636d61700000000000000140000000286676617200000000000001680000002468656164000000000000018c000000366868656100000000000001c400000024686d747800000000000001e8000000086d61787000000000000001f000000006020005000d1c0016111c0049181c00690c240000000000000002020001000100291c00641c00321c0001101c0000151c012c1c00c81c000110061c02bc071cfed41cff381c00011006001e00010000000c0001000000160001000100004000400000000001000100000000000102000100081c00001c000012000000000100000000001400000000000000000000000000010000000c000100000016000100010000400040000002000100010000000000640000000000010003000a0000000c000c00000000001c00000000000000010000004100000041000000010001000000100002000100140000000877676874006400000064000003840000000001000001000000000000000000005f0f3cf5000003e8000000000000000000000000000000000000000001f402bc000000080002000000000000000100000320ff380000000000000000000000000000000000000000000000000000000201f40000019000640000500000020000"
+fn half_byte(c: u8) -> u8 { if c > 96 { c - 87 } else { c - 48 } }
+fn tiny_font() -> Vec<u8> {
+    let v: Vec<u8> = []
+    for i in 0..TINY.len() / 2 { v.push(half_byte(TINY.byte(i * 2)) * 16 + half_byte(TINY.byte(i * 2 + 1))) }
+    v
+}
+test "a font with all weights in one file is drawn at the plain one" {
+    let .Some(f) = open_font(tiny_font(), 0) else { assert false; return }
+    // Three eighths of the way from 100 to 900.
+    assert f.glyph(65) == 1 && f.glyph(66) == 0 && f.rings(1).len() == 1 && f.rings(0).len() == 0 && f.in_pieces(1)
+    assert letter_box(f, 65) == [119, 0, 494, 700] && std.f32.abs(f.step(1) - 0.4375) < 0.0001 && f.step(0) == 0.5
+}
+test "such a font with damage never ends the app" {
+    let b = tiny_font()
+    for k in 0..400u64 {
+        let v = b.clone()
+        for i in 0..1 + k % 6 { v[(rand01(k * 97 + i) * (v.len().to_f32() - 1.0)).to_u64()] = (rand01(k * 31 + i * 7 + 3) * 255.0).to_u8() }
+        if k % 5 == 0 { v.truncate((rand01(k + 5) * v.len().to_f32()).to_u64()) }
+        let .Some(f) = open_font(move v, 0) else { continue }
+        for g in 0..3u64 {
+            let _ = f.rings(g)
+            let _ = f.step(g)
+        }
+    }
+}
