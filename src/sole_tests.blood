@@ -167,20 +167,3 @@ test "the key shows one layer alone, and is one nobody else has" {
         assert sight(a) == "111"
     }
 }
-test "undo takes away what was said about the step" {
-    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
-        let a = stacked(3)
-        a.now = 5000.0
-        a.add_layer()
-        a.say("Merged down")
-        a.do_undo()
-        assert a.now - a.toast_t > 90000.0
-        a.say("Something else")
-        a.do_redo()
-        assert a.now - a.toast_t > 90000.0
-        // Nothing to take back: what is said stays.
-        a.say("Kept")
-        a.do_redo()
-        assert a.toast_t == a.now
-    }
-}

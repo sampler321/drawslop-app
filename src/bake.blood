@@ -3,9 +3,8 @@ namespace drawslop
 
 /// A tile to be made. how: 0 one that is made in the old way, on the spot; 1 a paper of the app's own, 2 a paper from a picture, 3 a tip pixel for pixel, 4 a round one of a hardness, 5 any other tip, 6 and 7 the small ones, 8 and 11 small ones from a tip or paper that came with a brush, 10 the tile of print ink.
 /// at: the folder where its picture still has to be read.
-pub struct Batter { how: u64 = 0, w: Want = Want {}, q: Drawn = Drawn {}, raw: Vec<u8> = [], at: str = "", keep: str = "" }
-/// new: made just now, and to be kept; see kept_tiles.blood.
-pub struct Baked { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [], new: bool = false }
+pub struct Batter { how: u64 = 0, w: Want = Want {}, q: Drawn = Drawn {}, raw: Vec<u8> = [], at: str = "" }
+pub struct Baked { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
 
 /// Works a tile out. One whose picture can not be read is a plain round tip, or a paper of the app's own: left empty, its place would still hold
 /// the tile of the brush that had it before, and the stroke would be painted with that.
@@ -119,7 +118,6 @@ fn App.to_oven(mut a: App, all: Vec<Want>) needs { Host, std.sys.Fs, std.tasks.T
         if t.how == 0 { a.little_tile(w) } else { v.push(move t) }
     }
     if v.len() == 0 { return }
-    if !a.data.is_empty() { for t in mut v { t.keep = "${a.data}/Samples" } }
     a.arrive.oven += 1
     a.arrive.jobs.push(.Bake { v: move v })
 }
@@ -163,7 +161,7 @@ fn App.ink_step(mut a: App) needs { Host } {
         if a.ink_asked { return }
         a.ink_asked = true
         a.arrive.oven += 1
-        a.arrive.jobs.push(.Bake { v: [Batter { how: 10, w: Want { kind: 1, slot: INK_SLOT.to_u64() }, keep: if a.data.is_empty() { "" } else { "${a.data}/Samples" } }] })
+        a.arrive.jobs.push(.Bake { v: [Batter { how: 10, w: Want { kind: 1, slot: INK_SLOT.to_u64() } }] })
         return
     }
     a.ink_there = true

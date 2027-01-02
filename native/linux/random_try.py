@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """random_try.py PROGRAM FOLDER SEED… : a robot works at random with the tools, colours, layers and panels; then the drawing is opened again. The app may not end by itself, and what was on
 the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
-seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part. BRUSHES=FILE.abr brings those in first and
+seed does the same again. STEPS: how many things it does in each, 30. BRUSHES=FILE.abr brings those in first and
 paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
 import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageFilter
@@ -164,18 +164,6 @@ def script(seed, steps):
     def any_key(): key(R.choice([27, 46, 13, 9, 32, 37, 38, 39, 40, 8]) if R.random() < .3 else R.randint(65, 90), R.choice([0, 0, 8, 8, 24, 16]))
     def shut(): p(f'99 0 0 0 0 0 0 {ROBOT + 7}\nwait 100') # all panels away
     if os.environ.get('ALL'): does = [(any_button, 35), (selected, 30), (alive, 8), (sentence, 5), (photo, 2), (corners, 6), (scene, 22), (backup, 2), (any_key, 6), (paint, 30), (fill, 3), (erase, 4), (select, 4), (travel, 3), (undo, 3), (shape, 4), (shut, 14), (lambda: drag(at(), at(), R.randint(3, 12), pen=False), 4)]
-    def smudge(): # with the brush it had, or with another one of any kind; several that lie over each other, or apart
-        if R.random() < .5: brush()
-        key(83); b = at(); near = R.random() < .5
-        for _ in range(R.randint(1, 5)):
-            a = (b[0] + R.uniform(-90, 90), b[1] + R.uniform(-90, 90)) if near else at(); b = at(); drag(a, b, R.randint(4, 40), bend=R.uniform(0, 90))
-        if R.random() < .6: key(66)
-    def cut(): # what is there, cut in pieces, some of it taken away or moved
-        key(69)
-        for _ in range(R.randint(1, 4)): drag(at(), at(), R.randint(3, 30), bend=R.uniform(0, 60))
-        if R.random() < .5: key(90, 8)
-        key(66)
-    if os.environ.get('SMUDGES'): does = [(smudge, 45), (paint, 18), (cut, 9), (select, 9), (travel, 8), (undo, 8), (layers, 6), (fill, 3), (shape, 3)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
@@ -202,8 +190,7 @@ def show(picture): # the whole page, with nothing over it
     shut = key(66) + key(75, 8) * 2 # the list of keys, open and shut: any other panel goes with it
     studio = tap(387, 26) + tap(661, 93) + tap(1253, 128) + shut # Brush Studio stays through that: its button in the list of brushes always opens it, the one on the right shuts it
     mirror = tap(1253, 174) + tap(968, 148) + shut # the line of a mirror is not kept with the drawing
-    rest = f'99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\n' # all layers back, when one was shown alone: that is not kept either
-    return key(27) * 3 + rest + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
+    return key(27) * 3 + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
 
 def smudges():
     """A coloured line, a smudge over it, a second smudge over the first but clear of the line. Then the line goes, and its colour with it, out of both: the second once kept it."""
