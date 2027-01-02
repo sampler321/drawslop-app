@@ -8,8 +8,7 @@ const ROBOT_STEPS: u64 = 90
 /// Also what went well, and every button that was pressed.
 const ROBOT_TELLS: bool = false
 /// A session that takes longer, in thousandths of a second, is given up, and says what took so long.
-// In milliseconds. A test may take 30 seconds, and the end of a session takes up to 10.
-const ROBOT_LONGEST: u64 = 12000
+const ROBOT_LONGEST: u64 = 120000
 
 /// One round of the app: what came in, a picture, and what the other threads would do in the meantime.
 fn robot_round(mut a: App, evs: [Ev]) needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {

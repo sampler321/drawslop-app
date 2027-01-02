@@ -23,5 +23,5 @@ static bool cells(Set&s,const DsFrame&f,const DsDraw*d,size_t a,size_t k,int t,f
   if(!real){float w[16]={1};w[3]=1;warp(g.m,f.m,w+4);id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);[e setScissorRect:rect(b)];[e setFragmentBytes:w length:64 atIndex:2];[e setFragmentTexture:s.back atIndex:0];quad(e,pWarp[0]);[e endEncoding];standIns(s,t,f.m,key,zoom(f.m)*.5f,b);s.mip[t].in(b);}
   else if(z.one){std::swap(s.back,s.ly[t]);s.mip[t]=true;}
   else{id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.back sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(b.x0,b.y0,0)sourceSize:MTLSizeMake(b.x1-b.x0,b.y1-b.y0,1)toTexture:s.ly[t] destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(b.x0,b.y0,0)];[o endEncoding];s.mip[t].in(b);}
-  if(real&&s.lost.empty())z.has[z.cells]=(int)(k-a);s.job=-1;z.cells++;any=true;turn=false;}
+  if(real)z.has[z.cells]=(int)(k-a);s.job=-1;z.cells++;any=true;turn=false;}
  return any;}
