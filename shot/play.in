@@ -1,0 +1,4 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1
+JOBS=4 python3 native/linux/layers_try.py target/linux/drawslop /tmp/lt > $T/try.txt.png 2>&1; echo "ended $?" >> $T/try.txt.png
+for a in pc tablet; do for b in now all whole; do cp /tmp/lt/$a-$b/log.txt $T/$a-$b.log.png; for n in paint smudge zoom close- close out; do cp /tmp/lt/$a-$b/$n.png $T/$a-$b-$n.png; done; done; done 2>/dev/null
+echo "wait 100"
