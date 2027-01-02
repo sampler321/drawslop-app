@@ -6,24 +6,27 @@
 static const float STEP_LEAST=45000;
 static Sim aheadSim;
 /// A stroke whose steps are under way: up to `at` they are done.
-struct Mixing{bool begun=false;/* what lies under it is in its canvas already */uint64_t key=0;Carried c;std::vector<Step>st;size_t at=0;uint32_t row=0;float sg=0;std::shared_ptr<Base>b;ID3D11ShaderResourceView*on=0;void drop(){SAFE(on);begun=false;key=0;c.reset();st.clear();at=0;b.reset();}};static Mixing mixNow;
+struct Mixing{bool begun=false;/* what lies under it is in its canvas already */uint64_t key=0;Carried c;std::vector<Step>st;size_t at=0;uint32_t row=0;uint64_t look=0;/* of its brush, which lies in that row */float sg=0;std::shared_ptr<Base>b;ID3D11ShaderResourceView*on=0;void drop(){SAFE(on);begun=false;key=0;c.reset();st.clear();at=0;b.reset();}};static Mixing mixNow;
+static uint64_t lookAt(uint32_t row){return row+8>shp.size()?0:hash(&shp[row],sizeof(DsShape)*6,gens(row))|1;}
+/// What smudges under draw `q` only borrowed (lend.h) is not what it is to pick up: that goes back first, or its paint would be wrong for good.
+static void lentUnder(const DsDraw*d,size_t q){if(lentTo.empty())return;for(size_t j=layerAt;j<q;j++)if(d[j].kind==7&&d[j].count&&!d[j].src){const uint64_t k=keyOf(d,j);auto i=std::find(lentTo.begin(),lentTo.end(),k);if(i!=lentTo.end()){lentTo.erase(i);carries.erase(k);}}}
 /// Sets out the steps of a stroke. False when there is nothing to carry, or (baseWait) when what lies under it is not painted yet.
 static ID3D11ShaderResourceView*groundFor(const DsDraw*d,size_t q,size_t z,const std::shared_ptr<Base>&b,const int*o,float&left);
 static std::shared_ptr<Base>groundNear(const DsDraw*d,size_t q,float sg,const int*o);
 /// beside_: it is worked out beside another, draw `q0`: see beside().
 static bool carryPlan(const DsDraw*d,size_t q,uint64_t key,Mixing&w,Sim&sim,bool beside_=false,size_t q0=0,float*left=0){
- const DsDraw&x=d[q];auto it=mixV.upper_bound(x.start);if(it==mixV.begin())return false;--it;if(it->first+it->second.size()<x.start+(size_t)x.count)return false;const DsVtx*v=it->second.data()+(x.start-it->first);std::vector<Step>st;steps(v,x.count,0,st,parts(x.row&RM));if(st.empty())return false;
+ lentUnder(d,q);const DsDraw&x=d[q];auto it=mixV.upper_bound(x.start);if(it==mixV.begin())return false;--it;if(it->first+it->second.size()<x.start+(size_t)x.count)return false;const DsVtx*v=it->second.data()+(x.start-it->first);std::vector<Step>st;steps(v,x.count,0,st,parts(x.row&RM));if(st.empty())return false;
  uint32_t row=x.row&RM;const DsShape&X=shp[row+4];auto c=std::make_shared<Carry>();float sg=X.c1[3];int N=(int)X.c1[2],o[4];for(;;){cellBox(x,sg,N,o);int W=4096/N;if((size_t)(o[2]-o[0])*(o[3]-o[1])<=CELLS&&o[2]-o[0]<=8192&&o[3]-o[1]<=8192&&(st.back().state/W+1)*N<=8192)break;if(N<=16)break;N/=2;sg/=2;c->f/=2;}
  if(o[2]-o[0]>8192)o[2]=o[0]+8192;if(o[3]-o[1]>8192)o[3]=o[1]+8192;
  std::shared_ptr<Base>b;if(beside_){b=groundNear(d,q0,sg,o);if(!b)return false;}else b=baseOf(d,q,sg,o,layerEnd);if(!b)return false;int n=st.back().state+1;c->N=N;c->cols=std::min(n,4096/N);if(!c->make(c->cols*N,std::min(8192,((n-1)/c->cols+1)*N))||!sim.prep(o[0],o[1],o[2]-o[0],o[3]-o[1])){scant=true;return false;}
- w.drop();w.key=key;w.c=c;w.st=std::move(st);w.row=row;w.sg=sg;w.b=b;c->way.assign(v,v+x.count);w.on=beside_?groundFor(d,layerAt+b->ids.size(),q,b,o,*left):met(*b,d,q);if(!w.on){w.drop();return false;}/* no memory: not worked out from nothing, that would be kept */w.on->AddRef();
+ w.drop();w.key=key;w.c=c;w.st=std::move(st);w.row=row;w.look=lookAt(row);w.sg=sg;w.b=b;c->way.assign(v,v+x.count);w.on=beside_?groundFor(d,layerAt+b->ids.size(),q,b,o,*left):met(*b,d,q);if(!w.on){w.drop();return false;}/* no memory: not worked out from nothing, that would be kept */w.on->AddRef();
  if(beside_){simulate(sim,*w.c,{},w.row,w.sg,w.on,b->x,b->y,true);w.begun=true;SAFE(w.on);}return true;}
 static void carryKeep(Mixing&w);
 /// The next `n` steps; true when those were the last, and what is carried is kept.
 static bool carrySteps(Mixing&w,Sim&sim,size_t n){size_t e=std::min(w.st.size(),w.at+std::min(n,w.st.size()));if(e>w.at)simulate(sim,*w.c,std::vector<Step>(w.st.begin()+w.at,w.st.begin()+e),w.row,w.sg,w.on,w.b->x,w.b->y,!w.at,w.begun),w.begun=true;/* one that comes beside it later is not to begin it anew: what it had done was lost, and its paint stayed as a blot */w.at=e;if(e<w.st.size())return false;carryKeep(w);return true;}
 /// It is worked out: kept, and what was not asked for the longest goes when that is too much.
 static void carryKeep(Mixing&w){size_t sum=w.c->bytes();for(auto&p:carries)sum+=p.second->bytes();while(sum>CARRY_MAX&&!carries.empty()){auto k=carries.begin();for(auto i=carries.begin();i!=carries.end();++i)if(i->second->used<k->second->used)k=i;if(k->second->used==stamp&&sum<CARRY_MAX*2)break;sum-=k->second->bytes();carries.erase(k);}
- w.c->used=stamp;carries[w.key]=w.c;}
+ w.c->used=stamp;carries[w.key]=w.c;lentTo.erase(std::remove(lentTo.begin(),lentTo.end(),w.key),lentTo.end());}
 /// Smudges that do not touch each other are worked out beside each other, a step of each at a time: none has to wait for what another laid, and the chip waits once for all of them instead of once for
 /// each. Each has a canvas of its own, and its steps come in the same order, so it comes out the same.
 static bool aside_=false; // one is looked for that can go beside the one in hand: nothing else may take that one's place meanwhile
@@ -42,12 +45,12 @@ static std::shared_ptr<Base>groundNear(const DsDraw*d,size_t q,float sg,const in
 /// How far around its box a smudge looks for paint.
 static float mixReach(const DsDraw&x){const DsShape&X=shp[(x.row&RM)+4];return 8+(X.c1[3]>0?X.c1[2]*.5f/X.c1[3]:0);}
 /// Looks for one more that can be worked out beside draw `q`, whose ground is there. False: there is none, or no room.
-static bool beside(const DsDraw*d,size_t q,float&left){static const bool off=getenv("DS_ONEMIX")!=0,late_=getenv("DS_LATEMIX")!=0;if(off||aside_||besides.size()>=7||(late_&&besides.empty()&&!mixNow.at)/* for tests: a companion comes when it is under way already */)return false;const Aside_ one_;
+static bool beside(const DsDraw*d,size_t q,float&left){static const bool off=true,late_=getenv("DS_LATEMIX")!=0;if(off||aside_||besides.size()>=7||(late_&&besides.empty()&&!mixNow.at)/* for tests: a companion comes when it is under way already */)return false;const Aside_ one_;
 #ifndef _WIN32
  if(roomStep)return false;
 #endif
  size_t cells=0;for(auto&o:besides)cells+=o->sim.cells;if(cells>CELLS)return false;std::vector<size_t>open(1,q);
- for(size_t z=q+1;z<layerEnd;z++){const DsDraw&x=d[z];if(!x.count||x.src)continue;if(x.kind==9||x.kind==10)break;if(x.kind!=7)continue;const uint64_t key=keyOf(d,z);if(carries.count(key))continue;bool apart=!(x.more&2);for(size_t y:open)apart=apart&&!touches(d[y],x,mixReach(x));/* what it stands on reaches that far around it */open.push_back(z);if(open.size()>64)break;if(!apart)continue;
+ for(size_t z=q+1;z<layerEnd;z++){const DsDraw&x=d[z];if(!x.count)continue;if(x.kind==9||x.kind==10)break;if(x.kind!=7)continue;if(x.src){open.push_back(z);continue;}const uint64_t key=keyOf(d,z);if(carries.count(key))continue;bool apart=!(x.more&2);for(size_t y:open)apart=apart&&!touches(d[y],x,mixReach(x));/* what it stands on reaches that far around it */open.push_back(z);if(open.size()>64)break;if(!apart)continue;
   bool has=false;for(auto&o:besides)has|=o->w.key==key;if(has)continue;std::unique_ptr<Beside>n(new Beside);if(!carryPlan(d,z,key,n->w,n->sim,true,q,&left))continue;besides.push_back(std::move(n));return true;}
  return besideLayer(d,left);}
 /// `n` steps of each of them, the first step of all, then the second of all. Those that are done are kept.
@@ -59,15 +62,15 @@ static void stepsOfAll(size_t n){std::vector<std::pair<Mixing*,Sim*>>v;v.push_ba
   C->together=false;if(!any)break;C->between();}
  ID3D11UnorderedAccessView*nu[6]={};C->CSSetUnorderedAccessViews(0,6,nu,0);C->CSSetShaderResources(0,7,nul);
  for(auto&o:v)if(o.first->at>=o.first->st.size())carryKeep(*o.first);for(size_t i=0;i<besides.size();)if(besides[i]->w.at>=besides[i]->w.st.size())besides.erase(besides.begin()+(long)i);else i++;}
-/// One of them is asked for itself now: it takes the first place, and goes on where it is.
-static bool comesFirst(uint64_t key){if(mixNow.key==key)return true;for(auto&o:besides)if(o->w.key==key){std::swap(mixNow,o->w);aheadSim.swap(o->sim);if(!o->w.key)o->w.st.clear();return true;}return false;}
+/// One of them is asked for itself now: it takes the first place, and goes on where it is. row: where its brush lies by now, for with each stroke that comes or goes under it the rows move.
+static bool comesFirst(uint64_t key,uint32_t row){bool is=mixNow.key==key;if(!is)for(auto&o:besides)if(o->w.key==key){std::swap(mixNow,o->w);aheadSim.swap(o->sim);if(!o->w.key)o->w.st.clear();is=true;break;}if(is)mixNow.row=row;return is;}
 /// What draw `q` carries, now: what is left of it when it was begun, else all of it.
 static Carried carryOf(const DsDraw*d,size_t q){uint64_t key=keyOf(d,q);auto h=carries.find(key);if(h!=carries.end()){h->second->used=stamp;return h->second;}
- float*was=baseLeft;baseLeft=nullptr;Carried c;if(comesFirst(key)){carrySteps(mixNow,aheadSim,~(size_t)0>>1);c=mixNow.c;mixNow.drop();}else{Mixing w;if(carryPlan(d,q,key,w,scratch)){carrySteps(w,scratch,~(size_t)0>>1);c=w.c;}w.drop();}baseLeft=was;return c;}
+ float*was=baseLeft;baseLeft=nullptr;Carried c;if(comesFirst(key,d[q].row&RM)){carrySteps(mixNow,aheadSim,~(size_t)0>>1);c=mixNow.c;mixNow.drop();}else{Mixing w;if(carryPlan(d,q,key,w,scratch)){carrySteps(w,scratch,~(size_t)0>>1);c=w.c;}w.drop();}baseLeft=was;return c;}
 /// Goes on with what draw `q` carries for about `left` pixels, taken off it. True once it is known, or can't be.
 static bool carryAhead(const DsDraw*d,size_t q,float&left){if(!d[q].count||!vbS)return true;uint64_t key=keyOf(d,q);auto h=carries.find(key);if(h!=carries.end()){h->second->used=stamp;return true;}if(aside_){baseWait=true;return false;}if(left<=0)return false;
- if(!comesFirst(key)){float*was=baseLeft;baseLeft=&left;baseWait=false;bool ok=carryPlan(d,q,key,mixNow,aheadSim);baseLeft=was;if(!ok)return !baseWait;}
- for(auto i=besides.begin();i!=besides.end();)if(!(*i)->w.key||(size_t)(*i)->w.row+8>shp.size()/* of a drawing that is closed */)i=besides.erase(i);else ++i;while(left>0&&beside(d,q,left)){}
+ if(!comesFirst(key,d[q].row&RM)){float*was=baseLeft;baseLeft=&left;baseWait=false;bool ok=carryPlan(d,q,key,mixNow,aheadSim);baseLeft=was;if(!ok)return !baseWait;}
+ for(auto i=besides.begin();i!=besides.end();)if(!(*i)->w.key||lookAt((*i)->w.row)!=(*i)->w.look/* its brush is not there any more: the drawing was closed, or a stroke came or went under it */)i=besides.erase(i);else ++i;while(left>0&&beside(d,q,left)){}
  // The waiting is shared, the work is not.
  float per=std::max(STEP_LEAST,(float)mixNow.c->N*mixNow.c->N);for(auto&o:besides)per+=std::max(STEP_LEAST*.5f,(float)o->w.c->N*o->w.c->N);size_t n=std::max<size_t>(1,(size_t)(std::max(left,0.f)/per));n=std::min(n,mixNow.st.size()-mixNow.at);left-=n*per;
  if(besides.empty()){if(!carrySteps(mixNow,aheadSim,n))return false;}else{stepsOfAll(n);if(mixNow.at<mixNow.st.size())return false;}mixNow.drop();return true;}
