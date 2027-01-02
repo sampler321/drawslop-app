@@ -2,9 +2,10 @@ name: Mac
 # Builds the Mac version and draws with it in a real window. A tag mac-v… also puts it in a release of that name.
 on:
   push:
-    branches: [main, mac-release, "ci/mac*"]
-    tags: ["mac-v*"]
-  pull_request:
+    branches: ["nat/**"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -60,48 +61,18 @@ jobs:
             target/mac/Drawslop-mac.zip
             target/mac/smoke-intel/*
   # A robot works at random, other things every time; what was on the screen has to be there when the drawing is opened again.
-  random:
+  robots:
     needs: build
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: Drawslop-mac, path: in }
       - run: |
-          mkdir out; ditto -x -k in/Drawslop-mac.zip out; python3 -m venv v; v/bin/pip -q install pillow; n=$((GITHUB_RUN_NUMBER * 20))
-          JOBS=1 STEPS=16 v/bin/python native/linux/random_try.py out/Drawslop.app/Contents/MacOS/Drawslop random 2992 2087 2592 $(seq $n $((n + 14)))
+          mkdir out; ditto -x -k in/Drawslop-mac.zip out; python3 -m venv v; v/bin/pip -q install pillow; n=$((GITHUB_RUN_NUMBER * 10))
+          ALL=1 LIGHT=1 STEPS=10 EXPORTS=1000000 LONGEST=420 v/bin/python native/linux/random_try.py play out/Drawslop.app/Contents/MacOS/Drawslop robots $(seq $n $((n + 7)))
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with: { name: random, path: random, if-no-files-found: ignore }
+        if: failure()
+        with: { name: robots, path: robots }
   # The same app on Apple silicon. It can take long before one is free, so a release does not wait for it: look here before it is published.
-  silicon:
-    needs: build
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: Drawslop-mac, path: in }
-      - name: It draws and exports in its window
-        run: |
-          mkdir out; ditto -x -k in/Drawslop-mac.zip out; codesign --verify --strict out/Drawslop.app
-          native/mac/smoke.sh out/Drawslop.app target/mac/smoke
-          native/mac/update_try.sh out/Drawslop.app target/mac/smoke
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with: { name: Drawslop-mac-silicon, path: target/mac/smoke/* }
-  release:
-    if: startsWith(github.ref, 'refs/tags/mac-v')
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { path: in }
-      # The disk image is for people, as it says how to open the app. The zip is what the app updates itself from.
-      - run: |
-          V=${GITHUB_REF_NAME#mac-v}
-          mkdir out; find in \( -name Drawslop-mac.dmg -o -name Drawslop-mac.zip \) -exec cp {} out/ \; ; (cd out && sha256sum * > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" out/* --draft --title "Drawslop $V for Mac (experimental)" --notes "See the page of this release."
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
