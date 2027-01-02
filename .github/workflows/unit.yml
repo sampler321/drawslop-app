@@ -1,0 +1,34 @@
+name: Unit
+on:
+  push:
+    branches: ["unit/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Blood
+        run: |
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
+          echo "2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468  /tmp/blood.tgz" | sha256sum -c
+          mkdir -p /tmp/blood && tar xzf /tmp/blood.tgz -C /tmp/blood
+      - name: Tests
+        run: |
+          set +e; ls -S src/*_tests.blood | awk 'NR%3+1==${{ matrix.n }}' > part
+          /tmp/blood/blood test --timeout=120 $(cat part) > log 2>&1 || /tmp/blood/blood test -h | head -60
+          grep -v " unprepared$\|) native$\|pass cases" log | cut -c1-900 | sed 's/^/@@ /' | head -150; grep -q "^ok " log
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo apt-get update > /dev/null; sudo apt-get install -y unifdef > /dev/null; sh native/hosts_check.sh 2>&1 | sed 's/^/@@ /'
