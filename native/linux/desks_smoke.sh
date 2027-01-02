@@ -21,8 +21,9 @@ try() { N="$1-$2x$3-$4"; T="$W/$N"; mkdir -p "$T/drawslop"; mkdir -m 700 "$T/run
   kill -0 $A 2>/dev/null || fail "the desktop cut it off"
   s=$(grep -o 'ready [0-9]*x[0-9]*' "$T/log.txt" | head -1); w=${s#ready }; h=${w#*x}; w=${w%x*}
   [ "$w" -le $2 ] && [ "$h" -le $3 ] || fail "a window of $w by $h dots on a screen of $2 by $3"
-  # The least it may be has to fit as well, or it can not be made any smaller.
-  m=$(grep -o 'set_min_size([0-9]*, [0-9]*)' "$T/log.txt" | tail -1 | tr -dc '0-9 '); awk -v m="$m" -v w=$2 -v h=$3 -v k=$4 'BEGIN{split(m,q," ");exit !(q[1]>0&&q[1]*k<=w+k&&q[2]*k<=h+k)}' || fail "the least size is $m points, on $2 by $3 dots at $4"
+  # The least it may be has to fit as well, or it can not be made any smaller: in the room the desktop says there is, or else in the screen that was asked for (the newest KWin takes its size another way).
+  m=$(grep -o 'set_min_size([0-9]*, [0-9]*)' "$T/log.txt" | tail -1 | tr -dc '0-9 '); r=$(grep -o 'configure_bounds([0-9]*, [0-9]*)' "$T/log.txt" | tail -1 | tr -dc '0-9 ')
+  awk -v m="$m" -v r="$r" -v w=$2 -v h=$3 -v k=$4 'BEGIN{split(m,q," ");if(split(r,b," ")==2&&b[1]>0&&b[2]>0)exit !(q[1]>0&&q[1]<=b[1]+1&&q[2]<=b[2]+1);exit !(q[1]>0&&q[1]*k<=w+k&&q[2]*k<=h+k)}' || fail "the least size is $m points, on $2 by $3 dots at $4"
   if grep -q 'zxdg_decoration_manager_v1' "$T/log.txt"; then grep -q 'toplevel_decoration_v1.*set_mode(2)' "$T/log.txt" || fail "no bar above the window"; b=", with a bar"; else b=", no bar on this desktop"; fi
   kill $A; n=0; while kill -0 $A 2>/dev/null; do n=$((n+1)); [ $n -lt 40 ] || fail "it does not close"; sleep .5; done
   [ ! -f "$T/drawslop/crashes.txt" ] || fail "it calls that a crash"; kill $X 2>/dev/null || true; echo "$N: ${w}x$h$b"; }
