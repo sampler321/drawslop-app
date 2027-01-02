@@ -13,6 +13,8 @@ fn wash_frame(mut a: App, n: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tas
     a.now += 16.0
     a.stamp += 1
     a.fill_bare()
+    // Now and then any of it is more than one picture has time for, however small.
+    if rand01(a.stamp * 5 + n) < 0.15 { a.wet_slow = true }
     a.sync_water()
     while a.ponds.len() > 0 && rand01(n * 13 + a.stamp * 7) < 0.7 {
         let o = a.ponds.remove(if rand01(n + a.stamp) < 0.5 { 0 } else { a.ponds.len() - 1 }) ?? Pond {}
@@ -186,7 +188,14 @@ fn water_robot(from: u64, to: u64) -> str needs { Host, std.sys.Fs, std.tasks.Ta
                 16 => if any && count_all(a) < 40 { a.duplicate_sel() }
                 17 => if any { a.order_sel(q < 0.5) }
                 18 => if q < 0.5 { a.cur = (q * 1.999 * a.doc.layers.len().to_f32()).to_u64() % a.doc.layers.len() } else { if a.doc.layers.len() < 4 && count_all(a) < 40 { if q < 0.75 { a.new_layer("L$n") } else { a.copy_layer(a.cur) } } }
-                19 => {
+                19 => if q < 0.5 {
+                    // Cut in two in the middle.
+                    let v = a.doc.layers[a.cur].items.clone()
+                    if v.len() > 0 && count_all(a) < 40 {
+                        let e = a.pool[v[(rand01(n * 19) * 0.999 * v.len().to_f32()).to_u64()]].sh.paths[0].clone()
+                        if e.a.len() > 2 { cut_tap(mut a, e.a[e.a.len() / 2].p) }
+                    }
+                } else {
                     let v = a.doc.layers[a.cur].visible
                     a.doc.layers[a.cur].visible = false
                     a.touch()

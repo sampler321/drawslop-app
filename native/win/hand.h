@@ -22,7 +22,7 @@ static void handLay(ID3D11ShaderResourceView*v,const float*was,const float*now,I
 static void handClean(int t){ls[t].ok=false;items[t].clear();wideGone(t);if(job.t==t)job.t=-1;}
 static void handFree(int t){handClean(t);handHas[t]=false;SAFE(lyV[t]);SAFE(lyT[t]);}
 /// Whether what layer `t` shows is still being mended behind it, see win/part.h: then it is not what its strokes are now.
-static bool mending(int t){return mini.t==t||owing(t);}
+static bool mending(int t){return mini.t==t||owing(t)||spots[t].waits;}
 /// What these draws are, whatever water is in them.
 static uint64_t dryOf(const DsDraw*d,UINT a,UINT b){uint64_t k=1469598103934665603ull;for(UINT q=a;q<b;q++){const DsDraw&x=d[q];if(isWet(x)){const uint32_t w[4]={x.kind,x.ver,x.count,x.start};k=hash(w,16,hash(&x.x0,16,k));}else{const uint64_t i=x.kind==7?rubOf(d,q):itemOf(d,q).id;k=hash(&i,8,k);}}return k|1;}
 static double handAt=-1e9; // when what is in the hand moved last

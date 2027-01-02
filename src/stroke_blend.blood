@@ -319,6 +319,11 @@ fn App.mix_by_layer(mut a: App) needs { Host, std.tasks.Tasks } {
     }
     a.doc.layers[a.cur].blend = m
     a.soil(a.cur)
+    // What was selected stays so; the strokes that changed are others now, and the old ones are on no layer any more.
+    for z in 0..was.len() { for k in 0..ids.len() { if was[z] == ids[k] && k < now.len() {
+        was[z] = now[k]
+        break
+    } } }
     a.sel = move was
     a.nav_new = true
     a.say("Layer: ${blend_name(m)}")

@@ -465,6 +465,7 @@ API void ds_leave(void){} // only a tablet with a back button has that
 #endif
 #ifndef _WIN32
 static bool exporting; // see ds_exporting()
+static int roomStep=0; // how tight memory is: 1 under 500 MB, 2 under 300, see android/tight.h
 API uint32_t ds_left(void);
 /// As carryMax() of the iPad: it goes with the room there is, and an export, which goes over the same smudges again and again, may keep more when that is little.
 static size_t carryMax(){const size_t most=(size_t)512<<20,l=ds_left();return !l?most:exporting&&l>350?(size_t)320<<20:std::clamp<size_t>(l<<18,(size_t)144<<20,exporting?(size_t)320<<20:most);}
@@ -819,6 +820,9 @@ static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){aut
 static bool mixSpot(const D3D11_RECT&r){if(paintAll||(oldWay&1&&SOFT)||!msT||!msR||!dsV||!ex.liveV)return false;liveNew.n++;liveNew.r=r.right>r.left&&r.bottom>r.top?r:D3D11_RECT{};return true;}
 /// What kept it busy, for the log: how often a layer had to be painted anew, was begun, and was done; and what the last one that was not done waits for.
 static struct Busy{int n=0,anew=0,begun=0,done=0,owe=0;UINT at=0,of=0,kind=0;char why=' ';}busy;
+/// Water on top of a layer is painted apart from it. A smudge under the pen takes up what the layer shows, and only that lies under it: as long as there is one the water belongs to the layer,
+/// or all of it was gone from the page until the pen was lifted. [c,b): what is painted apart. Returns where that begins then.
+static UINT underSmudge(const DsDraw*d,UINT c,UINT b){bool rubs=false;for(UINT q=c;q<b&&!rubs;q++)rubs=d[q].kind==7&&d[q].src==1;if(rubs)while(c<b&&d[c].src==2)c++;return c;}
 static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force){const float BUDGET=opening&&!inNav&&liveV.empty()?share*4:mayDo(d,nd);/* a drawing that is being opened may take more of each frame, as on the iPad */if(!canPaint())return 0;auto finish=[](ID3D11Texture2D*t,auto...more){if(t&&msT)::finish(t,more...);}; // for one of them there may have been no memory
  if(FAILED(D->GetDeviceRemovedReason()))return 0; // the card is gone: no texture can be made, and what is asked of one that is not there ends the app
  ID3D11ShaderResourceView*nul[8]={};C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->RSSetState(rs);ID3D11SamplerState*ss[2]={sW,sC};C->PSSetSamplers(0,2,ss);viewport(tw,th);cbuf(cbF,f,false);ID3D11Buffer*cb[2]={cbF,cbC};C->VSSetConstantBuffers(0,2,cb);C->PSSetConstantBuffers(0,2,cb);C->OMSetDepthStencilState(dOff,0);C->PSSetShaderResources(0,8,nul);
@@ -832,7 +836,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
  if(toFile){for(size_t i=0;i<nl;i++)if(l[i].visible)layerTex(l[i].tex%MAXL);if(scant)return 0;} // not all of it can be there: see ds_export
  // A layer that was half painted and is gone now, with another drawing for one, must not keep the others waiting.
  if(job.t>=0){bool there=false;for(size_t i=0;i<nl;i++)there|=l[i].visible&&(int)(l[i].tex%MAXL)==job.t;if(!there)job.t=-1;}
- for(size_t i=0;i<nl;i++){int t=l[i].tex%MAXL;if(!l[i].visible){/* hidden: its picture is as good when it is shown again, as on the iPad */if(inNav||force||l[i].dirty)ls[t].ok=false;if(l[i].dirty&&!inNav)items[t].clear();if(!inNav)miniGoes(f,d,0,0,t,false,true,left,changed);continue;}if(layerTex(t))ls[t].ok=false;UINT a=l[i].first,b=(UINT)std::min<size_t>(a+l[i].count,nd),c=b;while(c>a&&(inNav?d[c-1].src==1:d[c-1].src!=0))c--;if(toCome)b=c=(UINT)beforeGround(d,a,c,nd);UINT n=c-a;LState&z=ls[t];const bool put_=t==lifted&&n>had[t];if(!inNav)had[t]=n;layerAt=a;layerEnd=toCome?(UINT)nd:c;
+ for(size_t i=0;i<nl;i++){int t=l[i].tex%MAXL;if(!l[i].visible){/* hidden: its picture is as good when it is shown again, as on the iPad */if(inNav||force||l[i].dirty)ls[t].ok=false;if(l[i].dirty&&!inNav)items[t].clear();if(!inNav)miniGoes(f,d,0,0,t,false,true,left,changed);continue;}if(layerTex(t))ls[t].ok=false;UINT a=l[i].first,b=(UINT)std::min<size_t>(a+l[i].count,nd),c=b;while(c>a&&(inNav?d[c-1].src==1:d[c-1].src!=0))c--;if(!inNav&&!toCome)c=underSmudge(d,c,b);if(toCome)b=c=(UINT)beforeGround(d,a,c,nd);UINT n=c-a;LState&z=ls[t];const bool put_=t==lifted&&n>had[t];if(!inNav)had[t]=n;layerAt=a;layerEnd=toCome?(UINT)nd:c;
   if(hand.on)HandIn::at(t);
   if(!lyV[t]&&!inNav){widesGone();SAFE(lyT[t]);layerTex(t);} // what is shown now goes before what was put aside
   if(l[i].dirty&&!inNav)lendBack();
@@ -840,6 +844,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   const bool late_=!inNav&&late[t]&&job.t!=t;if(late_)late[t]=false;const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty||(!inNav&&stillNow(t))||(late_&&z.ok&&!memcmp(z.m,f->m,24));
   const bool back=!force&&!inNav&&seenBefore(f,d,a,c,t,dirty_,left,changed);
   bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&!inNav&&!force&&!toFile&&jobGoes(f,d,a,c,t))late[t]=true;/* looked at again when it is done */else if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav){items[t].clear();spotGone(t);busy.anew++;}z.ok=false;same=false;if(job.t==t)job.t=-1;}
+  if(!same&&!inNav&&spots[t].waits){spots[t].waits=false;z.ok=false;} // the view moved on meanwhile: what it shows is not what its draws are
   if(!same&&!force&&!inNav&&!toFile&&!toCome&&!moving&&shifted(f,d,a,c,t))same=changed=true;
   const bool unknown=!force&&(!same||n>z.n)&&unknownMix(d,same?a+z.n:a,c);
   // A piece that goes on where the last one ended.

@@ -20,6 +20,9 @@ static size_t widesMost(){
 #else
  const size_t most=320u<<20;
 #endif
+#ifndef _WIN32
+ if(roomStep>1)return 0;
+#endif
  return most/((size_t)tw*th*16/3+1);}
 /// The view moves all the time: what takes longer than a frame would be begun anew in every one, and thrown away.
 static bool movingOn(const float*m){static float was[6];static uint32_t at;static bool any=false,on=false;if(!any||memcmp(was,m,24)){on=any;any=true;memcpy(was,m,24);at=nowms();}else if(on&&nowms()-at>=80)on=false;return on;}

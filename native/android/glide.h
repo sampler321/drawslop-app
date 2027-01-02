@@ -31,7 +31,7 @@ static bool glideTake(const DsLayer*l,size_t nl){if(near_.ok&&near_.key==glide.k
  else{viewport(tw,th);C->PSSetShaderResources(0,1,&acV[accI]);C->OMSetDepthStencilState(dOff,0);C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);quad(psld,s.r);wholeUnder(&lf,l,nl,s.r);C->OMSetRenderTargets(0,0,0);} // with what lay where a layer had no paint yet
  ex.stackK=0;memcpy(s.m,lf.m,24);s.key=glide.key;s.ok=s.due=true;return true;}
 /// Once a frame, before scene(). 0: that paints this one, as always. 1: only the stills are shown. 2: they are, and it paints behind them.
-static int glideStep(const DsFrame*f,const DsLayer*l,size_t nl,bool can){can=can&&psst&&whole.still&&!opening&&heldV.empty()&&canPaint()&&f->art[2]>0&&f->art[3]>0&&f->bg[3]<=1.5f;/* without paper: its squares keep their size */for(size_t i=0;i<nl&&can;i++)can=!l[i].part;
+static int glideStep(const DsFrame*f,const DsLayer*l,size_t nl,bool can){can=can&&psst&&roomStep<2&&whole.still&&!opening&&heldV.empty()&&canPaint()&&f->art[2]>0&&f->art[3]>0&&f->bg[3]<=1.5f;/* without paper: its squares keep their size */for(size_t i=0;i<nl&&can;i++)can=!l[i].part;
  const uint64_t key=can?hash(f->bg,32,whole.now)|1:0;if(!can||key!=glide.key){glide.on=false;glide.key=key;glide.good=false;near_.ok=far_.ok=false;return 0;}
  if(glide.on&&(lf.w!=f->w||lf.h!=f->h))glide.on=false; // turned while fingers move the page: the stills have the size it had
  const bool moved=memcmp(lf.m,f->m,24)!=0;if(moved)glide.at=nowms();
