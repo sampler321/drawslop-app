@@ -3,11 +3,11 @@
 namespace drawslop
 
 /// A font file, and where its parts are. em: how many units its square has. wide: how many letters have a width of their own. map: the list that says which
-/// picture a letter has, and how that list is made. up, down: how high and how deep it goes. cff: for the other kind of curves. gsub, gposes, gdef: the lists for letters that join, see shaping.blood. more: fonts that lend letters to this one, see lent.blood.
+/// picture a letter has, and how that list is made. up, down: how high and how deep it goes. cff: for the other kind of curves. gsub, gposes, gdef: the lists for letters that join, see shaping.blood. more: fonts that lend letters to this one, more_of: which those are, see lent.blood.
 pub struct Font {
     b: Vec<u8> = [], em: f32 = 1000.0, count: u64 = 0, glyf: u64 = 0, loca: u64 = 0, long: bool = false, hmtx: u64 = 0, wide: u64 = 0
     map: u64 = 0, map_kind: u64 = 0, sign: bool = false, up: f32 = 0.8, down: f32 = 0.2, gap: f32 = 0.0, kern: u64 = 0, gpos: Vec<u64> = [], cff: Option<Cff> = .None
-    gsub: u64 = 0, gposes: u64 = 0, gdef: u64 = 0, more: Vec<Font> = [], hvar: u64 = 0, hmix: Vec<Vec<f32>> = []
+    gsub: u64 = 0, gposes: u64 = 0, gdef: u64 = 0, more: Vec<Font> = [], more_of: Vec<str> = [], hvar: u64 = 0, hmix: Vec<Vec<f32>> = []
 }
 /// A list of pieces in such a file: how many, where the numbers that say where each begins are, how long those are, and where the pieces begin.
 @derive(Copy)
