@@ -1,0 +1,2 @@
+export DS_SOFT=1 DS_AHEAD=1
+echo "wait 100"; echo "stat opened"; i=0; while [ $i -lt 260 ]; do echo "10 1 7 0 $((800+i)) 700 0"; echo "wait 120"; i=$((i+1)); done; echo "stat near"; echo "14 1 7 0 0 0 0"; echo "wait 60000"; echo "stat away"; snap 00
