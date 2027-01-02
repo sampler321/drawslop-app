@@ -118,7 +118,7 @@ pub fn when_words(at: i64, now: i64, zone: i64) -> str {
 }
 
 // ---- Pointer and keys: nothing here may reach the canvas behind it
-pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
+pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let p = pt(e.x, e.y)
     let mine = e.dev == a.own_dev && e.id == a.own_id
     match e.kind {
@@ -171,11 +171,10 @@ pub fn App.home_event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs } {
             } else { if a.gallery_back() {} else { if a.home.bin || !a.home.old.is_empty() { a.show_bin(false) } else { a.leave_home() } } } } }
         } else { if a.backup.sheet == 0 { a.gallery_key(e) } }
         13 => return a.type_form(e.key)
-        8 => {
-            a.w = e.x
-            a.h = e.y
-            a.fit_view()
-        }
+        // Turned, or back from the background: the drawing behind the gallery stays zoomed in where it was.
+        8 => a.resized(e.x, e.y)
+        // A mouse or a hovering pen that is gone lights up no card.
+        14 => a.hover = false
         9 => a.quit = true
         12 => a.autosave()
         _ => {}
@@ -412,7 +411,7 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
     }
     if n == 0 {
         a.text_mid(2, a.w * 0.5, a.h * 0.42, if !a.home.old.is_empty() { "No earlier versions yet" } else { if bin { "Nothing here" } else { "No drawings yet" } }, t.ink)
-        a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, if !a.home.old.is_empty() { "They come by themselves while you work on it." } else { if bin { "Deleted drawings stay here for 30 days." } else { "Tap New drawing to begin." } }, t.dim)
+        a.text_mid(0, a.w * 0.5, a.h * 0.42 + 32.0 * d, if !a.home.old.is_empty() { "They come by themselves while you work on it." } else { if bin { "Deleted drawings stay here for 30 days." } else { "Tap New to begin." } }, t.dim)
         return
     }
     let all = ((n + nt + c - 1) / c).to_f32() * ch + 40.0 * d

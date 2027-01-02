@@ -82,10 +82,54 @@ fn robot_drag(mut a: App, dev: u32, from: P, to: P, far: u64) needs { Host, Depo
     if dev < 2 { robot_round(mut a, [Ev { kind: 10, dev: dev, id: 7, x: from.x, y: from.y }]) }
     robot_round(mut a, [Ev { kind: 1, dev: dev, id: 7, x: from.x, y: from.y, p: 0.4 }])
     for k in 1..=far {
+        // A key in the middle of it: another tool, a new layer, undo, whatever.
+        if far > 3 && k == far / 2 && rand01((from.x * 31.0 + to.y * 7.0).to_u64()) < 0.25 {
+            let key: [(u32, u32); 14] = [(90, 8), (90, 24), (78, 24), (69, 0), (66, 0), (86, 0), (87, 0), (65, 0), (46, 0), (27, 0), (68, 8), (71, 8), (77, 0), (13, 0)]
+            let q = key[(rand01((from.y * 13.0 + to.x * 3.0).to_u64()) * 13.99).to_u64()]
+            robot_round(mut a, [Ev { kind: 5, key: q.0, flags: q.1 }, Ev { kind: 6, key: q.0, flags: q.1 }])
+        }
         let p = from.mix(to, k.to_f32() / far.to_f32())
         robot_round(mut a, [Ev { kind: 2, dev: dev, id: 7, x: p.x, y: p.y, p: 0.3 + 0.4 * rand01(k) }])
     }
     robot_round(mut a, [Ev { kind: 3, dev: dev, id: 7, x: to.x, y: to.y }])
+}
+/// What a brush of Procreate says about itself.
+const ROBOT_BRUSH: [str; 97] = ["alphaThreshold", "alphaThresholdAmount", "blendMode", "bristle", "burntEdgesAmount", "burntEdgesBlendMode", "burntEdgesBlendModeExtended", "dynamicsBlur", "dynamicsFalloff", "dynamicsGlazeFlow", "dynamicsGlazeType", "dynamicsGlazedFlow", "dynamicsJitterDarkness", "dynamicsJitterHue", "dynamicsJitterLightness", "dynamicsJitterOpacity", "dynamicsJitterSaturation", "dynamicsJitterSize", "dynamicsJitterStrokeDarkness", "dynamicsJitterStrokeHue", "dynamicsJitterStrokeLightness", "dynamicsJitterStrokeSaturation", "dynamicsLoad", "dynamicsMix", "dynamicsPressureBleed", "dynamicsPressureOpacity", "dynamicsPressureOpacityCurve", "dynamicsPressureOverall", "dynamicsPressureShapeRoundnessMinimum", "dynamicsPressureSize", "dynamicsPressureSizeCurve", "dynamicsPressureSmoothing", "dynamicsRenderType", "dynamicsSmudgeAccumulation", "dynamicsSpeedOpacity", "dynamicsSpeedSize", "dynamicsTiltGradation", "dynamicsTiltOpacity", "dynamicsTiltShapeRoundnessMinimum", "dynamicsTiltSize", "dynamicsWetAccumulation", "dynamicsWetnessJitter", "extendedBlend", "extendedDualBlend", "grainDepth", "grainDepthJitter", "grainOrientation", "jitterSecondary", "jitterShapeRoundness", "jitterShapeRoundnessX", "jitterStrokeSecondary", "maxOpacity", "maxSize", "metallicAmount", "paintOpacity", "paintSize", "pencilTaperEndLength", "pencilTaperOpacity", "pencilTaperSize", "pencilTaperStartLength", "plotFFTSmoothingAmount", "plotJitter", "plotJitterLongitudinal", "plotMovingAverageStabilization", "plotSmoothing", "plotSpacing", "plotSpacingJitter", "renderingMaxTransfer", "renderingModulatedTransfer", "renderingRecursiveMixing", "roughnessAmount", "shapeAngle", "shapeAzimuth", "shapeCount", "shapeCountJitter", "shapeFlipXJitter", "shapeFlipYJitter", "shapeInverted", "shapeOrientation", "shapeRandomise", "shapeRoll", "shapeRotation", "shapeRoundness", "shapeScatter", "taperEndLength", "taperOpacity", "taperSize", "taperStartLength", "textureApplication", "textureBrightness", "textureContrast", "textureInverted", "textureMovement", "textureOrientation", "textureScale", "textureZoom", "wetEdgesAmount"]
+/// A set of Procreate brushes with any settings, now and then a broken file, comes in, and the last of them is painted with.
+fn robot_brushes(mut a: App, mut n: u64) needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let all: Vec<Zipped> = []
+    let ids: Vec<Pv> = []
+    for i in 0..1 + lot_of(mut n, 3) {
+        let v: Vec<(str, Pv)> = []
+        for k in ROBOT_BRUSH { if lot(mut n) < 0.3 {
+            let r = lot(mut n)
+            let q = lot(mut n).to_f64()
+            v.push((k.clone(), if r < 0.6 { .Num { n: q } } else { if r < 0.8 { .Num { n: q * 8.0 - 3.0 } } else { if r < 0.9 { .Yes { on: q > 0.5 } } else { if r < 0.97 { .Int { n: lot_of(mut n, 30) } } else { .Num { n: q * 1.0e9 } } } } }))
+        } }
+        for q in pro_parts("B$i/", "Brush $i", v) { all.push(q.clone()) }
+        if lot(mut n) < 0.5 { all.push(Zipped { name: "B$i/Grain.png", d: half_png() }) }
+        ids.push(.Text { s: "B$i" })
+    }
+    all.push(Zipped { name: "brushset.plist", d: binary_plist(.Dict { v: [("name", .Text { s: "Robot ${lot_of(mut n, 4)}" }), ("brushes", .List { v: move ids })] }) })
+    let b = zip_of(all)
+    if lot(mut n) < 0.25 {
+        for _ in 0..1 + lot_of(mut n, 12) { b[lot_of(mut n, b.len())] = lot_of(mut n, 256).to_u8() }
+        if lot(mut n) < 0.4 { b.truncate(lot_of(mut n, b.len())) }
+    }
+    let p = "${a.data}/in.brushset"
+    let _ = try std.sys.Fs.write_atomic(p, b)
+    a.scribe.there = lot(mut n) < 0.7
+    a.load_brush_file(p, 0)
+    for _ in 0..30u64 { robot_round(mut a, []) }
+    a.scribe.there = false
+    if a.presets.len() == 0 { return }
+    let i = a.presets.len() - 1
+    a.tool = .Brush
+    a.brush = a.presets[i].b
+    a.preset = i
+    a.pop = .None
+    a.studio = lot(mut n) < 0.3
+    for _ in 0..2u64 { robot_drag(mut a, 1, pt(100.0 + lot(mut n) * 500.0, 150.0 + lot(mut n) * 300.0), pt(100.0 + lot(mut n) * 500.0, 150.0 + lot(mut n) * 300.0), 10) }
 }
 fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let story = ""
@@ -127,11 +171,21 @@ fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, st
         let deep: [u32; 8] = [623050, 623051, 623052, 624000, 4888, 7110, 606, 620002]
         if lot(mut n) < 0.5 {
             let w = deep[lot_of(mut n, 8)]
-            for id in [if w == 4888 { 4890u32 } else { 620000 }, w] {
+            let way: Vec<u32> = if w == 4888 { [43, 17, 17, 4890, w] } else { [620000, w] }
+            for id in way {
                 robot_round(mut a, [Ev { kind: BY_NUMBER, key: id }])
                 for _ in 0..4u64 { robot_round(mut a, []) }
             }
             if w == 4888 { for c in letters("Fox 8") { robot_round(mut a, [Ev { kind: 13, key: c }]) } }
+            // Those words with a line, along that line.
+            if w == 4888 {
+                for _ in 0..3u64 { robot_round(mut a, [Ev { kind: 5, key: 27 }, Ev { kind: 6, key: 27 }]) }
+                robot_round(mut a, [Ev { kind: 5, key: 66 }, Ev { kind: 6, key: 66 }])
+                robot_drag(mut a, 1, p, q, 12)
+                robot_round(mut a, [Ev { kind: 5, key: 86 }, Ev { kind: 6, key: 86 }])
+                robot_round(mut a, [Ev { kind: 5, key: 65, flags: 8 }, Ev { kind: 6, key: 65, flags: 8 }])
+                for id in [620000u32, 624000] { robot_round(mut a, [Ev { kind: BY_NUMBER, key: id }]) }
+            }
             story = " do$w"
         }
         for _ in 0..4u64 {
@@ -142,6 +196,10 @@ fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, st
             story = "$story b${a.robot.last}"
         }
         return "sel$story"
+    }
+    if r < 0.85 {
+        robot_brushes(mut a, mut n)
+        return "brushes"
     }
     if r < 0.95 {
         let special: [u32; 12] = [27, 46, 13, 9, 32, 37, 38, 39, 40, 8, 36, 112]

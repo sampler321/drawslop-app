@@ -619,6 +619,10 @@ fn ring_edges(mut m: Mesh, l: Vec<P>, id: u32) {
     }
 }
 
+/// Where on the graphics card the picture of pool number `at` goes. One of those places has the colours of all oil strokes: the 64th pool of a drawing painted over them, and they
+/// turned black.
+fn water_slot(at: u64) -> u64 { if at < OIL_SLOT { at } else { at + 1 } }
+
 /// Wet strokes `ids` of one layer in one pool, and the picture of it on the graphics card.
 pub struct Wet { ids: Vec<u64> = [], vers: Vec<u32> = [], shown: u64 = 0, pool: Pool = Pool {}, slot: u64 = 0, used: u64 = 0, px: Vec<u8> = [], fresh: bool = true, owed: bool = false, rev: u32 = 0, w: u64 = 0, h: u64 = 0, x: i64 = 0, y: i64 = 0, cell: f32 = 0.0, away: bool = false, trip: u64 = 0, seen: Vec<u8> = [], near: [u64; 4] = [0, 0, 0, 0]
     // How the picture on the graphics card lies: ahead of the pool while that is away
@@ -733,7 +737,7 @@ fn App.find_wet(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> u64 {
     // One that nothing was laid in yet, for want of time in the picture before: with many pools each took another place every time, far more than there are pools.
     for i in 0..a.wets.len() { if at == a.wets.len() && a.wets[i].ids.len() == 0 && a.wets[i].used < a.stamp && !a.wets[i].away && !(a.wet_live && a.wet_i == i) { at = i } }
     if at == a.wets.len() && at >= 6 { for i in 0..a.wets.len() { if a.wets[i].used + 1 < a.stamp && (at == a.wets.len() || a.wets[i].used < a.wets[at].used) { at = i } } }
-    if at == a.wets.len() { a.wets.push(Wet { slot: at }) }
+    if at == a.wets.len() { a.wets.push(Wet { slot: water_slot(at) }) }
     if snap < a.snaps.len() {
         a.wets[at].ids = a.snaps[snap].ids.clone()
         a.wets[at].vers = a.snaps[snap].vers.clone()
@@ -933,6 +937,11 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             // With the pen in other water, or with a hand on a slider that changes it again with every step, it would only be thrown away or be in the way.
             let hold = short && !mine && !a.opening && (a.wet_live || a.still_changes(ids, vers))
             if hold { a.wet_busy = true }
+            // Known to be more than one picture has time for: not in this one either, now that the hand rests or has let go.
+            let over = short && !mine && !hold && apart && a.wet_slow && !a.wet_live
+            if over && !a.hand_busy() { a.wet_slow = false }
+            // By the clock of the computer: that of a script stands still within a picture.
+            let laid_from = std.perf.now_ns()
             if !mine && a.wets[w].away {
                 // It runs on the other thread, without a pen: its last picture stays until the next is there, so nothing is painted for it.
                 a.frames = 3
@@ -943,7 +952,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 continue
             }
             // Strokes that came from a file, an undo or an edit.
-            while a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live) && !hold {
+            while a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live) && !hold && !over {
                 if budget == 0 {
                     a.wet_busy = true
                     a.frames = 3
@@ -1069,7 +1078,10 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             }
             // While strokes are still missing the water stands still, as it did between them; an empty page needs no picture of it yet.
             let part = a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live)
-            if short && !mine { a.wet_slow = part }
+            // One long stroke goes in all at once, however long that takes: then nothing is missing, and it was too much all the same.
+            if short && !mine && !over {
+                a.wet_slow = part || (std.perf.now_ns() - laid_from).to_f32() / 1.0e6 > most_ms * 1.5
+            }
             if part && a.opening {
                 ids.clear()
                 vers.clear()

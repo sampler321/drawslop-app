@@ -466,7 +466,7 @@ pub fn App.export_told(mut a: App) needs { Host } {
     let x = (a.w - w) * 0.5
     let y = a.h * 0.5 - 79.0 * d - tall * 0.5
     a.panel(x, y, w, 154.0 * d + tall)
-    a.text(1, x + 20.0 * d, y + 28.0 * d, head, t.ink)
+    a.text(1, x + 20.0 * d, y + 28.0 * d, a.fitted(1, head, w - 40.0 * d), t.ink)
     if a.job.on {
         a.box(x + 20.0 * d, y + 48.0 * d, w - 40.0 * d, 6.0 * d, 3.0 * d, t.field)
         a.box(x + 20.0 * d, y + 48.0 * d, fmax((w - 40.0 * d) * part, 6.0 * d), 6.0 * d, 3.0 * d, t.on)

@@ -108,3 +108,47 @@ test "washes of another layer that are laid anew stay to be seen while the pen p
     }
     assert a.wet_live && a.wet_busy
 } }
+test "one long wash that changes with every step waits for the hand to rest, and is then laid on the other thread" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = touch_desk()
+    let _ = a.add(long_wave(700, Brush { mode: MODE_WATER, size: 34.0, min_size: 0.1 }))
+    for _ in 0..300u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+    }
+    a.tool = .Width
+    a.pond_on = true
+    a.down = true
+    a.sel = a.doc.layers[a.cur].items.clone()
+    a.edit_sel_soon()
+    // The step before took too long.
+    a.wet_slow = true
+    let sent: u64 = 0
+    for k in 0..30u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.pool[a.sel[0]].sh.brush.size = 34.0 + k.to_f32()
+        a.rebuild(a.sel[0])
+        a.sync_water()
+        sent += a.ponds.len()
+        for w in a.wets { assert !w.ids.contains(a.sel[0]) }
+    }
+    assert sent == 0 && a.wet_slow
+    a.down = false
+    for _ in 0..400u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+        while a.ponds.len() > 0 {
+            let o = a.ponds.remove(0) ?? Pond {}
+            if o.lay.of > 0 { sent += 1 }
+            a.pond_done(mut o)
+            a.wet_back(move o)
+        }
+        if !a.wet_busy && !a.wet_away() && !a.water_moves() { break }
+    }
+    assert sent == 1 && !a.wet_busy && !a.wet_slow
+    let here = false
+    for w in a.wets { if w.ids == a.sel && w.pool.c.len() > 1000 { here = true } }
+    assert here
+} }

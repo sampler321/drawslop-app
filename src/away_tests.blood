@@ -1,0 +1,25 @@
+/// The gallery while the screen turns, or the app comes back from the background: an iPad and a Mac tell the size again then.
+namespace drawslop
+
+test "the drawing stays zoomed in when the screen turns behind the gallery" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.zoom = a.zoom * 5.0
+        a.pan = pt(-700.0, -420.0)
+        let z = a.zoom
+        let p = a.pan
+        a.home.on = true
+        // Back from the background, or a file was handed over: the same size once more.
+        let _ = a.home_event(Ev { kind: 8, x: a.w, y: a.h })
+        assert a.zoom == z && a.pan.dist(p) < 0.01
+        // Turned, and turned back.
+        let _ = a.home_event(Ev { kind: 8, x: 800.0, y: 1200.0 })
+        assert a.w == 800.0 && a.h == 1200.0 && a.zoom == z
+        let _ = a.home_event(Ev { kind: 8, x: 1200.0, y: 800.0 })
+        assert a.zoom == z && a.pan.dist(p) < 0.1
+        // The pen that hovered is gone.
+        a.hover = true
+        let _ = a.home_event(Ev { kind: 14 })
+        assert !a.hover && a.home.on
+    }
+}

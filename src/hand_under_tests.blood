@@ -46,6 +46,21 @@ test "a stroke with paint over it is moved itself, one on top as a picture" {
         assert !e.hand.under
     }
 }
+test "a stamp that is dragged is shown once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = under_room(true)
+        let id = a.sel[0]
+        a.pool[id].sh.tex = "stamp"
+        a.drag = .Move
+        // Dragged as it is, it is painted apart from its layer.
+        assert a.lifted() == .Some(id)
+        assert a.hand_up() && a.lift.on
+        assert a.lifted().is_none()
+        let ds: Vec<GDraw> = []
+        a.item_draws(0, a.doc.layers[0].items, false, a.lifted(), mut ds)
+        for q in ds { assert q.src != 2 }
+    }
+}
 
 test "a host that can take it gets the paint that lies over what is in the hand as a part of its own" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
@@ -101,5 +116,13 @@ test "an eraser above leaves out only what it touches, and a pool of water only 
         b.hand.has[ids[2]] = false
         b.hand.has[ids[0]] = true
         assert b.paint_over(b.cur).len() == 4
+    }
+}
+
+test "a host that takes the paint above still shows what is picked at rest and while it changes" {
+    let a = App {}
+    for q in [(3i32, false), (515, false), (259, true), (771, true)] {
+        a.hand.most = q.0
+        assert a.plain_hand() == q.1
     }
 }

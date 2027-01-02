@@ -436,6 +436,8 @@ pub fn App.place_ink(mut a: App, ink: str, aspect: f32, kind: u64) needs { Host 
 /// The texture that is being placed or dragged, when nothing on its layer lies over it. It is drawn apart from the layer, like a stroke under
 /// the pen, so a heavy drawing need not be painted again for every step.
 pub fn App.lifted(a: App) -> Option<u64> {
+    // In the hand as a picture it is shown already: apart from the layer as well, it was seen at its old place too until it was let go.
+    if a.lift.on { return .None }
     if a.sel.len() != 1 || (a.placing.is_none() && a.drag != .Move && a.drag != .Scale && a.drag != .Turn) { return .None }
     let id = a.sel[0]
     if a.pool[id].sh.tex.is_empty() { return .None }

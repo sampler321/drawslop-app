@@ -191,6 +191,8 @@ priv fn carves(a: App, id: u64) -> bool {
 }
 /// Drags that go by where the pen is, not by the way it came.
 pub fn App.only_last(a: App) -> bool { a.drag == .Move || a.drag == .Scale || a.drag == .Turn || a.drag == .Bend || a.drag == .Node || a.drag == .Segment || a.drag == .Round || a.drag == .HandleIn || a.drag == .HandleOut || a.drag == .Shape || a.drag == .Grad || a.drag == .Slide || a.drag == .Width }
+/// Whether a hand changes something right now: at a slider or a button, which is all that `down` tells, or at what it drags on the page.
+pub fn App.hand_busy(a: App) -> bool { a.down || a.only_last() }
 /// Erases along the part of the way that is new. Once per picture: a line that is cut is worked out once then, however fast the pen reports.
 /// A cut waits until the one before it can be seen: in a heavy painting every new one made the painter start over, and nothing changed on the
 /// screen until the pen lifted. The way itself is kept, so nothing is skipped.

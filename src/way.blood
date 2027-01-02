@@ -248,6 +248,7 @@ fn App.way_lay(mut a: App, l: u64, g: u64, was: Said, at: Vec<f32>, q: Said, to:
 }
 /// Has every text that stands on a line go along with what was done to it. Called for each frame, and looks only when something was changed.
 pub fn App.way_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.text_late()
     if a.way.wait is .Some(id) { if a.text_.rows.len() > 0 || a.text_.here {
         a.way.wait = .None
         a.way_put(id)

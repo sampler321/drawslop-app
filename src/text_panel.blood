@@ -3,10 +3,10 @@ namespace drawslop
 
 /// id: the group it is about, 0 before the first letter. q: how it is now. v: its words, letter by letter, with the caret before `caret`. kind: what was changed last, for the
 /// steps to undo. list: 0 the settings, 1 the families, 2 the styles. rows: every font; asked: they were sent for. font: the one in use, file and number in front.
-/// fresh: one that was just brought in, to take when the list is there.
+/// fresh: one that was just brought in, to take when the list is there. waits: words were typed before the fonts were known, and are not on the page yet.
 pub struct TextBox {
     id: u64 = 0, q: Said = Said {}, v: Vec<u32> = [], caret: u64 = 0, kind: u64 = 0, list: u64 = 0, rows: Vec<FontRow> = [], asked: bool = false, here: bool = false
-    font: Font = Font {}, font_of: str = "", fresh: Option<FontRow> = .None, field: bool = false, look: Option<Shape> = .None, dirs: Vec<str> = [], steps: u64 = 0, sized: bool = false, marks: u64 = 0
+    font: Font = Font {}, font_of: str = "", fresh: Option<FontRow> = .None, field: bool = false, look: Option<Shape> = .None, dirs: Vec<str> = [], steps: u64 = 0, sized: bool = false, marks: u64 = 0, waits: bool = false
 }
 const TEXT_SCROLL: u64 = 7
 /// Where a list that was just opened stands, until its rows are known.
@@ -31,8 +31,12 @@ pub fn App.open_text(mut a: App) {
     a.text_.q.a = P {}
     a.text_.q.b = P {}
     a.text_.q.way = []
-    a.text_.v.clear()
-    a.text_.caret = 0
+    // Words that still wait for the fonts are there again.
+    if !a.text_.waits || a.sel.len() > 0 {
+        a.text_.waits = false
+        a.text_.v.clear()
+        a.text_.caret = 0
+    }
     a.text_.kind = 0
     a.text_.list = 0
     a.text_.field = true
@@ -51,6 +55,19 @@ pub fn App.fonts_came(mut a: App, v: Vec<FontRow>) needs { Host, std.sys.Fs, std
         if a.pop == .Words && a.text_.v.len() > 0 && a.text_.id == 0 { a.text_write(1) }
     }
     a.frames = 3
+}
+/// Words that were typed before the fonts were there come on the page once they are, also when the panel was closed meanwhile: they were lost.
+pub fn App.text_late(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.text_.waits || a.text_.rows.len() == 0 || a.drag != .None || a.down { return }
+    a.text_.waits = false
+    if a.text_.id != 0 || a.text_.v.len() == 0 { return }
+    // What is selected by now has nothing to do with it.
+    let had = std.mem.replace(mut a.sel, [])
+    a.text_write(1)
+    if a.pop != .Words && (had.len() > 0 || a.tool != .Select) {
+        a.sel = had
+        a.text_.id = 0
+    }
 }
 /// The font of the text at hand, by its file or else by its name.
 fn App.find_font(mut a: App) needs { std.sys.Fs } {
@@ -133,6 +150,7 @@ fn App.text_from(mut a: App, l: u64, g: u64) needs { std.sys.Fs } {
     a.text_.id = k.id
     a.text_.q = k.said[0].clone()
     a.text_.v = letters(k.said[0].s)
+    a.text_.waits = false
     a.text_.caret = a.text_.v.len()
     a.text_.kind = 0
     let _ = a.font_ready()
@@ -207,7 +225,11 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         }
     }
     a.text_.q.s = spelled(a.text_.v)
-    if !a.font_ready() { return a.say(if a.text_.here { "That font can not be read" } else { "Looking for fonts" }) }
+    if !a.font_ready() {
+        a.text_.waits = !a.text_.here && a.text_group().is_none() && a.text_.v.len() > 0
+        return a.say(if a.text_.here { "That font can not be read" } else { "Looking for fonts" })
+    }
+    a.text_.waits = false
     let at = a.text_group()
     if at is .None && (a.text_.v.len() == 0 || !a.can_draw()) { return }
     if at is .None && a.text_.q.b.dist(a.text_.q.a) == 0.0 {
@@ -224,6 +246,11 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         if a.doc.layers[q.0].groups[q.1].said[0].way.len() > 0 { let _ = a.way_follow(q.0, q.1, a.way_lines()) }
         a.text_.q.way = a.doc.layers[q.0].groups[q.1].said[0].way.clone()
         let m = a.text_place(q.0, q.1)
+        let was = a.doc.layers[q.0].groups[q.1].said[0].side
+        if was != a.text_.q.side && a.text_.q.way.len() == 0 {
+            // To the middle or the right of where it stands: the widest line stays, and nothing jumps off the page.
+            m = Mat.shift((a.text_.q.side.to_f32() - was.to_f32()) * 0.5 * said_wide(a.text_.font, a.text_.q) * a.text_.q.size, 0.0).then(m)
+        }
         a.text_.q.put(m)
         a.text_.look = .Some(a.pool[a.live_firsts(q.0, q.1)[0]].sh.clone())
     }

@@ -79,7 +79,7 @@ fn App.node_held(a: App) -> bool {
 /// Works them out anew. What takes long leaves out steps while the hand moves, never the last.
 fn App.node_fresh(mut a: App) needs { Host, std.tasks.Tasks } {
     let ids = a.nw.ids.clone()
-    if a.down && ids.len() > 1 && a.points_of(ids) > 3000 { return a.refresh_soon() }
+    if a.hand_busy() && ids.len() > 1 && a.points_of(ids) > 3000 { return a.refresh_soon() }
     a.rebuild_all(ids)
     if a.lifted() is .Some(k) { ids.retain { i => i != k } }
     a.soil_all(ids)

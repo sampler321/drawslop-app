@@ -946,6 +946,8 @@ pub fn App.reset(mut a: App) {
     a.snaps.clear()
     a.wet_live = false
     a.oils = OilSheet {}
+    // How tall it was belongs to the drawing that goes: with the next one as tall again, its strokes looked for their colours in the wrong place.
+    a.oil_tall = 0
     a.oil_room.clear()
     a.oil_live.clear()
     a.dyes.clear()
@@ -968,6 +970,7 @@ pub fn App.reset(mut a: App) {
     a.text_.look = .None
     a.text_.q.way = []
     a.way = WayHand {}
+    a.text_.waits = false
     a.undo.clear()
     a.redo.clear()
     a.steps = StepList {}

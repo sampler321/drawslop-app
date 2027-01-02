@@ -77,5 +77,5 @@ fn App.still_changes(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> bool {
         a.wet_key = h
         a.wet_key_t = a.now
     }
-    a.wet_slow && a.down && a.now - a.wet_key_t < 120.0
+    a.wet_slow && a.hand_busy() && a.now - a.wet_key_t < 120.0
 }

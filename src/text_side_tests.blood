@@ -1,0 +1,27 @@
+/// Left, Middle and Right for a text that is on the page already.
+namespace drawslop
+
+test "a text lines up to the middle or the right where it stands, also when it was moved and turned, and back again it is as it was" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        for turned in [false, true] {
+            let a = text_desk()
+            a.open_text()
+            type_all(mut a, "Hello you there\nHi\nMe too")
+            if turned { a.map_sel(Mat.turn_at(pt(700.0, 500.0), 0.6).then(Mat.shift(40.0, 90.0))) }
+            let was = items_box(a)
+            let first = a.pool[a.sel[0]].sh.paths[0].a[0].p
+            let steps = a.undo.len()
+            for side in [1u64, 2, 0] {
+                a.text_.q.side = side
+                a.text_write(6)
+                let now = items_box(a)
+                // The long line has not moved, and it is the widest.
+                assert a.pool[a.sel[0]].sh.paths[0].a[0].p.dist(first) < 0.2
+                if !turned { assert std.f32.abs(now.0.x - was.0.x) < 0.5 && std.f32.abs(now.1.x - was.1.x) < 6.0 }
+            }
+            let back = items_box(a)
+            assert back.0.dist(was.0) < 0.3 && back.1.dist(was.1) < 0.3 && a.undo.len() <= steps + 1
+        }
+    }
+}
