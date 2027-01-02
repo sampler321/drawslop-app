@@ -1,0 +1,34 @@
+name: Real
+on:
+  push:
+    branches: ["real/**"]
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: c
+        with: { path: play.apk, key: androidr-3d2a4694befd43a1925303681333585321314307 }
+      - name: Tools
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang-19 glslang-tools spirv-cross
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  /tmp/blood.tgz" | sha256sum -c
+          mkdir -p /tmp/blood && tar xzf /tmp/blood.tgz -C /tmp/blood
+          [ -d "$ANDROID_HOME/platforms/android-34" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null
+          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/build-tools"
+      - name: Build
+        if: steps.c.outputs.cache-hit != 'true'
+        run: UNSIGNED=1 RELEASE=1 VERSION=0.1.1 CODE=1 JOBS=4 BLOOD=/tmp/blood/blood native/android/build.sh && cp target/android/Drawslop-unsigned.apk play.apk
+      - name: Play
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          python3 shot/android.py shot/lines.txt lines.txt $(cat shot/size); bash shot/android.sh play.apk lines.txt shots $([ ! -f shot/open.slop ] || echo shot/open.slop)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: { name: android, path: shots, retention-days: 1 }
