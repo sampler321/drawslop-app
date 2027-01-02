@@ -172,7 +172,7 @@ pub fn App.pick_near(a: App, p: P, slack: f32) -> Option<u64> {
     for pass in 0..2u64 {
         for k in 0..n {
             let l = n - 1 - k
-            if (pass == 0) != (l == a.cur) || !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
+            if (pass == 0) != (l == a.cur) || !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
             let m = a.doc.layers[l].items.len()
             let no = a.ticked_some(a.fixed(l))
             for j in 0..m {
@@ -412,7 +412,13 @@ pub fn App.stroke_done(mut a: App, q: Path) needs { Host, std.tasks.Tasks } {
         return a.say("This goes over a locked group, so nothing was erased")
     }
     // Rubbing where there is no paint takes nothing away, so there is nothing to undo either.
-    if !a.smudged_air(made) && (!a.lent || a.rubs_any(made)) { commit(mut a, made) }
+    let air = a.lent && !a.rubs_any(made)
+    if !a.smudged_air(made) && !air { commit(mut a, made) }
+    if air {
+        let way: Vec<P> = []
+        for z in made.paths { for s in flatten(z, 0.5, 2) { way.push(s.p) } }
+        a.rub_missed(way, made.brush.size * 0.5)
+    }
     if !a.lent && !a.trio.smears { a.mix_look(from) }
     a.take_back()
 }
@@ -849,6 +855,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
     }
     let tool = if a.alt || job == JOB_PICK { Tool.Pick } else { if (e.flags & 1) != 0 || rubs || (a.circle && a.tool == .Brush) { Tool.Eraser } else { if a.trimming() { Tool.Cut } else { a.tool } } }
     a.tmp_erase = tool == .Eraser && a.tool != .Eraser
+    a.rub.hit = .None
     match tool {
         .Brush => {
             if !a.can_draw() { return }
@@ -869,6 +876,8 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
             a.ask_area(p)
         }
         .Eraser => {
+            if a.rub.ask && a.tool == .Eraser { return a.rub_tap(p) }
+            a.rub.from = a.marks
             if a.sel.len() > 0 { a.only.clear() }
             if !a.can_erase() { return }
             a.rub_hard = a.picky() && a.erase_how == 0 && a.erase_op > 0.99
@@ -1019,7 +1028,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
 fn App.tell_locked(mut a: App, p: P) -> bool {
     let r = 8.0 * a.px() * a.dpi
     for l in 0..a.doc.layers.len() {
-        if !a.doc.layers[l].locked || !a.doc.layers[l].visible || a.doc.layers[l].ghost { continue }
+        if !a.doc.layers[l].locked || !a.sees(a.doc.layers[l]) { continue }
         for i in a.doc.layers[l].items {
             if p.x < a.pool[i].lo.x - r || p.y < a.pool[i].lo.y - r || p.x > a.pool[i].hi.x + r || p.y > a.pool[i].hi.y + r || !hits(a, i, p, r) { continue }
             a.say("This layer is locked or hidden")
@@ -1274,6 +1283,7 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
             if a.rub_hard { a.rub_only() } else {
                 erase_way(mut a, false)
                 erase_fills(mut a)
+                if a.marks == a.rub.from { a.rub_missed(a.trail.clone(), a.eraser * 0.5) }
                 // What was only painted where it was rubbed out is painted as a whole now.
                 if a.spotted {
                     a.spotted = false
@@ -1316,7 +1326,7 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
                 let inside: Vec<bool> = if only is .Some(q) { a.ticked(a.doc.layers[q.0].groups[q.1].items) } else { [] }
                 for k in 0..a.doc.layers.len() {
                     let l: view Layer = a.doc.layers[k]
-                    if !l.visible || l.ghost || l.locked { continue }
+                    if !a.sees(l) || l.locked { continue }
                     if only is .Some(q) { if q.0 != k { continue } }
                     let no = a.ticked_some(a.fixed(k))
                     for id in l.items {
@@ -1431,6 +1441,7 @@ priv fn gesture(mut a: App) {
     for t in mut a.touches { t.from = t.at }
 }
 fn cancel(mut a: App) {
+    a.rub_untap()
     a.take_back()
     // A second finger turns a stray first dab into a gesture.
     if a.drag == .Width { a.drop_width_drag() }
