@@ -85,7 +85,7 @@ static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dir
  if(w.owed&&(all||dirty||!z.ok||w.on!=lyT[t]||c-a!=w.n||memcmp(w.m,f->m,24))){w.t=-1;return dirty;} // the strip is begun anew, where it lies then
  if(all||!z.ok||w.on!=lyT[t]||items[t].size()!=w.n){w.t=-1;items[t].clear();z.ok=false;return false;}
  if(memcmp(w.m,f->m,24)){w.t=-1;items[t].clear();z.n=0;z.m[2]+=1e-3f;return dirty;}/* the view moved on: what is there goes along until all is painted, and is not kept for later */
- if(dirty||c-a!=w.n){w.t=-1;z.n=(UINT)w.was.size();items[t]=std::move(w.was);return true;}
+ if(dirty||c-a!=w.n){w.t=-1;z.n=(UINT)w.was.size();items[t]=std::move(w.was);/* what it was to paint is still to be painted, also what no draw tells any more: see mendPart() */Spot&s=spots[t];const D3D11_RECT&o=s.r;if(s.rough)s.r={std::min(o.left,w.r.left),std::min(o.top,w.r.top),std::max(o.right,w.r.right),std::max(o.bottom,w.r.bottom)};else s.r=w.r;s.rough=true;memcpy(s.m,f->m,24);return true;}
  if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return false;}
 #define CUT ((float)(r.right-r.left)*(r.bottom-r.top)*2+2e5f)
 /// Where layer t is another one than before, as far as that was found out in this frame, also when it is painted as a whole.
@@ -103,7 +103,7 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
  if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
  if(r.right>r.left&&r.bottom>r.top){
   // One smudge got another width, strength or place: that is worked out first, and the layer shows what it was until then. All of a full layer was painted again for every step of a slider.
-  if(unknownMix(d,a,c)){if(c-a!=z.n||job.t==t||part_||unknownMixes(d,a,c)>3)return false;if(!s.waits)s.waitAt=nowms();else if(nowms()-s.waitAt>3000)return false;/* what they carry may not all find room at once */if(!knowMixes(f,d,a,c,left)){s.waits=late[t]=pending=true;return true;}if(unknownMix(d,a,c))return false;}
+  if(unknownMix(d,a,c)){if(c-a!=z.n||job.t==t||part_||unknownMixes(d,a,c)>3)return false;if(!s.waits)s.waitAt=nowms();else if(nowms()-s.waitAt>3000)return false;/* what they carry may not all find room at once */if(!knowMixes(f,d,a,c,left)){/* all that is to be painted is noted again: what was still owed from rubbing out was crossed out above, and strokes that were gone stayed on the page */s.r=r;s.rough=true;memcpy(s.m,f->m,24);s.waits=late[t]=pending=true;return true;}if(unknownMix(d,a,c))return false;}
   part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}est+=laid;
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
