@@ -1,0 +1,1 @@
+LONGEST=3000 /usr/bin/python3 native/linux/long_try.py huge target/linux/drawslop /tmp/shots 20 800 40 8 4096 20
