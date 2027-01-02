@@ -1,0 +1,3 @@
+mkdir -p /tmp/rt /tmp/w/d; tar xf /tmp/in/open.slop -C /tmp/rt; rm /tmp/in/open.slop $T/d/autosave.slop
+for s in s a; do sed "s#@#$T#" /tmp/rt/$s16.txt > /tmp/w/s; env A=1 HOME=/tmp/w DS_DATA=/tmp/w/d DS_SIZE=1280x800x1 DS_SCRIPT=/tmp/w/s LIBGL_ALWAYS_SOFTWARE=1 timeout 400 target/linux/drawslop > $T/$s.log.png 2>&1; done; cp /tmp/w/d/autosave.slop $T/d.slop.png
+echo "wait 10"
