@@ -1,0 +1,157 @@
+/// Fonts that hold all their weights in one file, in the newer form of the other kind of curves: Android has its Chinese, Japanese and Korean letters so. Their lines are those of the thinnest or
+/// some other weight, and for every other one it says how far each point goes. Here they are always drawn at the plain weight.
+namespace drawslop
+
+const PLAIN_WEIGHT: f32 = 400.0
+
+/// A list of pieces as it is there: the count is longer.
+fn pile2_at(b: [u8], at: u64) -> Pile {
+    let n = n32(b, at)
+    if n == 0 || n > 70000 { return Pile { end: at + 4 } }
+    let size = std.num.clamp(n8(b, at + 4), 1u64, 4u64)
+    let o = Pile { n: n, at: at + 5, size: size, base: at + 4 + (n + 1) * size }
+    o.end = o.base + off_n(b, o, n)
+    o
+}
+fn part14(b: [u8], at: u64) -> f32 { s16(b, at) / 16384.0 }
+/// A number with a sign, and sixteen bits behind the point.
+fn part32(b: [u8], at: u64) -> f32 { s16(b, at) + n16(b, at + 2).to_f32() / 65536.0 }
+/// Where the plain weight lies for each thing that can be varied, from -1 to 1. 0 is as it was drawn.
+fn plain_spot(b: [u8], fvar: u64, avar: u64) -> Vec<f32> {
+    let o: Vec<f32> = []
+    if fvar == 0 { return o }
+    let from = fvar + n16(b, fvar + 4)
+    let size = n16(b, fvar + 10)
+    for k in 0..std.num.min(n16(b, fvar + 8), 16u64) {
+        let p = from + k * size
+        let (lo, mid, hi) = (part32(b, p + 4), part32(b, p + 8), part32(b, p + 12))
+        let v: f32 = 0.0
+        if tag_is(b, p, "wght") {
+            let w = clampf(PLAIN_WEIGHT, fmin(lo, hi), fmax(lo, hi))
+            v = if w < mid && mid > lo { (w - mid) / (mid - lo) } else { if w > mid && hi > mid { (w - mid) / (hi - mid) } else { 0.0 } }
+        }
+        o.push(clampf(v, -1.0, 1.0))
+    }
+    if avar == 0 { return o }
+    // The way from one weight to the next need not be even.
+    let at = avar + 8
+    for k in 0..std.num.min(n16(b, avar + 6), o.len()) {
+        let n = n16(b, at)
+        let v = o[k]
+        for i in 1..std.num.min(n, 500u64) {
+            let (x, y) = (part14(b, at + 2 + i * 4 - 4), part14(b, at + 2 + i * 4))
+            if v >= x && v <= y && y > x {
+                let (p, q) = (part14(b, at + 4 + i * 4 - 4), part14(b, at + 4 + i * 4))
+                o[k] = p + (q - p) * (v - x) / (y - x)
+                break
+            }
+        }
+        at += 2 + n * 4
+    }
+    o
+}
+/// How much each of the changes counts at that place, for each list of them.
+fn mixes(b: [u8], store: u64, spot: Vec<f32>) -> Vec<Vec<f32>> {
+    let o: Vec<Vec<f32>> = []
+    if store == 0 || n16(b, store) != 1 { return o }
+    let areas = store + n32(b, store + 2)
+    let axes = n16(b, areas)
+    let most = n16(b, areas + 2)
+    for k in 0..std.num.min(n16(b, store + 6), 1000u64) {
+        let p = store + n32(b, store + 8 + k * 4)
+        let v: Vec<f32> = []
+        for i in 0..std.num.min(n16(b, p + 4), 600u64) {
+            let r = n16(b, p + 6 + i * 2)
+            let s: f32 = if r < most { 1.0 } else { 0.0 }
+            for a in 0..std.num.min(axes, 16u64) {
+                let q = areas + 4 + (r * axes + a) * 6
+                let (lo, top, hi) = (part14(b, q), part14(b, q + 2), part14(b, q + 4))
+                let x = if a < spot.len() { spot[a] } else { 0.0 }
+                if top == 0.0 || lo > top || top > hi || lo < 0.0 && hi > 0.0 || x == top { continue }
+                s = s * (if x <= lo || x >= hi { 0.0 } else { if x < top { (x - lo) / (top - lo) } else { (hi - x) / (hi - top) } })
+            }
+            v.push(s)
+        }
+        o.push(move v)
+    }
+    o
+}
+fn read_cff2(b: [u8], at: u64, spot: Vec<f32>) -> Option<Cff> {
+    if n8(b, at) != 2 { return .None }
+    let from = at + n8(b, at + 2)
+    let to = from + n16(b, at + 3)
+    let top = dict_of(b, from, to)
+    let chars = dict_n(top, 17, 0)
+    let parts = dict_n(top, 1236, 0)
+    if chars == 0 || parts == 0 { return .None }
+    let o = Cff { chars: pile2_at(b, at + chars), all: pile2_at(b, to), scale: 0.001, two: true }
+    if top.lookup(1207) is .Some(m) { if m.len() > 0 && m[0] > 0.00001 && m[0] < 1.0 { o.scale = m[0].to_f32() } }
+    if dict_n(top, 24, 0) > 0 { o.mix = mixes(b, at + dict_n(top, 24, 0) + 2, spot) }
+    let list = pile2_at(b, at + parts)
+    for k in 0..std.num.min(list.n, 256u64) {
+        let (p, q) = piece_in(b, list, k)
+        let d = dict_of(b, p, q)
+        let (size, own) = (dict_n(d, 18, 0), at + dict_n(d, 18, 1))
+        let shared = Pile {}
+        let first: u64 = 0
+        if size > 0 && own + size <= b.len() {
+            let w = dict_of(b, own, own + size)
+            first = dict_n(w, 22, 0)
+            if dict_n(w, 19, 0) > 0 { shared = pile2_at(b, own + dict_n(w, 19, 0)) }
+        }
+        o.own.push(shared)
+        o.first.push(first)
+    }
+    if dict_n(top, 1237, 0) > 0 { o.pick = at + dict_n(top, 1237, 0) }
+    if o.chars.n == 0 || o.own.len() == 0 { .None } else { .Some(move o) }
+}
+/// Numbers and how they change, on top of each other: the numbers stay, each as it is at the plain weight.
+fn Pen_.blend(mut p: Pen_, c: Cff) {
+    let n = clampf(p.s.pop() ?? 0.0, 0.0, 600.0).to_u64()
+    let k: u64 = if p.pick < c.mix.len() { c.mix[p.pick].len() } else { 0 }
+    if p.s.len() < n * (k + 1) { return p.s.clear() }
+    let from = p.s.len() - n * (k + 1)
+    for i in 0..n { for j in 0..k { p.s[from + i] = p.s[from + i] + c.mix[p.pick][j] * p.s[from + n + i * k + j] } }
+    p.s.truncate(from + n)
+}
+/// Fonts with all weights in one file have letters made of strokes that lie on each other, if only by their ends: they are made one.
+fn Font.in_pieces(f: Font, g: u64) -> bool {
+    let c: view Option<Cff> = if g >> 32 == 0 { f.cff } else { f.more[(g >> 32) - 1].cff }
+    if c is .Some(q) { q.two } else { false }
+}
+/// How much wider a letter is at the plain weight, in units of the font.
+fn Font.wider(f: Font, g: u64) -> f32 {
+    let b: [u8] = f.b
+    let (outer, inner) = (0u64, g)
+    let m = n32(b, f.hvar + 8)
+    if m > 0 {
+        let p = f.hvar + m
+        let long = n8(b, p) == 1
+        let how = n8(b, p + 1)
+        let n = if long { n32(b, p + 2) } else { n16(b, p + 2) }
+        if n == 0 { return 0.0 }
+        let size = (how >> 4 & 3) + 1
+        let q = p + (if long { 6 } else { 4 }) + std.num.min(g, n - 1) * size
+        let v: u64 = 0
+        for i in 0..size { v = v << 8 | n8(b, q + i) }
+        let bits = (how & 15) + 1
+        outer = v >> bits
+        inner = v & ((1u64 << bits) - 1)
+    }
+    let store = f.hvar + n32(b, f.hvar + 4)
+    if outer >= f.hmix.len() || outer >= n16(b, store + 6) { return 0.0 }
+    let p = store + n32(b, store + 8 + outer * 4)
+    let words = n16(b, p + 2)
+    let (wide, large) = (words & 0x7fff, words >> 15 == 1)
+    let n = n16(b, p + 4)
+    if inner >= n16(b, p) || wide > n { return 0.0 }
+    let (big, small) = if large { (4u64, 2u64) } else { (2u64, 1u64) }
+    let q = p + 6 + n * 2 + inner * (wide * big + (n - wide) * small)
+    let o: f32 = 0.0
+    for i in 0..std.num.min(n, f.hmix[outer].len()) {
+        let d: f32 = if i < wide { if large { part32(b, q) * 65536.0 } else { s16(b, q) } } else { if large { s16(b, q) } else { s8(b, q) } }
+        q += if i < wide { big } else { small }
+        o += d * f.hmix[outer][i]
+    }
+    o
+}

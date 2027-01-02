@@ -3,16 +3,16 @@
 namespace drawslop
 
 /// A font file, and where its parts are. em: how many units its square has. wide: how many letters have a width of their own. map: the list that says which
-/// picture a letter has, and how that list is made. up, down: how high and how deep it goes. cff: for the other kind of curves. gsub, gposes, gdef: the lists for letters that join, see shaping.blood.
+/// picture a letter has, and how that list is made. up, down: how high and how deep it goes. cff: for the other kind of curves. gsub, gposes, gdef: the lists for letters that join, see shaping.blood. more: fonts that lend letters to this one, see lent.blood.
 pub struct Font {
     b: Vec<u8> = [], em: f32 = 1000.0, count: u64 = 0, glyf: u64 = 0, loca: u64 = 0, long: bool = false, hmtx: u64 = 0, wide: u64 = 0
     map: u64 = 0, map_kind: u64 = 0, sign: bool = false, up: f32 = 0.8, down: f32 = 0.2, gap: f32 = 0.0, kern: u64 = 0, gpos: Vec<u64> = [], cff: Option<Cff> = .None
-    gsub: u64 = 0, gposes: u64 = 0, gdef: u64 = 0
+    gsub: u64 = 0, gposes: u64 = 0, gdef: u64 = 0, more: Vec<Font> = [], hvar: u64 = 0, hmix: Vec<Vec<f32>> = []
 }
 /// A list of pieces in such a file: how many, where the numbers that say where each begins are, how long those are, and where the pieces begin.
 @derive(Copy)
 struct Pile { n: u64 = 0, at: u64 = 0, size: u64 = 1, base: u64 = 0, end: u64 = 0 }
-struct Cff { chars: Pile = Pile {}, all: Pile = Pile {}, own: Vec<Pile> = [], pick: u64 = 0, scale: f32 = 1.0 }
+struct Cff { chars: Pile = Pile {}, all: Pile = Pile {}, own: Vec<Pile> = [], pick: u64 = 0, scale: f32 = 1.0, two: bool = false, mix: Vec<Vec<f32>> = [], first: Vec<u64> = [] }
 
 @inline fn n8(b: [u8], i: u64) -> u64 { if i < b.len() { b[i].to_u64() } else { 0 } }
 @inline fn n16(b: [u8], i: u64) -> u64 { if i + 1 < b.len() { (b[i].to_u64() << 8) | b[i + 1].to_u64() } else { 0 } }
@@ -113,8 +113,14 @@ pub fn open_font(move b: Vec<u8>, which: u64) -> Option<Font> {
     f.loca = font_part(b, at, "loca")
     if f.glyf == 0 || f.loca == 0 {
         let c = font_part(b, at, "CFF ")
-        if c == 0 { return .None }
-        f.cff = read_cff(b, c)
+        let two = if c == 0 { font_part(b, at, "CFF2") } else { 0 }
+        if c == 0 && two == 0 { return .None }
+        if two > 0 {
+            let spot = plain_spot(b, font_part(b, at, "fvar"), font_part(b, at, "avar"))
+            f.cff = read_cff2(b, two, spot)
+            f.hvar = font_part(b, at, "HVAR")
+            if f.hvar > 0 { f.hmix = mixes(b, f.hvar + n32(b, f.hvar + 4), spot) }
+        } else { f.cff = read_cff(b, c) }
         if f.cff is .None { return .None }
     }
     // The fullest list of letters there is.
@@ -187,7 +193,8 @@ fn Font.find(f: Font, c: u64) -> u64 {
 /// How far the next letter stands from this one, in ems.
 pub fn Font.step(f: Font, g: u64) -> f32 {
     if f.hmtx == 0 || f.wide == 0 { return 0.5 }
-    n16(f.b, f.hmtx + std.num.min(g, f.wide - 1) * 4).to_f32() / f.em
+    let w = n16(f.b, f.hmtx + std.num.min(g, f.wide - 1) * 4).to_f32()
+    (if f.hvar > 0 { w + f.wider(g) } else { w }) / f.em
 }
 
 // ---- Pairs that stand closer together
@@ -518,7 +525,7 @@ fn dict_of(b: [u8], from: u64, to: u64) -> Map<u64, Vec<f64>> {
     while i < to {
         let c = n8(b, i)
         i += 1
-        if c < 22 {
+        if c < 28 {
             let k = c
             if c == 12 {
                 k = 1200 + n8(b, i)
@@ -603,6 +610,14 @@ fn Cff.part_of(c: Cff, b: [u8], g: u64) -> u64 {
     if c.pick == 0 { return 0 }
     if n8(b, c.pick) == 0 { return n8(b, c.pick + 1 + g) }
     let lo: u64 = 0
+    if n8(b, c.pick) == 4 {
+        let hi = n32(b, c.pick + 1)
+        while lo + 1 < hi {
+            let k = (lo + hi) / 2
+            if n32(b, c.pick + 5 + k * 6) <= g { lo = k } else { hi = k }
+        }
+        return n16(b, c.pick + 9 + lo * 6)
+    }
     let hi = n16(b, c.pick + 1)
     while lo + 1 < hi {
         let k = (lo + hi) / 2
@@ -611,7 +626,7 @@ fn Cff.part_of(c: Cff, b: [u8], g: u64) -> u64 {
     n8(b, c.pick + 5 + lo * 3)
 }
 /// The pen that such a program moves. s: its numbers; hints: how many lines to hold on to it named, for how long the masks are.
-struct Pen_ { out: Vec<Path> = [], now: Path = Path {}, at: P = P {}, s: Vec<f32> = [], hints: u64 = 0, done: bool = false, left: u64 = 100000 }
+struct Pen_ { out: Vec<Path> = [], now: Path = Path {}, at: P = P {}, s: Vec<f32> = [], hints: u64 = 0, done: bool = false, left: u64 = 100000, pick: u64 = 0 }
 fn Pen_.up(mut p: Pen_) {
     if p.now.a.len() > 2 {
         p.now.closed = true
@@ -642,6 +657,7 @@ fn Pen_.char(mut p: Pen_, b: [u8], c: Cff, g: u64) {
     let (from, to) = piece_in(b, c.chars, g)
     let k = c.part_of(b, g)
     let own = if k < c.own.len() { c.own[k] } else { Pile {} }
+    if k < c.first.len() { p.pick = c.first[k] }
     p.run(b, c, own, from, to, 0)
     p.up()
 }
@@ -753,6 +769,7 @@ fn Pen_.run(mut p: Pen_, b: [u8], c: Cff, own: Pile, from: u64, to: u64, deep: u
                 }
             }
             11 => return
+            15 | 16 => if c.two { if q == 16 { p.blend(c) } else { p.pick = clampf(p.s.pop() ?? 0.0, 0.0, 60000.0).to_u64() } } else { p.s.clear() }
             14 => { p.done = true }
             12 => {
                 let w = n8(b, i)
