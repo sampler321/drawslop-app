@@ -2,9 +2,10 @@ name: Android
 # Builds the Android version. It is not signed here: the key is not on GitHub. It is signed and published from the computer that has it (native/android/sign.sh).
 on:
   push:
-    branches: [main, android-release]
-    tags: ["android-v*"]
-  pull_request:
+    branches: ["nat/**"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
