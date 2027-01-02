@@ -26,6 +26,7 @@ API int64_t ds_key_name(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{uint16_t
 /// A file the app was asked to open: it takes it at its next round.
 static std::mutex om;static NSString*handed;
 static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say(8);}
+#include "bar.h"
 @interface Canvas:NSView @end
 @implementation Canvas{bool rubs,penNear;uint32_t held,penKey;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
 -(instancetype)initWithFrame:(NSRect)f{self=[super initWithFrame:f];self.wantsLayer=YES;self.layerContentsRedrawPolicy=NSViewLayerContentsRedrawNever;[self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];return self;}
@@ -49,7 +50,7 @@ static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say
 -(void)press:(NSEvent*)e{if(held)return;held=[self button:e];[self send:e kind:1 flag:held&6];}
 -(void)drag:(NSEvent*)e{if(held)[self send:e kind:2 flag:held&6];}
 -(void)lift:(NSEvent*)e of:(uint32_t)b{if(!(held&b))return;uint32_t f=held&6;held=0;[self send:e kind:3 flag:f];}
--(void)mouseDown:(NSEvent*)e{[self press:e];}
+-(void)mouseDown:(NSEvent*)e{NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];CGFloat s=self.window.backingScaleFactor;if(!held&&barPressed(e,NSMakePoint(p.x*s,p.y*s)))return;[self press:e];}
 -(void)rightMouseDown:(NSEvent*)e{[self press:e];}
 // The two at the thumb are keys, with the numbers Windows has for them.
 static uint32_t thumb(NSEvent*e){return e.buttonNumber==3?5:e.buttonNumber==4?6:0;}
@@ -179,8 +180,8 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  static id busy;busy=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"drawing"];
  [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSQuitAlwaysKeepsWindows":@NO,@"ApplePressAndHoldEnabled":@NO}];NSEvent.mouseCoalescingEnabled=NO;NSWindow.allowsAutomaticWindowTabbing=NO;NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
  boxStart(dataDir());NSRect r=NSScreen.mainScreen.visibleFrame;r=NSInsetRect(r,r.size.width*.06,r.size.height*.05);float w,h;const char*z=getenv("DS_SIZE");
- W=[[(getenv("DS_SCRIPT")&&z?TestWindow.class:NSWindow.class) alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,420);W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
- C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else W.frameAutosaveName=@"Drawslop";
+ W=[[(getenv("DS_SCRIPT")&&z?TestWindow.class:NSWindow.class) alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,420);W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
+ C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;barStart();if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else W.frameAutosaveName=@"Drawslop";
  ML.device=MTLCreateSystemDefaultDevice();ML.pixelFormat=PF;ML.framebufferOnly=!tests;ML.opaque=YES;ML.maximumDrawableCount=3;ML.contentsGravity=kCAGravityTopLeft;ML.backgroundColor=[NSColor colorWithWhite:.067 alpha:1].CGColor;
  // The colours of a drawing are sRGB; without this a screen that can show more would make them glaring.
  CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);ML.colorspace=cs;CGColorSpaceRelease(cs);[self menus];signAt(0x21);signAt(0x1e);[C sized];ML.drawableSize=CGSizeMake(cw,ch);
@@ -196,6 +197,10 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 -(void)application:(NSApplication*)a openURLs:(NSArray<NSURL*>*)u{for(NSURL*x in u)if(x.isFileURL){handOver(x.path);break;}}
 -(void)applicationDidBecomeActive:(NSNotification*)n{boxOn(true);}
 -(void)applicationDidResignActive:(NSNotification*)n{[C letGo];boxOn(false);say(12);}
+-(void)windowWillEnterFullScreen:(NSNotification*)n{setBar(true);}
+-(void)windowDidFailToEnterFullScreen:(NSWindow*)w{setBar(false);}
+-(void)windowWillExitFullScreen:(NSNotification*)n{setBar(false);}
+-(void)windowDidFailToExitFullScreen:(NSWindow*)w{setBar(true);}
 -(void)windowDidResignKey:(NSNotification*)n{[C letGo];}
 /// Behind other windows, minimised or on another desktop: nothing is waited for from the screen, see drawTo().
 -(void)windowDidChangeOcclusionState:(NSNotification*)n{bool see=W.occlusionState&NSWindowOcclusionStateVisible;if(unseen.exchange(!see)&&see){force_=true;[C sized];}}

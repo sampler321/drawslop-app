@@ -1,0 +1,110 @@
+/// Washes that are laid anew on the other thread: the same paint to the bit, in portions, and nothing is begun that the next step of a slider throws away.
+namespace drawslop
+
+/// Ten washes, each painted when the one before was dry; the first got another colour just now.
+fn changed_first(far: bool) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = washes("wwwwwwwwww")
+    for _ in 0..300u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+    }
+    a.tool = .Select
+    a.pond_on = far
+    for i in a.doc.layers[a.cur].items.clone() { a.pool[i].sh.wait = SETTLE }
+    a.snaps.clear()
+    a.sel = [a.doc.layers[a.cur].items[0]]
+    a.edit_sel_soon()
+    recolour_first(mut a, 0.9)
+    a
+}
+fn recolour_first(mut a: App, r: f32) needs { Host, std.tasks.Tasks } {
+    a.pool[a.sel[0]].sh.sc = Col { r: r, g: 0.2 }
+    a.rebuild_all(a.sel.clone())
+    a.soil_all(a.sel.clone())
+}
+test "washes laid anew on the other thread are the same to the bit, and come in portions" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let done: Vec<Wet> = []
+    for far in [false, true] {
+        let a = changed_first(far)
+        let trips: u64 = 0
+        for k in 0..900u64 {
+            a.now += 16.0
+            a.stamp += 1
+            a.sync_water()
+            assert not_in(a) == 0
+            assert a.ponds.len() < 2
+            while a.ponds.len() > 0 {
+                let o = a.ponds.remove(0) ?? Pond {}
+                if o.lay.of > 0 { trips += 1 }
+                a.pond_done(mut o)
+                a.wet_back(move o)
+            }
+            if !a.wet_busy && !a.wet_away() && !a.water_moves() && k > 3 { break }
+        }
+        assert (trips > 1) == far && !a.wet_busy && washed_out(a) == ""
+        let slot = a.table[SLOTS + a.doc.layers[a.cur].items[0] * ROWS + 1].follow
+        for w in 0..a.wets.len() { if a.wets[w].slot.to_f32() == slot { done.push(std.mem.replace(mut a.wets[w], Wet {})) } }
+    }
+    assert done.len() == 2 && done[0].ids.len() == 10 && done[0].ids == done[1].ids
+    let p: view Pool = done[0].pool
+    let q: view Pool = done[1].pool
+    assert p.w == q.w && p.h == q.h && p.x == q.x && p.y == q.y && p.c.len() > 1000
+    for i in 0..p.c.len() { assert p.c[i] == q.c[i] }
+    assert done[0].px == done[1].px
+} }
+test "while a slider changes an early wash with every step nothing is laid anew, and it is as soon as the hand rests" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = changed_first(true)
+    a.down = true
+    let sent: u64 = 0
+    for k in 0..40u64 {
+        if k > 0 { recolour_first(mut a, 0.02 * k.to_f32()) }
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+        // All of them show meanwhile.
+        assert not_in(a) == 0 && a.wet_busy
+        while a.ponds.len() > 0 {
+            let o = a.ponds.remove(0) ?? Pond {}
+            sent += 1
+            a.pond_done(mut o)
+            a.wet_back(move o)
+        }
+    }
+    // The first step may not know yet how much it is.
+    assert sent <= 1
+    let after: u64 = 0
+    for _ in 0..20u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+        while a.ponds.len() > 0 {
+            let o = a.ponds.remove(0) ?? Pond {}
+            after += 1
+            a.pond_done(mut o)
+            a.wet_back(move o)
+        }
+    }
+    assert after > 1
+} }
+test "washes of another layer that are laid anew stay to be seen while the pen paints in other water" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = changed_first(true)
+    a.sel.clear()
+    a.new_layer("over")
+    a.tool = .Brush
+    a.brush = Brush { mode: MODE_WATER, size: 40.0, min_size: 0.4, at: 40.0, smooth: 0.25 }
+    for k in 0..30u64 {
+        a.now += 16.0
+        a.stamp += 1
+        if k == 0 { pools_home(mut a) }
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { 2 }, dev: 1, id: 7, x: 500.0 + 9.0 * k.to_f32(), y: 400.0, p: 0.6, t: a.now.to_u32() })
+        a.sync_water()
+        assert not_in(a) == 0
+        while a.ponds.len() > 0 {
+            let o = a.ponds.remove(0) ?? Pond {}
+            a.pond_done(mut o)
+            a.wet_back(move o)
+        }
+    }
+    assert a.wet_live && a.wet_busy
+} }

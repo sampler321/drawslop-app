@@ -457,6 +457,9 @@ static void begin(ID3D11ShaderResourceView*from,const float*was,const float*now)
 static void onward(){if(!msR||!dsV)return;ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&msR,dsV);C->ClearDepthStencilView(dsV,D3D11_CLEAR_STENCIL,0,0);C->OMSetDepthStencilState(dOff,0);}
 static const size_t CELLS=3u<<20;static const int BASES=3;static uint64_t stampB;
 /// How much of what smudges carry is kept to be used again, see carrySteps().
+// The title bar is the system's own here; only the Mac app has its buttons in the bar of the app.
+API float ds_lights(void){return 0;}
+API void ds_bar(float,const float*,size_t){}
 #ifndef __ANDROID__
 API void ds_leave(void){} // only a tablet with a back button has that
 #endif

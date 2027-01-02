@@ -125,7 +125,7 @@ pub struct App {
     hold_id: u64 = 0, hold_n: u64 = 0, hold_t: f32 = 0.0
     merge: Merge = Merge {}, warned: f32 = -100000.0
     clips: Vec<Shape> = [], clip_groups: Vec<Group> = [], book: Book = Book {}, pasted: u64 = 0, was_cut: bool = false, clip_layer: u64 = 9999, to_layer: bool = false
-    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
+    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, wet_slow: bool = false, wet_key: u64 = 0, wet_key_t: f32 = 0.0, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
     // Wet strokes painted for the interface, by what they look like, and how many were made in which frame, see water_show.blood
     wet_pics: Map<u64, Vec<Vtx>> = Map.new(), wet_pic_at: u64 = 0, wet_pic_n: u64 = 0
     // Live oil, see oil.blood
@@ -201,7 +201,7 @@ pub struct App {
     little: bool = false, lacks: bool = false, shelf: Shelf = Shelf {}, held: str = "", shelf_new: bool = false, shelf_rev: u64 = 0, query: str = "", typing: bool = false, typed: bool = false, warm: u64 = 0, calm: f32 = 0.0
     looks: Vec<str> = [], rows: Vec<u64> = [], rows_for: str = "", tree: Vec<Twig> = [], tree_for: str = "", part_open: str = "", tree_show: bool = false, fling: u64 = 99, bars: Vec<Bar> = [], bar_on: u64 = 99, bar_at: f32 = 0.0, reach: Zone = Zone {}, fling_v: f32 = 0.0, fling_t: f32 = 0.0, fling_y: f32 = 0.0
     // Room on the screen, see room.blood: panels over panels, the scrolling part of a tall one, and how high the bars at the bottom reach
-    lids: Vec<Lid> = [], lids_new: Vec<Lid> = [], level: u64 = 0, inner: Zone = Zone {}, nested: bool = false, pop_was: Pop = .None, bar_tall: f32 = 0.0, bar_new: f32 = 0.0, keep_view: KeptView = KeptView {}
+    title_bar: TitleBar = TitleBar {}, lids: Vec<Lid> = [], lids_new: Vec<Lid> = [], level: u64 = 0, inner: Zone = Zone {}, nested: bool = false, pop_was: Pop = .None, bar_tall: f32 = 0.0, bar_new: f32 = 0.0, keep_view: KeptView = KeptView {}
     nav: bool = false, nav_new: bool = true, nav_look: u64 = 0, nav_w: f32 = 0.0, nav_t: f32 = -9999.0, nav_grab: P = P {}, busy: bool = false, drag_layer: u64 = 999
 }
 

@@ -546,6 +546,7 @@ priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.t
     a.w = info.w
     a.h = info.h
     a.dpi = info.scale
+    a.title_bar.lights = Host.lights()
     a.reset()
     a.fit_view()
     // What it looked like goes up before anything else is read: the brush in hand, the colours and light or dark are all that shows besides.
@@ -648,6 +649,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             a.rescaled(info.scale, info.w, info.h)
         }
         a.dpi = info.scale
+        a.title_bar.lights = Host.lights()
         a.cpu = info.cpu
         let i: u64 = 0
         let count = got.to_u64()

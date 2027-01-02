@@ -5,6 +5,8 @@
 # It is signed without an Apple account ("ad hoc"), so a Mac asks before it opens one that was downloaded.
 set -e
 cd "$(dirname "$0")/../.."
+# macOS 26 and newer draw the red, yellow and green buttons the old way for an app that was built with an older SDK.
+[ "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26 ] || echo "note: the SDK is older than macOS 26, so the buttons of the window will look old"
 [ -n "$IR" ] || BLOOD=${BLOOD:-$(command -v blood || ls -d "$HOME"/.blood/toolchains/*/blood | tail -1)}
 V=${VERSION:-0.1.0} O=target/mac SDK=$(xcrun --sdk macosx --show-sdk-path) MIN=14.0
 rm -rf $O/Drawslop.app $O/Drawslop-mac.zip; mkdir -p $O; BINS=
