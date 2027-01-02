@@ -1,31 +1,57 @@
-/// Many washes that have to be laid anew, after a change to an early one: on the water's own thread, a bit at a time. On the thread of the pen it took most of every picture, for
+/// Many washes that have to be laid anew, after a change to an early one: on a thread of their own, a bit at a time. On the thread of the pen it took most of every picture, for
 /// seconds on a slow tablet.
 namespace drawslop
 
 /// What is still to be laid in a pool: `like`, the next strokes as they are now, with their numbers, of `of` there are. kept: how the pool looked before the first of them is kept
 /// already. Comes back with more such looks, for undo, and with how long the water really ran before a stroke where that was longer than it says.
-pub struct WashJob { of: u64 = 0, ids: Vec<u64> = [], vers: Vec<u32> = [], like: Vec<Shape> = [], side: f32 = 1000.0, kept: bool = false, snaps: Vec<Snap> = [], told: Vec<(u64, u64)> = [] }
-/// Cells that are looked at in one go, some 8 ms on a fast computer: a tap waits that long at most for the pool to come home.
-const LAY_WORK: u64 = 1600000
+pub struct WashJob { of: u64 = 0, ids: Vec<u64> = [], vers: Vec<u32> = [], like: Vec<Shape> = [], before: Option<Shape> = .None, side: f32 = 1000.0, opening: bool = false, kept: bool = false, snaps: Vec<Snap> = [], told: Vec<(u64, u64)> = [] }
+/// Cells that are looked at in one go, some 30 ms on a fast computer. Nobody waits for it: it comes home that often to be looked at, and not to have gone on for long when it is not wanted any more.
+const LAY_WORK: u64 = 6000000
 /// Strokes that go along at most; mirror images that belong together are never more than half of that.
 const LAY_MOST: u64 = 64
 
+/// Lays a stroke. `before`: the one that lies under it in the same pool. Where that is the first half of a line that was cut in two, this one goes on with it in one pass: the round
+/// ends of both lay over each other, and the paint was twice as strong there.
+fn Pool.lay_shape(mut q: Pool, s: Shape, before: Option<Shape>) {
+    let b = s.brush
+    let nib = nib_of(b, (s.seed * 1000.0).to_u64())
+    for i in 0..s.paths.len() {
+        let r = drawn_line(s.paths[i], b)
+        let o = Wash {}
+        let base: f32 = 0.0
+        if i == 0 && s.goes == .Some(true) && r.len() > 0 { if before is .Some(e) { if e.paths.len() == 1 && e.sc.pack() == s.sc.pack() && e.brush.size == b.size {
+            let z = drawn_line(e.paths[0], e.brush)
+            let n = z.len()
+            if n > 1 { if z[n - 1].p.dist(r[0].p) < b.size * 0.25 {
+                base = z[n - 1].s
+                let off = base - r[0].s
+                for k in 0..r.len() { r[k].s += off }
+                // Where the first half has been, on a sheet of its own.
+                let p = Pool { cell: q.cell, unit: q.unit }
+                for k in 1..n { if z[k].s > base - b.size * 2.5 { p.lay_any(mut o, z[k - 1], z[k], s.sc, b.wet, b.opacity, b.size, nib) } }
+            } }
+        } } }
+        q.stroke_on(mut o, r, base, b, nib, s.sc, s.ran)
+    }
+}
 /// Goes on where it was: so many strokes as fit in one go, and in the water that runs before one of them as well.
 fn Wet.lay_on(mut t: Wet, mut l: WashJob) {
     let work: u64 = 0
+    // A drawing that opens has nothing else to wait for.
+    let most = if l.opening { LAY_WORK * 4 } else { LAY_WORK }
     let i: u64 = 0
     while i < l.like.len() {
         let at = t.ids.len()
         if at + SNAPS > l.of && !(i == 0 && l.kept) { l.snaps.push(Snap { ids: t.ids.clone(), vers: t.vers.clone(), pool: t.pool.clone() }) }
         let s = l.like[i].clone()
         let ran = if at > 0 && t.pool.w > 0 { SETTLE - std.num.min(t.pool.left, SETTLE) } else { 0u64 }
-        if ran > s.wait { l.told.push((l.ids[i], ran)) }
+        if ran > s.wait && !l.opening { l.told.push((l.ids[i], ran)) }
         let k = ran
         while k < s.wait {
             if t.pool.left > 0 { work += (t.pool.bx - t.pool.ax) * (t.pool.by - t.pool.ay) }
             t.pool.tick()
             k += 1
-            if work > LAY_WORK && k < s.wait && t.pool.left > 0 { return }
+            if work > most && k < s.wait && t.pool.left > 0 { return }
         }
         // Mirror images go in together, see soak.blood.
         let v: Vec<Soak> = []
@@ -40,14 +66,14 @@ fn Wet.lay_on(mut t: Wet, mut l: WashJob) {
         // There may be more of them than came along: the next time they are the first.
         if i > 0 && i + v.len() == l.like.len() && at + v.len() < l.of && v.len() > 1 { return }
         t.pool.suit(grid_size(s.brush), l.side)
-        if v.len() > 0 { t.pool.again(v, like) } else { for q in s.paths { t.pool.stroke_as(drawn_line(q, s.brush), s.brush, nib_of(s.brush, (s.seed * 1000.0).to_u64()), s.sc, s.ran) } }
+        if v.len() > 0 { t.pool.again(v, like) } else { t.pool.lay_shape(s, if i > 0 { Option.Some(l.like[i - 1].clone()) } else { l.before.clone() }) }
         for j in i..i + (if v.len() > 0 { v.len() } else { 1u64 }) {
             t.ids.push(l.ids[j])
             t.vers.push(l.vers[j])
         }
         i += if v.len() > 0 { v.len() } else { 1u64 }
-        work += LAY_WORK / 40
-        if work > LAY_WORK { return }
+        work += LAY_WORK / 12
+        if work > most { return }
     }
 }
 /// Sends pool w to have more of these strokes laid.
@@ -55,7 +81,7 @@ fn App.lay_away(mut a: App, w: u64, ids: Vec<u64>, vers: Vec<u32>) {
     let at = a.wets[w].ids.len()
     if at >= ids.len() || a.wets[w].away { return }
     let n = a.snaps.len()
-    let l = WashJob { of: ids.len(), side: a.doc.long(), kept: n > 0 && a.snaps[n - 1].ids.len() > 0 && same_ids(a.snaps[n - 1].ids, a.wets[w].ids) && a.snaps[n - 1].vers == a.wets[w].vers }
+    let l = WashJob { of: ids.len(), side: a.doc.long(), opening: a.opening, before: if at > 0 { Option.Some(a.pool[ids[at - 1]].sh.clone()) } else { .None }, kept: n > 0 && a.snaps[n - 1].ids.len() > 0 && same_ids(a.snaps[n - 1].ids, a.wets[w].ids) && a.snaps[n - 1].vers == a.wets[w].vers }
     for k in at..std.num.min(ids.len(), at + LAY_MOST) {
         l.ids.push(ids[k])
         l.vers.push(vers[k])
@@ -64,18 +90,41 @@ fn App.lay_away(mut a: App, w: u64, ids: Vec<u64>, vers: Vec<u32>) {
     a.trips += 1
     a.wets[w].trip = a.trips
     a.wets[w].away = true
+    a.wets[w].lays = true
+    a.wets[w].want = wash_key(ids, vers)
     let t = Wet { slot: a.wets[w].slot, trip: a.trips, ids: a.wets[w].ids.clone(), vers: a.wets[w].vers.clone() }
     t.pool = std.mem.replace(mut a.wets[w].pool, Pool {})
     a.ponds.push(Pond { lay: move l, t: move t })
 }
-/// Whether this water changes again with every step of a hand that is still down, and the last time it was more than one picture had time for.
-fn App.still_changes(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> bool {
+/// A number for these strokes as they are now.
+fn wash_key(ids: Vec<u64>, vers: Vec<u32>) -> u64 {
     let h: u64 = 17
     for i in ids { h = (h * 1000003 + i + 1) % 999999999989 }
     for v in vers { h = (h * 1000003 + v.to_u64() + 1) % 999999999989 }
+    h
+}
+/// Whether this water changes again with every step of a hand that is still down, and the last time it was more than one picture had time for.
+fn App.still_changes(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> bool {
+    let h = wash_key(ids, vers)
     if h != a.wet_key {
         a.wet_key = h
         a.wet_key_t = a.now
     }
-    a.wet_slow && a.down && a.now - a.wet_key_t < 120.0
+    a.wet_slow && a.hand_busy() && a.now - a.wet_key_t < 120.0
+}
+/// Whether the water the pen is about to join still waits for many of its strokes. Then the one under the pen has a pool of its own until they are there: it was that, or the pen stood
+/// still for as long as it took. It joins them in its place afterwards, as it does when the drawing is opened again.
+fn App.still_laying(a: App) -> bool {
+    let all = a.wet_runs(a.cur, false)
+    let ids: view Vec<u64> = all[all.len() - 1]
+    if ids.len() == 0 { return false }
+    let most: u64 = 0
+    for t in a.wets {
+        let n: u64 = 0
+        while n < t.ids.len() && n < ids.len() && t.ids[n] == ids[n] && t.vers[n] == a.pool[ids[n]].ver { n += 1 }
+        // One that is out now can't be joined at all.
+        if n == t.ids.len() && t.lays { return true }
+        if n == t.ids.len() && n > most { most = n }
+    }
+    a.wet_slow && ids.len() > most
 }

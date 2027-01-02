@@ -12,6 +12,8 @@ pub struct Shape {
     wait: u64 = 0, ran: u64 = 0
     // And what went into the water, frame by frame, see soak.blood; empty in older files
     @std.Json(omit_empty) soak: str = ""
+    // The second half of a line of live water that was cut in two, see lay_shape()
+    @std.Json(omit_empty) goes: Option<bool> = .None
     // Live oil: the colours along the stroke where it met other paint, see oil.blood
     oil: str = ""
     // Painted only where its layer has paint already, see inside.blood

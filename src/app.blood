@@ -129,7 +129,7 @@ pub struct App {
     hold_id: u64 = 0, hold_n: u64 = 0, hold_t: f32 = 0.0
     merge: Merge = Merge {}, warned: f32 = -100000.0
     clips: Vec<Shape> = [], clip_groups: Vec<Group> = [], book: Book = Book {}, pasted: u64 = 0, was_cut: bool = false, clip_layer: u64 = 9999, to_layer: bool = false
-    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, wet_slow: bool = false, wet_key: u64 = 0, wet_key_t: f32 = 0.0, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
+    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, wet_slow: bool = false, wet_solo: bool = false, wet_key: u64 = 0, wet_key_t: f32 = 0.0, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
     // Wet strokes painted for the interface, by what they look like, and how many were made in which frame, see water_show.blood
     wet_pics: Map<u64, Vec<Vtx>> = Map.new(), wet_pic_at: u64 = 0, wet_pic_n: u64 = 0
     // Live oil, see oil.blood
@@ -946,6 +946,8 @@ pub fn App.reset(mut a: App) {
     a.snaps.clear()
     a.wet_live = false
     a.oils = OilSheet {}
+    // How tall it was belongs to the drawing that goes: with the next one as tall again, its strokes looked for their colours in the wrong place.
+    a.oil_tall = 0
     a.oil_room.clear()
     a.oil_live.clear()
     a.dyes.clear()
@@ -968,6 +970,7 @@ pub fn App.reset(mut a: App) {
     a.text_.look = .None
     a.text_.q.way = []
     a.way = WayHand {}
+    a.text_.waits = false
     a.undo.clear()
     a.redo.clear()
     a.steps = StepList {}

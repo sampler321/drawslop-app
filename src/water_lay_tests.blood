@@ -106,5 +106,239 @@ test "washes of another layer that are laid anew stay to be seen while the pen p
             a.wet_back(move o)
         }
     }
-    assert a.wet_live && a.wet_busy
+    assert a.wet_live && !a.wet_solo
+} }
+test "the pen does not wait for washes that are still laid anew, and its stroke joins them as it does in the file" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = changed_first(true)
+    a.now += 16.0
+    a.stamp += 1
+    a.sync_water()
+    // They are out to be laid, and stay there for as long as the pen is down.
+    assert a.wet_slow && a.wet_busy && a.ponds.len() == 1 && !a.wet_away()
+    let out: Vec<Pond> = [a.ponds.remove(0) ?? Pond {}]
+    assert out[0].lay.of == 10
+    a.sel.clear()
+    a.tool = .Brush
+    a.brush = Brush { mode: MODE_WATER, size: 40.0, min_size: 0.4, at: 40.0, smooth: 0.25 }
+    a.col = Col { g: 0.6 }
+    for k in 0..=20u64 {
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { if k == 20 { 3 } else { 2 } }, dev: 1, id: 7, x: 900.0 + 10.0 * k.to_f32(), y: 600.0 + 20.0 * k.to_f32(), p: 0.6, t: a.now.to_u32() })
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+        assert not_in(a) == 0
+        while a.ponds.len() > 0 {
+            let o = a.ponds.remove(0) ?? Pond {}
+            a.pond_done(mut o)
+            a.wet_back(move o)
+        }
+        // It is painted, and nothing of the others was laid for it.
+        if k > 2 && k < 20 { assert a.wet_solo && a.wet_live && a.wets[a.wet_i].ids.len() == 0 }
+    }
+    a.late_step(-1.0)
+    let v = a.doc.layers[a.cur].items.clone()
+    assert v.len() == 11 && a.pool[v[10]].sh.wait == SETTLE
+    // At once after it: from its own pool, not plain.
+    assert wash_frame(mut a, 99) == ""
+    assert a.table[SLOTS + v[10] * ROWS + 1].mat == 16.0
+    let o = out.remove(0) ?? Pond {}
+    a.pond_done(mut o)
+    a.wet_back(move o)
+    assert all_dry(mut a, 7) == ""
+    let b = App { w: 2224.0, h: 1668.0, dpi: 2.0 }
+    b.sync_dirty()
+    assert b.load_text(a.encode(true))
+    b.opening = false
+    assert all_dry(mut b, 7) == ""
+    let p = paint_told(a)
+    let q = paint_told(b)
+    assert p.len() == q.len() && p.len() > 100
+    for i in 0..p.len() { assert std.f32.abs(p[i] - q[i]) < 4.0 }
+} }
+test "one long wash that changes with every step waits for the hand to rest, and is then laid on the other thread" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = touch_desk()
+    let _ = a.add(long_wave(700, Brush { mode: MODE_WATER, size: 34.0, min_size: 0.1 }))
+    for _ in 0..300u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+    }
+    a.tool = .Width
+    a.pond_on = true
+    a.down = true
+    a.sel = a.doc.layers[a.cur].items.clone()
+    a.edit_sel_soon()
+    // The step before took too long.
+    a.wet_slow = true
+    let sent: u64 = 0
+    for k in 0..30u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.pool[a.sel[0]].sh.brush.size = 34.0 + k.to_f32()
+        a.rebuild(a.sel[0])
+        a.sync_water()
+        sent += a.ponds.len()
+        for w in a.wets { assert !w.ids.contains(a.sel[0]) }
+    }
+    assert sent == 0 && a.wet_slow
+    a.down = false
+    for _ in 0..400u64 {
+        a.now += 16.0
+        a.stamp += 1
+        a.sync_water()
+        while a.ponds.len() > 0 {
+            let o = a.ponds.remove(0) ?? Pond {}
+            if o.lay.of > 0 { sent += 1 }
+            a.pond_done(mut o)
+            a.wet_back(move o)
+        }
+        if !a.wet_busy && !a.wet_away() && !a.water_moves() { break }
+    }
+    assert sent == 1 && !a.wet_busy && !a.wet_slow
+    let here = false
+    for w in a.wets { if w.ids == a.sel && w.pool.c.len() > 1000 { here = true } }
+    assert here
+} }
+test "a drawing with many washes opens on the other thread, and is the same as without one" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let a = changed_first(false)
+    assert all_dry(mut a, 3) == ""
+    let t = a.encode(true)
+    let told: Vec<Vec<f32>> = []
+    for far in [false, true] {
+        let b = App { w: 2224.0, h: 1668.0, dpi: 2.0 }
+        b.sync_dirty()
+        b.pond_on = far
+        assert b.load_text(t)
+        b.opening = true
+        let trips: u64 = 0
+        for k in 0..900u64 {
+            b.now += 16.0
+            b.stamp += 1
+            b.sync_water()
+            while b.ponds.len() > 0 {
+                let o = b.ponds.remove(0) ?? Pond {}
+                if o.lay.of > 0 { trips += 1 }
+                b.pond_done(mut o)
+                b.wet_back(move o)
+            }
+            if !b.wet_busy && k > 3 { break }
+        }
+        assert !b.wet_busy && (trips > 0) == far
+        // At rest when it shows for the first time.
+        for w in b.wets { assert w.pool.left == 0 }
+        b.opening = false
+        assert all_dry(mut b, 5) == ""
+        // How long the water ran is as it was in the file.
+        for i in b.doc.layers[0].items { assert b.pool[i].sh.wait <= SETTLE }
+        told.push(paint_told(b))
+    }
+    assert told[0].len() > 100 && told[0] == told[1]
+} }
+/// How dense the paint of the first pool that is in use is in each cell, by where it lies.
+fn density_at(a: App, p: P) -> f32 {
+    for t in a.wets { if t.used == a.stamp && t.pool.w > 0 {
+        let x = std.f32.floor(p.x / t.pool.cell).to_i64() - t.pool.x
+        let y = std.f32.floor(p.y / t.pool.cell).to_i64() - t.pool.y
+        if x >= 0 && y >= 0 && x < t.pool.w.to_i64() && y < t.pool.h.to_i64() { return t.pool.c[(y.to_u64() * t.pool.w + x.to_u64()) * 4 + 3] }
+    } }
+    0.0
+}
+test "a wash that is cut in two looks as it did, without a dark spot at the cut" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    for far in [false, true] { for flat in [false, true] {
+        let b = Brush { mode: MODE_WATER, size: 60.0, min_size: 1.0 }
+        if flat { b.head = .Some(Head { kind: HEAD_FLAT, hold: HOLD_LINE }) }
+        let line = Path { a: [Anchor { w: 1.0, f: 0.6, ..corner_at(pt(200.0, 500.0)) }, Anchor { w: 1.0, f: 0.6, ..corner_at(pt(1000.0, 500.0)) }] }
+        let told: Vec<Vec<f32>> = []
+        // Whole, cut, and cut as it was in older drawings.
+        for way in 0..3u64 {
+            let a = App { w: 1200.0, h: 900.0, dpi: 1.0 }
+            a.sync_dirty()
+            a.reset()
+            a.fit_view()
+            a.now = 9000.0
+            a.pond_on = far
+            let i = a.add(Shape { paths: [line.clone()], sc: Col { b: 0.7 }, brush: b, seed: 0.3 })
+            if way > 0 {
+                a.tool = .Cut
+                cut_tap(mut a, pt(600.0, 500.0))
+                assert a.doc.layers[0].items.len() == 2
+                let z = a.doc.layers[0].items[1]
+                assert a.pool[z].sh.goes == .Some(true) && !a.pool[a.doc.layers[0].items[0]].sh.goes.is_some()
+                // It is in the file, and only there where it says something.
+                assert std.json.encode(a.pool[z].sh).contains("goes") && !std.json.encode(a.pool[i].sh).contains("goes")
+                if way == 2 { a.pool[z].sh.goes = .None }
+            }
+            assert all_dry(mut a, 3) == ""
+            let v: Vec<f32> = []
+            for k in 0..25u64 { for j in 0..3u64 { v.push(density_at(a, pt(540.0 + 5.0 * k.to_f32(), 485.0 + 15.0 * j.to_f32()))) } }
+            told.push(move v)
+        }
+        let now: f32 = 0.0
+        let old: f32 = 0.0
+        for k in 0..told[0].len() {
+            assert told[0][k] > 0.3
+            now = fmax(now, std.f32.abs(told[1][k] - told[0][k]) / told[0][k])
+            old = fmax(old, (told[2][k] - told[0][k]) / told[0][k])
+        }
+        assert now < 0.06
+        // The spot there was; that stays as it is in drawings that have one.
+        assert old > 0.3
+    } }
+} }
+test "when washes that were laid anew are there the layer is painted once more, with any tool" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    for t in [Tool.Cut, Tool.Brush, Tool.Select] {
+        let a = changed_first(true)
+        a.sel.clear()
+        a.tool = t
+        let plain: u64 = 0
+        let again = false
+        for _ in 0..600u64 {
+            a.now += 16.0
+            a.stamp += 1
+            let stood_in = false
+            for i in a.doc.layers[a.cur].items { if a.table[SLOTS + i * ROWS + 1].mat != 16.0 { stood_in = true } }
+            a.sync_water()
+            let now = false
+            for i in a.doc.layers[a.cur].items { if a.table[SLOTS + i * ROWS + 1].mat != 16.0 { now = true } }
+            if now { plain += 1 }
+            // The picture in which it turns from the one into the other.
+            if stood_in && !now && plain > 0 {
+                assert a.dirty[a.doc.layers[a.cur].tex % 64]
+                again = true
+            }
+            for k in 0..a.dirty.len() { a.dirty[k] = false }
+            while a.ponds.len() > 0 {
+                let o = a.ponds.remove(0) ?? Pond {}
+                a.pond_done(mut o)
+                a.wet_back(move o)
+            }
+            if again { break }
+        }
+        assert plain > 0 && again
+    }
+} }
+test "a wash that is out to be laid is waited for, and not sent again with every picture" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    for many in [1u64, 10] {
+        let a = changed_first(true)
+        if many == 1 {
+            let i = a.doc.layers[a.cur].items[0]
+            a.doc.layers[a.cur].items = [i]
+        }
+        a.wet_slow = true
+        let out: Vec<Pond> = []
+        for _ in 0..40u64 {
+            a.now += 16.0
+            a.stamp += 1
+            a.sync_water()
+            assert a.wet_busy && a.frames >= 3 && not_in(a) == 0
+            while a.ponds.len() > 0 { out.push(a.ponds.remove(0) ?? Pond {}) }
+            assert out.len() == 1
+        }
+        assert out[0].lay.of == many
+        let o = out.remove(0) ?? Pond {}
+        a.pond_done(mut o)
+        a.wet_back(move o)
+        assert all_dry(mut a, 3) == ""
+        for i in a.doc.layers[a.cur].items { assert a.table[SLOTS + i * ROWS + 1].mat == 16.0 }
+    }
 } }

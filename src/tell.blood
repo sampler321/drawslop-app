@@ -147,7 +147,9 @@ fn App.beside_box(a: App, z: Zone, w: f32, h: f32) -> P {
 pub fn App.lines_of(a: App, f: u64, s: str, w: f32) -> Vec<str> {
     let v: Vec<str> = []
     let now = ""
-    for q in s.split(" ") {
+    for word in s.split(" ") {
+        // A word wider than a line, such as a long name of a file, is said in short.
+        let q = a.fitted(f, word, w)
         let next = if now.is_empty() { q.clone() } else { "$now $q" }
         if !now.is_empty() && a.text_w(f, next) > w {
             v.push(now.clone())

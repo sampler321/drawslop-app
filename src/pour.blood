@@ -19,7 +19,8 @@ struct Brim { ver: u32 = 0, looked: bool = false, faint: bool = false, tol: f32 
 /// One tap, waiting or being worked on.
 @derive(Copy)
 /// own: only lines of the layer in use count.
-struct Tap { p: P = P {}, tool: Tool = .Fill, here: bool = false, own: bool = false, col: Col = Col {}, col2: Col = Col {}, look: Look = Look {} }
+/// A colour that is let go of with another tool in hand is just that colour: how new fills look was chosen for the Fill tool, and is not seen then.
+struct Tap { p: P = P {}, tool: Tool = .Fill, grad: u64 = 0, here: bool = false, own: bool = false, col: Col = Col {}, col2: Col = Col {}, look: Look = Look {} }
 pub struct Pour {
     on: bool = false, tap: Tap = Tap {}, more: Vec<Tap> = [], phase: u64 = 0, at: u64 = 0, since: f32 = 0.0, sign: u64 = 0, stop: Zone = Zone {}
     brims: Vec<Brim> = []
@@ -116,7 +117,7 @@ priv fn App.brim(mut a: App, id: u64) -> bool {
 pub fn App.pour_tap(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     if (a.inp.here || a.inp.own) && !a.can_draw() { return }
     if p.x < a.doc.x || p.y < a.doc.y || p.x > a.doc.far().x || p.y > a.doc.far().y { return a.say("Tap on the page to fill") }
-    let t = Tap { p: p, tool: a.tool, here: a.inp.here, own: a.inp.own, col: a.col, col2: a.col2, look: a.fill_look }
+    let t = Tap { p: p, tool: a.tool, here: a.inp.here, own: a.inp.own, col: a.col, col2: a.col2, look: if a.tool == .Fill { a.fill_look } else { Look {} }, grad: if a.tool == .Fill { a.grad_new } else { 0 } }
     if a.pour.on {
         if a.pour.more.len() < 12 { a.pour.more.push(t) }
         return
@@ -1255,10 +1256,10 @@ priv fn App.pour_do(mut a: App, mut j: Pour) -> bool needs { Host, std.tasks.Tas
     true
 }
 /// A shape that was there gets the gradient that is chosen, as a new one does, or none.
-fn App.pour_grad(mut a: App, n: u64) {
+fn App.pour_grad(mut a: App, n: u64, kind: u64) {
     let s = a.pool[n].sh.clone()
     s.grad = Grad {}
-    a.grad_fresh(mut s)
+    if kind > 0 { a.grad_fresh(mut s) }
     a.pool[n].sh = move s
 }
 /// All that a tap with Fill can change of a shape.
@@ -1274,7 +1275,7 @@ priv fn App.refill(mut a: App, id: u64, t: Tap) needs { Host, std.tasks.Tasks } 
         q.fc2 = t.col2
         q.flook = t.look
         q.grad = Grad {}
-        a.grad_fresh(mut q)
+        if t.grad > 0 { a.grad_fresh(mut q) }
     } else {
         q.sc = t.col
         q.sc2 = t.col2
@@ -1288,7 +1289,7 @@ priv fn App.refill(mut a: App, id: u64, t: Tap) needs { Host, std.tasks.Tasks } 
         a.pool[n].sh.fc = t.col
         a.pool[n].sh.fc2 = t.col2
         a.pool[n].sh.flook = t.look
-        a.pour_grad(n)
+        a.pour_grad(n, t.grad)
     } else {
         a.dye_oil(n, t.col, t.col2)
         a.pool[n].sh.sc = t.col
@@ -1372,7 +1373,7 @@ priv fn App.pour_out(mut a: App, mut j: Pour) needs { Host, std.tasks.Tasks } {
                 a.pool[n].sh.fc = t.col
                 a.pool[n].sh.fc2 = t.col2
                 a.pool[n].sh.flook = t.look
-                a.pour_grad(n)
+                a.pour_grad(n, t.grad)
                 a.refresh_sel()
                 a.sel.clear()
                 return
@@ -1382,7 +1383,7 @@ priv fn App.pour_out(mut a: App, mut j: Pour) needs { Host, std.tasks.Tasks } {
     let ps = std.mem.replace(mut j.paths, [])
     a.mark()
     let n = a.alloc(Shape { paths: move ps, fill: true, fc: t.col, fc2: t.col2, flook: t.look, stroke: false, seed: a.next_seed, mix: if a.mixing.fill > 0 { Option.Some(a.mixing.fill) } else { .None } })
-    if a.grad_new > 0 {
+    if t.grad > 0 {
         let s = a.pool[n].sh.clone()
         a.grad_fresh(mut s)
         a.pool[n].sh = move s

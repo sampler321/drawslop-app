@@ -165,6 +165,7 @@ fn App.in_use(a: App) -> Vec<bool> {
 /// A little at a time while the hand rests: what only undo needs goes to sleep. When a few thousand entries have come, what nothing needs is freed.
 pub fn App.tidy(mut a: App) {
     if a.drag != .None || a.lift.on || a.lift.rest || a.job.on || a.wet_busy || a.pen_live || a.placing.is_some() || a.arrive.on { return }
+    a.hand_forgets()
     if a.drowsy_at >= a.drowsy.len() {
         a.drowsy.clear()
         a.drowsy_at = 0
@@ -186,6 +187,7 @@ pub fn App.tidy(mut a: App) {
 }
 /// All of it at once, for tests.
 pub fn App.tidy_now(mut a: App) {
+    a.hand_forgets()
     let here = a.in_use()
     a.drowsy.clear()
     a.drowsy_at = 0

@@ -133,6 +133,8 @@ test "the colour circle let go of over an open space fills it, with every tool, 
             let _ = a.add(Shape { paths: [ellipse_path(pt(800.0, 700.0), 300.0, 300.0)], sc: rgb(0x111111), brush: Brush { size: 12.0, min_size: 1.0 } })
             a.tool = tool
             a.col = rgb(0xd03030)
+            // Chosen for the Fill tool: with another one a plain colour stays plain.
+            a.grad_new = 1
             a.build_ui()
             let n = a.undo.len()
             drag_colour(mut a, pt(800.0, 700.0))
@@ -140,6 +142,8 @@ test "the colour circle let go of over an open space fills it, with every tool, 
             let some = false
             for i in a.doc.layers[0].items { if a.pool[i].sh.fill && alike(a.pool[i].sh.fc, rgb(0xd03030)) { some = true } }
             assert some && a.undo.len() == n + 1 && a.tool == tool
+            for i in a.doc.layers[0].items { if a.pool[i].sh.fill { assert (a.pool[i].sh.grad.kind == 1) == (tool == .Fill) } }
+            if tool == .Fill { continue }
             drag_colour(mut a, pt(800.0, 700.0))
             a.pour_step(-1.0)
             assert a.undo.len() == n + 1

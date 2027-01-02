@@ -37,3 +37,47 @@ test "signs that come along with an emoji are no boxes of their own, and nothing
         assert a.doc.layers[a.cur].items.len() == 2 && a.toast.is_empty()
     }
 }
+test "words typed while the fonts are still looked for come on the page, also when the panel was closed or something else is selected by then" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        for how in 0..4u64 {
+            let a = text_desk()
+            let other = a.add(Shape { paths: [poly_path([pt(100.0, 100.0), pt(300.0, 100.0), pt(300.0, 300.0)])], fill: true, stroke: false })
+            let rows = a.text_.rows.clone()
+            a.text_.rows = []
+            a.text_.here = false
+            a.open_text()
+            type_all(mut a, "Hi")
+            assert a.doc.layers[0].items.len() == 1 && a.undo.len() == 0
+            if how > 0 { a.pop = .None }
+            if how == 2 { a.sel = [other] }
+            if how == 3 {
+                // Another drawing was opened: they were not for that one.
+                a.reset()
+            }
+            a.way_step()
+            a.fonts_came(rows)
+            a.way_step()
+            a.way_step()
+            let n = a.doc.layers[0].items.len()
+            if how == 3 { assert n == 0 } else {
+                assert n == 3 && a.undo.len() == 1 && a.doc.layers[0].groups.len() == 1
+                assert a.sel.len() == (if how == 2 { 1 } else { 2 })
+            }
+        }
+        // The panel opened once more meanwhile: the words are in it.
+        let b = text_desk()
+        let rows = b.text_.rows.clone()
+        b.text_.rows = []
+        b.text_.here = false
+        b.open_text()
+        type_all(mut b, "Hi")
+        b.pop = .None
+        b.open_text()
+        assert b.text_.v.len() == 2
+        type_all(mut b, "!")
+        b.fonts_came(rows)
+        b.way_step()
+        assert b.doc.layers[0].items.len() == 3 && b.undo.len() == 1
+    }
+}

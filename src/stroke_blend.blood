@@ -132,7 +132,7 @@ fn App.wet_runs(a: App, l: u64, pour: bool) -> Vec<Vec<u64>> {
         if run.len() > 0 && (!wet || !a.one_pool(run[0], i)) { out.push(std.mem.replace(mut run, [])) }
         if wet { run.push(i) }
     }
-    if pour && run.len() > 0 && a.pool[run[0]].sh.mode() != a.brush.mode_now() { out.push(std.mem.replace(mut run, [])) }
+    if pour && run.len() > 0 && (a.wet_solo || a.pool[run[0]].sh.mode() != a.brush.mode_now()) { out.push(std.mem.replace(mut run, [])) }
     out.push(move run)
     out
 }

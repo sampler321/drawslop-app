@@ -27,6 +27,10 @@ mkdir -p "$T/data/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти
 # An SVG that another program copied is pasted as shapes, and a picture copied here is on the clipboard.
 echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 60"><rect x="5" y="5" width="40" height="30" fill="#12ab34"/><circle cx="60" cy="40" r="15" fill="#b01030"/></svg>' | pbcopy
 printf "wait 4000\n5 0 0 8 0 0 0 86\n6 0 0 8 0 0 0 86\nwait 3000\n5 0 0 24 0 0 0 67\n6 0 0 24 0 0 0 67\nwait 5000\n" > "$T/c.txt"; (T="$T/two"; mkdir -p "$T/data"; export DS_CLIP=1; cp "$T/../c.txt" "$T/"; run "$T/c.txt"); n=$(grep -o '"fill":true' "$T/two/data/autosave.slop" | wc -l | tr -d ' '); [ "$n" = 2 ] || { tail -20 "$O/log.txt"; echo "pasted $n shapes, not 2"; exit 1; }
+# Two files opened at once, as from the Finder: both come in, one after the other.
+mkdir -p "$T/files"; for k in 1 2; do echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 60"><rect x="5" y="5" width="4'$k'" height="30" fill="#12ab34"/></svg>' > "$T/file$k.svg"; done; echo "wait 7000" > "$T/f.txt"
+open -n -W -a "${P%/Contents/MacOS/Drawslop}" --env DS_DATA="$T/files" --env DS_SCRIPT="$T/f.txt" --env DS_SIZE=${W}x$H "$T/file1.svg" "$T/file2.svg" & X=$!; i=0; while kill -0 $X 2>/dev/null && [ $i -lt 90 ]; do sleep 1; i=$((i+1)); done
+n=$(grep -o '"fill":true' "$T/files/autosave.slop" | wc -l | tr -d ' '); [ "$n" = 2 ] || { ls -l "$T/files"; echo "of two files opened at once $n came in"; exit 1; }
 osascript -e 'clipboard info' | tee "$T/info"; grep -qi "PNG" "$T/info" || { echo "no picture on the clipboard"; exit 1; }
 size() { n=$(wc -c < "$O/$1" 2>/dev/null || echo 0); [ $n -gt "$2" ] || { ls -l "$O"; tail -40 "$O/log.txt"; echo "$1 is missing or empty"; exit 1; }; echo "$1 $n"; }
 cat "$T/data/graphics.txt" >> "$O/log.txt" 2>/dev/null || true

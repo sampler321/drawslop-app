@@ -62,7 +62,7 @@ fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut 
         wet.clear()
         a.ground_ends(mut ds, begun)
     }
-    if pour && wet.len() > 0 && a.pool[wet[0]].sh.mode() != a.brush.mode_now() {
+    if pour && wet.len() > 0 && (a.wet_solo || a.pool[wet[0]].sh.mode() != a.brush.mode_now()) {
         a.pool_draws(wet, false, false, mut ds)
         wet.clear()
     }
@@ -307,7 +307,7 @@ fn App.lay_news(mut a: App, i: u64) needs { Host } {
     if a.drag != .None { a.hand.was = std.mem.replace(mut w.m.v, []) }
 }
 fn App.redo_step(mut a: App) needs { Host, std.tasks.Tasks } {
-    if a.hand.owed.len() == 0 || (a.down && a.now - a.hand.redo_t < a.hand.took * 2.0) { return }
+    if a.hand.owed.len() == 0 || (a.hand_busy() && a.now - a.hand.redo_t < a.hand.took * 2.0) { return }
     let ids = std.mem.replace(mut a.hand.owed, [])
     let info = GInfo {}
     Host.info(mut info)
@@ -338,7 +338,18 @@ pub fn App.hand_unbent(mut a: App) {
     a.hand.state = 7
 }
 /// Whether this host has nothing in the hand while that rests, can't show it from an angle, and paints it anew for every change.
-fn App.plain_hand(a: App) -> bool { a.hand.most >= 256 }
+fn App.plain_hand(a: App) -> bool { a.hand.most > 0 && (a.hand.most & 256) > 0 } // below nothing the host was not asked yet
+/// Lets go of strokes that are not picked any more: what the hand remembers is never used again, and undo kept them for it.
+fn App.hand_forgets(mut a: App) {
+    if a.lift.on || a.hand.sel.len() == 0 || a.hand.sel == a.sel { return }
+    a.hand.sel.clear()
+    a.hand.has.clear()
+    a.hand.loose.clear()
+    a.hand.layers.clear()
+    a.hand.over.clear()
+    a.hand.ready = false
+    a.hand.ok = false
+}
 /// A smudge that gets other settings is only right in the layer itself: nothing of it stays in the hand. A plain host has nothing in the hand while that rests:
 /// there it is taken up now, when it is worth that.
 fn App.lets_go(mut a: App) -> bool needs { Host } {
@@ -486,7 +497,7 @@ fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { H
         a.hand.shown = true
     }
     if a.hand.state == 7 { a.hand.state = 3 }
-    if a.hand.state == 4 { a.hand.state = 5 } else { if a.hand.state == 5 && !a.down { a.hand.state = 3 } }
+    if a.hand.state == 4 { a.hand.state = 5 } else { if a.hand.state == 5 && !a.hand_busy() { a.hand.state = 3 } }
     if a.hand.state == 2 {
         a.hand.state = 3
         a.hand.exact = false

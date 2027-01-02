@@ -16,7 +16,7 @@ extern "C" int blood_main(int,char**,char**);extern char**environ;
 /// This app is for ARM only, also on a computer that is something else and only plays one (an emulator, a Chromebook with an Intel chip). There uname() tells of the
 /// computer, and Blood would wait for its threads with a call of the wrong processor: Android ends the app for that.
 extern "C" int __real_uname(struct utsname*);extern "C" int __wrap_uname(struct utsname*u){const int r=__real_uname(u);if(!r)strcpy(u->machine,"aarch64");return r;}
-static JavaVM*vm;static jobject me,nextMe;static jclass Me;static JNIEnv*E;/* of the app's own thread */static std::mutex mu;static std::condition_variable cv;static std::vector<DsEv>inbox;static std::string docs,handedIn;
+static JavaVM*vm;static jobject me,nextMe;static jclass Me;static JNIEnv*E;/* of the app's own thread */static std::mutex mu;static std::condition_variable cv;static std::vector<DsEv>inbox;static std::string docs;static std::vector<std::string>handedIn; // files from other apps, in the order they came: one that is still opening does not push out the next
 static ANativeWindow*win,*nextWin;static bool winDue,winDone,running/* the app thread has its first window */;static bool asleep;static UINT nextW,nextH;static float nextDpi;static EGLSurface eP;static std::atomic<bool>typing_{false};
 static void post(const DsEv&e){{std::lock_guard<std::mutex>g(mu);inbox.push_back(e);}cv.notify_all();}
 // ---- pictures and letters, made by Android
@@ -87,7 +87,7 @@ static bool scripted(DsEv*o,size_t room,int64_t&got){static double hold,last;got
 static void warm(){static size_t at;if(glGone||pending||ll.empty()||!downs.empty())return;ID3D11VertexShader*V[]={vs,vsf,vsd,vsd,vscv,vscv,vscv,vscv,vsm,vsm,vsq,vsq,vsq};ID3D11PixelShader*P[]={ps,psn,psd[0],psd[1],pscv[0],pscv[1],pscb[0],pscb[1],psm[0],psm[1],psld,pswp,psbn};
  while(at<sizeof V/sizeof*V){{std::lock_guard<std::mutex>g(mu);if(!inbox.empty()||winDue||asleep)return;}C->pair(V[at],P[at]);at++;}fetchReady();}
 API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){takeWindow();newScale();if(wait||script)warm();{int64_t g;if(script&&scripted(o,n,g)){told(o,g);lostLook();return g;}}lostLook();if(shown){shown=false;if(!asleep)inStep();}
- std::unique_lock<std::mutex>g(mu);talking=false;auto due=[]{return !inbox.empty()||winDue||asleep;};if(winMissing())wait=std::min(wait,250u);/* see takeWindow */if(inbox.empty()&&wait)cv.wait_for(g,std::chrono::milliseconds(wait),due);
+ std::unique_lock<std::mutex>g(mu);talking=false;auto due=[]{return !inbox.empty()||winDue||asleep;};if(winMissing()||!handedIn.empty())wait=std::min(wait,250u);/* see takeWindow; and a file that waits its turn is asked for again */if(inbox.empty()&&wait)cv.wait_for(g,std::chrono::milliseconds(wait),due);
  // Off the screen with a pen or finger still down: the line ends here as far as it came, and the drawing is saved once more. It was saved when the app went to the background, before the line was in it,
  // and when Android ended the app after that the line was gone.
  {static bool last;if(!asleep)last=false;else if(!last&&!script){last=true;for(DsEv e:downs){e.kind=11;e.flags|=256;e.t=nowms();inbox.push_back(e);}DsEv e={};e.kind=12;e.t=nowms();inbox.push_back(e);}}
@@ -119,7 +119,7 @@ API int32_t ds_backup(uint32_t what,const uint8_t*p,size_t n,const uint8_t*q,siz
  if(jmethodID j=a&&b?e->GetStaticMethodID(Me,"backup","(I[B[B)I"):0)r=e->CallStaticIntMethod(Me,j,(jint)what,a,b);if(e->ExceptionCheck()){e->ExceptionDescribe();e->ExceptionClear();r=0;}if(a)e->DeleteLocalRef(a);if(b)e->DeleteLocalRef(b);if(!known)vm->DetachCurrentThread();return r;}
 /// The clipboard, see ds_clip in host.h and clip() in Main.java.
 API int64_t ds_clip(uint32_t how,const uint8_t*p,size_t n,uint8_t*o,size_t m){if(getenv("DS_SCRIPT")&&!getenv("DS_CLIP"))return 0;static jmethodID j=E->GetMethodID(Me,"clip","(ILjava/lang/String;)Ljava/lang/String;");jstring s=E->NewStringUTF(wide(p,n).c_str());jstring r=(jstring)E->CallObjectMethod(me,j,(jint)how,s);if(threw())r=0;E->DeleteLocalRef(s);if(!r)return 0;const char*c=E->GetStringUTFChars(r,0);std::string q=c?c:"";if(c)E->ReleaseStringUTFChars(r,c);E->DeleteLocalRef(r);return how==2?(int64_t)!q.empty():out(q,o,m);}
-API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(mu);std::string s=handedIn;handedIn="";return out(s,o,n);}
+API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(mu);if(handedIn.empty())return 0;std::string s=handedIn.front();handedIn.erase(handedIn.begin());return out(s,o,n);}
 API int64_t ds_datadir(uint8_t*o,size_t n){if(!getenv("DS_SCRIPT")){boxStart(docs,!asleep);return out(docs,o,n);}std::string t=docs+"/bench";mkdir(t.c_str(),0700);if(!getenv("DS_KEEP"))unlink((t+"/autosave.slop").c_str());boxStart(t,!asleep);return out(t,o,n);}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){std::string d=wide(p,n),r;std::vector<std::string>v;if(DIR*h=opendir(d.c_str())){while(dirent*e=readdir(h)){struct stat s;std::string f=e->d_name;if(f[0]!='.'&&!::stat((d+"/"+f).c_str(),&s)&&S_ISREG(s.st_mode))v.push_back(f);}closedir(h);}std::sort(v.begin(),v.end());for(auto&f:v)r+=f+"\n";return out(r,o,m);}
 API uint64_t ds_mtime(const uint8_t*p,size_t n){struct stat s;if(::stat(wide(p,n).c_str(),&s))return 0;return(uint64_t)s.st_mtim.tv_sec*1000000000ull+(uint64_t)s.st_mtim.tv_nsec;}
@@ -136,4 +136,4 @@ J(void,points)(JNIEnv*e,jobject,jint kind,jint dev,jint id,jint flags,jfloatArra
 J(void,key)(JNIEnv*,jobject,jint kind,jint k,jint flags){DsEv e={};e.kind=(uint32_t)kind;e.key=(uint32_t)k;e.flags=(uint32_t)flags;e.t=nowms();post(e);}
 J(void,answer)(JNIEnv*e,jobject,jstring s){std::string r=plain8(e,s);{std::lock_guard<std::mutex>g(mu);answer=r;answered=true;}cv.notify_all();}
 J(void,settle)(JNIEnv*,jclass){sync();}
-J(void,hand)(JNIEnv*e,jobject,jstring s){std::string r=plain8(e,s);{std::lock_guard<std::mutex>g(mu);handedIn=r;}push(14,0,0,0,0,0,0);}
+J(void,hand)(JNIEnv*e,jobject,jstring s){std::string r=plain8(e,s);{std::lock_guard<std::mutex>g(mu);handedIn.push_back(r);}push(14,0,0,0,0,0,0);}

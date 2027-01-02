@@ -49,6 +49,12 @@ fn laid_out(f: Font, q: Said) -> Vec<(u64, P)> {
     }
     o
 }
+/// How wide the widest line is, in sizes.
+fn said_wide(f: Font, q: Said) -> f32 {
+    let w: f32 = 0.0
+    for e in laid_out(f, Said { side: 0, ..q.clone() }) { w = fmax(w, e.1.x + f.step(e.0)) }
+    w
+}
 /// The letters as outlines on the page, one list for each that can be seen.
 pub fn said_rings(f: Font, q: Said) -> Vec<Vec<Path>> { said_laid(f, q).0 }
 /// The same, and for each of them its middle, its line and its width, in sizes.

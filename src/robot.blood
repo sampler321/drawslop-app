@@ -53,9 +53,11 @@ pub fn App.robot_told(a: App) -> str {
 pub fn App.robot_exported(mut a: App) needs { Host, std.sys.Fs } {
     let n = ((try std.sys.Fs.read(a.errand.to)).ok() ?? []).len()
     let name = a.errand.to.split("/")
-    a.robot_says(if a.job.done.starts_with("Exported") && n > 0 { "${name[name.len() - 1]}, $n bytes" } else { "WRONG: no export ${name[name.len() - 1]}, $n bytes: ${a.job.done} ${a.toast}" })
+    // Somebody stopped it: Escape, while the picture to draw after was being made.
+    let stopped = (a.job.done.is_empty() && a.toast == "Not exported" || a.job.done.starts_with("Not exported")) && !a.errand.to.starts_with(a.data)
+    a.robot_says(if stopped || a.job.done.starts_with("Exported") && n > 0 { "${name[name.len() - 1]}, $n bytes" } else { "WRONG: no export ${name[name.len() - 1]}, $n bytes: ${a.job.done} ${a.toast}" })
     // The next one is not taken for this one.
-    let _ = try std.sys.Fs.remove(a.errand.to)
+    if a.errand.to.starts_with(a.data) { let _ = try std.sys.Fs.remove(a.errand.to) }
     a.job = SvgJob {}
 }
 pub fn App.robot_says(mut a: App, s: str) needs { Host } {
@@ -108,6 +110,11 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
         4 => a.robot_again()
         5 => a.start_new()
         6 => a.robot_state()
+        // A picture where the next question for a file finds it, so there is a photo to draw after.
+        8 => if a.ask_as(3, "picture") is .Some(p) { if !p.is_empty() {
+            if a.errand.v.len() == 0 { a.errand = Errand { stay: true } }
+            a.errand.v.push((ExportSet {}, p))
+        } }
         _ => if n >= 1000 {
             if a.robot.seen.len() > 0 {
                 let i = (n - 1000) % a.robot.seen.len()
@@ -208,10 +215,51 @@ fn count_strokes(a: App) -> u64 {
     for l in a.doc.layers { n += l.filed().items.len() }
     n
 }
+/// The colours and settings the graphics card has for every stroke are those of the stroke.
+fn App.robot_rows(mut a: App) needs { Host } {
+    let was = a.table.clone()
+    let n: u64 = 0
+    for l in a.doc.layers.clone() { for i in l.items {
+        if a.pool[i].sh.brush.mode == MODE_OIL { a.robot_oil(i) }
+        // Live oil and water have rows that come later.
+        if a.pool[i].sh.brush.mode == MODE_OIL || a.pool[i].sh.brush.mode == MODE_WATER || i >= a.pool.len() { continue }
+        a.table_row(i)
+        for k in 0..ROWS {
+            let r = SLOTS + i * ROWS + k
+            if r >= was.len() || r >= a.table.len() { continue }
+            let (o, q) = (was[r], a.table[r])
+            if n < 3 && (o.r0 != q.r0 || o.g0 != q.g0 || o.b0 != q.b0 || o.a0 != q.a0 || o.r1 != q.r1 || o.mat != q.mat || o.scale != q.scale) {
+                n += 1
+                a.robot_says("WRONG: stroke $i, mode ${a.pool[i].sh.brush.mode}, row $k shows ${o.r0} ${o.g0} ${o.b0} ${o.a0} ${o.r1} ${o.mat} ${o.scale}, not ${q.r0} ${q.g0} ${q.b0} ${q.a0} ${q.r1} ${q.mat} ${q.scale}")
+            }
+        }
+    } }
+    a.table = move was
+}
+/// The colours an oil stroke took along lie where its row says, and are its own.
+fn App.robot_oil(mut a: App, i: u64) needs { Host } {
+    let at = a.pool[i].oil
+    let px = fewer_colours(oil_px(a.pool[i].sh.oil), a.oils.thin)
+    let n = px.len() / (TRACKS * 4)
+    if n != at.n { return a.robot_says("WRONG: oil stroke $i has $n colours, and a place for ${at.n}") }
+    if n == 0 { return }
+    for w in a.wets { if w.slot == OIL_SLOT { return a.robot_says("WRONG: watercolour lies where the colours of oil are") } }
+    let r = SLOTS + i * ROWS + 1
+    let o = if r < a.table.len() { a.table[r] } else { GShape {} }
+    a.oil_shape_row(i)
+    let q = a.table[r]
+    if o.r0 != q.r0 || o.r1 != q.r1 || o.g1 != q.g1 || o.b1 != q.b1 || o.a1 != q.a1 || o.scale != q.scale || o.amount != q.amount || o.angle != q.angle || o.soft != q.soft { return a.robot_says("WRONG: the row of oil stroke $i is old: ${o.r0} ${o.r1} ${o.g1} ${o.b1} ${o.a1} ${o.scale} ${o.amount} ${o.angle} ${o.soft}, not ${q.r0} ${q.r1} ${q.g1} ${q.b1} ${q.a1} ${q.scale} ${q.amount} ${q.angle} ${q.soft}") }
+    for k in 0..n { for j in 0..TRACKS { for c in 0..4u64 {
+        let z = ((at.y + j) * OIL_W + at.x + k) * 4 + c
+        if z >= a.oils.px.len() || a.oils.px[z] != px[(k * TRACKS + j) * 4 + c] { return a.robot_says("WRONG: the colours of oil stroke $i are not in its place ${at.x} ${at.y} ${at.n} of ${a.oils.h}, turn ${a.oils.turn}") }
+    } } }
+}
 /// Work that goes on though nobody does anything.
 fn App.robot_state(mut a: App) needs { Host } {
+    a.robot_rows()
     let s = ""
     for q in [("merge", a.merge.on), ("drag", a.drag != .None), ("down", a.down), ("opening", a.opening), ("water", a.wet_busy), ("export", a.job.on || a.out_go > 0), ("saving", a.saving.on), ("arriving", a.arrive.on), ("pour", a.pour.on), ("late", a.late.on), ("lift", a.lift.on), ("touches", a.touches.len() > 0), ("tiles", a.want.len() > 0), ("keeping", a.hist.keeping || a.arrive.keeping)] { if q.1 { s = "$s ${q.0}" } }
+    if a.wet_busy { for w in a.wets { if w.used + 2 >= a.stamp && (w.away || w.pool.left > 0) { s = "$s (pool of ${w.ids.len()} strokes, ${w.w} by ${w.h}, ${w.pool.left} left, away ${w.away})" } } }
     a.robot_says(if s.is_empty() { "at rest" } else { "WRONG: still busy with$s" })
 }
 /// Where two texts part, for the log.

@@ -3,7 +3,7 @@
 namespace drawslop
 
 /// The corners now (from the top left, clockwise), the box they began as, what was in it, and the handle that is held: 0-3 a corner, 4-7 a side.
-pub struct Bend { on: bool = false, q: [P; 4] = [P {}, P {}, P {}, P {}], lo: P = P {}, hi: P = P {}, base: Vec<Shape> = [], ids: Vec<u64> = [], hold: u64 = 0, due: bool = false, was: [P; 4] = [P {}, P {}, P {}, P {}], from: P = P {} }
+pub struct Bend { on: bool = false, q: [P; 4] = [P {}, P {}, P {}, P {}], lo: P = P {}, hi: P = P {}, base: Vec<Shape> = [], ids: Vec<u64> = [], hold: u64 = 0, due: bool = false, was: [P; 4] = [P {}, P {}, P {}, P {}], from: P = P {}, marks: u64 = 0 }
 /// A plane seen from an angle: x' = (a u + b v + c) / (g u + h v + 1), with u and v from 0 to 1 in the box.
 @derive(Copy)
 pub struct View { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 0.0, e: f32 = 1.0, f: f32 = 0.0, g: f32 = 0.0, h: f32 = 0.0, lo: P = P {}, sx: f32 = 1.0, sy: f32 = 1.0 }
@@ -196,11 +196,13 @@ pub fn App.bending(mut a: App) -> bool {
         a.bend = Bend {}
         return false
     }
-    if !same_ids(a.sel, a.bend.ids) {
+    // Moved, or given another colour since: then it begins anew from what it is now. The next pull at a corner brought back the old place. While that is still going on only the frame follows.
+    let busy = a.drag == .Move || a.styling
+    if !same_ids(a.sel, a.bend.ids) || a.bend.marks != a.marks && a.drag != .Bend {
         let b = a.sel_box()
         let v: Vec<Shape> = []
-        for i in a.sel { v.push(a.pool[i].sh.clone()) }
-        a.bend = Bend { on: true, q: [b.0, pt(b.1.x, b.0.y), b.1, pt(b.0.x, b.1.y)], lo: b.0, hi: b.1, base: move v, ids: a.sel.clone() }
+        if !busy { for i in a.sel { v.push(a.pool[i].sh.clone()) } }
+        a.bend = Bend { on: true, q: [b.0, pt(b.1.x, b.0.y), b.1, pt(b.0.x, b.1.y)], lo: b.0, hi: b.1, base: move v, ids: a.sel.clone(), marks: if busy { BEND_BUSY } else { a.marks } }
     }
     true
 }
@@ -256,6 +258,7 @@ fn App.bend_all(mut a: App, q: [P; 4], w: View) needs { Host, std.tasks.Tasks } 
         a.edit_sel_soon()
         a.moved = true
         a.bend.ids = a.sel.clone()
+        a.bend.marks = a.marks
     }
     a.bend.due = false
     a.bend.q = q
@@ -275,6 +278,8 @@ pub fn App.drop_bend(mut a: App) needs { Host, std.tasks.Tasks } {
     } }
     a.bend.due = false
 }
+/// No step has this number.
+const BEND_BUSY: u64 = 18446744073709551615
 /// The frame with its eight handles.
 pub fn App.bend_overlay(mut a: App, c: Col) {
     let m = a.view()

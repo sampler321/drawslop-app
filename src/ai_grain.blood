@@ -213,8 +213,9 @@ fn App.paper_shot(mut a: App, k: AiKind, b: Brush, px: f32) -> Option<(Vec<u8>, 
         } else { v = grain_draw(g) }
         if v.len() < size.0 * size.1 || v.len() == 0 { return .None }
         if high { for i in 0..v.len() { v[i] = 255 - v[i] } }
-        let w = fmax(size.0.to_f32() * fmin(unit * px, 1.0), 8.0).to_u64()
-        let h = fmax(size.1.to_f32() * fmin(unit * px, 1.0), 8.0).to_u64()
+        // Never larger than the picture is: one of fewer than eight dots stays as it is.
+        let w = fmin(fmax(size.0.to_f32() * fmin(unit * px, 1.0), 8.0), size.0.to_f32()).to_u64()
+        let h = fmin(fmax(size.1.to_f32() * fmin(unit * px, 1.0), 8.0), size.1.to_f32()).to_u64()
         let to = size.0.to_f32() * unit / w.to_f32()
         return .Some((shrink(v, size.0, size.1, w, h), w, h, to))
     }

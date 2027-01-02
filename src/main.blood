@@ -584,6 +584,8 @@ priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.t
     // Water under the pen runs on a thread of its own: it must not wait for a drawing being saved.
     let pond: std.sync.Channel<Pond> = std.sync.Channel.new(0)
     let back: std.sync.Channel<Pond> = std.sync.Channel.new(0)
+    // And what was changed far down in it is laid anew on another: that can take long, and nobody waits for it.
+    let lays: std.sync.Channel<Pond> = std.sync.Channel.new(0)
     a.pond_on = true
     scope {
         let t = fork { while (try out.recv()).ok() is .Some(j) { let _ = done.send(do_job(move j)) } }
@@ -597,7 +599,15 @@ priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.t
                 let _ = back.send(move q)
             }
         }
-        rounds(mut a, mut info, out, slow, done, pond, back)
+        let x = fork {
+            let pig = pig_table()
+            while (try lays.recv()).ok() is .Some(o) {
+                let q = move o
+                q.run(pig)
+                let _ = back.send(move q)
+            }
+        }
+        rounds(mut a, mut info, out, slow, done, pond, back, lays)
         // Before waiting for the others: a library may still be on its way.
         a.autosave()
         // That file is another one than its picture belongs to: without a new one the next start begins with an empty page.
@@ -605,15 +615,18 @@ priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.t
         std.sync.Channel.close(out)
         std.sync.Channel.close(slow)
         std.sync.Channel.close(pond)
+        std.sync.Channel.close(lays)
         std.tasks.Task.join_ok(move t)
         std.tasks.Task.join_ok(move u)
         std.tasks.Task.join_ok(move w)
+        std.tasks.Task.join_ok(move x)
     }
     std.sync.Channel.release(move out)
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move done)
     std.sync.Channel.release(move pond)
     std.sync.Channel.release(move back)
+    std.sync.Channel.release(move lays)
 }
 /// Gives the other thread what there is for it.
 priv fn send_off(mut a: App, out: std.sync.Channel<Job>, slow: std.sync.Channel<Job>) {
@@ -628,7 +641,7 @@ priv fn send_off(mut a: App, out: std.sync.Channel<Job>, slow: std.sync.Channel<
     }
 }
 /// Round and round until the app is closed.
-priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, done: std.sync.Channel<Result_>, pond: std.sync.Channel<Pond>, back: std.sync.Channel<Pond>) needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, done: std.sync.Channel<Result_>, pond: std.sync.Channel<Pond>, back: std.sync.Channel<Pond>, lays: std.sync.Channel<Pond>) needs { Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let evs: Vec<Ev> = Vec.filled(512, Ev {})
     let built = false
     while !a.quit {
@@ -665,6 +678,8 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         // The pen moving is all that goes on while the water is away; anything else waits until it is back, a few milliseconds.
         let more = false
         for k in 0..count { if evs[k].kind != 2 && !can_wait(evs[k]) { more = true } }
+        // What was laid anew is taken in when it is there.
+        while back.try_recv() is .Ok(o) { a.wet_back(move o) }
         while a.wet_away() {
             if back.try_recv() is .Ok(o) { a.wet_back(move o) } else {
                 if !more { break }
@@ -742,7 +757,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             a.list_told(rested, woke)
             while a.ponds.len() > 0 {
                 let o = a.ponds.remove(0) ?? break
-                let _ = pond.send(move o)
+                let _ = if o.lay.of > 0 { lays.send(move o) } else { pond.send(move o) }
             }
             if a.frames > 0 { a.frames -= 1 }
         }

@@ -352,13 +352,14 @@ fn missing(t: Tree, i: u64, tool: u64, kind: str) -> Vec<str> {
     if t.v[tip].s == "dBrush" { v.push("Bristle tip: drawn from its settings, but the bristles do not bend") }
     if t.v[tip].s == "dTips" { v.push(if t.f(tip, "dtipsType", 0.0) > 0.5 { "Airbrush tip: drawn from its settings" } else { "Erodible tip: does not wear down or widen with tilt" }) }
     if t.on(i, "useTipDynamics") && t.on(i, "brushProjection") { v.push("Brush projection: the tip does not flatten with tilt") }
-    let turns = false
+    // How the pen is turned in the hand is followed, see across_by() in ps.blood; a wheel on it is not.
+    let wheel = false
     for q in [("useTipDynamics", "szVr"), ("useTipDynamics", "angleDynamics"), ("useTipDynamics", "roundnessDynamics"), ("useScatter", "scatterDynamics"), ("useScatter", "countDynamics"), ("useTexture", "textureDepthDynamics"), ("usePaintDynamics", "opVr"), ("usePaintDynamics", "prVr"), ("useColorDynamics", "clVr")] {
         if !t.on(i, q.0) { continue }
         let c = t.f(t.get(i, q.1), "bVTy", 0.0)
-        if c > 6.5 || (c > 3.5 && c < 4.5) { turns = true }
+        if c > 3.5 && c < 4.5 { wheel = true }
     }
-    if turns { v.push("Stylus wheel or barrel rotation: ignored") }
+    if wheel { v.push("Stylus wheel: ignored") }
     if t.f(tip, "Intr", 1.0) < 0.5 { v.push("Spacing switched off: uses 20% instead of the pen's speed") }
     if kind == "SmTl" && stroke_mode(t.s(tool, "Md  ")) > 0 { v.push("Smudging in a blend mode: smudges normally") }
     if mix && !t.on(tool, "autoClean") { v.push("Mixer without cleaning: starts every stroke with fresh paint") }

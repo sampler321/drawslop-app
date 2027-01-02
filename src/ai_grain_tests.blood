@@ -220,3 +220,17 @@ test "the darkest bristles of a light stroke are full, and the gaps between them
     as_dark_as_can_be(mut none)
     assert none[4] == 0
 }
+test "a paper of only a few dots is as large as it says, and does not end the export" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for n in [1u64, 2, 5, 7, 8, 30] {
+            let a = touch_desk()
+            let px: Vec<u8> = []
+            for i in 0..n * n { px.push((i * 97 % 256).to_u8()) }
+            a.grains.push(Pic { name: "Small", w: n, h: n, data: pack_px(px) })
+            let b = Brush { mode: MODE_DAB, size: 40.0, dab: Dab { main: Tip { grain: USER_GRAIN } } }
+            let k = AiKind { b: b }
+            if a.paper_shot(k, b, 1.0) is .Some(z) { assert z.0.len() == z.1 * z.2 && z.1 <= n && z.2 <= n } else { assert false }
+            let _ = a.paper_raw(k)
+        }
+    }
+}

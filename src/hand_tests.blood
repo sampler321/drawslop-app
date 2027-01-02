@@ -186,3 +186,22 @@ test "the hand does not go on with a layer that is gone, or has another place no
         assert !a.hand.layers[0].2
     }
 }
+
+test "the hand lets go of strokes that are not picked any more" {
+    provide { Host, std.sys.Host } {
+        let a = crowd()
+        a.hand.most = 3 | 256
+        a.sel = [a.doc.layers[1].items[2]]
+        a.look_at_hand()
+        assert a.hand.sel == a.sel && a.hand.ok
+        a.hand_forgets()
+        assert a.hand.sel == a.sel && a.hand.ok
+        a.sel = []
+        a.hand_forgets()
+        assert a.hand.sel.len() == 0 && !a.hand.ok && !a.hand.ready && a.hand.most == 3 | 256
+        // Picked again it is looked at anew.
+        a.sel = [a.doc.layers[1].items[2]]
+        a.look_at_hand()
+        assert a.hand.ok && a.hand.sel == a.sel
+    }
+}

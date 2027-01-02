@@ -1,0 +1,17 @@
+/// Names of files that are wider than the screen, in what the app says about them.
+namespace drawslop
+
+test "a note about a file with a very long name stays inside its window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let name = ""
+        for _ in 0..60u64 { name = "${name}lang" }
+        for w in [300.0f32, 600.0, 1000.0] {
+            for s in ["Saved: $name.slop in the Drawslop folder", "$name.slop", "Could not write $name.slop. It is safe in your drawings"] {
+                for q in a.lines_of(0, s, w) { assert !q.is_empty() && a.text_w(0, q) <= w }
+            }
+            // What fits is said as it was.
+            assert a.lines_of(0, "Saved: boat.slop", w) == ["Saved: boat.slop"]
+        }
+    }
+}

@@ -531,14 +531,18 @@ fn Pool.pixel_row(q: Pool, lut: Pig, mut o: Vec<u8>, j: u64, x0: u64, x1: u64) {
 pub fn Pool.stroke(mut q: Pool, r: [R], b: Brush, col: Col, ticks: u64) { q.stroke_as(r, b, nib_of(b, 0), col, ticks) }
 /// With a head that knows the seed of its stroke.
 pub fn Pool.stroke_as(mut q: Pool, r: [R], b: Brush, nib: WetHead, col: Col, ticks: u64) {
-    if r.len() == 0 { return }
     let o = Wash {}
-    let len = fmax(r[r.len() - 1].s, 0.001)
+    q.stroke_on(mut o, r, 0.0, b, nib, col, ticks)
+}
+/// Going on with what `o` knows of the line before it, which was `base` long.
+fn Pool.stroke_on(mut q: Pool, mut o: Wash, r: [R], base: f32, b: Brush, nib: WetHead, col: Col, ticks: u64) {
+    if r.len() == 0 { return }
+    let len = fmax(r[r.len() - 1].s - base, 0.001)
     let done: u64 = 0
     if r.len() == 1 { q.lay_any(mut o, r[0], r[0], col, b.wet, b.opacity, b.size, nib) }
     for k in 1..r.len() {
         q.lay_any(mut o, r[k - 1], r[k], col, b.wet, b.opacity, b.size, nib)
-        let due = (r[k].s / len * ticks.to_f32()).to_u64()
+        let due = ((r[k].s - base) / len * ticks.to_f32()).to_u64()
         while done < due {
             q.tick()
             done += 1
@@ -619,8 +623,12 @@ fn ring_edges(mut m: Mesh, l: Vec<P>, id: u32) {
     }
 }
 
+/// Where on the graphics card the picture of pool number `at` goes. One of those places has the colours of all oil strokes: the 64th pool of a drawing painted over them, and they
+/// turned black.
+fn water_slot(at: u64) -> u64 { if at < OIL_SLOT { at } else { at + 1 } }
+
 /// Wet strokes `ids` of one layer in one pool, and the picture of it on the graphics card.
-pub struct Wet { ids: Vec<u64> = [], vers: Vec<u32> = [], shown: u64 = 0, pool: Pool = Pool {}, slot: u64 = 0, used: u64 = 0, px: Vec<u8> = [], fresh: bool = true, owed: bool = false, rev: u32 = 0, w: u64 = 0, h: u64 = 0, x: i64 = 0, y: i64 = 0, cell: f32 = 0.0, away: bool = false, trip: u64 = 0, seen: Vec<u8> = [], near: [u64; 4] = [0, 0, 0, 0]
+pub struct Wet { ids: Vec<u64> = [], vers: Vec<u32> = [], shown: u64 = 0, lays: bool = false, home: bool = false, want: u64 = 0, pool: Pool = Pool {}, slot: u64 = 0, used: u64 = 0, px: Vec<u8> = [], fresh: bool = true, owed: bool = false, rev: u32 = 0, w: u64 = 0, h: u64 = 0, x: i64 = 0, y: i64 = 0, cell: f32 = 0.0, away: bool = false, trip: u64 = 0, seen: Vec<u8> = [], near: [u64; 4] = [0, 0, 0, 0]
     // How the picture on the graphics card lies: ahead of the pool while that is away
     cx: i64 = 0, cy: i64 = 0, cw: u64 = 0, ch: u64 = 0 }
 /// A pool on its way to the other thread, with how many ticks it is to run, and on its way back, with the part of its picture that changed.
@@ -696,6 +704,11 @@ pub fn Pond.run(mut o: Pond, pig: Pig) {
     if o.lay.of > 0 {
         let l = std.mem.replace(mut o.lay, WashJob {})
         o.t.lay_on(mut l)
+        // All of it is there: its first picture is made here as well, that is work for a large pool.
+        if o.t.ids.len() >= l.of {
+            o.t.fresh = true
+            o.box = o.t.picture(pig)
+        }
         o.lay = move l
         return
     }
@@ -713,6 +726,9 @@ fn starts(have: Vec<u64>, hv: Vec<u32>, want: Vec<u64>, wv: Vec<u32>) -> bool {
 }
 /// The pool for these strokes: the one already in use, one from before an undo, or a new one.
 fn App.find_wet(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> u64 {
+    // One that is out to be laid may have none of them yet: it is known by what it is for. Without this every picture sent another.
+    let key = wash_key(ids, vers)
+    for i in 0..a.wets.len() { if a.wets[i].lays && a.wets[i].away && a.wets[i].want == key && a.wets[i].used < a.stamp { return i } }
     let best = a.wets.len()
     let most: u64 = 0
     for i in 0..a.wets.len() {
@@ -733,7 +749,7 @@ fn App.find_wet(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> u64 {
     // One that nothing was laid in yet, for want of time in the picture before: with many pools each took another place every time, far more than there are pools.
     for i in 0..a.wets.len() { if at == a.wets.len() && a.wets[i].ids.len() == 0 && a.wets[i].used < a.stamp && !a.wets[i].away && !(a.wet_live && a.wet_i == i) { at = i } }
     if at == a.wets.len() && at >= 6 { for i in 0..a.wets.len() { if a.wets[i].used + 1 < a.stamp && (at == a.wets.len() || a.wets[i].used < a.wets[at].used) { at = i } } }
-    if at == a.wets.len() { a.wets.push(Wet { slot: at }) }
+    if at == a.wets.len() { a.wets.push(Wet { slot: water_slot(at) }) }
     if snap < a.snaps.len() {
         a.wets[at].ids = a.snaps[snap].ids.clone()
         a.wets[at].vers = a.snaps[snap].vers.clone()
@@ -742,6 +758,7 @@ fn App.find_wet(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> u64 {
         let like = a.wets.len()
         for i in 0..a.wets.len() { if i != at && !a.wets[i].away && !a.wets[i].fresh && a.wets[i].ids.len() > a.wets[at].ids.len() && starts(a.wets[at].ids, a.wets[at].vers, a.wets[i].ids, a.wets[i].vers) { like = i } }
         a.wets[at].away = false
+        a.wets[at].lays = false
         a.wets[at].shown = 0
         if like < a.wets.len() && a.wets[at].pool.w > 0 {
             let q = std.mem.replace(mut a.wets[like], Wet {})
@@ -755,6 +772,7 @@ fn App.find_wet(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> u64 {
         a.wets[at].pool = Pool {}
     }
     a.wets[at].shown = 0
+    a.wets[at].lays = false
     a.wets[at].fresh = true
     a.wets[at].away = false
     at
@@ -873,6 +891,8 @@ pub fn App.poured(mut a: App, id: u64) {
     if !a.wet_live { return }
     a.wets[a.wet_i].ids.push(id)
     a.wets[a.wet_i].vers.push(a.pool[id].ver)
+    // It is on the page already, as far as the pen came.
+    if a.wets[a.wet_i].cw > 0 { a.wets[a.wet_i].shown = a.wets[a.wet_i].ids.len() }
     // What was laid as the pen lifted shows at once.
     a.wets[a.wet_i].owed = true
     a.wets[a.wet_i].seen = []
@@ -898,14 +918,15 @@ pub fn App.sync_water(mut a: App) needs { Host } {
         a.back_to_snap(w)
         a.wet_live = false
     }
+    if !live { a.wet_solo = false } else { if !a.wet_live { a.wet_solo = a.pond_on && a.still_laying() } }
     let budget: u64 = 260
     let clock = GInfo {}
     Host.info(mut clock)
     let began = clock.ms
     // So long a frame may take for water that is worked out again, after an undo for one. It went by steps alone: in a large pool that was half a second for each of several pictures.
     // What is not done by then goes to the other thread, where there is one.
-    let apart = a.pond_on && !a.opening
-    let most_ms: f32 = if a.opening { 25.0 } else { if apart { 4.0 } else { 12.0 } }
+    let apart = a.pond_on
+    let most_ms: f32 = if apart { 4.0 } else { if a.opening { 25.0 } else { 12.0 } }
     let top: u64 = 999
     for l in 0..a.doc.layers.len() {
         if !(live && l == a.cur) && a.calm(l) && !a.calms[l].wet { continue }
@@ -921,7 +942,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             let w = if mine && a.wet_live { a.wet_i } else { a.find_wet(ids, vers) }
             a.wets[w].used = a.stamp
             let short = a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live)
-            if !mine && a.wets[w].away && short {
+            if !mine && a.wets[w].away && (short || a.wets[w].lays) {
                 // It is laid anew over there.
                 a.wet_busy = true
                 a.frames = 3
@@ -931,8 +952,15 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 continue
             }
             // With the pen in other water, or with a hand on a slider that changes it again with every step, it would only be thrown away or be in the way.
-            let hold = short && !mine && !a.opening && (a.wet_live || a.still_changes(ids, vers))
-            if hold { a.wet_busy = true }
+            let hold = short && !mine && !a.opening && (a.wet_live && !apart || a.still_changes(ids, vers))
+            if hold {
+                a.wet_busy = true
+                a.frames = 3
+            }
+            // Known to be more than one picture has time for: not in this one either, now that the hand rests or has let go. Nor while the pen is in other water.
+            let over = short && !mine && !hold && apart && (a.wet_slow || a.wet_live)
+            // By the clock of the computer: that of a script stands still within a picture.
+            let laid_from = std.perf.now_ns()
             if !mine && a.wets[w].away {
                 // It runs on the other thread, without a pen: its last picture stays until the next is there, so nothing is painted for it.
                 a.frames = 3
@@ -943,7 +971,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 continue
             }
             // Strokes that came from a file, an undo or an edit.
-            while a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live) && !hold {
+            while a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live) && !hold && !over {
                 if budget == 0 {
                     a.wet_busy = true
                     a.frames = 3
@@ -965,7 +993,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 for k in ran..(if s.wait > ran { s.wait } else { ran }) {
                     a.wets[w].pool.tick()
                     if budget > 0 && !hurry { budget -= 1 }
-                    if k % 4 == 3 && !hurry && !a.opening {
+                    if k % 4 == 3 && !hurry && (apart || !a.opening) {
                         Host.info(mut clock)
                         if clock.ms - began > most_ms { late = true }
                     }
@@ -989,7 +1017,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                     v.push(move o)
                     like.push(move e)
                 }
-                if v.len() > 0 { a.wets[w].pool.again(v, like) } else { for q in s.paths { a.wets[w].pool.stroke_as(drawn_line(q, s.brush), s.brush, nib_of(s.brush, (s.seed * 1000.0).to_u64()), s.sc, s.ran) } }
+                if v.len() > 0 { a.wets[w].pool.again(v, like) } else { a.wets[w].pool.lay_shape(s, if at > 0 && s.goes == .Some(true) { Option.Some(a.pool[ids[at - 1]].sh.clone()) } else { .None }) }
                 for k in at..at + (if v.len() > 0 { v.len() } else { 1u64 }) {
                     a.wets[w].ids.push(ids[k])
                     a.wets[w].vers.push(vers[k])
@@ -998,7 +1026,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 // Nothing of it shows yet while a drawing opens: the interface gets its turn between the strokes.
                 if !hurry {
                     Host.info(mut clock)
-                    budget = if clock.ms - began > most_ms { 0 } else { if a.opening { 260 } else { budget } }
+                    budget = if clock.ms - began > most_ms { 0 } else { if a.opening && !apart { 260 } else { budget } }
                 }
             }
             let far = false
@@ -1022,7 +1050,7 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                     a.wash.clear()
                     a.wet_line.clear()
                     a.wet_log.clear()
-                    a.wet_wait = if a.wets[w].ids.len() == 0 { 0 } else { SETTLE - a.wets[w].pool.left }
+                    a.wet_wait = if a.wet_solo { SETTLE } else if a.wets[w].ids.len() == 0 { 0 } else { SETTLE - a.wets[w].pool.left }
                     a.wet_ran = 0
                     due = 0
                 }
@@ -1069,14 +1097,29 @@ pub fn App.sync_water(mut a: App) needs { Host } {
             }
             // While strokes are still missing the water stands still, as it did between them; an empty page needs no picture of it yet.
             let part = a.wets[w].ids.len() < ids.len() && !(mine && a.wet_live)
-            if short && !mine { a.wet_slow = part }
+            // One long stroke goes in all at once, however long that takes: then nothing is missing, and it was too much all the same.
+            if short && !mine && !over {
+                a.wet_slow = part || (std.perf.now_ns() - laid_from).to_f32() / 1.0e6 > most_ms * 1.5
+            }
             if part && a.opening {
+                // A large one held up the whole interface for as long as the drawing took to open.
+                if apart { a.lay_away(w, ids, vers) }
+                a.wet_busy = true
+                a.frames = 3
                 ids.clear()
                 vers.clear()
                 continue
             }
+            // It is all there: what stood in for it comes off the page, also where the water is painted apart from its layer.
+            if !part && !a.wets[w].away && a.wets[w].home {
+                a.wets[w].home = false
+                if !a.opening { a.soil(l) }
+            }
             // It takes more than one picture, after a change far down in many strokes: what was there stays to be seen until all of it is there again.
             if part && !mine {
+                // Also when nothing of it was tried here: without this the app went to sleep before it was home.
+                a.wet_busy = true
+                a.frames = 3
                 if a.water_meanwhile(ids, vers, w) { a.soil(l) }
                 if apart && !hold { a.lay_away(w, ids, vers) }
                 ids.clear()
@@ -1282,7 +1325,7 @@ fn App.show_water(mut a: App, w: u64, box: [u64; 4]) needs { Host } {
 }
 /// The pool under the pen is on the other thread: whoever wants more than its last picture has to wait for it.
 pub fn App.wet_away(a: App) -> bool {
-    for t in a.wets { if t.away { return true } }
+    for t in a.wets { if t.away && !t.lays { return true } }
     false
 }
 /// While pool `w` is laid anew its strokes show from the pool they lay in before, and those that were in none, or were changed, in their plain colour. They were all gone from the
@@ -1311,11 +1354,25 @@ fn App.water_meanwhile(mut a: App, ids: Vec<u64>, vers: Vec<u32>, w: u64) -> boo
     }
     // Nobody else may have its place meanwhile.
     a.wets[old].used = a.stamp
+    // Painted while the others were laid: those have a pool of their own so far.
+    let by: Vec<u64> = Vec.filled(ids.len(), old)
+    for z in 0..a.wets.len() {
+        if z == old || z == w || a.wets[z].cw == 0 { continue }
+        for k in 0..std.num.min(a.wets[z].shown, a.wets[z].ids.len()) {
+            let i = a.wets[z].ids[k]
+            if i >= at.len() || at[i] == 0 { continue }
+            let j = at[i].to_u64() - 1
+            if has[j] || vers[j] != a.wets[z].vers[k] { continue }
+            has[j] = true
+            by[j] = z
+            a.wets[z].used = a.stamp
+        }
+    }
     let other = false
     for k in 0..ids.len() {
         let r = SLOTS + ids[k] * ROWS + 1
         let was = if r < a.table.len() { a.table[r] } else { GShape {} }
-        if has[k] { a.water_row(r, old) } else {
+        if has[k] { a.water_row(r, by[k]) } else {
             // As strong as one pass of its paint is at a middling pressure.
             let q = a.pool[ids[k]].sh.clone()
             a.put_row(r, gshape(q.sc, q.sc, Look {}, 1.0 - std.f32.exp(0.0 - coat(0.5, q.brush.opacity)), q.seed))
@@ -1518,6 +1575,7 @@ pub fn App.wet_back(mut a: App, move o: Pond) needs { Host } {
     let t = move o.t
     for w in 0..a.wets.len() { if a.wets[w].away && a.wets[w].slot == t.slot && a.wets[w].trip == t.trip {
         a.wets[w].away = false
+        a.wets[w].lays = false
         if o.lay.of > 0 {
             // More of it is laid; there is no picture of that yet.
             a.wets[w].pool = std.mem.replace(mut t.pool, Pool {})
@@ -1531,6 +1589,25 @@ pub fn App.wet_back(mut a: App, move o: Pond) needs { Host } {
                 if a.snaps.len() > SNAPS { let _ = a.snaps.remove(0) ?? Snap {} }
             }
             for q in o.lay.told { if q.0 < a.pool.len() && !a.pool[q.0].free { a.pool[q.0].sh.wait = q.1 } }
+            if a.wets[w].ids.len() >= o.lay.of {
+                // The next change may be a small one.
+                if !a.hand_busy() { a.wet_slow = false }
+                a.wets[w].home = true
+                a.wets[w].px = std.mem.replace(mut t.px, [])
+                a.wets[w].w = t.w
+                a.wets[w].h = t.h
+                a.wets[w].x = t.x
+                a.wets[w].y = t.y
+                a.wets[w].cell = t.cell
+                a.wets[w].fresh = false
+                a.wets[w].owed = true
+                a.wets[w].seen = []
+                a.wets[w].near = [0, 0, 0, 0]
+                a.wets[w].shown = a.wets[w].ids.len()
+                // The card has nothing of it yet: all of it goes there.
+                a.wets[w].cw = 0
+                a.show_water(w, b)
+            }
             return
         }
         a.wets[w].fresh = false

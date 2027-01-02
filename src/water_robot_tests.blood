@@ -31,11 +31,18 @@ fn wash_frame(mut a: App, n: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tas
 }
 /// As the main loop does it before anything but a move of the pen: all pools come home, and what waited for them goes in.
 fn pools_home(mut a: App) needs { Host } {
+    // What is laid anew may stay out: nobody waits for that.
+    let out: Vec<Pond> = []
     while a.ponds.len() > 0 {
         let o = a.ponds.remove(0) ?? Pond {}
+        if o.lay.of > 0 && rand01(a.stamp * 31 + o.t.trip) < 0.6 {
+            out.push(move o)
+            continue
+        }
         a.pond_done(mut o)
         a.wet_back(move o)
     }
+    a.ponds = move out
     a.wet_settle()
 }
 /// Strokes whose row points at a pool that does not have them: those are not to be seen, if only for a moment.

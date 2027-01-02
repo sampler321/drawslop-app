@@ -76,3 +76,41 @@ pub test "every turn of an oil stroke is covered, and its band runs past both en
     }
     assert hit
 }
+test "however many pieces of watercolour there are, none lies where the colours of oil strokes are" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        // With other paint between them each has a pool of its own.
+        for k in 0..70u64 {
+            let p = pt(40.0 + 200.0 * (k % 10).to_f32(), 40.0 + 180.0 * (k / 10).to_f32())
+            let _ = a.add(Shape { paths: [Path { a: [corner_at(p), corner_at(pt(p.x + 30.0, p.y + 10.0))] }], sc: Col { b: 0.8 }, brush: Brush { mode: MODE_WATER, size: 10.0 } })
+            let _ = a.add(flat_box(p.x, p.y, p.x + 5.0, p.y + 5.0))
+        }
+        // They are worked out a few in each picture.
+        for _ in 0..900u64 {
+            a.now += 16.0
+            draw(mut a)
+            if a.wets.len() > 64 && !a.wet_busy { break }
+        }
+        assert a.wets.len() > 64
+        let seen: Vec<u64> = []
+        for w in a.wets {
+            assert w.slot != OIL_SLOT && !seen.contains(w.slot)
+            seen.push(w.slot)
+        }
+    }
+}
+test "oil strokes find their colours after another drawing was open that had as many" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        // So many colours that the picture for them has to grow.
+        let px: Vec<u8> = Vec.filled(900 * TRACKS * 4, 200)
+        for k in 0..60u64 { let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 20.0 * k.to_f32())), corner_at(pt(900.0, 20.0 * k.to_f32()))] }], brush: Brush { mode: MODE_OIL, size: 20.0 }, oil: pack_px(px) }) }
+        draw(mut a)
+        let tall = a.oils.h
+        assert tall > OIL_H
+        assert a.load_text(a.encode(true))
+        for _ in 0..3u64 { draw(mut a) }
+        assert a.oils.h == tall
+        for i in a.doc.layers[0].items { assert a.pool[i].oil.n == 0 || a.table[SLOTS + i * ROWS + 1].angle == tall.to_f32() }
+    }
+}

@@ -309,7 +309,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             if (ext.equals("slop") && (s.equals("autosave") || s.equals("autosave.slop"))) s = "autosave 1"; // that file is the app's own: the next drawing would be written over this one
             String n = s; File p = new File(docs, s.endsWith("." + ext) ? s : s + "." + ext);
             if (!p.exists() && copy(p.getName(), Environment.DIRECTORY_DOWNLOADS + "/Drawslop/") == null) { chose(p); return; }
-            new AlertDialog.Builder(this).setTitle("Replace “" + p.getName() + "”?").setCancelable(false).setNegativeButton("Rename", (e, j) -> save(ext, n)).setPositiveButton("Replace", (e, j) -> chose(p)).show();
+            new AlertDialog.Builder(this).setTitle("Replace “" + p.getName() + "”?").setOnCancelListener(e -> save(ext, n)).setNegativeButton("Rename", (e, j) -> save(ext, n)).setPositiveButton("Replace", (e, j) -> chose(p)).show();
         }).create();
         // The keyboard comes with it, as on the iPad.
         w.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE); w.show(); f.requestFocus();
@@ -343,7 +343,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override protected void onActivityResult(int req, int res, Intent d) {
         Uri u = res == RESULT_OK && d != null ? d.getData() : null; boolean waits = asking;
         if (!waits) { if (u != null) late(req - 1, u); return; }
-        new Thread(() -> reply(u == null ? null : req == 15 ? Vault.take(getApplicationContext(), u) : req == 2 ? files.reach(u) : files.fetch(u))).start();
+        new Thread(() -> {
+            String p = u == null ? null : req == 15 ? Vault.take(getApplicationContext(), u) : req == 2 ? files.reach(u) : files.fetch(u);
+            if (u != null && p == null) now.say(req == 15 ? "Drawslop may not write in that folder. Choose another one" : "Could not read that file"); // or nothing would happen, as if it was not tapped
+            reply(p);
+        }).start();
     }
     /** Android ended the app behind the picker. What can only be meant in one way is still done; a picture could be for the page or for a brush, so that is asked again. */
     void late(int kind, Uri u) {

@@ -23,9 +23,9 @@ static uint32_t vk(NSEvent*e){NSString*s=e.charactersIgnoringModifiers.uppercase
 static std::atomic<uint16_t>signs_[2];
 static void signAt(CGKeyCode k){if(k!=0x21&&k!=0x1e)return;CGEventRef g=CGEventCreateKeyboardEvent(nullptr,k,true);if(!g)return;CGEventSetFlags(g,(CGEventFlags)0);NSString*s=[NSEvent eventWithCGEvent:g].charactersIgnoringModifiers.uppercaseString;CFRelease(g);if(s.length==1)signs_[k==0x1e]=[s characterAtIndex:0];}
 API int64_t ds_key_name(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{uint16_t c=k==219?signs_[0].load():k==221?signs_[1].load():0;return c>32&&c!=127?out([NSString stringWithCharacters:&c length:1],o,n):0;}}
-/// A file the app was asked to open: it takes it at its next round.
-static std::mutex om;static NSString*handed;
-static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed=p;}say(8);}
+/// Files the app was asked to open, several at once perhaps: it takes one a round.
+static std::mutex om;static std::vector<NSString*>handed;
+static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed.push_back(p);}say(8);}
 #include "bar.h"
 @interface Canvas:NSView @end
 @implementation Canvas{bool rubs,penNear;uint32_t held,penKey;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
@@ -91,10 +91,11 @@ static uint32_t thumb(NSEvent*e){return e.buttonNumber==3?5:e.buttonNumber==4?6:
 // It says which line of the app's own list it is, whatever key that has: also by mouse, and when it has none.
 -(void)menuKey:(NSMenuItem*)m{say(5,(uint32_t)m.tag);say(6,(uint32_t)m.tag);}
 -(BOOL)validateMenuItem:(NSMenuItem*)m{return YES;}
-// A drawing dropped on the window.
--(NSURL*)dropped:(id<NSDraggingInfo>)i{return[i.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}].firstObject;}
--(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i{return[@[@"slop",@"svg",@"ttf",@"otf",@"ttc",@"slopbrush",@"abr",@"ai",@"brush",@"brushset",@"brushlibrary"] containsObject:[self dropped:i].pathExtension.lowercaseString]?NSDragOperationCopy:NSDragOperationNone;}
--(BOOL)performDragOperation:(id<NSDraggingInfo>)i{NSURL*u=[self dropped:i];if(!u)return NO;handOver(u.path);return YES;}
+// Files dropped on the window: all that take_file() in past.blood knows, drawings, pictures, brushes, palettes and fonts, also several at once.
+-(NSArray<NSURL*>*)dropped:(id<NSDraggingInfo>)i{static NSSet*known;if(!known)known=[NSSet setWithArray:[@"slop svg png jpg jpeg jfif bmp tif tiff gif webp heic heif avif ttf otf ttc otc slopbrush abr ai brush brushset brushlibrary ase aco act gpl swatches hex pal" componentsSeparatedByString:@" "]];
+ NSMutableArray*v=[NSMutableArray array];for(NSURL*u in[i.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}])if([known containsObject:u.pathExtension.lowercaseString])[v addObject:u];return v;}
+-(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i{return[self dropped:i].count?NSDragOperationCopy:NSDragOperationNone;}
+-(BOOL)performDragOperation:(id<NSDraggingInfo>)i{NSArray<NSURL*>*v=[self dropped:i];for(NSURL*u in v)handOver(u.path);return v.count>0;}
 @end
 static Canvas*C;
 API void ds_typing(uint32_t on){typing_=on!=0;}
@@ -111,7 +112,8 @@ API int32_t ds_share(const uint8_t*p,size_t n){if(!n)return 0;NSMutableArray*v=[
 API int32_t ds_put(const uint8_t*,size_t,const uint8_t*,size_t){return -1;}
 API int32_t ds_backup(uint32_t,const uint8_t*,size_t,const uint8_t*,size_t){return -1;}
 API int64_t ds_datadir(uint8_t*o,size_t n){@autoreleasepool{return out(dataDir(),o,n);}}
-API int64_t ds_opened(uint8_t*o,size_t n){std::lock_guard<std::mutex>g(om);NSString*s=handed;handed=nil;return s?out(s,o,n):0;}
+// What a file brings is only painted in the round after something happened, so something does (14), as on Windows.
+API int64_t ds_opened(uint8_t*o,size_t n){NSString*s=nil;{std::lock_guard<std::mutex>g(om);if(handed.empty())return 0;s=handed.front();handed.erase(handed.begin());}say(14);return out(s,o,n);}
 #include "../ios/clip.h"
 /// The app waits here while the window for a file is up.
 API int64_t ds_dialog(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{k=std::min(k,14u);if(const char*e=getenv("DS_DIALOG"))return out(@(e),o,n);static NSString*const X[]={@"slop",@"slop",@"svg",@"png",@"svg",@"png",@"slopbrush",@"slopbrush",@"pdf",@"jpg",@"ai",@"psd",@"ttf",@"ase",@"slop"};bool save=k==0||k==2||k==3||k==6||(k>=8&&k<12);size_t m=0;while(m<n&&o[m])m++;NSString*name=m?str(o,m):@"Untitled";
@@ -180,8 +182,8 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  static id busy;busy=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"drawing"];
  [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSQuitAlwaysKeepsWindows":@NO,@"ApplePressAndHoldEnabled":@NO}];NSEvent.mouseCoalescingEnabled=NO;NSWindow.allowsAutomaticWindowTabbing=NO;NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
  boxStart(dataDir());NSRect r=NSScreen.mainScreen.visibleFrame;r=NSInsetRect(r,r.size.width*.06,r.size.height*.05);float w,h;const char*z=getenv("DS_SIZE");
- W=[[(getenv("DS_SCRIPT")&&z?TestWindow.class:NSWindow.class) alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,420);W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
- C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;barStart();if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else W.frameAutosaveName=@"Drawslop";
+ W=[[(getenv("DS_SCRIPT")&&z?TestWindow.class:NSWindow.class) alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,572);/* as on Windows: below that the buttons at the sides lie on each other, see room_tests.blood */W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
+ C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;barStart();if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else{W.frameAutosaveName=@"Drawslop";NSSize k=((NSView*)W.contentView).frame.size,m=W.contentMinSize;if(k.width<m.width||k.height<m.height)[W setContentSize:NSMakeSize(std::max(k.width,m.width),std::max(k.height,m.height))];/* one kept from when it could be smaller */}
  ML.device=MTLCreateSystemDefaultDevice();ML.pixelFormat=PF;ML.framebufferOnly=!tests;ML.opaque=YES;ML.maximumDrawableCount=3;ML.contentsGravity=kCAGravityTopLeft;ML.backgroundColor=[NSColor colorWithWhite:.067 alpha:1].CGColor;
  // The colours of a drawing are sRGB; without this a screen that can show more would make them glaring.
  CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);ML.colorspace=cs;CGColorSpaceRelease(cs);[self menus];signAt(0x21);signAt(0x1e);[C sized];ML.drawableSize=CGSizeMake(cw,ch);
@@ -194,7 +196,7 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 -(BOOL)windowShouldClose:(NSWindow*)w{say(9);return NO;}
 -(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a{say(9);return NSTerminateLater;}
 -(BOOL)applicationSupportsSecureRestorableState:(NSApplication*)a{return YES;}
--(void)application:(NSApplication*)a openURLs:(NSArray<NSURL*>*)u{for(NSURL*x in u)if(x.isFileURL){handOver(x.path);break;}}
+-(void)application:(NSApplication*)a openURLs:(NSArray<NSURL*>*)u{for(NSURL*x in u)if(x.isFileURL)handOver(x.path);}
 -(void)applicationDidBecomeActive:(NSNotification*)n{boxOn(true);}
 -(void)applicationDidResignActive:(NSNotification*)n{[C letGo];boxOn(false);say(12);}
 -(void)windowWillEnterFullScreen:(NSNotification*)n{setBar(true);}

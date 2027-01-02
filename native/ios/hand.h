@@ -6,7 +6,8 @@
 static void mul(const float*a,const float*b,float*o);static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force,float left);
 static void wholeM(int t); // see tiles.h
 static Set H;static bool handBusy,handOne; // handBusy: a part is still being painted; handOne: the one at hand is
-struct Split{int of=0,rest=-1,took=-1;uint32_t state=0,how=0;float mv[6]={1,0,0,0,1,0};bool show=false,was=false;Box at={0,0,0,0};id<MTLTexture>sum;int left=-1,right=-1;float sumM[6];uint32_t gens[2]={0,0};uint64_t sumAt=0;int sumHow=-1;uint32_t last=0;bool coarse=false,fined=false,due=false,run=false;float runM[6],sent=1;float look[4]={0,0,0,0},fade=1,fade0=1;bool bentOn=false,bentWas=false;float bent[9],bent0[9],far[2]={0,0};float gone[6]={1,0,0,0,1,0};float took0[6]={0,0,0,0,0,0};uint32_t genL=0;/* a smudge shows paint of the layer: which picture of that */bool stands=false,again=false;/* took0: where it was last taken out of that; again: painted once more behind the scenes, with what came in from beyond the screen; see lay(): the layer's own picture stands in for what stays; gone: from where the strokes lie now to where that picture still shows them */bool held()const{return state==1||state==6;}bool looks()const{return look[3]>.5f||fade!=1;}}; // gens: which pictures of the two sum was made of // of: the tex of its layer; left, right: places of its two parts in H
+struct Split{int of=0,rest=-1,took=-1,over=-1;/* over: the paint that lies over what the hand has, see part 3 of ds_hands */uint32_t state=0,how=0;float mv[6]={1,0,0,0,1,0};bool show=false,was=false;Box at={0,0,0,0};id<MTLTexture>sum;int left=-1,right=-1,top=-1;float sumM[6];uint32_t gens[3]={0,0,0};uint64_t sumAt=0;int sumHow=-1;uint32_t last=0;bool coarse=false,fined=false,due=false,run=false;float runM[6],sent=1;float look[4]={0,0,0,0},fade=1,fade0=1;bool bentOn=false,bentWas=false;float bent[9],bent0[9],far[2]={0,0};float gone[6]={1,0,0,0,1,0};float took0[6]={0,0,0,0,0,0};uint32_t genL=0;/* a smudge shows paint of the layer: which picture of that */bool stands=false,again=false;/* took0: where it was last taken out of that; again: painted once more behind the scenes, with what came in from beyond the screen; see lay(): the layer's own picture stands in for what stays; gone: from where the strokes lie now to where that picture still shows them */bool held()const{return state==1||state==6;}bool looks()const{return look[3]>.5f||fade!=1;}}; // gens: which pictures of the two sum was made of // of: the tex of its layer; left, right: places of its two parts in H
+static id<MTLTexture>both; // what the hand has, with what lies over it on top of it
 static std::vector<Split>splits,leaving;static std::vector<DsLayer>partV;static uint32_t handAt,liveAt;static float handM[6];static float spare;static int handIdle;
 static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force,float left);
 /// a after b.
@@ -17,13 +18,13 @@ static bool back3(const float*m,float*o){float a=m[4]*m[8]-m[5]*m[7],b=m[5]*m[6]
 static bool shifts(const float*m){return m[0]==1&&m[4]==1&&m[1]==0&&m[3]==0;}
 /// Takes the parts out of the list of layers; what is left is the drawing.
 static void sortParts(const DsLayer*l,size_t nl,std::vector<DsLayer>&o){o.clear();partV.clear();std::vector<Split>now;for(size_t i=0;i<nl;i++){if(!l[i].part){o.push_back(l[i]);continue;}
-  int t=(int)(l[i].tex%MAXL);Split*s=nullptr;for(auto&q:now)if(q.of==t)s=&q;if(!s){now.push_back({});s=&now.back();s->of=t;for(auto&q:splits)if(q.of==t){s->was=q.show;s->at=q.at;memcpy(s->sumM,q.sumM,24);memcpy(s->gens,q.gens,8);s->last=q.state;s->coarse=q.coarse;s->fined=q.fined;s->due=q.due;s->run=q.run;s->sent=q.sent;memcpy(s->runM,q.runM,24);memcpy(s->look,q.look,16);s->fade=q.fade;s->fade0=q.fade0;s->bentOn=q.bentOn;s->bentWas=q.bentWas;memcpy(s->bent,q.bent,36);memcpy(s->bent0,q.bent0,36);memcpy(s->gone,q.gone,24);memcpy(s->took0,q.took0,24);s->genL=q.genL;s->stands=q.stands;s->again=q.again;s->sum=q.sum;s->sumAt=q.sumAt;s->sumHow=q.sumHow;s->left=q.left;s->right=q.right;}}
-  (l[i].part==1?s->rest:s->took)=(int)partV.size();if(l[i].part==2){s->state=l[i].state;s->how=l[i].how;for(int j=0;j<6;j++)s->mv[j]=l[i].mv[j];s->far[0]=l[i].far[0];s->far[1]=l[i].far[1];}partV.push_back(l[i]);}
- bool used[MAXL]={};for(auto&q:now)for(int p:{q.left,q.right})if(p>=0)used[p]=true;for(auto&q:now)for(int*p:{&q.left,&q.right})if(*p<0){int k=0;while(k<MAXL-1&&used[k])k++;used[k]=true;*p=k;}
- for(auto&q:splits){bool still=false;for(auto&p:now)still|=p.of==q.of;if(!still)for(int p:{q.left,q.right})if(p>=0&&!used[p]&&H.w){H.ly[p]=nil;H.ls[p]=LState{};if(H.job==p)H.job=-1;}}
+  int t=(int)(l[i].tex%MAXL);Split*s=nullptr;for(auto&q:now)if(q.of==t)s=&q;if(!s){now.push_back({});s=&now.back();s->of=t;for(auto&q:splits)if(q.of==t){s->was=q.show;s->at=q.at;memcpy(s->sumM,q.sumM,24);memcpy(s->gens,q.gens,12);s->last=q.state;s->coarse=q.coarse;s->fined=q.fined;s->due=q.due;s->run=q.run;s->sent=q.sent;memcpy(s->runM,q.runM,24);memcpy(s->look,q.look,16);s->fade=q.fade;s->fade0=q.fade0;s->bentOn=q.bentOn;s->bentWas=q.bentWas;memcpy(s->bent,q.bent,36);memcpy(s->bent0,q.bent0,36);memcpy(s->gone,q.gone,24);memcpy(s->took0,q.took0,24);s->genL=q.genL;s->stands=q.stands;s->again=q.again;s->sum=q.sum;s->sumAt=q.sumAt;s->sumHow=q.sumHow;s->left=q.left;s->right=q.right;s->top=q.top;}}
+  (l[i].part==1?s->rest:l[i].part==3?s->over:s->took)=(int)partV.size();if(l[i].part==2){s->state=l[i].state;s->how=l[i].how;for(int j=0;j<6;j++)s->mv[j]=l[i].mv[j];s->far[0]=l[i].far[0];s->far[1]=l[i].far[1];}partV.push_back(l[i]);}
+ bool used[MAXL]={};for(auto&q:now)for(int p:{q.left,q.right,q.top})if(p>=0)used[p]=true;for(auto&q:now)for(int*p:{&q.left,&q.right,&q.top})if(*p<0&&(p!=&q.top||q.over>=0)){int k=0;while(k<MAXL-1&&used[k])k++;used[k]=true;*p=k;}
+ for(auto&q:splits){bool still=false;for(auto&p:now)still|=p.of==q.of;if(!still)for(int p:{q.left,q.right,q.top})if(p>=0&&!used[p]&&H.w){H.ly[p]=nil;H.ls[p]=LState{};if(H.job==p)H.job=-1;}}
  // Let go before its layer was painted anew: what the two show goes over to the layer, see takeOver().
  for(auto&q:splits){if(!q.show||!q.sum)continue;bool still=false,clean=false;for(auto&p:now)still|=p.of==q.of;for(auto&x:o)clean|=(int)(x.tex%MAXL)==q.of&&!x.dirty;if(!still&&clean)leaving.push_back(q);}
- splits=std::move(now);for(auto&q:splits){if(q.rest>=0)partV[q.rest].tex=q.left;if(q.took>=0)partV[q.took].tex=q.right;}}
+ splits=std::move(now);for(auto&q:splits){if(q.rest>=0)partV[q.rest].tex=q.left;if(q.took>=0)partV[q.took].tex=q.right;if(q.over>=0)partV[q.over].tex=q.top;}}
 /// Another picture that shows just this: what is on a layer and nothing else. For what is in the hand one that is still to be sharpened will do, when it is better than `soft`.
 static id<MTLTexture>twin(const Set&s,int t,const float*m,const DsDraw*d,size_t a,size_t k,int&soft){if(k<=a||(&s!=&M&&&s!=&H)||splits.empty())return nil;uint64_t first=0;
  for(const Set*o:{(const Set*)&M,(const Set*)&H}){if(o->w!=s.w||o->h!=s.h)continue;for(int u=0;u<MAXL;u++){const LState&z=o->ls[u];if((o==&s&&u==t)||!o->ly[u]||!z.ok||z.soft>=soft||o->dirt[u]||z.bare||!z.over.empty()||!z.over2.empty()||z.made!=lostN+1||z.n!=k-a||z.it.size()!=k-a||memcmp(z.m,m,24))continue;
@@ -89,10 +90,10 @@ static void fromLayer(const Split&q,const DsLayer&x,const float*m,const DsDraw*d
  z=y;H.dirt[t]=1;H.mip[t]=true;if(H.job==t)H.job=-1;}
 /// Brings the parts up to date. What is left of `left` is for the drawing.
 static float hand(const DsFrame&f,const std::vector<DsLayer>&l,const DsDraw*d,size_t nd,float left){static const bool softs=getenv("DS_SOFT");if(softs){printf("SOFT");for(auto&x:l)if(x.visible&&M.ls[x.tex%MAXL].soft)printf(" %u:%d",x.tex,M.ls[x.tex%MAXL].soft);puts("");}
- for(auto*v:{&splits,&leaving})for(auto&q:*v)wholeM(q.of);handBusy=false;passOn(d,nd);takeOver(f,l,d,nd);if(partV.empty()){if(H.w&&++handIdle>90){H=Set();handIdle=0;}return left;}handIdle=0;
+ for(auto*v:{&splits,&leaving})for(auto&q:*v)wholeM(q.of);handBusy=false;passOn(d,nd);takeOver(f,l,d,nd);if(partV.empty()){both=nil;if(H.w&&++handIdle>90){H=Set();handIdle=0;}return left;}handIdle=0;
  if(H.w!=M.w||H.h!=M.h){H=Set();H.w=M.w;H.h=M.h;for(auto&q:splits)q.sum=nil;}H.ms=M.ms;H.st=M.st;if(M.tmp)H.tmp=M.tmp;
- for(auto&q:splits){for(int w=0;w<2;w++){int at=w?q.rest:q.took;if(at<0)continue;DsLayer&x=partV[at];int t=(int)x.tex;LState&z=H.ls[t];size_t a=x.first,k=a+countOf(x,nd);DsFrame g=f;x.visible=1;
-   bool whole=q.rest<0;if(w)fromLayer(q,x,f.m,d,a,k);
+ for(auto&q:splits){for(int w=0;w<3;w++){int at=w==2?q.over:w?q.rest:q.took;if(at<0)continue;DsLayer&x=partV[at];int t=(int)x.tex;LState&z=H.ls[t];size_t a=x.first,k=a+countOf(x,nd);DsFrame g=f;x.visible=1;
+   bool whole=q.rest<0;if(w==1)fromLayer(q,x,f.m,d,a,k);if(w==2&&x.dirty&&z.ok&&sameAs(z,d,a,k))x.dirty=0; // it does not change when something under it is moved
    if(!w&&q.state==2){float v[6];back2(q.mv,v);mul(q.gone,v,q.gone);}
    // Something else is picked now: its picture starts from nothing, or for a moment the last one would move along with the hand.
    if(!w&&q.state==6&&z.ok&&!x.dirty){ // seen from an angle: its picture is, and stays what it is
@@ -143,23 +144,31 @@ static void lay(const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d,size_t 
    const float*was=H.ls[y.tex].m;int more=!memcmp(was,v,8)&&!memcmp(was+3,v+3,8)?0:4+(int)std::min(200.f,ceilf(3*std::max(1.f,zoom(v)/std::max(zoom(was),1e-6f))));
    if(x1>x0&&worldBox(v,x0,y0,x1,y1,6+more,M,r))b=meet(grown(r,more),scr);
    if(x1>x0&&q.bentOn)b=scr;}
-  uint32_t g[2]={H.mip[y.tex].gen,q.rest<0?0:q.stands?M.mip[q.of].gen:H.mip[partV[q.rest].tex].gen};
+  // What lies over it goes on top of what the hand has, as far as that reaches. Until it is painted the hand lies over all.
+  const bool up=q.over>=0&&q.rest>=0&&(q.how&255)==0&&fine(q.over,false);
+  uint32_t g[3]={H.mip[y.tex].gen,q.rest<0?0:q.stands?M.mip[q.of].gen:H.mip[partV[q.rest].tex].gen,up?H.mip[partV[q.over].tex].gen:0};
   // The sum of the last frame is still there, and what stays is what it was: only where the hand was and where it is now it is put together again.
-  const int how=q.rest<0?0:q.how&255,sort=how*2+(q.rest>=0)+(q.stands?8:0)+(int)lostN*16;if(q.sumHow!=sort)bits.push_back(scr);const bool taken=q.stands&&how==0,moved=taken&&(g[0]!=q.gens[0]||memcmp(q.took0,q.gone,24)),other=how==4&&q.genL!=M.mip[q.of].gen; // where it was taken out it has to be done again as well
-  if(taken)memcpy(q.took0,q.gone,24);std::vector<Box>spots;q.genL=M.mip[q.of].gen;if(!moved&&!other&&q.sum&&(int)q.sum.width==M.w&&(int)q.sum.height==M.h&&q.sumAt==stamp-1&&q.sumHow==sort&&g[1]==q.gens[1]&&!memcmp(q.sumM,f.m,24)){Box u=meet(q.at,scr);if(!meet(u,b).empty())spots={join(u,b)};else for(Box x:{u,b})if(!x.empty())spots.push_back(x);}else spots={scr};q.sumAt=stamp;q.sumHow=sort;
-  if(moved||other||g[1]!=q.gens[1])bits.push_back(scr);memcpy(q.gens,g,8);bits.push_back(q.at);bits.push_back(b);q.at=b;if(spots.empty())continue;
+  const int how=q.rest<0?0:q.how&255,sort=how*2+(q.rest>=0)+(q.stands?8:0)+(up?16:0)+(int)lostN*32;if(q.sumHow!=sort)bits.push_back(scr);const bool taken=q.stands&&how==0,moved=taken&&(g[0]!=q.gens[0]||memcmp(q.took0,q.gone,24)),other=how==4&&q.genL!=M.mip[q.of].gen; // where it was taken out it has to be done again as well
+  if(taken)memcpy(q.took0,q.gone,24);std::vector<Box>spots;q.genL=M.mip[q.of].gen;if(!moved&&!other&&q.sum&&(int)q.sum.width==M.w&&(int)q.sum.height==M.h&&q.sumAt==stamp-1&&q.sumHow==sort&&g[1]==q.gens[1]&&g[2]==q.gens[2]&&!memcmp(q.sumM,f.m,24)){Box u=meet(q.at,scr);if(!meet(u,b).empty())spots={join(u,b)};else for(Box x:{u,b})if(!x.empty())spots.push_back(x);}else spots={scr};q.sumAt=stamp;q.sumHow=sort;
+  if(moved||other||g[1]!=q.gens[1]||g[2]!=q.gens[2])bits.push_back(scr);memcpy(q.gens,g,12);bits.push_back(q.at);bits.push_back(b);q.at=b;if(spots.empty())continue;
   if(!q.sum||(int)q.sum.width!=M.w||(int)q.sum.height!=M.h)q.sum=tex(M.w,M.h,PF,1,false);memcpy(q.sumM,f.m,24);
   // Shown smaller than it was painted a part is read from its smaller sizes: without them that is memory nobody wrote, over all of the page.
-  auto smaller=[&](int at,const float*to){if(at<0)return;int t=(int)partV[at].tex;if(H.mip[t]&&zoom(to)<zoom(H.ls[t].m)*.9999f){mips(H.ly[t]);H.mip[t]=false;}};smaller(q.took,v);if(!q.stands)smaller(q.rest,f.m);else if(M.mip[q.of]&&zoom(f.m)<zoom(M.ls[q.of].m)*.9999f){mips(M.ly[q.of]);M.mip[q.of]=false;}
-  auto make=[&](id<MTLTexture>to,const std::vector<Box>&in){const bool all=in[0].x0==0&&in[0].y0==0&&in[0].x1==M.w&&in[0].y1==M.h;Box far=in[0];for(Box x:in)far=join(far,x);id<MTLRenderCommandEncoder>e=onto(to,!all,far);
+  auto smaller=[&](int at,const float*to){if(at<0)return;int t=(int)partV[at].tex;if(H.mip[t]&&zoom(to)<zoom(H.ls[t].m)*.9999f){mips(H.ly[t]);H.mip[t]=false;}};smaller(q.took,v);if(!q.stands)smaller(q.rest,f.m);else if(M.mip[q.of]&&zoom(f.m)<zoom(M.ls[q.of].m)*.9999f){mips(M.ly[q.of]);M.mip[q.of]=false;}if(up)smaller(q.over,f.m);
+  if(up&&(!both||(int)both.width!=M.w||(int)both.height!=M.h))both=tex(M.w,M.h,PF,1,false);
+  auto make=[&](id<MTLTexture>to,const std::vector<Box>&in){const bool all=in[0].x0==0&&in[0].y0==0&&in[0].x1==M.w&&in[0].y1==M.h;Box far=in[0];for(Box x:in)far=join(far,x);id<MTLRenderCommandEncoder>e;
    auto put=[&](int at,const float*to,id<MTLRenderPipelineState>raw,id<MTLRenderPipelineState>bent,bool look){int t=(int)partV[at].tex;bool same=!look&&bent!=pHand[3]&&!memcmp(H.ls[t].m,to,24);float k[16]={1};k[3]=1;if(look){float o[16]={q.look[0],q.look[1],q.look[2],q.look[3],q.fade};[e setFragmentBytes:o length:64 atIndex:3];}if(!same)warp(H.ls[t].m,to,k+4);[e setFragmentBytes:k length:64 atIndex:2];[e setFragmentTexture:H.ly[t] atIndex:0];quad(e,same?raw:bent);};
+   // Seen from an angle: what takes a dot of the screen back to one of the picture.
+   auto mine=[&]{float A[9],B[9],V[9];if(q.bentOn&&how<3){full3(v,V);mul3(V,q.bent,V);if(back3(V,B)){full3(H.ls[y.tex].m,A);mul3(A,B,A);float k[16]={1,0,0,1,A[0],A[1],A[2],0,A[3],A[4],A[5],0,A[6],A[7],A[8],0},o[16]={q.look[0],q.look[1],q.look[2],q.look[3],q.fade};[e setFragmentBytes:k length:64 atIndex:2];[e setFragmentBytes:o length:64 atIndex:3];[e setFragmentTexture:H.ly[y.tex] atIndex:0];quad(e,pBend[how]);}}
+     else put(q.took,v,how==1?pAtop:how==2?pZap:pOver,q.looks()?pLook[how]:pHand[how],q.looks());};
+   if(up){e=onto(both,false);for(Box x:in){[e setScissorRect:rect(x)];mine();put(q.over,f.m,pAtop,pHand[1],false);}[e endEncoding];}
+   e=onto(to,!all,far);
    for(Box x:in){[e setScissorRect:rect(x)];if(q.stands){const float*was=M.ls[q.of].m;bool same=!memcmp(was,f.m,24);float k[16]={1};k[3]=1;if(!same)warp(was,f.m,k+4);[e setFragmentBytes:k length:64 atIndex:2];[e setFragmentTexture:M.ly[q.of] atIndex:0];quad(e,same?pRaw:pWarp[0]);
-      if(how==0){float old[6];mul(f.m,q.gone,old);for(int i=q.coarse?4:1;i--;)put(q.took,old,pZap,pHand[2],false); /* a coarse picture is paler than the strokes are */}}
+      if(how==0){float old[6];mul(f.m,q.gone,old);for(int i=q.coarse?4:1;i--;)put(q.took,old,pZap,pHand[2],false); /* a coarse picture is paler than the strokes are */
+       if(up){ /* what lay over them was taken out there as well */const int t=(int)partV[q.over].tex;float k[16]={1},o[16]={1};k[3]=o[3]=1;warp(H.ls[y.tex].m,old,k+4);warp(H.ls[t].m,f.m,o+4);[e setFragmentBytes:k length:64 atIndex:2];[e setFragmentBytes:o length:64 atIndex:3];[e setFragmentTexture:H.ly[y.tex] atIndex:0];[e setFragmentTexture:H.ly[t] atIndex:1];quad(e,pSmear);}}}
      else if(q.rest>=0)put(q.rest,f.m,pRaw,pWarp[0],false);else if(!all)quad(e,pZero);
-     // Seen from an angle: what takes a dot of the screen back to one of the picture.
-     float A[9],B[9],V[9];if(q.bentOn&&how<3){full3(v,V);mul3(V,q.bent,V);if(back3(V,B)){full3(H.ls[y.tex].m,A);mul3(A,B,A);float k[16]={1,0,0,1,A[0],A[1],A[2],0,A[3],A[4],A[5],0,A[6],A[7],A[8],0},o[16]={q.look[0],q.look[1],q.look[2],q.look[3],q.fade};[e setFragmentBytes:k length:64 atIndex:2];[e setFragmentBytes:o length:64 atIndex:3];[e setFragmentTexture:H.ly[y.tex] atIndex:0];quad(e,pBend[how]);}}
+     if(up){[e setFragmentTexture:both atIndex:0];quad(e,pOver);}else if(q.bentOn&&how<3)mine();
      else if(how==4){if(M.ly[q.of]){float k[16]={1},o[16]={1},was[6];k[3]=o[3]=1;warp(H.ls[y.tex].m,v,k+4);mul(M.ls[q.of].m,q.gone,was);warp(was,v,o+4);[e setFragmentBytes:k length:64 atIndex:2];[e setFragmentBytes:o length:64 atIndex:3];[e setFragmentTexture:H.ly[y.tex] atIndex:0];[e setFragmentTexture:M.ly[q.of] atIndex:1];quad(e,pSmear);}}
-     else put(q.took,v,how==1?pAtop:how==2?pZap:pOver,q.looks()?pLook[how]:pHand[how],q.looks());}[e endEncoding];};
+     else mine();}[e endEncoding];};
   make(q.sum,spots);
 #if !TARGET_OS_IPHONE
   // DS_CHECK=1 puts all of it together again as well, and tells when that is another picture.
@@ -173,8 +182,8 @@ static id<MTLTexture>faceOf(const Set&s,int t){if(&s==&M)for(auto&q:splits)if(q.
 /// How many layers can have something of theirs in the hand at once. 0: the app has to do it another way.
 API int32_t ds_hands(void){
 #if TARGET_OS_IPHONE
- return lean||os_proc_available_memory()<(400u<<20)?1:3;
+ return lean||os_proc_available_memory()<(400u<<20)?1:os_proc_available_memory()<(800u<<20)?3:3|512; // 512: takes what lies over it as well, one more picture as large as the screen
 #else
- return 3;
+ return 3|512;
 #endif
 }

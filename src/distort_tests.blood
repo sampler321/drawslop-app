@@ -29,3 +29,29 @@ test "distort: lines stay lines, circles stay smooth, and what comes closer gets
     let q = Shape { paths: [sub_path(c, 0.5, 2.5)] }
     assert s.flat() && seen_shape(q, s).paths[0].a.len() == q.paths[0].a.len() && seen_shape(q, s).paths[0].fresh()
 }
+
+test "with Distort on, what was moved or coloured since is where and how it is now" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for lifted in [false, true] {
+        let a = esc_room(1)
+        a.hand.most = if lifted { 3 | 256 } else { 0 }
+        if lifted { a.zoom = 4.0 }
+        a.bend = Bend { on: true }
+        assert a.bending() && a.bend.q[0].dist(pt(100.0, 100.0)) < 1.0
+        let at = a.screen(pt(200.0, 180.0))
+        for q in [(1u32, 0.0f32), (2, 20.0), (2, 90.0)] { esc_at(mut a, q.0, at.add(pt(q.1, q.1))) }
+        assert a.bending()
+        esc_at(mut a, 3, at.add(pt(90.0, 90.0)))
+        assert a.bending()
+        let b = a.sel_box()
+        assert b.0.x > 110.0 && a.bend.q[0].dist(b.0) < 0.01 && a.bend.base.len() == 1
+        // Another colour, then a pull at a corner: it stays where it is, in its new colour.
+        a.mark()
+        a.pool[a.sel[0]].sh.fc = rgb(0x12ab34)
+        let hold = a.screen(b.1)
+        for q in [(1u32, 0.0f32), (2, 10.0), (2, 30.0), (3, 30.0)] { esc_at(mut a, q.0, hold.add(pt(q.1, q.1))) }
+        let e = a.pool[a.sel[0]].sh.clone()
+        assert e.fc.pack() == rgb(0x12ab34).pack() && e.paths[0].a[0].p.dist(b.0) < 1.0 && a.sel_box().1.x > b.1.x + 1.0
+        // A second pull goes on from the first one.
+        assert a.bending() && a.bend.q[2].x > b.1.x + 1.0
+    } }
+}
