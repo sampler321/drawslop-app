@@ -1,0 +1,2 @@
+( mkdir -p target/linux; g++ -std=c++17 -fsanitize=address,undefined -Inative native/linux/tests.cpp $(pkg-config --cflags --libs libpng libjpeg) -o target/linux/tests && target/linux/tests; echo "ended $?" ) > $T/cards.txt.png 2>&1
+echo "wait 100"
