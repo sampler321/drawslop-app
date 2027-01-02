@@ -53,10 +53,20 @@ fn Font.knows(f: Font, script: u64) -> bool {
 // ---- On the page. The number of a picture from a font that lends has in its upper half which one that is, counted from 1.
 fn Font.step_of(f: Font, g: u64) -> f32 { if g >> 32 == 0 { f.step(g) } else { f.more[(g >> 32) - 1].step(g & 0xffffffff) } }
 fn Font.rings_of(f: Font, g: u64) -> Vec<Path> { if g >> 32 == 0 { f.rings(g) } else { f.more[(g >> 32) - 1].rings(g & 0xffffffff) } }
+/// Where a font that lends is, when it could be read.
+fn Font.lent_at(f: Font, key: str) -> Option<u64> {
+    for i in 0..std.num.min(f.more.len(), f.more_of.len()) { if f.more_of[i] == key && f.more[i].b.len() > 0 { return .Some(i) } }
+    .None
+}
+/// Whether all that lend to this text are there.
+fn Font.lent_all(f: Font, q: Said) -> bool {
+    for k in lent_keys(q) { if f.lent_at(k).is_none() { return false } }
+    true
+}
 /// Which letters are lent, and by which font.
 fn Said.lenders(q: Said, f: Font) -> Map<u32, u64> {
     let o: Map<u32, u64> = Map.new()
-    for i in 0..std.num.min(q.other.len(), f.more.len()) { if f.more[i].b.len() > 0 { for c in letters(q.other[i].s) { if o.lookup(c).is_none() { o.insert(c, i + 1) } } } }
+    for e in q.other { if f.lent_at(lent_key(e.file, e.which)) is .Some(i) { for c in letters(e.s) { if o.lookup(c).is_none() { o.insert(c, i + 1) } } } }
     o
 }
 /// For every sign of a line the font it comes from, 0 for the chosen one. A mark comes from the font of its letter when that has it.
@@ -85,26 +95,27 @@ fn lent_keys(q: Said) -> Vec<str> {
 fn App.whole_font(a: App, q: Said) -> Option<Font> needs { std.sys.Fs } {
     let .Some(f) = a.own_font(q) else { return .None }
     for e in q.other { if f.more.len() < LENT_MOST { f.more.push(a.own_font(Said { file: e.file.clone(), which: e.which }) ?? Font {}) } }
+    f.more_of = lent_keys(q)
     .Some(move f)
 }
 /// Has the fonts ready that lend to the text at hand. What was read already is not read again.
 fn App.more_ready(mut a: App) needs { std.sys.Fs } {
-    if a.text_.q.other.len() == 0 && a.text_.more_of.len() == 0 { return }
+    if a.text_.q.other.len() == 0 && a.text_.font.more_of.len() == 0 { return }
     let here = a.font_here(a.text_.q)
     a.text_.q.other = here.other.clone()
     let want = lent_keys(here)
-    if want == a.text_.more_of { return }
+    if want == a.text_.font.more_of { return }
     let old = std.mem.replace(mut a.text_.font.more, [])
     let more: Vec<Font> = []
     for i in 0..want.len() {
         let f = Font {}
         let at: Option<u64> = .None
-        for k in 0..std.num.min(old.len(), a.text_.more_of.len()) { if a.text_.more_of[k] == want[i] && old[k].b.len() > 0 { at = .Some(k) } }
+        for k in 0..std.num.min(old.len(), a.text_.font.more_of.len()) { if a.text_.font.more_of[k] == want[i] && old[k].b.len() > 0 { at = .Some(k) } }
         if at is .Some(k) { f = std.mem.replace(mut old[k], Font {}) } else { f = a.own_font(Said { file: here.other[i].file.clone(), which: here.other[i].which }) ?? Font {} }
         more.push(move f)
     }
     a.text_.font.more = move more
-    a.text_.more_of = want
+    a.text_.font.more_of = want
 }
 fn plain_path(s: str) -> str { s.replace("\\", "/").replace("//", "/").lower() }
 /// How heavy a style is, from 1 for thin over 4 for plain to 9 for black, and whether it is slanted.
@@ -192,7 +203,45 @@ fn App.to_try(a: App, script: u64, v: [u32], kana: bool, korean: bool) -> Vec<u6
     for e in all { if e is .Some(i) { if !o.contains(i) && !(a.text_.rows[i].file == a.text_.q.file && a.text_.rows[i].which == a.text_.q.which) { o.push(i) } } }
     o
 }
+/// Letters of one script that a font is sought for. rows: the fonts to try, the best first.
+pub struct Sought { script: u64 = 0, v: Vec<u32> = [], rows: Vec<FontRow> = [] }
+/// What was found: which font, what it gives, and the font itself. none: letters that no font has.
+pub struct LentFound { gives: Vec<(FontRow, Vec<u32>)> = [], fonts: Vec<Font> = [], none: Vec<u32> = [] }
+/// On the other thread: a font can have thirty megabytes, and reading it took a tablet a third of a second.
+pub fn fonts_sought(v: Vec<Sought>) -> LentFound needs { std.sys.Fs } {
+    let o = LentFound {}
+    for g in v {
+        let rest = g.v.clone()
+        for _ in 0..6u64 {
+            if rest.len() == 0 { break }
+            let best: Font = Font {}
+            let row: u64 = 0
+            let most: u64 = 0
+            for i in 0..g.rows.len() {
+                let f = read_font(Said { file: g.rows[i].file.clone(), which: g.rows[i].which }) ?? continue
+                let n: u64 = 0
+                for c in rest { if f.draws(c) { n += 1 } }
+                if n == 0 { continue }
+                let good = n * 2 + (if f.knows(g.script) { 1 } else { 0 })
+                if good > most {
+                    most = good
+                    row = i
+                    best = move f
+                }
+                if most == rest.len() * 2 + 1 { break }
+            }
+            if most == 0 { break }
+            let take = rest.filter { c => best.draws(c) }
+            rest = rest.filter { c => !take.contains(c) }
+            o.gives.push((g.rows[row].clone(), take))
+            o.fonts.push(move best)
+        }
+        o.none.append_copy(rest)
+    }
+    o
+}
 /// Finds a font for every letter of the text at hand that the chosen one lacks. Arabic, Hebrew, Greek and the like come from one font as a whole, or letters of one word would not fit together.
+/// What the fonts that lend already can not give is sent for, and is there a moment later, see lent_came.
 fn App.lend(mut a: App) needs { Host, std.sys.Fs } {
     // The letters, each once, by script.
     let seen: Map<u32, bool> = Map.new()
@@ -212,93 +261,130 @@ fn App.lend(mut a: App) needs { Host, std.sys.Fs } {
         } else { groups.push((k, [c], none)) }
     }
     let had = a.text_.q.other.clone()
-    let pool = std.mem.replace(mut a.text_.font.more, [])
-    a.text_.more_of = []
-    let rows: Vec<Lent> = []
-    for i in 0..pool.len() { rows.push(Lent { file: had[i].file.clone(), which: had[i].which, name: had[i].name.clone() }) }
+    let pool: Vec<Font> = []
+    for e in had { pool.push(if a.text_.font.lent_at(lent_key(e.file, e.which)) is .Some(k) { std.mem.replace(mut a.text_.font.more[k], Font {}) } else { Font {} }) }
     let korean = false
     for c in a.text_.v { if script_of(c) == HANGUL { korean = true } }
-    // For each font in the pool what it lends now.
+    // For each font what it lends now.
     let lends: Vec<Vec<u32>> = Vec.filled(pool.len(), [])
+    let asks: Vec<Sought> = []
     for g in groups {
         if !g.2 { continue }
         let kana = g.0 == EAST && with_kana(a.text_.v)
         let left = g.1.filter { c => !a.text_.lacks.contains(c) }
-        if left.len() == 0 { continue }
-        // Those that lent to this script before go on with it, as long as they have all.
-        let gives: Vec<(u64, Vec<u32>)> = []
         let rest = left.clone()
-        for i in 0..std.num.min(had.len(), pool.len()) {
+        let moves = false
+        // The newest first: it was found for all of them.
+        for k in 0..std.num.min(had.len(), pool.len()) {
+            let i = std.num.min(had.len(), pool.len()) - 1 - k
             let s = letters(had[i].s)
             let mine = false
             for c in s { if script_of(c) == g.0 { mine = true } }
-            if !mine || g.0 == EAST && kana && !with_kana(s) && !a.same_east(pool[i], had[i]) { continue }
+            if !mine { continue }
             let take = rest.filter { c => pool[i].has(c) }
             if take.len() == 0 { continue }
+            if g.0 == EAST && kana && !with_kana(s) && !a.same_east(pool[i], had[i]) { moves = true }
             rest = rest.filter { c => !take.contains(c) }
-            gives.push((i, take))
+            lends[i].append_copy(take)
         }
-        if rest.len() > 0 {
-            gives = []
-            rest = left.clone()
-            for _ in 0..6u64 {
-                if rest.len() == 0 { break }
-                let best: Font = Font {}
-                let row: u64 = 0
-                let most: u64 = 0
-                for i in a.to_try(g.0, rest, kana, korean) {
-                    let r = a.text_.rows[i].clone()
-                    let f = a.own_font(Said { file: r.file.clone(), which: r.which }) ?? continue
-                    let n: u64 = 0
-                    for c in rest { if f.draws(c) { n += 1 } }
-                    if n == 0 { continue }
-                    let good = n * 2 + (if f.knows(g.0) { 1 } else { 0 })
-                    if good > most {
-                        most = good
-                        row = i
-                        best = move f
-                    }
-                    if most == rest.len() * 2 + 1 { break }
-                }
-                if most == 0 { break }
-                let take = rest.filter { c => best.draws(c) }
-                rest = rest.filter { c => !take.contains(c) }
-                let r = a.text_.rows[row].clone()
-                let at: Option<u64> = .None
-                for k in 0..rows.len() { if rows[k].file == r.file && rows[k].which == r.which { at = .Some(k) } }
-                let k = at ?? pool.len()
-                if at is .None {
-                    rows.push(Lent { file: r.file.clone(), which: r.which, name: "${r.family} ${r.style}" })
-                    lends.push([])
-                    pool.push(move best)
-                } else { if pool[k].b.len() == 0 { pool[k] = move best } }
-                gives.push((k, take))
-            }
-            // Looked for once: not again with every letter that is typed.
-            a.text_.lacks.append_copy(rest)
+        if rest.len() == 0 && !moves || left.len() == 0 { continue }
+        if a.text_.away {
+            a.text_.again = true
+            continue
         }
-        for e in gives { lends[e.0].append_copy(e.1) }
+        let rows: Vec<FontRow> = []
+        for i in a.to_try(g.0, left, kana, korean) { rows.push(a.text_.rows[i].clone()) }
+        // Signs from here and there: each may have a font of its own.
+        for i in 0..std.num.min(rest.len(), 8u64) { if a.asked_for([rest[rest.len() - 1 - i]]) is .Some(k) {
+            let known = false
+            for r in rows { if r.file == a.text_.rows[k].file && r.which == a.text_.rows[k].which { known = true } }
+            if !known { rows.push(a.text_.rows[k].clone()) }
+        } }
+        asks.push(Sought { script: g.0, v: left, rows: move rows })
     }
     let other: Vec<Lent> = []
     let more: Vec<Font> = []
-    let fresh: Vec<str> = []
-    for i in 0..pool.len() {
+    for i in 0..std.num.min(had.len(), pool.len()) {
         if lends[i].len() == 0 || other.len() >= LENT_MOST { continue }
-        let r = rows[i].clone()
-        let old = false
-        for e in had { if e.file == r.file && e.which == r.which { old = true } }
-        if !old { for q in a.text_.rows { if q.file == r.file && q.which == r.which && !fresh.contains(q.family) { fresh.push(q.family.clone()) } } }
-        r.s = spelled(lends[i])
-        other.push(move r)
+        other.push(Lent { s: spelled(lends[i]), ..had[i].clone() })
         more.push(std.mem.replace(mut pool[i], Font {}))
     }
+    let keys: Vec<str> = []
+    for e in other { keys.push(lent_key(e.file, e.which)) }
+    // The place of the text is found with the fonts it has on the page: they go once it is down, see more_ready.
+    for i in 0..pool.len() { if pool[i].b.len() > 0 {
+        keys.push(lent_key(had[i].file, had[i].which))
+        more.push(std.mem.replace(mut pool[i], Font {}))
+    } }
     a.text_.q.other = move other
     a.text_.font.more = move more
-    a.text_.more_of = lent_keys(a.text_.q)
-    if fresh.len() == 0 { return }
-    let names = fresh[0].clone()
-    for i in 1..fresh.len() { names = "$names${if i + 1 == fresh.len() { " and " } else { ", " }}${fresh[i]}" }
-    a.say("Letters that ${a.font_row().family} does not have come from $names")
+    a.text_.font.more_of = move keys
+    if asks.len() == 0 { return }
+    a.text_.away = true
+    a.text_.away_for = a.text_.id
+    a.arrive.jobs.push(.Lend { v: move asks })
+}
+/// They are there: the letters come on the page, in the same step to undo as the ones they were typed with.
+pub fn App.lent_came(mut a: App, move r: LentFound) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.text_.came.push(move r)
+    let t0 = std.perf.now_ns()
+    a.lent_put()
+    Host.note("LEND put down ${(std.perf.now_ns() - t0) / 1000} us")
+}
+/// Puts down what was found, unless a hand is at work just now: then a moment later.
+pub fn App.lent_put(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.text_.came.len() == 0 || a.drag != .None || a.down { return }
+    let r = a.text_.came.remove(0) ?? return
+    a.text_.away = false
+    a.frames = 3
+    let id = a.text_.away_for
+    a.text_.lacks.append_copy(r.none)
+    // The text may not be the one in the panel any more, or the panel may be shut.
+    let at = a.group_at(id)
+    let here = a.pop == .Words && a.text_.id == id && (id == 0 || at is .Some(_) && a.text_group() == at)
+    let was = a.sel.clone()
+    if !here {
+        let .Some(q) = at else { return }
+        if a.doc.layers[q.0].groups[q.1].said.len() == 0 || a.doc.layers[q.0].groups[q.1].lock { return }
+        a.sel = a.doc.layers[q.0].groups[q.1].items.clone()
+        a.text_from(q.0, q.1)
+        // No step of its own.
+        a.text_.kind = 1
+        a.text_.marks = a.marks
+    } else { a.text_.again = false }
+    let fresh: Vec<str> = []
+    let fonts = move r
+    for i in 0..fonts.gives.len() {
+        let (w, v) = (fonts.gives[i].0.clone(), fonts.gives[i].1.clone())
+        // A font that lends already goes on with these too.
+        let old: Option<u64> = .None
+        for k in 0..a.text_.q.other.len() { if a.text_.q.other[k].file == w.file && a.text_.q.other[k].which == w.which { old = .Some(k) } }
+        if old is .Some(k) {
+            let e = a.text_.q.other.remove(k) ?? continue
+            a.text_.q.other.push(Lent { s: "${e.s}${spelled(v)}", ..e })
+            continue
+        }
+        if !fresh.contains(w.family) { fresh.push(w.family.clone()) }
+        a.text_.q.other.push(Lent { file: w.file.clone(), which: w.which, name: "${w.family} ${w.style}", s: spelled(v) })
+        a.text_.font.more.push(std.mem.replace(mut fonts.fonts[i], Font {}))
+        a.text_.font.more_of.push(lent_key(w.file, w.which))
+    }
+    if fonts.gives.len() > 0 || here { a.text_write(if a.text_.kind == 5 { 5 } else { 1 }) }
+    let name = a.font_row().family
+    // What shows as a box matters more than where the others come from.
+    let none: u64 = 0
+    for c in a.text_.v { if a.boxed(c) { none += 1 } }
+    if none > 0 && (fonts.none.len() > 0 || a.text_.kind == 5) {
+        a.say(if a.text_.kind != 5 && none == 1 { "$name does not have this letter. Choose another font" } else { if none == 1 { "$name does not have one of these letters" } else { "$name does not have $none of these letters" } })
+    } else { if fresh.len() > 0 {
+        let names = fresh[0].clone()
+        for i in 1..fresh.len() { names = "$names${if i + 1 == fresh.len() { " and " } else { ", " }}${fresh[i]}" }
+        a.say("Letters that $name does not have come from $names")
+    } }
+    if !here {
+        a.sel = was
+        a.text_.id = 0
+    }
 }
 /// Chinese signs were there first, and now Japanese letters came: their font goes on when it is a Japanese one.
 fn App.same_east(a: App, f: Font, e: Lent) -> bool {
