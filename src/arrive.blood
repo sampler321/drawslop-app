@@ -3,8 +3,8 @@
 namespace drawslop
 
 /// Work for the other thread, and what comes back.
-pub enum Job { KeepTiles { v: Vec<(str, Baked)> }, Write { q: Save }, Keep { q: Save, to: str, dir: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Samples { j: SampleJob }, Library { path: str, data: str }, Fonts { dirs: Vec<str> }, Faces { v: Vec<FaceAsk>, keys: Vec<str>, dir: str }, Version { q: Save, dir: str, at: i64, name: str }, Divide { v: Vec<Shape> }, Offset { q: OffsetAsk }, Backup { t: BackTask }, Pack { q: Packing } }
-pub enum Result_ { Nothing, Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Samples { j: SampleJob }, Opened { c: Crate }, Fonts { v: Vec<FontRow> }, Faces { v: Vec<FaceMade> }, Versioned { ok: bool, dir: str, at: i64, name: str }, Divided { by: Vec<Vec<Shape>> }, Offset { r: OffsetMade }, Backed { t: BackTask }, Packed { r: SetPacked } }
+pub enum Job { Write { q: Save }, Keep { q: Save, to: str, dir: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Samples { j: SampleJob }, Library { path: str, data: str }, Fonts { dirs: Vec<str> }, Faces { v: Vec<FaceAsk>, keys: Vec<str>, dir: str }, Version { q: Save, dir: str, at: i64, name: str }, Divide { v: Vec<Shape> }, Offset { q: OffsetAsk }, Backup { t: BackTask }, Pack { q: Packing } }
+pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Samples { j: SampleJob }, Opened { c: Crate }, Fonts { v: Vec<FontRow> }, Faces { v: Vec<FaceMade> }, Versioned { ok: bool, dir: str, at: i64, name: str }, Divided { by: Vec<Vec<Shape>> }, Offset { r: OffsetMade }, Backed { t: BackTask }, Packed { r: SetPacked } }
 /// on: a drawing is on its way. all: its strokes, meshes: as triangles, at: how many of them are in place. oven: tips and papers still being made, trays: made and not put down yet.
 /// long: what may take minutes, for a thread that nothing else waits for. libs: brush libraries still being opened.
 /// packs: brush sets being written to share them, packed: written and not handed on yet.
@@ -45,14 +45,10 @@ pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
             let m = std.tasks.par_map_dynamic(at, 1, { i => with_box(shape_mesh(v[i], (SLOTS + i * ROWS).to_u32(), art)) })
             .Shaped { f: move doc, all: move v, v: move m }
         }
-        .KeepTiles { v } => {
-            keep_tiles(v)
-            .Nothing
-        }
         .Bake { v } => {
             // What lies on the disk is read here, where nobody waits for it.
             for t in mut v { if !t.at.is_empty() { if t.q.pic is .Some(p) { t.raw = pic_raw(p, t.at) } } }
-            let px = bake_or_read(v)
+            let px = std.tasks.par_map_dynamic(v, 1, { t => cook(t) })
             for t in mut v { t.raw.clear() }
             .Cooked { v: move v, px: move px }
         }
@@ -114,15 +110,8 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
         }
         .Cooked { v, px } => {
             a.arrive.oven -= 1
-            let new: Vec<(str, Baked)> = []
-            for i in 0..v.len() {
-                if px[i].new { new.push((v[i].kept_as(), px[i].clone())) }
-                a.arrive.trays.push((v[i].clone(), px[i].clone()))
-            }
-            // For the next start, when nobody waits for anything.
-            if new.len() > 0 { a.arrive.long.push(.KeepTiles { v: move new }) }
+            for i in 0..v.len() { a.arrive.trays.push((v[i].clone(), px[i].clone())) }
         }
-        .Nothing => {}
         .Samples { j } => a.samples_came(move j)
         .Opened { c } => {
             a.arrive.libs -= 1
