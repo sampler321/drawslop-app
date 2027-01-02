@@ -1,0 +1,2 @@
+export DS_SOFT=1 DS_AHEAD=1
+printf '5 0 0 0 0 0 0 66\n6 0 0 0 0 0 0 66\nwait 60\n'; printf '1 1 7 0 900 600 .5\n'; for a in 1 2 3 4 5 6 7 8 9; do printf '2 1 7 0 %s 650 .6\n' $((900+a*60)); done; printf '3 1 7 0 1440 650 0\n'; echo "wait 60"; echo "stat drawn"; i=0; while [ $i -lt 260 ]; do echo "10 1 7 0 $((800+i)) 700 0"; echo "wait 120"; i=$((i+1)); done; echo "stat near"; echo "14 1 7 0 0 0 0"; echo "wait 60000"; echo "stat away"; snap 00
