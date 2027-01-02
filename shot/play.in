@@ -1,0 +1,7 @@
+ln -s ../o data/kept 2>/dev/null
+r() { echo "99 0 0 0 0 0 0 $((3000000000+$1))"; echo "wait $2"; }
+echo "wait 3500"; r 9 100; r 1 5000; snap open
+# under the pen, in the middle of a stroke on the layer that is in use, and after it
+echo "10 0 1 0 200 150 0"; echo "1 1 7 0 200 150 .6"; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "2 1 7 0 $((200+i*40)) $((150+i*20)) .7"; echo "wait 20"; done; echo "wait 300"; snap pen; echo "3 1 7 0 1000 550 0"; echo "wait 2500"; snap penned
+# everything in the hand
+echo "5 0 0 0 0 0 0 86"; echo "6 0 0 0 0 0 0 86"; echo "wait 300"; echo "5 0 0 8 0 0 0 65"; echo "6 0 0 8 0 0 0 65"; echo "wait 900"; echo "10 0 0 0 500 300 0"; echo "1 0 1 0 500 300 .5"; for i in 1 2 3 4 5 6; do echo "2 0 1 0 $((500+i*8)) $((300+i*6)) .5"; echo "wait 60"; done; echo "wait 900"; snap hand; echo "3 0 1 0 548 336 0"; echo "wait 2500"; r 1 3000; snap moved
