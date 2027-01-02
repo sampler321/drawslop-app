@@ -30,7 +30,7 @@ API int32_t ds_region_ahead(const DsFrame*,const DsLayer*l,size_t nl,const DsDra
   // The screen, painted in between, may have begun another smudge where this one was half done: then this one is finished at once, or the two would begin anew for ever.
   worked=true;const uint64_t key=keyOf(d,i);if(half==key&&mixNow.key!=key){float all=1e12f;more=!carryAhead(d,i,all);left=0;}else more=!carryAhead(d,i,left);half=more&&mixNow.key==key?key:0;}
  // No memory for what lies under one of them: what it carries now is wrong and would be kept. The piece works it out itself, and says so when it can not.
- const bool bad=scant||torn;scant=few;torn=was;if(bad){carries.clear();mixNow.drop();basesGone(0);return -1;}
+ const bool bad=scant||torn;scant=few;torn=was;if(bad){carries.clear();mixesGone();basesGone(0);return -1;}
  if(!worked)return -2;static ID3D11Query*q;if(!q){D3D11_QUERY_DESC e={D3D11_QUERY_EVENT,0};D->CreateQuery(&e,&q);}if(q){C->End(q);while(C->GetData(q,0,0,0)==S_FALSE)std::this_thread::sleep_for(std::chrono::milliseconds(1));}return more?to:-1;}
 /// A line of the app itself in the log.
 API void ds_note(const uint8_t*p,size_t n){logf("%.*s",(int)std::min<size_t>(n,400),(const char*)p);}
