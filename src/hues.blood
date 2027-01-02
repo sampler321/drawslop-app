@@ -102,7 +102,7 @@ fn App.tally(a: App, ids: [u64]) -> Tally {
 /// All of the drawing that can be changed: what shows and isn't locked.
 fn App.open_shapes(a: App) -> Vec<u64> {
     let v: Vec<u64> = []
-    for l in 0..a.doc.layers.len() { if a.sees(a.doc.layers[l]) && !a.doc.layers[l].locked { v.append_copy(a.free_items(l)) } }
+    for l in 0..a.doc.layers.len() { if a.doc.layers[l].visible && !a.doc.layers[l].ghost && !a.doc.layers[l].locked { v.append_copy(a.free_items(l)) } }
     v
 }
 

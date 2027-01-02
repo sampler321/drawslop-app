@@ -67,9 +67,7 @@ static uint32_t thumb(NSEvent*e){return e.buttonNumber==3?5:e.buttonNumber==4?6:
 /// Which pen it is, so that it gets its own settings: the number of this one pen, or else nothing.
 -(void)tabletProximity:(NSEvent*)e{penNear=e.enteringProximity;if(penNear){uint64_t u=e.uniqueID?:e.pointingDeviceSerialNumber;penKey=(uint32_t)u^(uint32_t)(u>>32)*16777619u;}rubs=penNear&&e.pointingDeviceType==NSPointingDeviceTypeEraser;if(!penNear&&!held)say(14);}
 /// The window lost the keys or the mouse: what is down will never lift.
-/// The window is not the one that is typed in any more, if only for a moment: a message of the system can do that. Keys and buttons are let go of. Letters that are being put together stay so, as
-/// everywhere on a Mac: the system goes on with them afterwards. Once they were taken as they were, and stood there beside the finished ones.
--(void)letGo{if(held){held=0;DsEv e={};e.kind=11;for(uint32_t pen:{0u,1u}){e.dev=pen;e.id=pen?7:1;e.t=nowms();post(e);}}for(uint32_t k:{16u,17u,18u,0u})say(6,k);was=0;}
+-(void)letGo{[self keepLetters];if(held){held=0;DsEv e={};e.kind=11;for(uint32_t pen:{0u,1u}){e.dev=pen;e.id=pen?7:1;e.t=nowms();post(e);}}for(uint32_t k:{16u,17u,18u,0u})say(6,k);was=0;}
 // A wheel zooms, as on Windows. A trackpad says how far the fingers went, so the page goes along; with Command it zooms.
 -(void)scrollWheel:(NSEvent*)n{if(held)return;NSPoint p=[self convertPoint:n.locationInWindow fromView:nil];float s=(float)self.window.backingScaleFactor;DsEv e={};e.id=1;e.x=(float)p.x*s;e.y=(float)p.y*s;e.flags=mods(n.modifierFlags);e.t=nowms();
  if(!n.hasPreciseScrollingDeltas){float d=(float)(n.scrollingDeltaY?:n.scrollingDeltaX);if(!d)return;e.kind=4;e.p=std::clamp(d,-3.f,3.f);post(e);return;}
@@ -121,7 +119,7 @@ static NSString*bare(id t){return[t isKindOfClass:NSAttributedString.class]?[t s
 -(BOOL)performDragOperation:(id<NSDraggingInfo>)i{NSArray<NSURL*>*v=[self dropped:i];for(NSURL*u in v)handOver(u.path);return v.count>0;}
 @end
 static Canvas*C;
-API void ds_typing(uint32_t on){onMain(^{typing_=on!=0;[C wantsText:typing_];});} // where the keys are heard: between the two a letter could come in and be forgotten
+API void ds_typing(uint32_t on){typing_=on!=0;onMain(^{[C wantsText:typing_];});}
 /// A line of the menu shows the key it has now.
 API void ds_menu(uint32_t row,uint32_t k,uint32_t f){onMain(^{NSMenuItem*i=nil;for(NSMenuItem*t in NSApp.mainMenu.itemArray)if((i=[t.submenu itemWithTag:2000+row]))break;if(!i)return;
  unichar c=k>='A'&&k<='Z'?k+32:k>='0'&&k<='9'?k:k>=112&&k<=123?NSF1FunctionKey+k-112:k==33?NSPageUpFunctionKey:k==34?NSPageDownFunctionKey:k==35?NSEndFunctionKey:k==36?NSHomeFunctionKey:k==9?9:k==186?';':k==187?'=':k==188?',':k==189?'-':k==190?'.':k==191?'/':k==192?'`':k==219?'[':k==220?'\\':k==221?']':k==222?'\'':0;
@@ -171,9 +169,6 @@ static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets
   {const char*p=!strncmp(b,"mark ",5)?b+5:!strncmp(b,"put ",4)?b+4:!strncmp(b,"swap ",5)?b+5:nullptr;if(p){NSString*t=[@(p) stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];const char how=*b;dispatch_sync(dispatch_get_main_queue(),^{const NSRange no=NSMakeRange(NSNotFound,0);
     if(how=='m')[C setMarkedText:t selectedRange:NSMakeRange(0,std::min<NSUInteger>(1,t.length)) replacementRange:no];else[C insertText:t replacementRange:how=='s'?NSMakeRange([C selectedRange].location-1,1):no];
     const NSRect r=[C firstRectForCharacterRange:[C selectedRange] actualRange:nil];printf("LETTERS %c: in the works %d, the choices at %.0f %.0f of the window\n",how,(int)[C markedRange].length,r.origin.x-W.frame.origin.x,NSMaxY(W.frame)-NSMaxY(r));});fflush(stdout);continue;}}
-  // "elsewhere MS": for so long another small window is the one that is typed in.
-  if(sscanf(b,"elsewhere %f",&ms)==1){__block NSPanel*q=nil;dispatch_sync(dispatch_get_main_queue(),^{q=[[NSPanel alloc]initWithContentRect:NSMakeRect(20,20,120,60) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];q.releasedWhenClosed=NO;[q makeKeyAndOrderFront:nil];printf("ELSEWHERE: typed in there %d, here %d\n",q.isKeyWindow,W.isKeyWindow);});
-   usleep((useconds_t)(ms*1000));dispatch_sync(dispatch_get_main_queue(),^{[q close];[W makeKeyAndOrderFront:nil];[W makeFirstResponder:C];printf("BACK: typed in here %d\n",W.isKeyWindow);});fflush(stdout);continue;}
   // "source ID" switches another keyboard or input method on, "tap CODE SHIFT MS" presses a key of the computer itself so long: both only for a computer nobody sits at.
   if(sscanf(b,"source %399s",w)==1){NSString*n=@(w);dispatch_sync(dispatch_get_main_queue(),^{NSArray*v=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)@{(__bridge NSString*)kTISPropertyInputSourceID:n},true));OSStatus a=-1,c=-1;for(id q in v){a=TISEnableInputSource((__bridge TISInputSourceRef)q);c=TISSelectInputSource((__bridge TISInputSourceRef)q);}
     TISInputSourceRef now=TISCopyCurrentKeyboardInputSource();printf("SOURCE %s: found %lu, switched on %d, chosen %d, now %s\n",n.UTF8String,(unsigned long)v.count,(int)a,(int)c,((__bridge NSString*)TISGetInputSourceProperty(now,kTISPropertyInputSourceID)).UTF8String);CFRelease(now);});fflush(stdout);usleep(1500000);continue;}

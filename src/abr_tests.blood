@@ -336,19 +336,3 @@ test "a Photoshop library: broken files are turned down, not guessed at" {
         let _ = try std.sys.Fs.remove(path)
     }
 }
-/// A Photoshop library with brushes as the numbers of `n` make them, for the robots.
-fn robot_abr(n: u64) -> Vec<u8> {
-    let k = n * 131
-    let all: Vec<Vec<u8>> = []
-    for i in 0..1 + n % 5 {
-        k += 17
-        let r = rand01(k)
-        let v: Vec<Vec<u8>> = [if r < 0.35 { picture_tip("Brsh", "$$tip-a", 4.0 + 90.0 * rand01(k + 1).to_f64()) } else { if r < 0.5 { picture_tip("Brsh", "$$tip-b", 30.0) } else { if r < 0.55 { picture_tip("Brsh", "$$gone", 40.0) } else { round_tip(2.0 + 200.0 * rand01(k + 2).to_f64()) } } }]
-        if rand01(k + 3) < 0.5 { v = with(v, paper_of(["pal", "rgb", "clear", "none"][(rand01(k + 4) * 3.99).to_u64()])) }
-        if rand01(k + 5) < 0.6 { v = with(v, [yes("useTipDynamics", 1), dyn_of("szVr", (rand01(k + 6) * 8.0).to_u64(), 100.0 * rand01(k + 7).to_f64(), 0.0), unit("minimumDiameter", 100.0 * rand01(k + 8).to_f64()), dyn_of("angleDynamics", (rand01(k + 9) * 8.0).to_u64(), 100.0 * rand01(k + 10).to_f64(), 0.0), dyn_of("roundnessDynamics", 2, 50.0, 10.0)]) }
-        if rand01(k + 11) < 0.4 { v = with(v, [thing("dualBrush", "dualBrush", [yes("useDualBrush", 1), picture_tip("Brsh", "$$tip-a", 40.0), pick("BlnM", "Mltp"), yes("useScatter", 1)])]) }
-        if rand01(k + 12) < 0.5 { v = with(v, [thing("toolOptions", ["PbTl", "MixB", "SmTl", "ErTl"][(rand01(k + 13) * 3.99).to_u64()], [long("Opct", (rand01(k + 14) * 100.0).to_u64()), long("flow", (rand01(k + 15) * 100.0).to_u64()), long("Prs ", 70), long("wetness", 60), long("mix", 30)])]) }
-        all.push(preset_of("Robot $n-$i", v))
-    }
-    library(all)
-}
