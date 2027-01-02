@@ -6,6 +6,7 @@ pub fn App.ask(mut a: App, kind: u32) -> Option<str> needs { Host, std.sys.Fs } 
 /// The same, with a name to propose for a file that will be written.
 pub fn App.ask_as(mut a: App, kind: u32, name: str) -> Option<str> needs { Host, std.sys.Fs } {
     a.autosave()
+    if a.robot.files { return a.robot_file(kind) }
     let b: Vec<u8> = Vec.filled(1024, 0)
     if name.len() < 200 { for i in 0..name.len() { b[i] = name.byte(i) } }
     let n = Host.dialog(kind, mut b)
@@ -321,7 +322,7 @@ const SHADER: str = "// Live brush shader (HLSL). Save this file and the canvas 
 pub fn App.edit_shader(mut a: App) needs { Host, std.sys.Fs } {
     let p = "${a.data}/brush-shader.hlsl"
     if !((try std.sys.Fs.exists(p)).ok() ?? false) { let _ = write(p, SHADER) }
-    Host.reveal(p)
+    if !a.robot.files { Host.reveal(p) }
 }
 /// Recompiles the shader when its file changes. A broken one keeps the last good version.
 pub fn App.watch_shader(mut a: App) needs { Host, std.sys.Fs } {
