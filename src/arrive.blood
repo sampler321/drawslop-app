@@ -89,11 +89,11 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
                 a.arrive.on = false
                 if a.arrive.past.is_empty() { a.unreadable() } else { if !a.hist.land.is_empty() { a.not_landed() } else {
                     // The one that was open is on the shelf.
-                    a.arrive.past = ""
+                    let name = std.mem.replace(mut a.arrive.past, "")
                     a.doc = Doc { layers: a.doc.layers.clone() }
                     a.no_home()
                     a.go_home()
-                    a.say("Could not read that drawing")
+                    a.say(a.unread_words(name))
                 } }
             } }
         }
@@ -152,6 +152,8 @@ pub fn App.arrive_step(mut a: App, ms: f32) needs { Host, std.sys.Fs, std.tasks.
     if a.arrive.at < a.arrive.all.len() { return }
     let f = std.mem.replace(mut a.arrive.f, FileDoc {})
     a.put_doc(f)
+    // The next autosave takes the place of this damaged one: what it was stays beside it.
+    if f.hurt.len() > 0 && a.arrive.past.is_empty() && !a.outing.on { if (try std.sys.Fs.read("${a.data}/autosave.slop")).ok() is .Some(raw) { let _ = try std.sys.Fs.write_atomic(a.unreadable_to(), raw) } }
     a.arrive.on = false
     a.arrive.all.clear()
     a.arrive.meshes.clear()
@@ -178,19 +180,24 @@ pub fn App.unload_step(mut a: App) needs { Host, std.sys.Fs } {
     a.toast_t += 5000.0
     a.frames = 3
 }
+/// A place for a damaged autosave.
+fn App.unreadable_to(a: App) -> str needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
+    let to = "${a.data}/Drawings/Unreadable.txt"
+    for k in 2..100u64 {
+        if !((try std.sys.Fs.exists(to)).ok() ?? false) { break }
+        to = "${a.data}/Drawings/Unreadable $k.txt"
+    }
+    to
+}
 /// Keeps a drawing that can't be read instead of writing over it.
 pub fn App.unreadable(mut a: App) needs { std.sys.Fs } {
     let from = "${a.data}/autosave.slop"
     if !((try std.sys.Fs.exists(from)).ok() ?? false) { return }
     // One of nothing at all is no drawing; one that can not even be looked into may well be.
     if (try std.sys.Fs.read(from)).ok() is .Some(raw) { if raw.len() <= 2 { return } }
-    let _ = try std.sys.Fs.create_dir("${a.data}/Drawings")
     // Moved as it is, beside earlier ones.
-    let to = "${a.data}/Drawings/Unreadable.txt"
-    for k in 2..100u64 {
-        if !((try std.sys.Fs.exists(to)).ok() ?? false) { break }
-        to = "${a.data}/Drawings/Unreadable $k.txt"
-    }
+    let to = a.unreadable_to()
     if (try std.sys.Fs.rename(from, to)).is_ok() { a.say("The last drawing could not be read; it is kept in Drawings") } else { a.say("The last drawing could not be read") }
     a.toast_t += 6000.0
 }

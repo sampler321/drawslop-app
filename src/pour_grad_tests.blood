@@ -1,0 +1,35 @@
+/// The Fill tool with a gradient chosen, on what was filled before and on one closed line.
+namespace drawslop
+
+priv fn grad_poke(mut a: App, p: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let at = a.screen(p)
+    let _ = a.event(Ev { kind: 1, x: at.x, y: at.y, p: 0.5, dev: 1, id: 7 })
+    let _ = a.event(Ev { kind: 3, x: at.x, y: at.y, dev: 1, id: 7, t: 50 })
+    a.pour_step(-1.0)
+}
+test "a chosen gradient also goes in a closed line and in a space that was filled before, and Solid takes it out" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for line in [true, false] {
+            let a = touch_desk()
+            a.tool = .Fill
+            a.col = rgb(0xc8352b)
+            a.col2 = rgb(0x2f7de1)
+            let _ = a.add(Shape { paths: [ellipse_path(pt(900.0, 700.0), 300.0, 200.0)], brush: Brush { size: 10.0, min_size: 1.0 }, stroke: line, fill: !line, fc: rgb(0x36a573) })
+            for how in [1u64, 2, 0, 1] {
+                a.grad_new = how
+                let n = a.undo.len()
+                grad_poke(mut a, pt(900.0, 700.0))
+                assert a.doc.layers[0].items.len() == 1 && a.undo.len() == n + 1
+                let s = a.pool[a.doc.layers[0].items[0]].sh.clone()
+                assert s.fill && s.fc.pack() == a.col.pack() && s.grad.kind == how
+                if how > 0 { assert s.grad.stops.len() == 2 && s.grad.stops[1].c.pack() == a.col2.pack() }
+            }
+            // The same once more changes nothing, and is no step.
+            let n = a.undo.len()
+            grad_poke(mut a, pt(900.0, 700.0))
+            assert a.undo.len() == n
+            a.do_undo()
+            assert a.pool[a.doc.layers[0].items[0]].sh.grad.kind == 0
+        }
+    }
+}

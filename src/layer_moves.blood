@@ -47,6 +47,7 @@ pub fn App.solo(mut a: App, l: u64) {
     let alone = a.doc.layers[l].visible
     for k in 0..a.doc.layers.len() { if k != l && a.doc.layers[k].visible { alone = false } }
     for k in 0..a.doc.layers.len() { a.doc.layers[k].visible = alone || k == l }
+    if !alone { a.doc.layers[l].ghost = false }
     a.touch()
     a.say(if alone { "All layers" } else { "Only ${a.doc.layers[l].name}. Hold the eye again for all" })
 }
@@ -102,13 +103,27 @@ pub fn App.shift_row(mut a: App, x: f32, y: f32, w: f32) needs { Host, std.tasks
         if a.held(3701 + i, bx, y, s, 34.0 * d, 400.0, 90.0) { a.shift_layer(dirs[i], a.hold_n > 1) } else { if hit && (a.hold_id != 3701 + i || a.hold_n == 0) { a.shift_layer(dirs[i], false) } }
     }
 }
+/// A slider of a layer is about to change it: one step to undo for the whole way it goes.
+fn App.slid(mut a: App) {
+    if !a.styling { a.mark() }
+    a.styling = true
+    a.changed = true
+}
 /// Throws away the layer in use. One always stays.
 pub fn App.bin_layer(mut a: App) {
     if a.doc.layers.len() < 2 { return }
+    if a.doc.layers[a.cur].locked { return a.say("${a.doc.layers[a.cur].name} is locked. Tap the lock below first") }
     a.mark()
+    let held = a.has_clipped(a.cur)
+    let name = a.doc.layers[a.cur].name.clone()
     let _ = a.doc.layers.remove(a.cur) ?? Layer {}
+    a.say("$name deleted")
+    // What was clipped to it shows on other paint now, or everywhere: that is not seen coming.
+    if held { if a.base_of(a.cur) is .Some(b) { a.say("$name deleted. What was clipped to it is clipped to ${a.doc.layers[b].name} now") } }
     if a.cur > 0 { a.cur -= 1 }
     a.sel.clear()
+    a.nodes.clear()
+    a.within = .None
     a.doc.tidy_folders()
     a.touch()
 }

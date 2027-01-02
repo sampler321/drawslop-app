@@ -60,6 +60,8 @@ pub fn App.for_others(a: App) -> Preset {
 }
 pub fn App.share_brush(mut a: App) needs { Host, std.sys.Fs } {
     let p = a.for_others()
+    // The brush in hand was deleted from the list: it does not go by the name of another one.
+    if !a.hand_listed() { p = Preset { name: "Brush", group: 5, b: p.b } }
     a.pack_off(safe_name(shown_name(p)), BrushFile {}, [p.clone()])
 }
 /// A whole set, or all of your own brushes, as one file.

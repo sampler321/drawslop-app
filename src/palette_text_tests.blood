@@ -1,0 +1,37 @@
+/// Palettes written as text, as other programs and Windows write them.
+namespace drawslop
+
+priv fn bytes_of(s: str) -> Vec<u8> {
+    let v: Vec<u8> = []
+    for i in 0..s.len() { v.push(s.byte(i)) }
+    v
+}
+test "a list of 96 codes is as long as a table of Photoshop, and comes in as the codes it has" {
+    for end in ["\r\n", "\n"] {
+        let t = ""
+        let want: Vec<u32> = []
+        for k in 0..96u32 {
+            let c = rgb(0x102030 + k * 0x020103)
+            want.push(c.pack())
+            t = "$t${if end == "\n" { "#" } else { "" }}${code_of(c)}$end"
+        }
+        assert t.len() == 768
+        let v = palettes_in(bytes_of(t))
+        assert v.len() == 1 && v[0].cols.len() == 96
+        for k in 0..96u64 { assert v[0].cols[k].pack() == want[k] }
+    }
+    // A real table still is one.
+    let b: Vec<u8> = []
+    for k in 0..768u64 { b.push((k % 251).to_u8()) }
+    assert palettes_in(b)[0].cols.len() == 256
+}
+test "the mark Windows puts at the start of a text costs no colour" {
+    let m: Vec<u8> = [0xef, 0xbb, 0xbf]
+    let u = m.clone()
+    u.append_copy(bytes_of("FF0000\r\n00FF00\r\n"))
+    let v = palettes_in(u)
+    assert v.len() == 1 && v[0].cols.len() == 2 && v[0].cols[0].pack() == rgb(0xff0000).pack()
+    m.append_copy(bytes_of("GIMP Palette\nName: Sea\n#\n  0   0 255 Blue\n"))
+    let w = palettes_in(m)
+    assert w.len() == 1 && w[0].name == "Sea" && w[0].cols.len() == 1
+}

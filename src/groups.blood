@@ -498,6 +498,7 @@ pub fn App.group_sel(mut a: App) needs { Host } {
     let ids = a.sel_in_order()
     if ids.len() < 2 { return a.say("Select two or more lines first") }
     if a.sel_group().is_some() { return a.say("This is one group already") }
+    if a.sel_shut() { return }
     let l = a.layer_of(ids[ids.len() - 1]) ?? a.cur
     let far: Vec<u64> = []
     let from: Vec<u64> = []
@@ -571,6 +572,7 @@ pub fn App.group_sel(mut a: App) needs { Host } {
 pub fn App.ungroup_sel(mut a: App) needs { Host } {
     let v = a.sel_groups()
     if v.len() == 0 { return a.say("Select a group first") }
+    if a.sel_shut() { return }
     let was = a.doc.layers.clone()
     let (sel, cur) = (a.sel.clone(), a.cur)
     a.mark()

@@ -90,10 +90,13 @@ fn App.blend_menu(mut a: App, x: f32, by: f32, w: f32) needs { Host, std.tasks.T
     let .Some(i) = m else { return }
     a.pop = .Layers
     if picked { return a.blend_picked(i) }
-    if i == a.doc.layers[a.cur].blend || i == 29 && a.doc.layers[a.cur].blend == 8 { return }
+    let ls = a.asked_layers()
+    if ls.len() == 0 { return if a.sel.len() > 0 { a.blend_picked(i) } else { a.say("Tap the layers you want first") } }
+    let same = true
+    for l in ls { if i != a.doc.layers[l].blend && !(i == 29 && a.doc.layers[l].blend == 8) { same = false } }
+    if same { return }
     a.mark()
-    a.doc.layers[a.cur].blend = i
-    for l in 0..a.doc.layers.len() { if a.has_picked(l) { a.doc.layers[l].blend = i } }
+    for l in ls { a.doc.layers[l].blend = i }
 }
 const BLEND_WIDE: f32 = 278.0
 /// Draws the list, `head` lower than its panel begins, and says what was tapped. now: what there is, none when they differ. ids: the number of its first button,

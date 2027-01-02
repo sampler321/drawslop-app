@@ -22,7 +22,9 @@ pub struct Home {
 }
 const HOME_SCROLL: u64 = 5
 const HOME_SHEET: u64 = 6
+/// How many previews it holds at least, and at most: a very large screen shows more than forty drawings at once, and those that had no place never got their picture.
 const HELD_MOST: u64 = 40
+const HELD_TOP: u64 = 126
 /// A clock that goes back.
 const I_EARLY: str = "M4 12A8 8 0 1 0 6.5 6.2L4 8.6M4 4V8.6H8.6M12 8V12.4L15 14.2"
 pub const I_MORE: str = "M5 11.4A0.6 0.6 0 1 0 5 12.6A0.6 0.6 0 1 0 5 11.4M12 11.4A0.6 0.6 0 1 0 12 12.6A0.6 0.6 0 1 0 12 11.4M19 11.4A0.6 0.6 0 1 0 19 12.6A0.6 0.6 0 1 0 19 11.4"
@@ -210,7 +212,7 @@ fn App.held_at(mut a: App, c: Card, mut room: u64) -> Option<u64> needs { Host }
         a.frames = 3
         return .None
     }
-    if a.home.held.len() < HELD_MOST {
+    if a.home.held.len() < (if old == a.home.held.len() { HELD_TOP } else { HELD_MOST }) {
         old = a.home.held.len()
         a.home.held.push(Held {})
     }
@@ -491,7 +493,10 @@ fn App.grid(mut a: App, top: f32, free: bool, mut room: u64) needs { Host, std.s
         }
         let name = a.home.cards[i].name.clone()
         if !a.home.old.is_empty() { return a.show_version(a.home.old.clone(), a.home.cards[i].at) }
-        if name != a.kept_as { a.open_past(name) }
+        if name != a.kept_as { a.open_past(name) } else { if a.is_empty() && a.undo.len() + a.redo.len() == 0 && !a.arrive.on {
+            // It was wiped empty, and the app closed since: what one taps is what its picture shows.
+            let _ = a.load_past(name, a.file_of(name, false), a.preview_of(name, false))
+        } }
         // When it could not be opened, the home screen stays and says why.
         if name == a.kept_as { a.leave_home() } else { a.list_cards() }
     }
@@ -596,7 +601,11 @@ fn App.ask_name(mut a: App) needs { Host, std.sys.Fs } {
     a.typing = false
     let name = a.home.of.clone()
     // Untouched means unchanged, also where the name has letters this app can't show.
-    if a.form.name != name { let _ = a.rename_past(name, a.form.name.clone()) }
+    if a.form.name != name {
+        let want = safe_name(a.form.name)
+        let to = a.rename_past(name, a.form.name.clone())
+        if to != name && to != want { a.say(if there(a.file_of(want, false)) { "You have a drawing called $want already, so this one is $to" } else { "There is one called $want in Recently deleted, so this one is $to" }) }
+    }
     a.list_cards()
 }
 fn App.ask_size(mut a: App) needs { Host, std.sys.Fs } {

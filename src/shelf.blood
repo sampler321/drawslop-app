@@ -120,6 +120,8 @@ pub fn App.key_of(a: App, i: u64) -> str {
     let set = if g < 5 { "*" } else { a.group_name(g) }
     if twin > 0 { "$set$NUMB${a.presets[i].name}$NUMB$twin" } else { "$set$NUMB${a.presets[i].name}" }
 }
+/// Whether the brush in hand is one of the list. A new one is not, nor one that was deleted, by itself or with its set.
+pub fn App.hand_listed(a: App) -> bool { a.preset < a.presets.len() && !a.held.is_empty() && !a.held.starts_with("Removed/") }
 pub fn App.brush_at(a: App, key: str) -> Option<u64> {
     let v = key.split(NUMB)
     if v.len() < 2 { return .None }
@@ -595,7 +597,8 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         past = r + 1
         let i = a.rows[r]
         if i >= a.presets.len() { break }
-        let on = a.preset == i
+        // A new brush, or one that was deleted, has no place in the list: then none of these is in hand.
+        let on = a.preset == i && a.hand_listed()
         let bh = rh - 6.0 * d
         if on { a.box(lx, ry, lw - 6.0 * d, bh, 10.0 * d, t.on) } else { if a.over(lx, ry, lw - 6.0 * d, bh) && !a.scrolling { a.box(lx, ry, lw - 6.0 * d, bh, 10.0 * d, t.field) } }
         let ink = if on { rgb(0xffffff) } else { t.ink }
@@ -691,10 +694,16 @@ pub fn App.twin_brush(mut a: App, i: u64) needs { std.sys.Fs } {
         name = "$from copy $n"
         n += 1
     }
-    let b = a.presets[i].b
+    let q = a.as_own(i)
     a.query = ""
     a.typing = false
-    a.new_preset(name, b)
+    a.new_preset(name, q.b)
+    // Its kind, its colour and who made it come along.
+    let k = a.preset
+    a.presets[k].med = q.med
+    a.presets[k].ink = q.ink
+    a.presets[k].from = q.from.clone()
+    a.shelf_rev += 1
     let ok = a.keep_brushes()
     a.keep_shelf()
     if ok { a.say("Copied to Made by me") }

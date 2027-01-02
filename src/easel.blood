@@ -64,8 +64,8 @@ fn App.draws_of(a: App, ids: [u64], strokes: bool) -> Vec<GDraw> {
         } }
         // Wet strokes that follow each other are one pool of paint, as on the canvas: laid over one another they would count twice.
         if is_wet(a.pool[id].sh) {
-            // Another way to mix is another pool.
-            if wet.len() > 0 && !a.one_pool(wet[0], id) {
+            // Another way to mix is another pool, and so is what lay beyond a plain stroke that is not asked for.
+            if wet.len() > 0 && !a.same_water(wet[0], id) {
                 a.pool_draws(wet, false, false, mut ds)
                 wet.clear()
             }

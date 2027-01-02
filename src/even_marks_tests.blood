@@ -34,3 +34,24 @@ test "other brushes keep the line as it was" {
     even_marks(mut a, [S { w: 0.2 }, S { p: pt(4.0, 0.0), w: 0.9 }, S { p: pt(9.0, 0.0), w: 0.7 }], b)
     assert a[0].w == 0.5 && a[1].w == 0.7
 }
+test "spatter that flies further apart from a fast pen stays where it is when the pen is lifted" {
+    for z in [(90.0f32, 0.42f32, 0.6f32), (70.0, 0.34, 0.5), (60.0, 0.3, 0.4)] {
+        let b = Brush { mode: MODE_DAB, size: z.0, min_size: 0.25, dab: Dab { main: Tip { spacing: z.1, turn: 1.0, side: 0.35, size_jit: 0.5 }, v_space: z.2 } }
+        let s: Vec<S> = []
+        for k in 0..160u64 {
+            let u = k.to_f32()
+            let f = 0.5 + 0.4 * std.f32.sin(u * 0.11)
+            s.push(S { p: pt(300.0 + 5.2 * u, 300.0 + 150.0 * std.f32.sin(u * 0.09)), f: f, w: b.width_at(f), v: fmin(u * 0.02, 1.0) * (0.55 + 0.35 * std.f32.sin(u * 0.23)) })
+        }
+        let pen = Mesh {}
+        dab_stroke(mut pen, s, b, false, 2, 77)
+        let p = fit_lean(s, false, ink_tol(b, 1.0), dab_fit(b), 9.0)
+        even_marks(mut p.a, s, b)
+        let done = shape_mesh(Shape { stroke: true, paths: [p.clone()], brush: b, seed: 0.077 }, 2, [])
+        let sum: f32 = 0.0
+        let n = pen.v.len()
+        assert n == done.v.len()
+        for i in 0..n { sum += pt(pen.v[i].x, pen.v[i].y).dist(pt(done.v[i].x, done.v[i].y)) }
+        assert sum / n.to_f32() < z.0 * 0.07
+    }
+}

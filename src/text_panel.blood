@@ -225,6 +225,9 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         a.text_.q.put(m)
         a.text_.look = .Some(a.pool[a.live_firsts(q.0, q.1)[0]].sh.clone())
     }
+    let laid = said_laid(a.text_.font, a.text_.q)
+    // Only spaces so far: they wait for the first letter, and are no step to undo.
+    if at is .None && laid.0.len() == 0 { return }
     let like = a.text_.look.clone() ?? Shape { fill: true, fc: a.col, fc2: a.col2, stroke: false }
     // Something else was done in between, the text was moved for one: that is a step of its own.
     if a.text_.kind != kind || a.text_.id == 0 && a.text_.look.is_none() || a.marks != a.text_.marks {
@@ -233,7 +236,6 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         a.text_.kind = kind
     }
     let v: Vec<Shape> = []
-    let laid = said_laid(a.text_.font, a.text_.q)
     for r in laid.0 { v.push(Shape { paths: r.clone(), fill: true, fc: like.fc, fc2: like.fc2, flook: like.flook.clone(), grad: like.grad.clone(), stroke: like.stroke && like.fill, sc: like.sc, sc2: like.sc2, brush: like.brush, seed: like.seed, atop: like.atop, gives: like.gives.clone(), tied: like.tied, mix: like.mix }) }
     // What it is masked with goes on. What an eraser took out of one letter alone is not for the others.
     for s in mut v {
@@ -314,6 +316,10 @@ pub fn App.text_type(mut a: App, c: u32) -> bool needs { Host, std.sys.Fs, std.t
             if q != 10 && !for_names(q) || a.text_.v.len() >= SAID_MOST { return true }
             a.text_.v.insert(k, q) ?? ()
             a.text_.caret = k + 1
+            a.text_write(1)
+            // It shows as a box: better said at once.
+            if q > 32 && !unseen(q) && a.text_.font.b.len() > 0 && a.text_.font.glyph(if q == 160 { 32 } else { q }) == 0 { a.say("${a.font_row().family} does not have this letter. Choose another font") }
+            return true
         }
     }
     a.text_write(1)
@@ -367,7 +373,7 @@ fn App.take_font(mut a: App, r: FontRow) needs { Host, std.sys.Fs, std.tasks.Tas
     if !a.font_ready() { return a.say("That font can not be read") }
     // Letters it does not have show as boxes: better said than found out later.
     let none: u64 = 0
-    for c in a.text_.v { if c > 32 && a.text_.font.glyph(c) == 0 { none += 1 } }
+    for c in a.text_.v { if c > 32 && !unseen(c) && a.text_.font.glyph(if c == 160 { 32 } else { c }) == 0 { none += 1 } }
     if none > 0 { a.say(if none == 1 { "${r.family} does not have one of these letters" } else { "${r.family} does not have $none of these letters" }) }
     if a.pop == .Words && a.text_.v.len() > 0 { a.text_write(5) }
 }

@@ -273,25 +273,24 @@ pub fn App.step_many(mut a: App, up: bool) needs { Host, std.tasks.Tasks } {
         if !moved { a.say(if up { "It is at the top already" } else { "It is at the bottom already" }) }
         return
     }
-    for k in 0..n {
-        let l = if up { n - 1 - k } else { k }
-        if !a.has_picked(l) || (if up { l + 1 >= n } else { l == 0 }) { continue }
-        let to = if up { l + 1 } else { l - 1 }
-        if a.has_picked(to) { continue }
+    // What is clipped to a picked layer goes with that.
+    let heads: Vec<u64> = []
+    for l in a.many_layers() {
+        let held = false
+        if l > 0 && a.doc.layers[l].clip { if a.base_of(l) is .Some(b) { held = a.has_picked(b) } }
+        if !held { heads.push(a.doc.layers[l].tex) }
+    }
+    for k in 0..heads.len() {
+        let l = layer_with(a.doc, heads[if up { heads.len() - 1 - k } else { k }]) ?? continue
+        if !a.can_go(l, up) { continue }
+        // Against another picked one that could go no further.
+        let e = a.stack_end(l)
+        if if up { e < n && a.has_picked(e) } else { l > 0 && (a.has_picked(l - 1) || !a.doc.layers[l].clip && a.doc.layers[l - 1].clip && a.has_picked(a.base_of(l - 1) ?? l - 1)) } { continue }
         if !moved { a.mark() }
         moved = true
-        // At the edge of a folder it goes in or out first.
-        let (own, next) = (a.doc.layers[l].folder, a.doc.layers[to].folder)
-        if own != next {
-            a.doc.layers[l].folder = if own > 0 { 0 } else { next }
-            continue
-        }
-        a.doc.layers.swap(l, to)
+        a.go_one(l, up)
     }
-    if moved {
-        a.doc.tidy_folders()
-        a.touch()
-    }
+    if moved { a.touch() }
     for l in 0..n { if a.doc.layers[l].tex == t { a.cur = l } }
     // What is picked inside other layers goes one place in its own.
     if a.sel.len() > 0 {
@@ -604,9 +603,13 @@ pub fn App.merge_down(mut a: App) needs { Host, std.tasks.Tasks } {
     let c = a.cur
     if c == 0 { return }
     let k: view Layer = a.doc.layers[c]
-    // A layer clipped to the one below stays inside it.
-    let why = k.blend != 0 || k.opacity < 0.999 || k.clip && a.doc.layers[c - 1].clip != k.clip && !a.merge_shows([c - 1, c], false).is_empty() || k.grain != a.doc.layers[c - 1].grain || a.burnt(c)
-    if why && !a.sure("down", "This layer blends or clips: merging changes the look. Tap again to merge") { return }
+    for l in [c, c - 1] {
+        if a.doc.layers[l].locked { return a.say("${a.doc.layers[l].name} is locked. Tap its lock first") }
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost { return a.say("${a.doc.layers[l].name} is hidden. Show it first") }
+    }
+    // An empty layer changes nothing when it goes.
+    let why = if k.items.len() == 0 && !a.has_clipped(c) { "" } else { a.merge_shows([c - 1, c], false) }
+    if !why.is_empty() && !a.sure("down", "$why, so merging changes the look. Tap again to merge") { return }
     if !a.merge_layers([c - 1, c], false) { return }
     if a.pop != .None { a.pop = .Layers }
     a.say("Merged down")

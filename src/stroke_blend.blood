@@ -137,6 +137,13 @@ fn App.wet_runs(a: App, l: u64, pour: bool) -> Vec<Vec<u64>> {
     out
 }
 fn App.one_pool(a: App, i: u64, j: u64) -> bool { a.pool[i].sh.mode() == a.pool[j].sh.mode() }
+/// Whether two strokes that are painted one after the other take their paint from one pool. Of a part of a layer that can't be told from their order: a plain stroke that lay
+/// between two pools may be missing there, and painted as one the second showed nothing at all. Their rows say in which pool they lie; while a pool is laid anew they may be in none.
+fn App.same_water(a: App, i: u64, j: u64) -> bool {
+    let u = SLOTS + i * ROWS + 1
+    let v = SLOTS + j * ROWS + 1
+    a.one_pool(i, j) && (u >= a.table.len() || v >= a.table.len() || a.table[u].mat == 16.0 && a.table[v].mat == 16.0 && a.table[u].follow == a.table[v].follow)
+}
 /// The draws of one pool, painted by itself when it mixes. live: with the stroke under the pen; that is all there is when `ids` is empty.
 fn App.pool_draws(a: App, ids: Vec<u64>, live: bool, top: bool, mut ds: Vec<GDraw>) {
     let m = if ids.len() > 0 { a.pool[ids[0]].sh.mode() } else { if live { a.brush.mode_now() } else { 0 } }

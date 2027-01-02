@@ -58,5 +58,6 @@ pub fn read_doc(t: str) -> Option<FileDoc> needs { std.tasks.Tasks } {
             }
         }
     }
-    (try std.json.decode<FileDoc>(t)).ok()
+    if (try std.json.decode<FileDoc>(t)).ok() is .Some(f) { return .Some(f) }
+    rescued_doc(b)
 }

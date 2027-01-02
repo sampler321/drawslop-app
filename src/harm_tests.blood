@@ -1,0 +1,129 @@
+/// Files that were harmed: a number that is none, a file that ends halfway, bytes that changed. What can be read comes back, and nothing stops the app.
+namespace drawslop
+
+/// What comes of `t` when it is read: how many strokes, or 999 when it can't be.
+fn harmed(t: str) -> u64 needs { std.tasks.Tasks } {
+    let .Some(f) = read_doc(t) else { return 999 }
+    if !f.fits_together() { return 999 }
+    f.shapes.len()
+}
+test "a number that is none in one stroke does not cost the drawing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-nan")
+        for i in 0..5u64 { daub(mut a, 20.0 + i.to_f32() * 20.0) }
+        let none = 0.0 - std.f32.sqrt(0.0 - 1.0)
+        for v in [none, 1.0e30 * 1.0e30, 0.0 - 1.0e30 * 1.0e30] {
+            let id = a.doc.layers[0].items[2]
+            a.pool[id].sh.brush.size = v
+            assert harmed(a.encode(true)) == 5
+            a.pool[id].sh.brush.size = 5.0
+            a.pool[id].sh.paths[0].a[0].w = v
+            a.pool[id].sh.paths[0].a[0].p.x = v
+            assert harmed(a.encode(true)) == 5
+            a.pool[id].sh.paths[0].a[0].w = 5.0
+            a.pool[id].sh.paths[0].a[0].p.x = 5.0
+            a.doc.layers[0].opacity = v
+            a.doc.photo.k = v
+            assert harmed(a.encode(true)) == 5
+            a.doc.layers[0].opacity = 1.0
+            a.doc.photo.k = 1.0
+        }
+    }
+}
+test "a file that ends anywhere, or has other bytes in it, never stops the app" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-cut")
+        for i in 0..4u64 { daub(mut a, 20.0 + i.to_f32() * 20.0) }
+        let t = a.encode(true)
+        assert harmed(t) == 4
+        for k in 0..120u64 { let _ = harmed(cut_text(t, 0, t.len() * k / 120)) }
+        for k in 0..120u64 {
+            let b: Vec<u8> = []
+            for i in 0..t.len() { b.push(t.byte(i)) }
+            b[(k * 7919) % b.len()] = (32 + (k * 31) % 90).to_u8()
+            let _ = harmed(std.text.from_utf8_lossy(b))
+        }
+    }
+}
+test "a photo of which only an empty file was left comes back out of the drawing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-photo")
+        let to = "${a.data}/Photos/photo-1-2.png"
+        let _ = try std.sys.Fs.create_dir("${a.data}/Photos")
+        assert keep_file(to, "a picture")
+        daub(mut a, 20.0)
+        a.doc.photo = Photo { file: "photo-1-2.png", how: 1, w: 10.0, h: 10.0 }
+        let t = a.encode(true)
+        assert (try std.sys.Fs.write_atomic(to, "")).is_ok()
+        assert a.load_text(t) && a.doc.photo.file == "photo-1-2.png"
+        assert ((try std.sys.Fs.read_text(to)).ok() ?? "") == "a picture" && a.encode(true) == t
+    }
+}
+test "a damaged stroke is the only one that is lost, and the drawing says so" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-stroke")
+        for i in 0..6u64 { daub(mut a, 20.0 + i.to_f32() * 20.0) }
+        let t = a.encode(true)
+        // In the third one a letter stands where a number should be.
+        let b: [u8] = t
+        let at: u64 = 0
+        for _ in 0..3u64 { at = std.bytes.find(b, at + 1, b.len(), "\"paths\":") }
+        let w = std.bytes.find(b, at, b.len(), "\"x\":") + 4
+        let hurt = "${cut_text(t, 0, w)}{{${cut_text(t, w + 1, t.len())}"
+        let .Some(f) = read_doc(hurt) else { assert false; return }
+        assert f.shapes.len() == 6 && f.hurt.len() == 1 && f.hurt[0] == 2
+        assert a.load_text(hurt) && a.toast.starts_with("One stroke")
+        let n: u64 = 0
+        for i in a.doc.layers[0].items { if a.pool[i].sh.stroke { n += 1 } }
+        assert n == 5
+        // Written again it is whole, and nothing is said any more.
+        let again = a.encode(true)
+        assert read_doc(again) is .Some(g) && g.hurt.len() == 0 && !again.contains("hurt")
+    }
+}
+test "a point nobody knows lies on its neighbour" {
+    let t = "{\"p\":{\"x\":4,\"y\":5},\"s\":\"a \\\" nan, b\",\"q\":{\"x\":nan,\"y\":-inf},\"opacity\":NaN,\"o\":null,\"on\":true}"
+    assert (mended_numbers(t, false).to_str() ?? "") == "{\"p\":{\"x\":4,\"y\":5},\"s\":\"a \\\" nan, b\",\"q\":{\"x\":4,\"y\":5},\"opacity\":1,\"o\":null,\"on\":true}"
+}
+test "of a file that ends halfway everything before that comes back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-half")
+        for i in 0..8u64 { daub(mut a, 20.0 + i.to_f32() * 20.0) }
+        let t = a.encode(true)
+        let b: [u8] = t
+        let at: u64 = 0
+        for _ in 0..6u64 { at = std.bytes.find(b, at + 1, b.len(), "\"paths\":") }
+        assert a.load_text(cut_text(t, 0, at + 30)) && a.toast.starts_with("This file ends halfway")
+        let n: u64 = 0
+        for i in a.doc.layers[0].items { if a.pool[i].sh.stroke { n += 1 } }
+        assert n == 5 && a.doc.w == 400.0
+        assert read_doc(a.encode(true)) is .Some(g) && g.hurt.len() == 0
+        // Without a single stroke it is no drawing.
+        assert read_doc(cut_text(t, 0, t.len() / 30)).is_none()
+    }
+}
+test "a damaged autosave opens as far as it goes, and what it was is kept" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-auto")
+        for i in 0..4u64 { daub(mut a, 20.0 + i.to_f32() * 20.0) }
+        let t = a.encode(false)
+        let cut = cut_text(t, 0, t.len() * 2 / 3)
+        assert keep_file("${a.data}/autosave.slop", cut)
+        let b = App { data: a.data.clone(), wall: a.wall }
+        b.scribe.there = true
+        b.send_for("${a.data}/autosave.slop")
+        all_by_hand(mut b)
+        assert b.toast.starts_with("This file ends halfway") && !b.is_empty()
+        assert ((try std.sys.Fs.read_text("${a.data}/Drawings/Unreadable.txt")).ok() ?? "") == cut
+    }
+}
+test "a sound stroke is not looked at twice when it is saved" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("harm-quick")
+        daub(mut a, 20.0)
+        let t = std.json.encode(a.pool[a.doc.layers[0].items[0]].sh)
+        assert !odd_numbers(t) && sound_text(t) == t
+        for w in ["{\"x\":nan}", "{\"x\":-inf}", "{\"x\":null}", "{\"v\":[1,NaN]}", "{\"v\":[Infinity]}"] { assert odd_numbers(w) }
+        for w in ["{\"ps\":null}", "{\"on\":true,\"x\":-1}", "{\"v\":[]}"] { assert !odd_numbers(w) }
+    }
+}

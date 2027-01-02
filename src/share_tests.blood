@@ -86,7 +86,7 @@ test "files without the new fields read as before, and brushes without them are 
         let p = "${a.data}/Old.slopbrush"
         let _ = try std.sys.write_text(p, t)
         // One brush without a set is one of your own.
-        assert a.import_set(p) == "Brush added to Mine"
+        assert a.import_set(p) == "Brush added to Made by me"
         assert a.sets.len() == 0 && a.presets[0].group == 5 && a.presets[0].med == 3 && a.presets[0].from.is_none()
     }
 }
