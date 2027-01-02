@@ -141,6 +141,8 @@ jobs:
           mkdir new; tar xzf $(find in -name Drawslop-x86_64.tar.gz) -C new; n=$((GITHUB_RUN_NUMBER * 20))
           # Many layers: only what changed is put together again, and the picture is the same as when all of it is.
           JOBS=3 /usr/bin/python3 native/linux/layers_try.py new/drawslop/drawslop random/layers
+          # Smudges that do not touch are worked out beside each other: the same picture, and less waiting. Nothing is painted ahead while a pen is near.
+          JOBS=3 /usr/bin/python3 native/linux/mixes_try.py new/drawslop/drawslop random/mixes
           # Killed at any moment: no more than the last few seconds may be gone.
           BEHIND=10 python3 native/linux/kill_try.py new/drawslop/drawslop 1 2 3 4 5; BEHIND=12 HEAVY=native/speed/heavy.slop.gz python3 native/linux/kill_try.py new/drawslop/drawslop 6 7 8
           JOBS=3 STEPS=20 /usr/bin/python3 native/linux/random_try.py new/drawslop/drawslop random $(seq $n $((n + 19)))
