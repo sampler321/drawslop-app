@@ -461,6 +461,27 @@ test "a double tap adds a width point, delete takes it away, a whole stroke scal
         assert a.pool[a.doc.layers[0].items[0]].sh.paths[0].ws.len() == 0
     }
 }
+test "a stroke that is the same width everywhere can not be dragged away to nothing, and one without width comes back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = sheet()
+        let _ = a.add(stroke_of([1.0, 1.0, 1.0], 300.0, 400.0))
+        a.tool = .Width
+        let e = a.screen(pt(500.0, 418.0))
+        pull_at(mut a, e, e.add(pt(0.0, -60.0)), 5000, 0)
+        let id = a.doc.layers[0].items[0]
+        assert a.undo.len() == 1 && path_at_share(a.pool[id].sh.paths[0], 0.5).w > 0.0
+        // One that was made so before, by the slider for all of it.
+        a.pool[id].sh.paths[0].ws = [Wp { at: 0.5, w: 0.0 }]
+        bake(mut a.pool[id].sh.paths[0])
+        a.rebuild(id)
+        assert path_at_share(a.pool[id].sh.paths[0], 0.5).w == 0.0
+        a.sel = [id]
+        start_width_base(mut a)
+        size_all(mut a, 1.5)
+        let now = a.doc.layers[0].items[0]
+        assert path_at_share(a.pool[now].sh.paths[0], 0.5).w > 0.9 && a.pool[now].sh.brush.size > 50.0
+    }
+}
 test "strokes that belong together by symmetry change together" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         let a = sheet()

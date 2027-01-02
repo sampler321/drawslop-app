@@ -239,11 +239,31 @@ pub fn App.drag_width(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     } }
     let closed = a.pool[ids[0]].sh.paths[s.path].closed
     let most = fmax(8.0, SIZE_MAX * 2.0 / fmax(a.pool[ids[0]].sh.brush.size, 0.01))
-    put_widths(mut a, ids, s.path, pull_width(v, closed, s.u, s.on, h / s.k, most, 20.0 * pts / s.len))
+    let out = pull_width(v.clone(), closed, s.u, s.on, h / s.k, most, 20.0 * pts / s.len)
+    // One place may be closed, but not all of the stroke: it would be gone, and no slider could bring it back.
+    let least = clampf(0.75 * pts / fmax(s.k, 0.001), 0.02, 1.0)
+    if width_most(out) < least {
+        out = pull_width(v, closed, s.u, s.on, least, most, 20.0 * pts / s.len)
+        a.grip.now = least * s.k
+    }
+    put_widths(mut a, ids, s.path, out)
 }
-priv fn start_width_base(mut a: App) needs { Host, std.tasks.Tasks } {
+fn width_most(v: [Wp]) -> f32 {
+    let most: f32 = 0.0
+    for p in v { most = fmax(most, p.w) }
+    most
+}
+fn start_width_base(mut a: App) needs { Host, std.tasks.Tasks } {
     let was = a.sel.clone()
     a.edit_sel_soon()
+    // A stroke without any width, made before that could not happen any more, gets one back.
+    for i in a.sel { if a.pool[i].sh.stroke { for j in 0..a.pool[i].sh.paths.len() {
+        let ws = a.pool[i].sh.paths[j].ws.clone()
+        if ws.len() > 0 && width_most(ws) < 0.02 {
+            a.pool[i].sh.paths[j].ws = [Wp { at: 0.5, w: 1.0 }]
+            bake(mut a.pool[i].sh.paths[j])
+        }
+    } } }
     let v: Vec<Shape> = []
     for i in a.sel { v.push(a.pool[i].sh.clone()) }
     a.base = move v
@@ -253,7 +273,7 @@ priv fn start_width_base(mut a: App) needs { Host, std.tasks.Tasks } {
     } } }
 }
 /// Every selected stroke this much wider than it was, with everything that belongs to its brush.
-priv fn size_all(mut a: App, k: f32) needs { Host, std.tasks.Tasks } {
+fn size_all(mut a: App, k: f32) needs { Host, std.tasks.Tasks } {
     for i in 0..a.sel.len() {
         let id = a.sel[i]
         if a.base[i].stroke { a.pool[id].sh.brush.size = clampf(a.base[i].brush.size * k, 0.05, SIZE_MAX * 4.0) }
