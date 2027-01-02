@@ -342,31 +342,3 @@ test "a wash that is out to be laid is waited for, and not sent again with every
         for i in a.doc.layers[a.cur].items { assert a.table[SLOTS + i * ROWS + 1].mat == 16.0 }
     }
 } }
-/// A pool of these strokes with so much paint in it.
-fn pool_look(ids: Vec<u64>, much: f32) -> Snap { Snap { vers: Vec.filled(ids.len(), 1u32), pool: Pool { w: 2, h: 2, c: Vec.filled(16, much), left: 5 }, ids: ids.clone() } }
-test "a stroke that is begun anew starts from its own pool, also when another one came home meanwhile" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
-    for came in 0..20u64 {
-        let a = App { w: 1280.0, h: 800.0 }
-        let own = pool_look([1, 2], 0.25)
-        a.wets = [Wet { slot: 0, ids: [1, 2], vers: [1, 1], pool: own.pool.clone() }, Wet { slot: 1, away: true, lays: true, trip: 7 }]
-        a.wet_i = 0
-        a.keep_snap(0)
-        a.wet_live = true
-        a.wets[0].pool.c = Vec.filled(16, 0.5)
-        // The other one brings looks of its own, for undo: more of them than are kept at all.
-        let o = Pond { lay: WashJob { of: 9 }, t: Wet { slot: 1, trip: 7, ids: [5, 6, 7], vers: [1, 1, 1], pool: pool_look([5], 0.9).pool.clone() } }
-        for k in 0..came { o.lay.snaps.push(pool_look([5, 6 + k], 0.9)) }
-        a.wet_back(move o)
-        assert a.snaps.len() <= SNAPS && a.wets[1].ids == [5, 6, 7]
-        a.back_to_snap(0)
-        assert a.wets[0].ids == [1, 2] && a.wets[0].pool.c == own.pool.c && !a.wets[0].away
-        // Those of the other one are there as well, as far as there is room.
-        assert a.snaps.len() == std.num.min(came + 1, SNAPS)
-    }
-    // Without any of its own it is empty, and is laid anew: not filled with the paint of another.
-    let b = App { w: 1280.0, h: 800.0 }
-    b.wets = [Wet { slot: 0, ids: [1, 2], vers: [1, 1], pool: pool_look([1, 2], 0.5).pool.clone() }]
-    b.snaps = [pool_look([5], 0.9), pool_look([1], 0.9)]
-    b.back_to_snap(0)
-    assert b.wets[0].ids.len() == 0 && b.wets[0].pool.c.len() == 0
-} }

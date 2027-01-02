@@ -784,19 +784,9 @@ fn App.keep_snap(mut a: App, w: u64) {
     a.snaps.push(move s)
     if a.snaps.len() > SNAPS { let _ = a.snaps.remove(0) ?? Snap {} }
 }
-/// Which of them is how pool w was before the stroke under the pen.
-fn App.snap_of(a: App, w: u64) -> Option<u64> {
-    let n = a.snaps.len()
-    for k in 0..n { if same_ids(a.snaps[n - 1 - k].ids, a.wets[w].ids) && a.snaps[n - 1 - k].vers == a.wets[w].vers { return .Some(n - 1 - k) } }
-    .None
-}
-/// Keeps a look of a pool that came home. The one the pen needs is not pushed out by it, and stays the newest.
-fn App.take_snap(mut a: App, move q: Snap) {
-    let mine: Option<u64> = if a.wet_live { a.snap_of(a.wet_i) } else { .None }
-    if mine is .Some(k) { a.snaps.insert(k, q) ?? () } else { a.snaps.push(move q) }
-    if a.snaps.len() > SNAPS { let _ = a.snaps.remove(if mine == .Some(0) { 1 } else { 0 }) ?? Snap {} }
-}
 fn App.back_to_snap(mut a: App, w: u64) {
+    let n = a.snaps.len()
+    if n == 0 { return }
     // Should it be on the other thread: that one is not wanted back.
     a.wets[w].away = false
     a.drops.clear()
@@ -804,12 +794,7 @@ fn App.back_to_snap(mut a: App, w: u64) {
     a.spots.clear()
     a.wets[w].seen = []
     a.wets[w].near = [0, 0, 0, 0]
-    // By what is in it: the newest may be of another pool, that was laid anew and came home meanwhile. The stroke went on in the paint of that one, and lost some of its own.
-    if a.snap_of(w) is .Some(k) { a.wets[w].pool = a.snaps[k].pool.clone() } else {
-        a.wets[w].pool = Pool {}
-        a.wets[w].ids.clear()
-        a.wets[w].vers.clear()
-    }
+    a.wets[w].pool = a.snaps[n - 1].pool.clone()
     let side = a.doc.long()
     let size = grid_size(a.brush)
     a.wets[w].pool.suit(size, side)
@@ -1603,7 +1588,8 @@ pub fn App.wet_back(mut a: App, move o: Pond) needs { Host } {
             // Moved, not copied: each holds all of the pool.
             while o.lay.snaps.len() > 0 {
                 let q = o.lay.snaps.remove(0) ?? break
-                a.take_snap(move q)
+                a.snaps.push(move q)
+                if a.snaps.len() > SNAPS { let _ = a.snaps.remove(0) ?? Snap {} }
             }
             for q in o.lay.told { if q.0 < a.pool.len() && !a.pool[q.0].free { a.pool[q.0].sh.wait = q.1 } }
             if a.wets[w].ids.len() >= o.lay.of {
