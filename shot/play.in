@@ -1,0 +1,2 @@
+export DS_SOFT=1 DS_EARLY=1
+for n in 00 01 02 03 04 05 06 07; do echo "wait 2500"; echo "snap $T/$n.png"; done; echo "wait 100"
