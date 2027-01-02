@@ -43,3 +43,15 @@ test "a line with a gradient keeps it, and gets no artwork of its own" {
     j.of.insert(5, 0)
     assert !own_wants(j, two, 5) && own_wants(j, Shape { brush: Brush { size: 30.0, look: Look { mat: 2 } }, ..two.clone() }, 5)
 }
+test "a stroke that is in several layers, as in a layer and its copy, is given artwork of its own once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = text_desk()
+        let b = Brush { size: 30.0, look: Look { mat: 2 } }
+        for y in 0..3u64 { let _ = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 100.0 + y.to_f32() * 90.0)), corner_at(pt(900.0, 120.0 + y.to_f32() * 90.0))] }], brush: b }) }
+        a.copy_layer(a.cur)
+        assert a.doc.layers.len() == 2 && a.doc.layers[0].items == a.doc.layers[1].items
+        let j = StrokeJob { kinds: [AiKind { b: b }], layers: [0, 1] }
+        for id in a.doc.layers[0].items { j.of.insert(id, 0) }
+        assert a.own_list(j) == a.doc.layers[0].items && a.own_list(j).len() == 3
+    }
+}
