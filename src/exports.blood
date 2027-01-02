@@ -352,7 +352,7 @@ pub fn App.svg_told(mut a: App, s: str, how: str) needs { Host } {
     let name = tail_name(a.job.path)
     let share = a.job.share
     let path = a.job.path.clone()
-    if good && share { let _ = Host.share(path) }
+    if good && share && !a.robot.files { let _ = Host.share(path) }
     a.job = SvgJob { done: if good { "${if share { "Ready to share: " } else { "Exported " }}$name" } else { s.clone() }, more: if good { "$how${without(out, away)}${if k == OUT_AI && a.job.set.strokes && a.fans_in_one() { ", fans and combs that met other paint in one colour each" } else { "" }}" } else { how.clone() }, path: if good { move path } else { "" } }
     a.frames = 3
 }
@@ -362,7 +362,7 @@ pub fn App.svg_event(mut a: App, e: Ev) -> bool needs { Host } {
     if !a.job.on && a.job.done.is_empty() || e.kind == 8 || e.kind == 9 || e.kind == 12 || (e.kind == 3 || e.kind == 11) && (a.touches.len() > 0 || a.drag != .None || a.circ_on) { return false }
     let g = a.job.go
     if e.kind == 1 && !a.job.on && !a.job.path.is_empty() && e.x >= g.x && e.y >= g.y && e.x < g.x + g.w && e.y < g.y + g.h {
-        let _ = Host.share(a.job.path)
+        if !a.robot.files { let _ = Host.share(a.job.path) }
         return true
     }
     if a.stops(e) { a.export_ends() }
