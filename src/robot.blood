@@ -397,8 +397,6 @@ fn App.robot_rest(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.tool = .Brush
     a.sym = 0
     a.flipped = false
-    // To see one layer alone is a way of looking, and not kept with the drawing.
-    a.all_again()
     a.toast_t = -99999.0
     a.zen = true
     a.fit_view()
