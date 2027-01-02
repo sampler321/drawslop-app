@@ -43,7 +43,7 @@ pub fn App.select_same(mut a: App, all: bool) -> bool {
     let home = a.layer_of(a.sel[0]) ?? a.cur
     let v: Vec<u64> = []
     for l in 0..a.doc.layers.len() {
-        if (!all && l != home) || !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
+        if (!all && l != home) || !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
         for id in a.free_items(l) {
             let h = has_colour(a.pool[id].sh, c)
             if h.0 || h.1 { v.push(id) }

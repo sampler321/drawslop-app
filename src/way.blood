@@ -411,7 +411,7 @@ pub fn App.way_tap(mut a: App, p: P) {
     let n = a.doc.layers.len()
     for slack in [0.0f32, 12.0 * a.px() * a.dpi] { for k in 0..n {
         let l = n - 1 - k
-        if !a.sees(a.doc.layers[l]) { continue }
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost { continue }
         let m = a.doc.layers[l].items.len()
         for j in 0..m {
             let i = a.doc.layers[l].items[m - 1 - j]
@@ -447,7 +447,7 @@ fn App.way_put(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } 
     if was.way.len() > 0 { at = was.way[0].at.clone() } else {
         // Where every letter stands now.
         let here = a.font_here(was)
-        let .Some(f) = a.whole_font(here) else { return a.say("The font of this text is not on this device. Choose another one with Edit text first") }
+        let .Some(f) = a.own_font(here) else { return a.say("The font of this text is not on this device. Choose another one with Edit text first") }
         let m = a.text_place(l, g)
         was.put(m)
         here.put(m)
