@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """random_try.py PROGRAM FOLDER SEED… : a robot works at random with the tools, colours, layers and panels; then the drawing is opened again. The app may not end by itself, and what was on
 the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
-seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part; KIND=wet, erase, rub, pick or layers: mostly live watercolour and oil, erasers of every kind with every brush (rub: on a page that stays full), what is selected and then moved, resized or recoloured, or clipping, masks, folders and one layer alone. BRUSHES=FILE.abr brings those in first and
+seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part; DEEP=1: after every step the page is compared with the same painted from nothing. KIND=wet, erase, rub, pick, change, tablet, files or layers: mostly live watercolour and oil, erasers of every kind with every brush (rub: on a page that stays full), what is selected and then moved, resized or recoloured (change: by its grips, on blended layers, zoomed meanwhile), what a tablet does in the middle of a stroke (another size, turned, the pen taken away, save now), saving, opening, bringing in and sending out, or clipping, masks, folders and one layer alone. BRUSHES=FILE.abr brings those in first and
 paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
-import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
+import concurrent.futures as cf, json, math, os, random, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageFilter
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g"><stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#33e"/></linearGradient></defs><path d="M20 20h90v60h-90z" fill="url(#g)"/><circle cx="130" cy="120" r="45" fill="#2a7" fill-opacity=".6"/><path d="M10 190C60 90 120 250 190 110" fill="none" stroke="#111" stroke-width="7"/></svg>'
 
@@ -13,10 +13,23 @@ def script(seed, steps):
     def key(k, f=0): p(f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait {R.choice([5, 40, 200])}')
     def let_go(): key(27); key(27)
     def at(): return R.uniform(170, 1110), R.uniform(100, 740)
+    W0, H0, K0 = (SIZE + 'x1').split('x')[:3]; TAB = os.environ.get('KIND') == 'tablet'
+    def meanwhile(dev, first, often=.05): # what a tablet does in the middle of it. True: the pen is gone
+        if not TAB or R.random() > often: return False
+        c = R.random(); w, h = int(W0), int(H0)
+        if c < .62: # another size, or turned
+            for _ in range(R.choice([1, 1, 2, 4])): x, y = R.choice([(h, w), (w, h), (w // 2, h), (w, h * 2 // 3), (w - 64, h - 48), (w + 200, h + 100)]); p(f'size {x} {y} {K0}'); R.random() < .6 and p(f'wait {R.choice([8, 30, 200])}')
+        elif c < .8: p('12 0 0 0 0 0 0') # save now: another app is in front
+        elif c < .88: p('wait 1200')
+        else: p(f'11 {dev} {first} 0 640 400 0\nwait {R.choice([0, 60, 400])}'); return True
+        return False
+    def upright(): TAB and p(f'size {W0} {H0} {K0}\nwait 60')
     def drag(a, b, n, pen=True, bend=0):
         dev, f, first = (1, 7, 7) if pen else (0, 0, 1)
         p(f'10 0 1 0 {a[0]:.0f} {a[1]:.0f} 0\n1 {dev} {first} 0 {a[0]:.1f} {a[1]:.1f} .4')
-        for i in range(1, n + 1): p(f'2 {dev} {f} 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + bend * math.sin(i / 6):.1f} {.3 + .5 * abs(math.sin(i / 9)):.2f}')
+        for i in range(1, n + 1):
+            p(f'2 {dev} {f} 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + bend * math.sin(i / 6):.1f} {.3 + .5 * abs(math.sin(i / 9)):.2f}')
+            if meanwhile(dev, first): return
         if R.random() < .06: p('wait 900') # held still: it snaps to a clean shape
         if os.environ.get('ALL') and R.random() < .1: k, f = R.choice([(90, 8), (90, 24), (78, 24), (69, 0), (66, 0), (86, 0), (87, 0), (65, 0), (46, 0), (27, 0), (68, 8), (71, 8), (77, 0), (13, 0)]); p(f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}') # a key before it is let go of
         p(f'3 {dev} {first} 0 {b[0]:.1f} {b[1]:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
@@ -193,19 +206,52 @@ def script(seed, steps):
             elif c < .85: any_button()
             else: key(*R.choice([(68, 8), (71, 8), (71, 24), (46, 0), (67, 8), (86, 8), (37, 0), (39, 16)]))
         let_go(); key(66)
+    def grip(): # by a corner, a side or the turning dot, with the wheel or two fingers in between; wider in one place; then another colour, another blend mode of its layer, undone
+        g = lambda k: press_(GRIP + 8 * R.randrange(40000) + k, 60); g(R.choice([6, 7, 7, 7]))
+        for _ in range(R.randint(1, 4)):
+            c = R.random()
+            if c < .68:
+                g(R.choice([0, 1, 2, 3, 3, 4, 4, 5, 5])); dev, f = R.choice([(0, 0), (1, 7)]); x, y, n, m = R.uniform(-320, 320), R.uniform(-240, 240), R.randint(3, 22), R.choice([0, 0, 0, 16, 32, 8]); z = R.randint(1, n) if R.random() < .35 else 0
+                p(f'10 {dev} 1 0 {AIM} 0 0\n1 {dev} {f} {m} {AIM} 0 .5')
+                for i in range(1, n + 1):
+                    p(f'2 {dev} {f} {m} {AIM + x * i / n:.1f} {y * i / n + 20 * math.sin(i / 3):.1f} .5')
+                    if i == z: p(f'4 0 1 {R.choice([0, 8])} {R.uniform(300, 900):.0f} {R.uniform(200, 600):.0f} {R.choice([-2, -1, 1, 2])}\nwait {R.choice([0, 30, 200])}')
+                    if R.random() < .1: p(f'wait {R.choice([16, 120, 500])}')
+                    if meanwhile(dev, f): break
+                p(f'3 {dev} {f} {m} {AIM + x:.1f} {y:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
+            elif c < .78: tap(900, 26, 400); tap(726 + 44 * R.randrange(8), 610 + 44 * R.randrange(3), 200); key(27)
+            elif c < .84: x = R.choice([309, 430]); drag((30, x), (30, x + R.choice([-90, -40, 40, 90])), R.randint(3, 12), pen=False)
+            elif c < .9: stack([9, 10, 13, 11])
+            elif c < .95: undo()
+            else: key(*R.choice([(68, 8), (71, 8), (71, 24), (37, 0), (39, 16), (67, 8), (86, 8), (88, 8)]))
+        if R.random() < .6: let_go(); key(66)
     def pile(): [stack([0, 1, 5, 7, 7, 8, 9, 11, 11, 11, 12, 13, 14, 14, 15, 16, 23]) if R.random() < .6 else hand(R.choice([3, 3, 4, 5, 5, 6, 7, 7])) for _ in range(R.randint(1, 4))]
     def near(): [stack([17, 18, 19, 19, 20, 21, 21, 22]) for _ in range(R.randint(1, 3))] # closer, turned, undone and done again
+    def out(): # an export, and the same things happen to it
+        press_(10 + R.randrange(7), 20)
+        for _ in range(R.randint(1, 5)): meanwhile(1, 7, .9); p(f'wait {R.choice([0, 30, 300])}')
+        p('wait 20000')
+    def filed(): # saved, opened, brought in and sent out, in any order
+        for _ in range(R.randint(1, 4)): press_(FILED + 16 * (7 * R.randrange(1000) + R.choice([0, 1, 2, 5, 6, 0, 1, 2, 5, 6, 3, 4] if os.environ.get('SLOWER') else [0, 1, 2, 5, 6])) + R.choice([0, 1, 1, 13, 13, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9, 10, 11, 11, 12]), R.choice([20, 300, 2500]))
+        if R.random() < .3: key(13) # what was placed stays there
+        let_go(); key(66)
     K = os.environ.get('KIND'); more = [(any_paint, 12), (near, 12), (undo, 6), (travel, 5)]
     if K == 'wet': does = [(wet, 45), (rub, 7), (smudge, 7), (pick, 5), (pile, 7), (fill, 2)] + more
     if K == 'erase': does = [(rub, 45), (wet, 7), (smudge, 4), (pile, 6), (fill, 4), (shape, 5), (pick, 3)] + more
     if K == 'rub': does = [(lambda: (hand(2), strokes(2), R.random() < .3 and undo(), key(66)), 38), (any_paint, 38), (wet, 7), (smudge, 4), (near, 6), (undo, 3), (travel, 4)] # a page that stays full, or there is nothing left to compare
+    if K == 'change': does = [(grip, 50), (lambda: (stack([0, 1]), stack([9]), any_paint()), 18), (wet, 4), (rub, 2), (smudge, 4), (shape, 6), (pile, 4), (near, 3), (undo, 2), (travel, 4), (fill, 2)] # many strokes of every kind on blended layers, changed by their grips
+    if K == 'tablet': does = [(any_paint, 22), (smudge, 16), (wet, 12), (grip, 16), (rub, 10), (shape, 5), (pile, 5), (out, 5), (near, 4), (undo, 3), (travel, 4), (fill, 2)]; does = [((lambda g: lambda: (upright(), g(), upright()))(g), n) for g, n in does]
+    if K == 'files': does = [(filed, 34), (backup, 3), (any_paint, 22), (wet, 6), (smudge, 6), (shape, 7), (pile, 7), (pick, 5), (rub, 4), (near, 4), (undo, 2)]
     if K == 'pick': does = [(pick, 45), (shape, 7), (wet, 5), (rub, 5), (groups, 5), (smudge, 4), (pile, 4)] + more
     if K == 'layers': does = [(pile, 45), (groups, 8), (inside, 6), (shape, 6), (wet, 7), (rub, 7), (pick, 7), (smudge, 5)] + more
     if os.environ.get('SMUDGES'): does = [(smudge, 45), (paint, 18), (cut, 9), (select, 9), (travel, 8), (undo, 8), (layers, 6), (fill, 3), (shape, 3)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
-    paint(); paint(); [any_paint() for _ in range(6 if K == 'rub' else 0)]
-    for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
+    if K == 'files' and not os.environ.get('GIFTS'): import robot_gifts; o += [f'99 0 0 0 0 0 0 {ROBOT + 9}', 'wait 100'] + robot_gifts.lines(random.Random(1), ROBOT)
+    paint(); paint(); [any_paint() for _ in range(6 if K == 'rub' else 0)]; [(stack([0]), stack([9]), any_paint(), R.random() < .4 and shape()) for _ in range(4 if K == 'change' else 0)]
+    for i in range(steps):
+        p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
+        if os.environ.get('DEEP'): press_(23, 9000); p(f'snap @{i}-a.png\nsize {int(W0) - 64} {int(H0) - 48} {K0}\nwait 300\nsize {W0} {H0} {K0}\nwait 50'); press_(24, 6000); p(f'snap @{i}-b.png'); press_(25, 20) # as it is, and painted from nothing
     if os.environ.get('ALL'): # whatever was hidden, locked or only inside something: paint to look at, on a layer of its own
         shut(); press(43); tap(30, 90, 200)
         for _ in range(3 if os.environ.get('LIGHT') else 2): shut(); paint()
@@ -213,7 +259,7 @@ def script(seed, steps):
     return '\n'.join(o) + '\n'
 
 # What src/robot.blood does for a script: event 99 with one of these numbers. A place at AIM is the middle of the button it chose.
-ROBOT, AIM, RARE = 3000000000, -20000, 500000
+ROBOT, AIM, RARE = 3000000000, -20000, 500000; GRIP, FILED = 60000000, 70000000
 HOST = os.environ.get('HOST', sys.platform); SLOW = HOST in ('android', 'darwin', 'win', 'win32') # short waits: on Windows everything is painted without a graphics card; (the app with a window on a Mac as well); there the clock of a script is the real one, and the tablet GitHub's computer plays ends by itself in full drawings
 SCENE, LAYER, HAND, KEEP = 700000, 800000, 50000000, 100000000
 def checks(O):
@@ -261,7 +307,7 @@ def one(program, folder, seed, steps, play=None, few=600):
     try:
         with open(T + '/place.svg', 'w') as f: f.write(SVG)
         for n, s in ((('screen', script(seed, steps) + LAST + show(f'{O}-screen.png') + ROUND + show(f'{O}-again.png')),) if os.environ.get('UNDO') and not play else (('screen', (play or script(seed, steps)) + show(f'{O}-screen.png')), ('again', 'wait 3000\n' + show(f'{O}-again.png')))):
-            with open(f'{O}-{n}.txt', 'w') as f: f.write(fit(s))
+            with open(f'{O}-{n}.txt', 'w') as f: f.write(fit(s).replace('snap @', f'snap {O}-'))
             env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE=SIZE, DS_SCRIPT=f'{O}-{n}.txt', DS_DIALOG=os.environ.get('BRUSHES') or T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
             with open(f'{O}-{n}.log', 'w') as log:
                 try: r = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 600))).returncode
@@ -270,6 +316,10 @@ def one(program, folder, seed, steps, play=None, few=600):
             if r: return seed, f'ended with {r} ({n})', time.time() - t
         for n in ('screen', 'again'): # the graphics of a rented Mac can hang for good, in whatever runs then: that says nothing about the app
             if not os.path.exists(f'{O}-{n}.png'): return seed, 'graphics hung' if 'GPU Hang' in open(f'{O}-screen.log').read() + (open(f'{O}-again.log').read() if os.path.exists(f'{O}-again.log') else '') else f'no picture ({n})', time.time() - t
+        if os.environ.get('DEEP') and not all(os.path.exists(f'{O}-{i}-b.png') for i in range(steps)): return seed, 'no pictures in between', time.time() - t
+        for i in range(steps if os.environ.get('DEEP') else 0):
+            w = unlike(f'{O}-{i}-a.png', f'{O}-{i}-b.png')
+            if w and sum(ImageChops.difference(*(Image.open(f'{O}-{i}-{k}.png').convert('RGB').filter(ImageFilter.BoxBlur(3)) for k in 'ab')).convert('L').histogram()[21:]) >= 60: return seed, f'differs after step {i} from the same painted from nothing: {w}', time.time() - t
         a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop([round(v * SCALE) for v in (160, 112, 1140, 744)]) for n in ('screen', 'again')) # clear of what floats at the edges, and of a message at the top
         # Where edges cross, or the same shape lies on itself, a rim may be a trace harder when one was painted after the other: that is how edges are laid, and nothing one can see.
         d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:])
@@ -514,6 +564,73 @@ def judged_layers(folder, seeds):
     log = open(f'{folder}/log.txt', errors='replace').read() if os.path.exists(f'{folder}/log.txt') else ''
     for l in sorted({'WRONG' + l.split('WRONG', 1)[1][:200] for l in log.split('\n') if 'WRONG' in l})[:12]: print('  ', l)
     print(f'{there} looks'); return bad + (there == 0)
+def sent(program, folder, seed, steps):
+    """A session, and then every export of what is there: the PNG beside the page, all others beside the PNG, and the drawing and the SVG opened in the app again. Needs pdftoppm and rsvg-convert."""
+    T = tempfile.mkdtemp(); K = T + '/d/kept'; os.makedirs(K); open(K + '/all', 'w').close(); O = f'{folder}/{seed}'; c = lambda n, w: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}\n'; out = []
+    def play(name, s, *more):
+        with open(f'{O}-{name}.txt', 'w') as f: f.write(s)
+        env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800x1', DS_SCRIPT=f'{O}-{name}.txt', DS_DIALOG=T + '/place.svg', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+        with open(f'{O}-{name}.log', 'w') as log: return subprocess.run([program, *more], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=float(os.environ.get('LONGEST', 600))).returncode
+    try:
+        with open(T + '/place.svg', 'w') as f: f.write(SVG)
+        r = play('screen', script(seed, steps) + show(f'{O}-screen.png') + c(KEEP + seed, 500) + ''.join(c(k, 20) for k in range(10, 18)) + 'wait 250000\n')
+        if r: return [f'ended with {r}']
+        out += ['WRONG' + l.split('WRONG', 1)[1][:200].strip() for l in open(f'{O}-screen.log', errors='replace') if 'WRONG' in l]
+        for n in os.listdir(K):
+            if n != 'all': shutil.copy(f'{K}/{n}', f'{O}-export.{n.split("-export.")[1]}')
+        if os.path.exists(T + '/d/autosave.slop'): shutil.copy(T + '/d/autosave.slop', O + '.slop')
+        X = lambda e: f'{O}-export.{e}'; gone = [e for e in ('png', 'jpg', 'svg', 'pdf', 'ai', 'look.ai', 'slop', 'psd') if not os.path.exists(X(e))]
+        if gone: return out + ['no export ' + ' '.join(gone)]
+        png = Image.open(X('png')).convert('RGB'); W, H = png.size
+        def beside(name, im, much=.0006, n=3, far=24):
+            im = im.convert('RGB'); im = im if im.size == (W, H) else im.resize((W, H), Image.BOX); d = ImageChops.difference(png.filter(ImageFilter.BoxBlur(n)), im.filter(ImageFilter.BoxBlur(n))).convert('L'); k = sum(d.histogram()[far + 1:])
+            if k > W * H * much: out.append(f'{name}: {k} of {W * H} dots are not as in the PNG, at {d.point(lambda v: 255 if v > far else 0).getbbox()}'); im.resize((W // 2, H // 2)).save(f'{O}-as-{name}.png')
+        beside('jpg', Image.open(X('jpg'))); beside('psd', Image.open(X('psd')))
+        for e in ('pdf', 'ai', 'look.ai'):
+            if subprocess.run(['pdftoppm', '-png', '-singlefile', '-scale-to-x', str(W), '-scale-to-y', str(H), X(e), f'{T}/{e}'], capture_output=True).returncode: out.append(f'{e}: can not be read'); continue
+            if e != 'ai': beside(e, Image.open(f'{T}/{e}.png'), .002) # for Illustrator the strokes are lines one can go on with, without what the brush makes of them
+        if subprocess.run(['rsvg-convert', '--unlimited', '-w', str(W), '-h', str(H), '-b', 'white', '-o', T + '/svg.png', X('svg')], capture_output=True).returncode: out.append('svg: can not be read')
+        else: beside('svg', Image.open(T + '/svg.png'))
+        # The drawing that was sent out, opened in an app that never saw it.
+        shutil.rmtree(T + '/d'); os.makedirs(K); open(K + '/all', 'w').close(); shutil.copy(X('slop'), T + '/d/autosave.slop')
+        r = play('slop', 'wait 6000\n' + show(f'{O}-slop.png') + c(KEEP + seed, 500) + c(10, 60000))
+        if r: out.append(f'slop: ended with {r}')
+        elif os.path.exists(f'{K}/{seed}-export.png'): beside('slop', Image.open(f'{K}/{seed}-export.png'), .00005, 1)
+        else: out.append('slop: no picture')
+        a, b = (Image.open(f'{O}-{n}.png').convert('RGB').crop((160, 112, 1140, 744)) for n in ('screen', 'slop')); d = ImageChops.difference(a, b).convert('L').filter(ImageFilter.BoxBlur(1)).histogram()
+        if sum(d[25:]) > 150: out.append(f'the page is another one in the drawing that was sent out: {sum(d[25:])} dots')
+        # The page beside the picture of it: where the page lies is where the empty one is.
+        z = png.resize((1034, round(1034 * H / W)), Image.BOX); s_ = Image.open(f'{O}-screen.png').convert('RGB'); x, y = 131, 83
+        photo = json.load(open(O + '.slop')).get('doc', {}).get('photo', {}).get('file') if os.path.exists(O + '.slop') else ''
+        if abs(W / H - 1.5) < .01 and not photo: q = s_.crop((x, y, x + 1034, y + 689)); q2 = z.resize((1034, 689)); d = ImageChops.difference(q.filter(ImageFilter.BoxBlur(9)), q2.filter(ImageFilter.BoxBlur(9))).convert('L').crop((20, 20, 1014, 640)); k = sum(d.histogram()[25:])
+        else: k = 0
+        if k > 900: out.append(f'the page is not as in the PNG: {k} dots at {d.point(lambda v: 255 if v > 24 else 0).getbbox()}')
+        return out
+    except subprocess.TimeoutExpired: return ['too long']
+    finally: shutil.rmtree(T, ignore_errors=True)
+def gone(program, folder, seed):
+    """The graphics are taken away in the middle of a stroke, of any brush, a smudge or an eraser. What is opened after that has to be what somebody has who lifted the pen at that very place."""
+    R = random.Random(seed); hand = lambda k: f'99 0 0 0 0 0 0 {ROBOT + HAND + 8 * R.randrange(400000) + k}\nwait 60'; o = ['wait 1000']; n = R.randint(3, 6)
+    for i in range(n):
+        o.append(hand(R.choice([0, 0, 1])) if i < 3 or R.random() < .5 else '5 0 0 0 0 0 0 83\n6 0 0 0 0 0 0 83\nwait 60' if R.random() < .7 else hand(2)); a, b = ((R.uniform(200, 1080), R.uniform(120, 700)) for _ in 'ab'); m = R.randint(12, 40)
+        o.append(f'1 1 7 0 {a[0]:.0f} {a[1]:.0f} .5'); last = R.randint(6, m - 2) if i == n - 1 else m - 1
+        o.extend(f'2 1 7 0 {a[0] + (b[0] - a[0]) * k / m:.1f} {a[1] + (b[1] - a[1]) * k / m + 30 * math.sin(k / 5):.1f} .6' for k in range(1, last + 1)); at = o[-1].split()
+        if i < n - 1: o.append(f'3 1 7 0 {at[4]} {at[5]} 0\nwait {R.choice([0, 100, 900])}')
+    out = {}
+    for name, end in ('gone', 'lost'), ('lifted', f'3 1 7 0 {at[4]} {at[5]} 0\nwait 3000'):
+        T = tempfile.mkdtemp(); os.mkdir(T + '/d')
+        for part, s in ('a', '\n'.join(o + [end]) + '\n'), ('b', 'wait 3000\n' + show(f'{folder}/{seed}-{name}.png')):
+            with open(T + '/s', 'w') as f: f.write(s)
+            env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+            with open(f'{folder}/{seed}-{name}-{part}.log', 'w') as log: r = subprocess.run([program], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300).returncode
+            if r: return f'ended with {r} ({name}, {part})'
+        try: d = json.load(open(T + '/d/autosave.slop')); out[name] = sum(len(l['items']) for l in d['doc']['layers'])
+        except (OSError, ValueError): return f'no drawing ({name})'
+        shutil.rmtree(T, ignore_errors=True)
+    if 'device lost' not in open(f'{folder}/{seed}-gone-a.log').read(): return 'the graphics were not taken away'
+    a, b = (Image.open(f'{folder}/{seed}-{k}.png').convert('RGB').crop((160, 112, 1140, 744)) for k in ('gone', 'lifted')); d = ImageChops.difference(a, b).convert('L').filter(ImageFilter.BoxBlur(1)); k = sum(d.histogram()[25:])
+    if out['gone'] != out['lifted']: return f'{out["gone"]} strokes, not {out["lifted"]}'
+    return f'{k} dots are not the same, at {d.point(lambda v: 255 if v > 24 else 0).getbbox()}' if k > 200 else None
 def exported(screen, begin, export):
     """The page on the screen beside the exported picture, both a little blurred: how large a part is clearly another. begin: the empty page, to see where it lies."""
     a = Image.open(screen).convert('RGB'); page = Image.open(begin).convert('L').point(lambda v: 255 if v > 200 else 0); w, h = page.size
@@ -553,6 +670,16 @@ if __name__ == '__main__':
             if len(q) >= 7 and q[0].isdigit(): q[4], q[5] = (f'{float(v) * 2224 / float(w):.2f}' for v in q[4:6]); l = ' '.join(q)
             o.append(l)
         print('\n'.join(o)); sys.exit()
+    if sys.argv[1] == 'gone': # the graphics are taken away in the middle of a stroke
+        os.makedirs(sys.argv[3], exist_ok=True); bad = 0
+        with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
+            for s, f in [(s, x.submit(gone, os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), int(s))) for s in sys.argv[4:]]: print(f'{s}: {f.result() or "right"}', flush=True); bad += bool(f.result())
+        sys.exit(bad > 0)
+    if sys.argv[1] == 'sent': # every export of a few sessions
+        os.makedirs(sys.argv[3], exist_ok=True); bad = 0
+        with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
+            for s, f in [(s, x.submit(sent, os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), int(s), int(os.environ.get('STEPS', 10)))) for s in sys.argv[4:]]: v = f.result(); print(f'{s}: ' + ('\n    '.join(v) or 'right'), flush=True); bad += bool(v) and v != ['too long']
+        sys.exit(bad > 0)
     if sys.argv[1] == 'judge': sys.exit(judged(sys.argv[2], sys.argv[3:]) > 0)
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
     if holes(program, folder): bad = 1
