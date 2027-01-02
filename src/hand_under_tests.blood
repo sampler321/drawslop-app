@@ -65,7 +65,7 @@ test "a stamp that is dragged is shown once" {
 test "a host that can take it gets the paint that lies over what is in the hand as a part of its own" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         // The number a host says, and how many parts it gets: 512 is the one that counts.
-        for most in [3i32, 259, 771] { for over in 0..4u64 {
+        for most in [3i32, 259, 771, 515] { for over in 0..4u64 {
             let a = under_room(false)
             let j = a.doc.layers[0].items[1]
             if over == 1 { a.doc.layers[0].items = [j, a.sel[0]] }
@@ -80,7 +80,9 @@ test "a host that can take it gets the paint that lies over what is in the hand 
             let ls: Vec<GLayer> = []
             let ds: Vec<GDraw> = []
             a.hand_parts(mut ls, mut ds)
-            let third = most == 771 && over == 0
+            let third = most >= 512 && over == 0
+            // 256 is what makes a plain host, whatever else is added: an iPad says 515.
+            assert a.plain_hand() == (most == 259 || most == 771)
             assert ls.len() == (if third { 3 } else { 2 })
             if third { assert a.hand.over.len() == 1 && ls[2].part == 3 && ls[2].tex == ls[0].tex && ls[2].count > 0 && ls[2].first == ls[1].first + ls[1].count }
         } }

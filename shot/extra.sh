@@ -1,0 +1,1 @@
+sudo apt-get install -y -q python3-pil > /dev/null 2>&1 || pip install -q --break-system-packages pillow; A=$(ls -t /tmp/tmp.*/a.apk | head -1); adb uninstall app.drawslop > /dev/null; s=$(date +%s); mkdir -p "$OUT/r"; GITHUB_RUN_NUMBER=2600 bash native/android/robots_try.sh "$A" "$OUT/r"; echo "robots $? after $(( $(date +%s)-s )) s"; true

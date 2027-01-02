@@ -302,9 +302,11 @@ fn from_app(p: Preset) -> str {
     } }
     if b.dab.ps.is_some() { " photoshop abr" } else { if b.mode == MODE_ART || b.mode == MODE_PATTERN { " illustrator ai" } else { "" } }
 }
+/// Watercolor and watercolour are one word to somebody who looks for it, and so are gray and grey: in names and in what is typed both become the second.
+fn one_spelling(s: str) -> str { s.replace("color", "colour").replace("gray", "grey") }
 fn words_of(s: str) -> Vec<str> {
     let v: Vec<str> = []
-    for w in std.text.ascii_lower_str(s).split(" ") { if !w.trim().is_empty() { v.push(w.clone()) } }
+    for w in one_spelling(std.text.ascii_lower_str(s)).split(" ") { if !w.trim().is_empty() { v.push(w.clone()) } }
     v
 }
 /// Works out which brushes the list shows. Only when something changed: there may be thousands.
@@ -323,7 +325,7 @@ pub fn App.list_brushes(mut a: App) {
             let sets: Vec<str> = []
             for g in 0..6 + a.sets.len() { sets.push(std.text.ascii_lower_str(plain(a.group_name(g)))) }
             // A renamed brush is still found by the name it had.
-            for p in a.presets { a.looks.push("${std.text.ascii_lower_str(plain(shown_name(p)))}$NUMB${if p.group < sets.len() { sets[p.group].clone() } else { "" }}${if is_live(p) { " live" } else { "" }}${if p.group >= 5 { from_app(p) } else { "" }}${if p.label.is_empty() { "" } else { " ${std.text.ascii_lower_str(short_name(p.name))}" }}") }
+            for p in a.presets { a.looks.push(one_spelling("${std.text.ascii_lower_str(plain(shown_name(p)))}$NUMB${if p.group < sets.len() { sets[p.group].clone() } else { "" }}${if is_live(p) { " live" } else { "" }}${if p.group >= 5 { from_app(p) } else { "" }}${if p.label.is_empty() { "" } else { " ${std.text.ascii_lower_str(short_name(p.name))}" }}")) }
             a.looks.push(sum)
         }
         let words = words_of(q)

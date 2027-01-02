@@ -2,13 +2,17 @@
 /// and what has to be right after a while. Nothing of this runs unless a script begins it with an event that no hand, pen or key makes.
 namespace drawslop
 
+/// files: it answers questions for a file by itself, with what lies in its own folder; gift: a file that comes in through the script, a few bytes at a time.
 /// `seen`: every control that was drawn in this picture, with its place; `aim`: the middle of the one that was chosen; `begin`: the drawing as it was when
 /// there was nothing to undo; `end`: as it was before all was undone.
-pub struct Robot { on: bool = false, seen: Vec<(u64, Zone)> = [], aim: P = P {}, last: u64 = 0, begin: str = "", end: str = "", steps: u64 = 0, pressed: str = "", times: Map<u64, u64> = Map.new(), said: Vec<str> = [], was_marks: u64 = 0, was_steps: u64 = 0, was_layers: u64 = 0, first: u64 = 0 }
+pub struct Robot { on: bool = false, seen: Vec<(u64, Zone)> = [], aim: P = P {}, last: u64 = 0, begin: str = "", end: str = "", steps: u64 = 0, pressed: str = "", times: Map<u64, u64> = Map.new(), said: Vec<str> = [], was_marks: u64 = 0, was_steps: u64 = 0, was_layers: u64 = 0, first: u64 = 0, files: bool = false, gift: Vec<u8> = [], gift_kind: u64 = 0 }
 /// Event BY_NUMBER with this or more as its key is for the robot.
 pub const ROBOT: u32 = 3000000000
 /// With this much or more on top of it, a button that was pressed least so far.
 pub const ROBOT_RARE: u64 = 500000
+/// With this much or more: a part of the app that is hardly ever open is opened, see robot_scene; and the drawing is kept under a number.
+pub const ROBOT_SCENE: u64 = 700000
+pub const ROBOT_KEEP: u64 = 100000000
 /// A place so far to the left is counted from `aim`, whose own place is here.
 pub const AIM_X: f32 = -20000.0
 
@@ -22,6 +26,8 @@ pub fn App.robot_note(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32) {
         y1 = fmin(y1, a.clip.y + a.clip.h)
     }
     if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return }
+    // A script does not hear that the window has another size after Full screen.
+    if id == 4 && a.robot.files { return }
     a.robot.seen.push((id, Zone { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }))
 }
 /// The whole drawing in words, with the strokes themselves where their numbers were.
@@ -54,10 +60,10 @@ pub fn App.robot_exported(mut a: App) needs { Host, std.sys.Fs } {
     let n = ((try std.sys.Fs.read(a.errand.to)).ok() ?? []).len()
     let name = a.errand.to.split("/")
     // Somebody stopped it: Escape, while the picture to draw after was being made.
-    let stopped = (a.job.done.is_empty() && a.toast == "Not exported" || a.job.done.starts_with("Not exported")) && !a.errand.to.starts_with(a.data)
+    let stopped = (a.job.done.is_empty() && a.toast == "Not exported" || a.job.done.starts_with("Not exported")) && !a.errand.to.starts_with("${a.data}/robot.")
     a.robot_says(if stopped || a.job.done.starts_with("Exported") && n > 0 { "${name[name.len() - 1]}, $n bytes" } else { "WRONG: no export ${name[name.len() - 1]}, $n bytes: ${a.job.done} ${a.toast}" })
     // The next one is not taken for this one.
-    if a.errand.to.starts_with(a.data) { let _ = try std.sys.Fs.remove(a.errand.to) }
+    if a.errand.to.starts_with("${a.data}/robot.") { let _ = try std.sys.Fs.remove(a.errand.to) }
     a.job = SvgJob {}
 }
 pub fn App.robot_says(mut a: App, s: str) needs { Host } {
@@ -97,8 +103,28 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
     a.robot.on = true
     a.frames = 3
     let n = (e.key - ROBOT).to_u64()
+    if n >= ROBOT_KEEP {
+        let _ = try std.sys.write_text("${a.data}/session-${n - ROBOT_KEEP}.slop", a.encode(true))
+        return .None
+    }
+    if n >= ROBOT_SCENE {
+        a.robot_scene(n - ROBOT_SCENE)
+        return .None
+    }
     match n {
         0 => {}
+        9 => {
+            a.robot.files = true
+            let _ = try std.sys.Fs.make_dir_all("${a.data}/Robot")
+        }
+        // A file for it: what kind, then three bytes each time; the next kind, or none, ends the one before.
+        // What the app says just now.
+        22 => a.robot_says("it says: ${a.toast}")
+        20 => {
+            a.robot_gift()
+            a.robot.gift_kind = std.f32.round(e.p).to_u64()
+        }
+        21 => for v in [e.tx, e.ty, e.tw] { if v >= 0.0 { a.robot.gift.push(std.f32.round(v).to_u64().to_u8()) } }
         1 => a.robot_rest()
         // The same, and on it goes with all the buttons there.
         7 => {
@@ -146,6 +172,111 @@ fn App.robot_presses(mut a: App) needs { Host } {
     if a.robot.pressed.is_empty() { return }
     Host.note("pressed:${a.robot.pressed}")
     a.robot.pressed = ""
+}
+/// The endings of the files the app asks for, by the number of the question (ds_dialog in native/host.h).
+const ROBOT_ENDS: [str; 14] = ["slop", "slop", "svg", "png", "svg", "png", "slopbrush", "slopbrush", "pdf", "jpg", "ai", "psd", "ttf", "ase"]
+/// What came in through the script is a file now. Kinds: 1 .abr, 2 .brushset, 3 .svg, 4 .gpl, 5 a font.
+fn App.robot_gift(mut a: App) needs { std.sys.Fs } {
+    if a.robot.gift_kind > 0 && a.robot.gift.len() > 0 {
+        let ends: [str; 6] = ["", "abr", "brushset", "svg", "gpl", "ttf"]
+        let _ = try std.sys.Fs.write_atomic("${a.data}/Robot/gift.${ends[a.robot.gift_kind % 6]}", a.robot.gift)
+    }
+    a.robot.gift.clear()
+    a.robot.gift_kind = 0
+}
+/// The file a question gets for an answer; none when there is none of that kind. No window of the system opens: on a tablet the app would be gone.
+pub fn App.robot_file(a: App, kind: u32) -> Option<str> needs { std.sys.Fs } {
+    let k = kind.to_u64()
+    let dir = "${a.data}/Robot"
+    // A folder for backups may not lie in the app's own.
+    if k == 14 {
+        let to = "${a.data} backup"
+        let _ = try std.sys.Fs.make_dir_all(to)
+        return .Some(to)
+    }
+    if k > 14 { return .None }
+    if k == 0 || k == 2 || k == 3 || k == 6 || k >= 8 && k < 12 { return .Some("$dir/out.${ROBOT_ENDS[k]}") }
+    let all: Vec<str> = match k {
+        1 => ["out.slop"]
+        4 => ["gift.svg", "out.svg"]
+        5 => ["out.png"]
+        7 => ["gift.abr", "gift.brushset", "out.slopbrush"]
+        12 => ["gift.ttf", "gift.svg"]
+        _ => ["gift.gpl"]
+    }
+    let v: Vec<str> = []
+    for n in all { if (try std.sys.Fs.exists("$dir/$n")).ok() ?? false { v.push("$dir/$n") } }
+    // Another one each time.
+    if v.len() == 0 { .None } else { .Some(v[(a.marks + a.presets.len()) % v.len()].clone()) }
+}
+/// Opens what is hardly ever open when one only presses what shows.
+fn App.robot_scene(mut a: App, n: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let more = n / 16
+    a.zen = false
+    match n % 16 {
+        0 | 1 | 2 | 3 => if a.presets.len() > 0 {
+            // Any page of Brush Studio with any brush.
+            let i = more % a.presets.len()
+            a.tool = .Brush
+            a.sel.clear()
+            a.preset = i
+            a.brush = a.presets[i].b
+            a.studio = true
+            a.page = more / a.presets.len() % 8
+            if n % 16 == 3 && a.brush.mode == MODE_DAB { a.brush.dab.dual = 1 }
+        }
+        4 => {
+            a.pop = .Grain
+            if !a.doc.layers[a.cur].locked && a.doc.layers[a.cur].grain == 0 {
+                a.mark()
+                a.doc.layers[a.cur].grain = 1 + more % 5
+                a.touch()
+            }
+        }
+        5 => a.scan_photo()
+        6 => if a.sel.len() > 0 && !a.sel_shut() { a.grad_open() }
+        7 => {
+            a.tool = .Eraser
+            a.erase_cut = false
+            a.erase_how = if more % 2 == 0 { 3 } else { 0 }
+            a.pop = .Erase
+        }
+        8 => {
+            a.pop = .Shapes
+            a.tool = .Shape
+            a.shape_tab = 1
+            a.stamp_group = more % 12
+        }
+        9 => {
+            a.mishap.notes = true
+            a.pop = .File
+        }
+        10 => {
+            a.pop = .Brushes
+            a.query = "ink"
+        }
+        11 => if a.doc.layers.len() > 1 && a.cur > 0 {
+            if !a.doc.layers[a.cur].clip {
+                a.mark()
+                a.doc.layers[a.cur].clip = true
+                a.touch()
+            }
+            a.cur -= 1
+            a.pop = .Layers
+        } else { a.pop = .Layers }
+        12 => {
+            a.open_text()
+            a.pop = .Shapes
+            a.text_.list = 1
+        }
+        13 => a.pop = .Export
+        14 => if a.sel.len() > 0 { a.live_repeat() }
+        _ => if more % 3 == 0 { a.pop = .Photo } else {
+            a.go_home()
+            a.open_backup()
+        }
+    }
+    a.frames = 3
 }
 /// Everything that is open is shut, and the whole page shows with nothing over it.
 fn App.robot_rest(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
