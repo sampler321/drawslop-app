@@ -4,8 +4,8 @@
 namespace drawslop
 
 /// loose: strokes that stay inside paint that isn't picked: in the hand they show whole.
-/// of: the layers there were then, with how many strokes each had. under: other paint lies over it, and it is light enough to move the strokes themselves, see under_paint. ready: this selection was looked at. ok: it can move this way. layers: whose, with how it lies on the rest. state: 1 in the hand, 2 just put down. over: what lies over it in layer over_of, see paint_over.
-pub struct InHand { sel: Vec<u64> = [], ready: bool = false, ok: bool = false, layers: Vec<(u64, u32, bool)> = [], has: Vec<bool> = [], loose: Vec<bool> = [], state: u32 = 0, m: Mat = Mat {}, exact: bool = false, live: GLayer = GLayer {}, base: f32 = 1.0, fades: bool = false, owed: Vec<u64> = [], redo_t: f32 = 0.0, took: f32 = 0.0, shown: bool = false, most: i32 = -1, under: bool = false, over: Vec<u64> = [], over_of: u64 = 0, of: Vec<(u64, u64)> = [] }
+/// of: the layers there were then, with how many strokes each had. under: other paint lies over it, and it is light enough to move the strokes themselves, see under_paint. ready: this selection was looked at. ok: it can move this way. layers: whose, with how it lies on the rest. state: 1 in the hand, 2 just put down. over: what lies over it in layer over_of, see paint_over. laid: the stroke whose points, in was, are the ones on the graphics card, see lay_news.
+pub struct InHand { sel: Vec<u64> = [], ready: bool = false, ok: bool = false, layers: Vec<(u64, u32, bool)> = [], has: Vec<bool> = [], loose: Vec<bool> = [], state: u32 = 0, m: Mat = Mat {}, exact: bool = false, live: GLayer = GLayer {}, base: f32 = 1.0, fades: bool = false, owed: Vec<u64> = [], redo_t: f32 = 0.0, took: f32 = 0.0, shown: bool = false, most: i32 = -1, under: bool = false, over: Vec<u64> = [], over_of: u64 = 0, of: Vec<(u64, u64)> = [], laid: u64 = 0, was: Vec<Vtx> = [] }
 
 /// The draws of these strokes, in this order. `top`: the one that is drawn apart from its layer; `pour`: the stroke under the pen joins the last pool.
 fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut ds: Vec<GDraw>) {
@@ -283,13 +283,36 @@ pub fn App.refresh_some_soon(mut a: App, ids: [u64]) {
     for i in ids { if !a.hand.owed.contains(i) { a.hand.owed.push(i) } }
     a.frames = 3
 }
+@inline fn same_vtx(p: Vtx, q: Vtx) -> bool { p.x == q.x && p.y == q.y && p.u == q.u && p.v == q.v && p.a == q.a && p.w == q.w && p.t == q.t && p.s == q.s }
+/// The stretch of `now` that is not what it was: from the first to after the last. To the very end when there are more points than before, or fewer.
+fn news_in(was: [Vtx], now: [Vtx]) -> (u64, u64) {
+    let n = now.len()
+    let from: u64 = 0
+    let to = n
+    while from < n && from < was.len() && same_vtx(was[from], now[from]) { from += 1 }
+    while was.len() == n && to > from && same_vtx(was[to - 1], now[to - 1]) { to -= 1 }
+    (from, to)
+}
+/// Works out one stroke that changes with every picture. Most of a long one comes out just as it was: that is there already, and only the stretch from the
+/// first to the last point that differs goes to the graphics card.
+fn App.lay_news(mut a: App, i: u64) needs { Host } {
+    let w = worked_out(a.pool[i], i, a.art)
+    let was = std.mem.replace(mut a.hand.was, [])
+    let here = a.hand.laid == i && a.drag != .None
+    let n = w.m.v.len()
+    let (from, to) = if here && n <= a.pool[i].cap { news_in(was, w.m.v) } else { (0u64, n) }
+    a.put_some(i, w, from, to)
+    a.hand.laid = i
+    // Handed on as it is: a copy of so many points took longer than what it saves.
+    if a.drag != .None { a.hand.was = std.mem.replace(mut w.m.v, []) }
+}
 fn App.redo_step(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.hand.owed.len() == 0 || (a.down && a.now - a.hand.redo_t < a.hand.took * 2.0) { return }
     let ids = std.mem.replace(mut a.hand.owed, [])
     let info = GInfo {}
     Host.info(mut info)
     let from = info.ms
-    a.rebuild_all(ids)
+    if ids.len() == 1 { a.lay_news(ids[0]) } else { a.rebuild_all(ids) }
     a.soil_all(ids)
     Host.info(mut info)
     a.hand.took = info.ms - from

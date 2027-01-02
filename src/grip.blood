@@ -1,0 +1,65 @@
+/// How a finger or a pen takes hold of a slider, and what a tap beside an open panel means.
+/// A slider that is gripped at its dot stays where it is until the hand moves. A finger that goes up or down over it scrolls the list it stands in;
+/// only one that goes sideways, or taps, sets it. A mouse sets it at once, as it always did.
+namespace drawslop
+
+/// off: how far beside the dot it was taken. waits: a finger or pen is on it, and has not said yet whether it slides or scrolls.
+@derive(Copy)
+pub struct SlideHold { id: u64 = 0, off: f32 = 0.0, waits: bool = false, still: bool = false }
+/// A press on the page while a panel was open: when it began. A mere tap only closes the panel.
+@derive(Copy)
+pub struct Beside { on: bool = false, t: f32 = 0.0, at: P = P {} }
+
+/// The slider is taken: its dot is at `dot` along its track, the finger at `m`.
+pub fn App.grip_on(mut a: App, id: u64, dot: f32, m: f32, waits: bool) {
+    a.hot = id
+    // A finger covers more than the point of a mouse.
+    let on = std.f32.abs(m - dot) <= (if a.own_dev == 0 { 8.0 } else { 16.0 }) * a.dpi
+    a.sheld = SlideHold { id: id, off: if on { dot - m } else { 0.0 }, waits: waits && a.own_dev != 0, still: on }
+}
+/// Where a slider is set to now, along its track; none while it stays as it is.
+fn App.grip_at(mut a: App, id: u64) -> Option<f32> {
+    if a.hot != id { return .None }
+    if a.sheld.id != id { return if a.down { .Some(a.mouse.x) } else { .None } }
+    let go = a.mouse.sub(a.sheld_from)
+    if a.sheld.waits {
+        if a.scrolling {
+            a.sheld.waits = false
+            a.hot = 0
+            return .None
+        }
+        // A tap sets it where the finger was. On the dot itself that changes nothing.
+        if a.rel { return if !a.sheld.still { .Some(a.sheld_from.x) } else { .None } }
+        if std.f32.abs(go.x) < 5.0 * a.dpi || std.f32.abs(go.x) < std.f32.abs(go.y) { return .None }
+        a.sheld.waits = false
+    }
+    // Gripped at its dot and not moved yet: exactly what it was, not that once more with a rounding.
+    if a.sheld.still && std.f32.abs(go.x) < 0.5 * a.dpi { return .None }
+    a.sheld.still = false
+    if a.down { .Some(a.mouse.x + a.sheld.off) } else { .None }
+}
+/// A slider is being slid: the list it stands in lies still, however askew the hand goes.
+pub fn App.slides(a: App) -> bool { a.sheld.id != 0 && a.down && a.hot == a.sheld.id && !a.sheld.waits }
+
+/// A slider that has nothing to do now: it lies there faded, and says why when it is tapped.
+pub fn App.slider_rests(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, why: str) {
+    let t = a.theme()
+    let d = a.dpi
+    a.text(0, x, y + 10.0 * d, s, t.ink.fade(0.35))
+    a.box(x, y + 26.0 * d, w, 4.0 * d, 2.0 * d, t.field.mix(t.ink, 0.1))
+    let hit = a.tap(id, x - 8.0 * d, y, w + 16.0 * d, 41.0 * d)
+    a.reads(id, s)
+    if hit { a.say(why) }
+}
+
+/// Before the panel closes: notes that this press lies beside it. What paints or takes away waits then to see whether it is a tap.
+pub fn App.beside_on(mut a: App, at: P) { a.beside_ = Beside { on: (a.pop != .None && a.pop != .Layers && a.pop != .Press || a.pop == .Layers && (a.book.ask.is_some() || a.book.printing)) && (a.tool == .Brush || a.tool == .Smudge || a.tool == .Eraser), t: a.now, at: at } }
+/// The page was touched: a panel that is open goes. The layers and the pressure curve stay, one works with those open.
+/// Of a list beside the layers only that list.
+pub fn App.shut_open(mut a: App) {
+    a.book.ask = .None
+    a.book.printing = false
+    if a.pop == .Blend || a.pop == .Grain { a.pop = .Layers } else { if a.pop != .None && a.pop != .Layers && a.pop != .Press { a.pop = .None } }
+}
+/// Whether the press beside the panel is still no more than a tap.
+pub fn App.beside_tap(a: App, at: P) -> bool { a.beside_.on && a.now - a.beside_.t < 400.0 && at.dist(a.beside_.at) < 8.0 * a.dpi }

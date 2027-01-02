@@ -11,7 +11,9 @@ pub struct Lid { z: Zone = Zone {}, level: u64 = 0 }
 
 /// The narrowest window that has all tools next to the other buttons, in one row.
 pub const ONE_ROW: f32 = 760.0
-pub fn App.two_rows(a: App) -> bool { a.w < ONE_ROW * a.dpi }
+pub fn App.two_rows(a: App) -> bool { a.w - a.title_bar.lights < ONE_ROW * a.dpi }
+/// Whether the help button has room in the bar at the top; else it is at the side.
+pub fn App.help_on_top(a: App) -> bool { a.w - a.title_bar.lights > 815.0 * a.dpi }
 /// How tall the bar at the top is.
 pub fn App.top(a: App) -> f32 { if a.two_rows() { 98.0 * a.dpi } else { 52.0 * a.dpi } }
 /// Where a panel of the right side starts: next to the studio, or over it when there is no room for both.
@@ -46,7 +48,13 @@ fn App.bar_edge(a: App) -> f32 { a.w - 52.0 * a.dpi - (if a.crowded() { 0.0 } el
 pub fn App.bar_most(a: App) -> f32 { a.bar_end() - a.bar_from() - 8.0 * a.dpi }
 pub fn App.bar_x(a: App, w: f32) -> f32 { clampf((a.bar_end() - w) * 0.5, a.bar_from(), fmax(a.bar_end() - w - 6.0 * a.dpi, a.bar_from())) }
 /// Where a list of width w lies that belongs to a button of those bars, with its middle at mid: over the button, and not under the studio.
-pub fn App.list_x(a: App, mid: f32, w: f32) -> f32 { clampf(mid - w * 0.5, 56.0 * a.dpi, fmax(a.w - 60.0 * a.dpi - a.studio_w() - w, 56.0 * a.dpi)) }
+pub fn App.list_x(a: App, mid: f32, w: f32) -> f32 {
+    let d = a.dpi
+    let most = a.w - 60.0 * d - a.studio_w()
+    // A window that reaches down to where the list comes lies over it: then the list stands to the left of that, if it fits there.
+    for q in a.lids { if q.level == 5 && q.z.y + q.z.h > a.h - a.bar_tall - 300.0 * d && q.z.x - 8.0 * d - w > 56.0 * d { most = fmin(most, q.z.x - 8.0 * d) } }
+    clampf(mid - w * 0.5, 56.0 * d, fmax(most - w, 56.0 * d))
+}
 /// What the studio and the navigator leave free at the bottom for the bars.
 pub fn App.bar_room(a: App) -> f32 { if a.bar_tall > 0.0 && a.crowded() { a.bar_tall + 8.0 * a.dpi } else { 0.0 } }
 /// Notes that a bar reaches up to y.
@@ -56,7 +64,7 @@ pub fn App.bar_top(mut a: App, y: f32) { a.bar_new = fmax(a.bar_new, a.h - y) }
 pub fn App.tall_panel(mut a: App, x: f32, y: f32, w: f32, h: f32) -> f32 { a.tall_sheet(5, x, y, w, h) }
 /// The same with a place of its own to remember how far it was scrolled.
 fn App.tall_sheet(mut a: App, k: u64, x: f32, y: f32, w: f32, h: f32) -> f32 {
-    let most = a.h - y - 8.0 * a.dpi
+    let most = a.h - y - 8.0 * a.dpi - a.sheet_low
     if h <= most {
         a.panel(x, y, w, h)
         return y
@@ -69,6 +77,11 @@ fn App.tall_sheet(mut a: App, k: u64, x: f32, y: f32, w: f32, h: f32) -> f32 {
     let off = std.f32.round(a.scroller(k, h))
     a.nested = true
     y - off
+}
+/// Where the studio and the navigator do not fit beside each other, the one that was opened last stays: the navigator lay over half of the studio.
+pub fn App.one_of_pair(mut a: App) {
+    if a.studio && a.nav && a.w - 62.0 * a.dpi - 300.0 * a.dpi - a.studio_w() < 10.0 * a.dpi { if a.had_studio { a.studio = false } else { a.nav = false } }
+    a.had_studio = a.studio
 }
 /// Ends the part of a tall panel that scrolls.
 pub fn App.tall_end(mut a: App) {

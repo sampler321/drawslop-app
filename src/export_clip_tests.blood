@@ -87,3 +87,9 @@ test "strokes that mix do so on the plain page of an Illustrator file, and only 
         assert a.strokes_lost(true) == ". Strokes in Add became Screen"
     }
 }
+test "a shape that is see-through and mixes does both in a PDF" {
+    // Only one way is set for the shape: with its strength and its mode.
+    let b = pdf_of(std.bytes.of_str("<svg><g id=\"Layer-1\" opacity=\"1\"><g style=\"mix-blend-mode:multiply\">\n<path fill=\"#3060a0\" fill-opacity=\"0.6\" d=\"M0 0L9 0L9 9Z\"/>\n</g><path fill=\"#3060a0\" fill-opacity=\"0.6\" d=\"M0 0L9 0L9 9Z\"/></g></svg>"), [], ["A"], 200.0, 200.0)
+    let t = std.text.from_utf8_lossy(b)
+    assert t.split("/ca .6/CA .6/BM /Multiply").len() + t.split("/ca 0.6 /CA 0.6 /BM /Multiply").len() == 3
+}

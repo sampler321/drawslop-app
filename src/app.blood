@@ -55,6 +55,10 @@ pub const SLOTS: u64 = 1200
 pub const UI_ROWS: u64 = SLOTS - 24 * ROWS
 
 pub struct App {
+    // How a slider is held, and a press beside an open panel, see grip.blood
+    // Room a tall panel leaves at the bottom for the bars of a selection, and which of the studio and the navigator were there, see room.blood
+    sheet_low: f32 = 0.0, had_studio: bool = false
+    sheld: SlideHold = SlideHold {}, sheld_from: P = P {}, beside_: Beside = Beside {}
     // Pictures of brushes for the list, see samples.blood; names cut to fit, and which brushes have a star, see shelf.blood; how a list runs on, see slide.blood
     samples: Samples = Samples {}, cuts: Map<str, str> = Map.new(), stars: Vec<bool> = [], stars_of: Vec<str> = [], stars_for: str = "", slide: Slide = Slide {}
     // It was said that brushes of other makers are not always free to share, see share.blood
@@ -103,7 +107,7 @@ pub struct App {
     // What the wheel has turned since the last stop: a touchpad and a fine wheel come in small parts of a step
     wheel_turn: f32 = 0.0
     // Two fingers only shift the canvas until they clearly zoom or turn. loose: the canvas was moved, and still has to come to rest on whole dots of the screen
-    gest_k: f32 = 1.0, gest_turn: f32 = 0.0, gest_free: bool = false, gest_over: bool = false, gest_held: P = P {}, gest_at: u32 = 0, more: bool = false, early: Option<Touch> = .None, palm: bool = false, loose: bool = false
+    gest_k: f32 = 1.0, gest_turn: f32 = 0.0, gest_free: bool = false, gest_over: bool = false, gest_lost: bool = false, gest_held: P = P {}, gest_at: u32 = 0, more: bool = false, early: Option<Touch> = .None, palm: bool = false, loose: bool = false
     // The page stays where it is, whatever fingers and palms do
     still: bool = false
     // A large selection in the hand, see lifted.blood, places on the graphics card that are free again, and how much of the eraser's way is done
@@ -125,7 +129,7 @@ pub struct App {
     hold_id: u64 = 0, hold_n: u64 = 0, hold_t: f32 = 0.0
     merge: Merge = Merge {}, warned: f32 = -100000.0
     clips: Vec<Shape> = [], clip_groups: Vec<Group> = [], book: Book = Book {}, pasted: u64 = 0, was_cut: bool = false, clip_layer: u64 = 9999, to_layer: bool = false
-    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
+    wets: Vec<Wet> = [], snaps: Vec<Snap> = [], ponds: Vec<Pond> = [], drops: Vec<Drip> = [], spots: Vec<Spot_> = [], spots_on: bool = false, wet_log: Vec<Drip> = [], pond_on: bool = false, wet_slow: bool = false, wet_key: u64 = 0, wet_key_t: f32 = 0.0, trips: u64 = 0, wash: Vec<Wash> = [], wet_live: bool = false, wet_i: u64 = 0, wet_n: u64 = 0, wet_wait: u64 = 0, wet_ran: u64 = 0, wet_clock: f32 = 0.0, wet_busy: bool = false, opening: bool = false, shown_empty: bool = false, wet_start: bool = false, wet_hot: u64 = 999, wet_top: u64 = 999, pig: Pig = Pig {}
     // Wet strokes painted for the interface, by what they look like, and how many were made in which frame, see water_show.blood
     wet_pics: Map<u64, Vec<Vtx>> = Map.new(), wet_pic_at: u64 = 0, wet_pic_n: u64 = 0
     // Live oil, see oil.blood
@@ -201,7 +205,7 @@ pub struct App {
     little: bool = false, lacks: bool = false, shelf: Shelf = Shelf {}, held: str = "", shelf_new: bool = false, shelf_rev: u64 = 0, query: str = "", typing: bool = false, typed: bool = false, warm: u64 = 0, calm: f32 = 0.0
     looks: Vec<str> = [], rows: Vec<u64> = [], rows_for: str = "", tree: Vec<Twig> = [], tree_for: str = "", part_open: str = "", tree_show: bool = false, fling: u64 = 99, bars: Vec<Bar> = [], bar_on: u64 = 99, bar_at: f32 = 0.0, reach: Zone = Zone {}, fling_v: f32 = 0.0, fling_t: f32 = 0.0, fling_y: f32 = 0.0
     // Room on the screen, see room.blood: panels over panels, the scrolling part of a tall one, and how high the bars at the bottom reach
-    lids: Vec<Lid> = [], lids_new: Vec<Lid> = [], level: u64 = 0, inner: Zone = Zone {}, nested: bool = false, pop_was: Pop = .None, bar_tall: f32 = 0.0, bar_new: f32 = 0.0, keep_view: KeptView = KeptView {}
+    title_bar: TitleBar = TitleBar {}, lids: Vec<Lid> = [], lids_new: Vec<Lid> = [], level: u64 = 0, inner: Zone = Zone {}, nested: bool = false, pop_was: Pop = .None, bar_tall: f32 = 0.0, bar_new: f32 = 0.0, keep_view: KeptView = KeptView {}
     nav: bool = false, nav_new: bool = true, nav_look: u64 = 0, nav_w: f32 = 0.0, nav_t: f32 = -9999.0, nav_grab: P = P {}, busy: bool = false, drag_layer: u64 = 999
 }
 
@@ -598,6 +602,12 @@ pub fn App.alloc_all(mut a: App, move v: Vec<Shape>) -> Vec<u64> needs { Host, s
     ids
 }
 fn App.put_worked(mut a: App, i: u64, w: Worked) needs { Host } {
+    // What the hand keeps of it is not what is there any more.
+    if a.hand.laid == i { a.hand.laid = 0 }
+    a.put_some(i, w, 0, w.m.v.len())
+}
+/// The same when only the points from `from` to before `to` are other ones than those that are there.
+fn App.put_some(mut a: App, i: u64, w: Worked, from: u64, to: u64) needs { Host } {
     let m: view Mesh = w.m
     let lo = w.lo
     let hi = w.hi
@@ -610,7 +620,8 @@ fn App.put_worked(mut a: App, i: u64, w: Worked) needs { Host } {
     }
     let keep: u32 = 0
     for g in m.segs { if g.kind == K_MIX { keep = 1 } }
-    if n > 0 { let _ = Host.verts(a.pool[i].start, m.v, keep) }
+    // Smudges are kept as a whole by the host.
+    if keep > 0 || (from == 0 && to == n) { if n > 0 { let _ = Host.verts(a.pool[i].start, m.v, keep) } } else { if to > from { let _ = Host.verts(a.pool[i].start + from, m.v[from..to], keep) } }
     a.made += 1
     a.pool[i].ver = a.made
     a.pool[i].bare = false

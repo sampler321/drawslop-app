@@ -123,7 +123,18 @@ fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, st
         // Something is selected: most of what the bars at the bottom can do is only there then.
         robot_round(mut a, [Ev { kind: 5, key: 86 }, Ev { kind: 6, key: 86 }])
         if r < 0.82 { robot_round(mut a, [Ev { kind: 5, key: 65, flags: 8 }, Ev { kind: 6, key: 65, flags: 8 }]) } else { robot_drag(mut a, 0, p, q, 5) }
-        for _ in 0..3u64 {
+        // Repeats, outlines and blends that follow their first, and words, also along a line: by chance alone one hardly gets there.
+        let deep: [u32; 8] = [623050, 623051, 623052, 624000, 4888, 7110, 606, 620002]
+        if lot(mut n) < 0.5 {
+            let w = deep[lot_of(mut n, 8)]
+            for id in [if w == 4888 { 4890u32 } else { 620000 }, w] {
+                robot_round(mut a, [Ev { kind: BY_NUMBER, key: id }])
+                for _ in 0..4u64 { robot_round(mut a, []) }
+            }
+            if w == 4888 { for c in letters("Fox 8") { robot_round(mut a, [Ev { kind: 13, key: c }]) } }
+            story = " do$w"
+        }
+        for _ in 0..4u64 {
             robot_round(mut a, [robot_key(ROBOT_RARE + lot_of(mut n, 100000))])
             let at = a.robot.aim
             robot_drag(mut a, 0, at, at, 1)

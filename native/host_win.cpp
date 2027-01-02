@@ -321,13 +321,13 @@ API int32_t ds_open(void){
 static double clock_;
 /// DS_REAL=1: in a script time goes on within a frame as well, so what works for some milliseconds at a time (a fill) ends when it should.
 static double inFrame();
-static bool wholeDue(); // see win/whole.h
+static bool wholeDue(),wholeWants(); // see win/whole.h
 #ifdef __ANDROID__
 static const bool ownClock=false; // a script plays in real time there: with the clock of the other tests nothing ever moved on, so no water ran and no message went
 #else
 static const bool ownClock=true;
 #endif
-API void ds_info(DsInfo*i){*i={(float)cw,(float)ch,dpi,script&&ownClock?(float)(clock_+inFrame()):(float)nowms(),cpums,pending?2.f:navOwes||wholeDue()?1.f:0.f,1,ms};} // 2: the screen itself is not finished, as on the iPad. With 1 the bar while a drawing opens, its last picture and a selection just put down left before the paint was there
+API void ds_info(DsInfo*i){*i={(float)cw,(float)ch,dpi,script&&ownClock?(float)(clock_+inFrame()):(float)nowms(),cpums,pending?2.f:navOwes||wholeDue()||wholeWants()?1.f:0.f,1,ms};} // 2: the screen itself is not finished, as on the iPad. With 1 the bar while a drawing opens, its last picture and a selection just put down left before the paint was there
 API void ds_glyphs(DsGlyph*g,size_t n){memcpy(g,glyphs,sizeof(DsGlyph)*std::min<size_t>(n,FONTS*95));}
 static bool shown;static LARGE_INTEGER woke;static double screenWait,handed; // since the last frame, in ms
 #ifdef _WIN32
@@ -457,6 +457,9 @@ static void begin(ID3D11ShaderResourceView*from,const float*was,const float*now)
 static void onward(){if(!msR||!dsV)return;ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);C->OMSetRenderTargets(1,&msR,dsV);C->ClearDepthStencilView(dsV,D3D11_CLEAR_STENCIL,0,0);C->OMSetDepthStencilState(dOff,0);}
 static const size_t CELLS=3u<<20;static const int BASES=3;static uint64_t stampB;
 /// How much of what smudges carry is kept to be used again, see carrySteps().
+// The title bar is the system's own here; only the Mac app has its buttons in the bar of the app.
+API float ds_lights(void){return 0;}
+API void ds_bar(float,const float*,size_t){}
 #ifndef __ANDROID__
 API void ds_leave(void){} // only a tablet with a back button has that
 #endif
@@ -1034,7 +1037,7 @@ struct Row:std::vector<DsVtx>{size_t sure=0;void resize(size_t n){std::vector<Ds
 #include "android/glide.h"
 #endif
 /// A frame in which nothing can be painted: what the app says only once, that a layer changed and that the navigator is due, is kept for the next one.
-static void unseen(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd){for(size_t i=0;i<nl;i++)if(l[i].dirty){const int t=l[i].tex%MAXL;ls[t].ok=false;items[t].clear();dirt[t]=true;if(job.t==t)job.t=-1;}if(f->nav>=1&&f->art[2]>0){navOwes=true;navWide=f->nav;}lf=*f;ll.assign(l,l+nl);ld.assign(d,d+nd);}
+static void unseen(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd){for(size_t i=0;i<nl;i++)if(l[i].dirty){const int t=l[i].tex%MAXL;ls[t].ok=false;items[t].clear();dirt[t]=wholeNext.dirt[t]=true;if(job.t==t)job.t=-1;}if(f->nav>=1&&f->art[2]>0){navOwes=true;navWide=f->nav;}lf=*f;ll.assign(l,l+nl);ld.assign(d,d+nd);}
 /// Brightness as the eye sees it, on white, the way the iPad turns colour into grey. c: blue, green, red, each times cover, and cover.
 static uint8_t greyOf(const uint8_t*c){static const std::vector<float>L=[]{std::vector<float>v(256);for(int i=0;i<256;i++){const float x=i/255.f;v[i]=x<.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);}return v;}();if(!c[3])return 255;const float a=c[3]/255.f;auto lin=[&](int q){return L[c[3]==255?q:std::min(255,(int)(q/a+.5f))];};
  const float l=.0606f*lin(c[0])+.7169f*lin(c[1])+.2225f*lin(c[2]);return(uint8_t)std::min(255.f,(l<.0031308f?l*12.92f:1.055f*powf(l,1/2.4f)-.055f)*255*a+255*(1-a)+.5f);}
@@ -1063,13 +1066,13 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
  // The brushes or the points of this frame found no room: layers painted now would miss strokes and count as finished. The last picture stays, and the next frame tries again.
  if(torn){static int told;if(told++<20)logf("a frame without its brushes or points is not painted");torn=false;owed=force;unseen(f,l,nl,d,nd);pending=shown=true;if(FAILED(D->GetDeviceRemovedReason()))lost();if(probe){C->End(q1);C->End(qd);qs=2;}return;}
  layersGone(l,nl);const size_t every=nl;const bool paints=[&]{static bool f=true;if(f){f=false;startStep("first frame asked");}return ready(script||nlv>0);}();if(!paints)nl=0;
- wholeAsk(f,l,nl,d,nd);const float small_=force?0:wholePaint(f,l,nl,d,nd);
+ wholeAsk(f,l,nl,d,nd);float small_=force?0:wholePaint(f,l,nl,d,nd);
 #ifndef _WIN32
  const int still=glideStep(f,l,nl,paints&&!force&&(S||shotT));if(still==1){spent=0;pending=true;}behind=still==2;int a=still==1?accI:scene(f,l,nl,d,nd,force);behind=false;const bool shows=still==1||(still==2&&pending);if(!shows){glide.on=false;glide.good=!pending;}
 #else
  const bool shows=false;int a=scene(f,l,nl,d,nd,force);
 #endif
- if(paints)navigator(f,l,nl,d,nd);if(probe){probed=spent+small_+navSpent;didProbed=did;}did=Did{};paintedOf(f,l,every);accI=a;lf=*f;ll.assign(l,l+every);ld.assign(d,d+nd);if(!paints)pending=true;if(!every)opening=true;else if(!pending)opening=false;
+ if(paints){small_+=wholeBuild(f,l,nl,d,nd);navigator(f,l,nl,d,nd);}if(probe){probed=spent+small_+navSpent;didProbed=did;}did=Did{};paintedOf(f,l,every);accI=a;lf=*f;ll.assign(l,l+every);ld.assign(d,d+nd);if(!paints)pending=true;if(!every)opening=true;else if(!pending)opening=false;
  wholeTake(f,l,nl,d,nd,a);wholeMend(f,l,nl,d,nd,a);
 #ifndef _WIN32
  if(shows&&glideSame(f,u,nu,uc,nuc)){if(S)S->stay();if(probe){C->End(q1);C->End(qd);qs=2;}shown=true;QueryPerformanceCounter(&t1);cpums=(float)((t1.QuadPart-t0.QuadPart)*1000./qf.QuadPart);return;} // all it did is out of sight

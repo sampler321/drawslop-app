@@ -6,7 +6,7 @@ const T_REACH: u64 = 611001
 const T_EVEN: u64 = 611100
 /// What is dragged up and down as well as sideways has a number below this: the list it stands in stays where it is meanwhile.
 const T_LOOSE: u64 = 611100
-pub fn App.list_waits(a: App) -> bool { a.down && (a.hot >= T_PRESS && a.hot < T_LOOSE || a.hot == 611501) }
+pub fn App.list_waits(a: App) -> bool { a.slides() || a.down && (a.hot >= T_PRESS && a.hot < T_LOOSE || a.hot == 611501) }
 
 pub fn press_words(id: u64, label: str) -> (str, str) {
     match id {

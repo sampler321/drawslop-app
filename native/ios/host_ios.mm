@@ -34,6 +34,7 @@
 static std::atomic<float>cwWant{0},chWant{0};static NSCursor*cursor_; // the size of the window, and the pointer over it
 #ifdef DRAWSLOP_MAC
 static void nextTold(double ms); // see mac/app.h
+static void windowLook(const float*desk); // see mac/bar.h
 #endif
 static std::atomic<bool>unseen{false};static const bool tests=getenv("DS_SCRIPT"); // whether the window is hidden behind others
 #endif
@@ -808,7 +809,11 @@ static void checkBounds(const DsLayer*l,size_t nl,const DsDraw*d,size_t nd){stat
   float a=1e9f,b=1e9f,u=-1e9f,v=-1e9f;const DsVtx*at=pointsAt(x.start,x.count);for(size_t j=0;j<x.count;j++){const DsVtx&p=at[j];a=std::min(a,p.x);b=std::min(b,p.y);u=std::max(u,p.x);v=std::max(v,p.y);}float e=std::max({x.x0-a,x.y0-b,u-x.x1,v-x.y1});if(e>1)printf("CHECK bounds: layer %u draw %zu kind %u start %u ver %u: says %.0f %.0f %.0f %.0f, lies in %.0f %.0f %.0f %.0f\n",l[i].tex,q-l[i].first,x.kind,x.start,x.ver,x.x0,x.y0,x.x1,x.y1,a,b,u,v);}}
 /// Set by ds_peek(): the next frame only shows what there is, with the interface over it. While an export works every other picture would cost it time.
 static bool onlyBar;
-API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,size_t nd,const DsVtx*lv,size_t nlv,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc){@autoreleasepool{rubFrame();faultFrame(lv,nlv,u,nu);static std::vector<DsLayer>own;sortParts(l0,nl0,own);const DsLayer*l=own.data();size_t nl=own.size();
+API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,size_t nd,const DsVtx*lv,size_t nlv,const DsVtx*u,size_t nu,const DsUi*uc,size_t nuc){@autoreleasepool{
+#ifdef DRAWSLOP_MAC
+ windowLook(f->desk);
+#endif
+ rubFrame();faultFrame(lv,nlv,u,nu);static std::vector<DsLayer>own;sortParts(l0,nl0,own);const DsLayer*l=own.data();size_t nl=own.size();
  // The GPU is off limits in the background: keep the queued uploads and redraw everything on return.
  if(!active){if(noSpare&8||!nl)force_=true;back_=true;for(size_t i=0;i<nl;i++)if(l[i].dirty){int t=l[i].tex%MAXL;M.dirt[t]=N.dirt[t]=K.dirt[t]=1;}return;}
  bool back=back_.exchange(false);if(back)finish(); // whether all of it went well is known only then
@@ -1011,6 +1016,8 @@ API void ds_leave(void){} // only a tablet with a back button has that
 static void titled(NSString*s);
 #else
 API void ds_cursor(uint32_t k){(void)k;}
+API float ds_lights(void){return 0;}
+API void ds_bar(float,const float*,size_t){}
 API int32_t ds_fullscreen(void){return 0;} // an app always has the whole screen here: the button hides the interface instead
 #endif
 static void memStat(const char*n);static void partSays(const std::string&s);

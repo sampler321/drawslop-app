@@ -252,8 +252,14 @@ pub fn App.paper_page(mut a: App, x: f32, y: f32, w: f32) needs { Host } {
     a.little = false
     let q = y + ch * 5.0 + 4.0 * d
     let was = a.doc.sheet
-    a.doc.sheet.op = a.slider(4720, x, q, w, "Strength", was.op, 0.05, 1.0, 1.0, 0)
-    a.doc.sheet.size = a.slider(4721, x, q + 48.0 * d, w, "Size", was.size, 0.25, 4.0, 2.0, 0)
+    if was.kind == 0 {
+        for k in 0..2u64 { a.slider_rests(4720 + k, x, q + k.to_f32() * 48.0 * d, w, if k == 0 { "Strength" } else { "Size" }, "Choose a paper first") }
+    } else {
+    let op = a.slider(4720, x, q, w, "Strength", was.op, 0.05, 1.0, 1.0, 0)
+    let size = a.slider(4721, x, q + 48.0 * d, w, "Size", was.size, 0.25, 4.0, 2.0, 0)
+    a.doc.sheet.op = op
+    a.doc.sheet.size = size
+    }
     if a.switch(4722, x, q + 98.0 * d, w, "Only light and dark", was.grey) { a.doc.sheet.grey = !was.grey }
     a.text(3, x, q + 146.0 * d, "Over everything, also in an export.", t.dim)
     if a.doc.sheet.op != was.op || a.doc.sheet.size != was.size || a.doc.sheet.grey != was.grey { a.changed = true }

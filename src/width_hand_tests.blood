@@ -164,3 +164,38 @@ test "a width that is dragged is worked out once for each picture, in the hand, 
         assert a.doc.layers[0].items[0] == other && a.undo.len() == 0
     }
 }
+test "of a long stroke only the stretch that changed goes to the graphics card, and with it the whole is right" {
+    let s = long_wave(700, Brush { size: 9.0, min_size: 0.1 })
+    s.paths[0].ws = width_points(s.paths[0], s.brush)
+    let n = s.paths[0].ws.len()
+    assert n > 8
+    bake(mut s.paths[0])
+    let was = shape_mesh(s, 9, [])
+    s.paths[0].ws[n / 2].w = s.paths[0].ws[n / 2].w + 0.05
+    bake(mut s.paths[0])
+    let now = shape_mesh(s, 9, [])
+    assert was.v.len() == now.v.len()
+    let (from, to) = news_in(was.v, now.v)
+    assert to > from && (to - from) * 2 < now.v.len()
+    for k in 0..from { assert same_vtx(was.v[k], now.v[k]) }
+    for k in to..now.v.len() { assert same_vtx(was.v[k], now.v[k]) }
+    assert news_in(now.v, now.v).0 == news_in(now.v, now.v).1 && news_in([], now.v).0 == 0 && news_in([], now.v).1 == now.v.len()
+}
+test "a line on a locked layer stays as it is, and the tools for lines say why" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for t in [Tool.Width, Tool.Node, Tool.Cut] {
+            let a = hand_sheet()
+            let _ = a.add(even_line([1.0, 1.0, 1.0], 14.0))
+            a.doc.layers[0].locked = true
+            a.tool = t
+            let p = a.screen(pt(600.0, 400.0))
+            a.toast = ""
+            pen_pull(mut a, p.sub(pt(0.0, if t == .Cut { 20.0 } else { 0.0 })), p.add(pt(0.0, 30.0)), 5000, 0)
+            assert a.toast.contains("locked") && a.undo.len() == 0 && a.sel.len() == 0
+            // Beside it nothing is said.
+            a.toast = ""
+            pen_pull(mut a, p.add(pt(0.0, 200.0)), p.add(pt(0.0, 230.0)), 9000, 0)
+            assert !a.toast.contains("locked")
+        }
+    }
+}

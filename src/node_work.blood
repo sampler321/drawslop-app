@@ -365,6 +365,7 @@ fn App.press_node(mut a: App, p: P, sp: P, grab: f32) needs { Host, std.tasks.Ta
         }
         return
     } }
+    let _ = a.tell_locked(p)
     // A drag beside the line picks nodes; a tap lets go.
     a.trail = [p]
     a.drag = .Lasso

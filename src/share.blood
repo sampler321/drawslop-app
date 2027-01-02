@@ -49,7 +49,7 @@ pub fn App.for_others(a: App) -> Preset {
     if a.preset >= a.presets.len() { return Preset { name: "Brush", group: 5, b: a.for_list(a.brush) } }
     let p = a.presets[a.preset].clone()
     // There it is one of their own brushes: what it is called here, and the place it has here, go along.
-    if p.group < 5 { p.name = first_name(p) }
+    if p.group < 5 { p.name = short_name(p.name) }
     if p.med == 0 && p.group != 5 {
         let m = medium_of(a.presets[a.preset], a.group_name(p.group))
         if m <= 18 { p.med = m }

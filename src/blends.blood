@@ -4,7 +4,7 @@
 /// 15 (Dissolve), 16 (Behind) and 17 (Clear) are for strokes only.
 namespace drawslop
 
-pub const BLENDS: [str; 30] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Color dodge", "Color burn", "Soft light", "Difference", "Color", "Luminosity", "Hard light", "Linear burn", "Add", "Dissolve", "Behind", "Clear", "Darker color", "Lighter color", "Vivid light", "Linear light", "Pin light", "Hard mix", "Exclusion", "Subtract", "Divide", "Hue", "Saturation", "Soft light"]
+pub const BLENDS: [str; 30] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Colour dodge", "Colour burn", "Soft light", "Difference", "Colour", "Luminosity", "Hard light", "Linear burn", "Add", "Dissolve", "Behind", "Clear", "Darker colour", "Lighter colour", "Vivid light", "Linear light", "Pin light", "Hard mix", "Exclusion", "Subtract", "Divide", "Hue", "Saturation", "Soft light"]
 /// The list as it is shown: what darkens, what lightens, both, what compares, and what only changes the colour. 99 begins another part.
 pub const BLEND_LIST: [u64; 30] = [0, 99, 1, 4, 7, 13, 18, 99, 5, 2, 6, 14, 19, 99, 3, 29, 12, 20, 21, 22, 23, 99, 9, 24, 25, 26, 99, 27, 28, 10]
 const LAST_BLEND: u64 = 11
@@ -64,6 +64,16 @@ pub fn near_blend(b: u64) -> u64 {
         26 => 2
         _ => 0
     }
+}
+/// The mode an SVG calls so, 0 for what is not known. Figma has two more names than the others.
+pub fn blend_called(v: str) -> u64 {
+    let w = v.trim()
+    if w.is_empty() { return 0 }
+    if w == "plus-lighter" { return 14 }
+    if w == "plus-darker" { return 13 }
+    // From the end: the soft light of all others is the last of the two.
+    for k in 1..CSS_BLENDS.len() { if CSS_BLENDS[CSS_BLENDS.len() - k] == w { return CSS_BLENDS.len() - k } }
+    0
 }
 pub fn css_blend(b: u64) -> str { CSS_BLENDS[near_blend(b)].clone() }
 

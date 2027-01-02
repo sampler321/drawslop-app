@@ -29,23 +29,25 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     a.zone(0.0, 0.0, a.w, h)
     a.box(-4.0, -4.0, a.w + 8.0, h + 4.0, 0.0, t.bar)
     a.box(0.0, h - 1.0, a.w, 1.0, 0.0, t.line)
+    a.title_begin(h)
     let y = 26.0 * d
     let b = 40.0 * d
+    let left = a.title_bar.lights
     if a.icon_btn(4, I_FULL, a.w - 26.0 * d, y, b, false, true) { a.full_screen() }
     if a.icon_btn(5, I_SHARE, a.w - 72.0 * d, y, b, a.pop == .File, true) { toggle_pop(mut a, .File) }
-    if a.icon_btn(1, I_HOME, 30.0 * d, y, b, false, true) { a.go_home() }
+    if a.icon_btn(1, I_HOME, left + 30.0 * d, y, b, false, true) { a.go_home() }
     let cu = a.undo.len() > 0 || a.pen_live || a.gone_first()
     let cr = a.can_redo()
-    if a.icon_btn(2, I_UNDO, 84.0 * d, y, b, false, cu) { a.do_undo() }
-    if a.icon_btn(3, I_REDO, 128.0 * d, y, b, false, cr) { a.do_redo() }
+    if a.icon_btn(2, I_UNDO, left + 84.0 * d, y, b, false, cu) { a.do_undo() }
+    if a.icon_btn(3, I_REDO, left + 128.0 * d, y, b, false, cr) { a.do_redo() }
     // On a phone, or in a third of a tablet, the tools move closer together, or the last ones and the colour would lie outside.
     let step = clampf((a.w / d - 72.0) / 11.0, 22.0, 46.0) * d
     // In one row they end before the buttons on the right, with the colours in between.
-    if !a.two_rows() { step = fmin(step, (a.w - (if a.w > 815.0 * d { 138.0 } else { 92.0 }) * d - 217.0 * d) / 11.0) }
+    if !a.two_rows() { step = fmin(step, (a.w - (if a.help_on_top() { 138.0 } else { 92.0 }) * d - left - 217.0 * d) / 11.0) }
     if step < 42.0 * d { b = step - 2.0 * d }
     // A narrow window has the tools and colours in a row of their own.
     if a.two_rows() { y = 72.0 * d }
-    let x0 = fmax(a.w * 0.5 - step * 5.5, if a.two_rows() { fmin(30.0 * d, b * 0.5 + 6.0 * d) } else { 172.0 * d })
+    let x0 = fmax(a.w * 0.5 - step * 5.5, if a.two_rows() { fmin(30.0 * d, b * 0.5 + 6.0 * d) } else { left + 172.0 * d })
     for n in 0..11u64 {
         let i = TOOL_ROW[n]
         let k = tool_at(i)
@@ -97,9 +99,10 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     a.colour_dots(x0 + 11.0 * step + 8.0 * d, y)
     b = 40.0 * d
     // In a narrow window the bar is full, and the help button goes to the side bar.
-    let hm = if a.w > 815.0 * d { pt(a.w - 118.0 * d, y) } else { pt(a.w - 26.0 * d, a.h - 102.0 * d) }
+    let hm = if a.help_on_top() { pt(a.w - 118.0 * d, y) } else { pt(a.w - 26.0 * d, a.h - 102.0 * d) }
     a.tell.home = Zone { x: hm.x - b * 0.5, y: hm.y - b * 0.5, w: b, h: b }
     if a.icon_btn(T_HELP, I_HELP, hm.x, hm.y, b, a.help, true) { a.set_help(true) }
+    a.title_end()
 }
 priv fn taskbar(mut a: App) {
     let d = a.dpi
@@ -113,7 +116,7 @@ priv fn taskbar(mut a: App) {
     let cx = x + w * 0.5
     let y = top + 30.0 * d
     // In a low window the buttons move closer together, so that none lies under those at the bottom: zoom, and in a narrow one help.
-    let k = clampf((a.h - (if a.w > 815.0 * d { 80.0 } else { 126.0 }) * d - y - 20.0 * d) / (354.0 * d), 0.5, 1.0)
+    let k = clampf((a.h - (if a.help_on_top() { 80.0 } else { 126.0 }) * d - y - 20.0 * d) / (354.0 * d), 0.5, 1.0)
     let b = fmin(40.0, 46.0 * k) * d
     if a.icon_btn(40, I_LAYERS, cx, y, b, a.pop == .Layers || a.pop == .Blend || a.pop == .Grain, true) { a.pop = if a.pop == .Layers || a.pop == .Blend || a.pop == .Grain { .None } else { .Layers } }
     if a.icon_btn(41, I_STUDIO, cx, y + 46.0 * k * d, b, a.studio, true) { a.studio = !a.studio }
@@ -244,12 +247,17 @@ priv fn sidebar(mut a: App) needs { std.sys.Fs } {
         let v = if k == 0 { in_span(size, span, SIZE_CURVE) } else { if erase { if a.cuts() { 1.0 } else { a.erase_op } } else { a.brush.op_on_slider() } }
         // Cutting is all or nothing: its second slider rests.
         let rests = k == 1 && erase && a.cuts()
-        if a.grabs(50 + k, x, ty - 8.0 * d, w, len + 16.0 * d, "") { a.hot = 50 + k }
+        // Gripped at its knob it does not jump under the finger.
+        if a.grabs(50 + k, x, ty - 8.0 * d, w, len + 16.0 * d, "") {
+            a.sheld_from = a.mouse
+            a.grip_on(50 + k, ty + (1.0 - v) * len, a.mouse.y, false)
+        }
         a.bare(50 + k)
         if rests && a.hot == 51 && a.press { a.no_half() }
         let on = a.hot == 50 + k && a.down && !rests
-        if on {
-            v = clampf(1.0 - (a.mouse.y - ty) / len, 0.0, 1.0)
+        if on && a.sheld.still && std.f32.abs(a.mouse.y - a.sheld_from.y) > 0.5 * d { a.sheld.still = false }
+        if on && !a.sheld.still {
+            v = clampf(1.0 - (a.mouse.y + a.sheld.off - ty) / len, 0.0, 1.0)
             if k == 0 {
                 let s = from_span(v, span, SIZE_CURVE)
                 if erase { a.eraser = s } else { a.brush.size = s }
@@ -326,7 +334,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let half = !wide && a.cur < n && (a.has_clipped(a.cur) || a.doc.layers[a.cur].ghost)
     let most = a.h - a.top() - (if half { 476.0 } else { 438.0 }) * d
     // The bars for a selection stay free.
-    if some && a.bar_tall > 0.0 { most = fmax(most - fmax(a.bar_tall - 90.0 * d, 0.0), fmin(most, 190.0 * d)) }
+    if a.bar_tall > 0.0 { most = fmax(most - fmax(a.bar_tall - 90.0 * d, 0.0), fmin(most, 190.0 * d)) }
     // In a low window two layers stay in sight, and the panel itself scrolls.
     most = fmax(most, 124.0 * d)
     a.book_begin(fmin(a.book.tall, most))
@@ -334,12 +342,16 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let h = list + (if half { 368.0 } else { 330.0 }) * d
     let x = a.right_x(w)
     let y = a.top() + 10.0 * d
-    if y + h > a.h - 8.0 * d && a.book.tall > list + 1.0 {
+    // The buttons for what is selected stay in reach: in a low window the panel ends above them and scrolls.
+    let low = clampf(a.bar_tall, 0.0, fmax(a.h - y - 250.0 * d, 0.0))
+    if y + h > a.h - 8.0 * d - low && a.book.tall > list + 1.0 {
         // Over the list it is the list that scrolls.
         let from = fmax(y + 52.0 * d + list - a.scroll[5], y)
-        a.reach = Zone { x: x, y: from, w: w, h: fmax(a.h - 8.0 * d - from, 0.0) }
+        a.reach = Zone { x: x, y: from, w: w, h: fmax(a.h - 8.0 * d - low - from, 0.0) }
     }
+    a.sheet_low = low
     y = a.tall_panel(x, y, w, h)
+    a.sheet_low = 0.0
     // "12 picked" in smaller letters where the button beside it would be in the way.
     let title = if wide { "${a.many_count()} picked" } else { "Layers" }
     let small = wide && a.text_w(2, title) > w - 218.0 * d
@@ -739,7 +751,7 @@ priv fn canvas_menu(mut a: App) needs { Host } {
     let names: [str; 5] = ["Off", "Left", "Top", "Quad", "Spin"]
     let bw = iw / 5.0
     for i in 0..5u64 { if a.btn(620 + i, ix + i.to_f32() * bw, y + 72.0 * d, bw - 5.0 * d, 30.0 * d, names[i], a.sym == i) { a.sym = i } }
-    a.sym_n = std.f32.round(a.slider(626, ix, y + 114.0 * d, iw, "Spin copies", a.sym_n, 2.0, 24.0, 1.0, 3))
+    if a.sym == 4 { a.sym_n = std.f32.round(a.slider(626, ix, y + 114.0 * d, iw, "Spin copies", a.sym_n, 2.0, 24.0, 1.0, 3)) } else { a.slider_rests(626, ix, y + 114.0 * d, iw, "Spin copies", "This is for Spin. Choose that above first") }
     if a.btn(627, ix, y + 172.0 * d, iw, 44.0 * d, "Guides: ${GUIDES[if a.doc.guide.kind < 5 { a.doc.guide.kind } else { 0 }]}", a.doc.guide.kind > 0) {
         a.pop = .Guide
         return
@@ -826,7 +838,7 @@ priv fn shape_menu(mut a: App) {
     y += 50.0 * d
     let ds: [str; 6] = ["M4 5H20V19H4Z", "M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5", "M12 3L20.6 9.2L17.3 19.3H6.7L3.4 9.2Z", "M12 3L14.6 9L21 9.6L16.2 13.9L17.6 20.3L12 16.9L6.4 20.3L7.8 13.9L3 9.6L9.4 9Z", "M4 20L20 4", I_FREE]
     for i in 0..6u64 { if a.icon_btn(if i == FREE_SHAPE { 625300 } else { 650 + i }, ds[i], x + 36.5 * d + i.to_f32() * 37.8 * d, y + 32.0 * d, 37.0 * d, a.shape_kind == i, true) { a.shape_kind = i } }
-    a.sides = std.f32.round(a.slider(656, x + 18.0 * d, y + 62.0 * d, w - 36.0 * d, "Points", a.sides, 3.0, 16.0, 1.0, 3))
+    if a.shape_kind == 2 || a.shape_kind == 3 { a.sides = std.f32.round(a.slider(656, x + 18.0 * d, y + 62.0 * d, w - 36.0 * d, "Points", a.sides, 3.0, 16.0, 1.0, 3)) } else { a.slider_rests(656, x + 18.0 * d, y + 62.0 * d, w - 36.0 * d, "Points", "Only polygons and stars have a number of points") }
     if a.switch(657, x + 18.0 * d, y + 112.0 * d, w - 36.0 * d, "Fill", a.shape_fill) { a.shape_fill = !a.shape_fill }
     if a.switch(658, x + 18.0 * d, y + 148.0 * d, w - 36.0 * d, "Brush outline", a.shape_stroke) { a.shape_stroke = !a.shape_stroke }
     a.grad_choice(x + 18.0 * d, y + 196.0 * d, w - 36.0 * d)
@@ -1310,6 +1322,8 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.wheel = 0.0
     }
     a.swap_do()
+    a.one_of_pair()
+    a.title_clear()
     a.tell_begin()
     if a.home.on { a.home_screen() } else {
         a.settle_colour()
@@ -1457,6 +1471,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.help { a.pad_z = Zone {} }
     if a.home.on { Host.cursor(0) } else { a.pointer() }
     a.end_ui()
+    Host.bar(a.title_bar.tall, a.title_bar.taken)
     // A handle of a gradient is dragged on the page, not in a panel: that is one step as well, however many pictures it takes.
     if !a.down && a.drag != .Grad {
         a.styling = false

@@ -516,7 +516,7 @@ fn App.brush_names(a: App) -> BrushNames {
     for p in a.presets {
         v.keys.push(bare_brush(p.b))
         v.rough.push(rough_brush(p.b))
-        v.names.push(if p.group < 5 { kit_shown(p.name) } else { p.name.clone() })
+        v.names.push(p.name.clone())
     }
     v
 }

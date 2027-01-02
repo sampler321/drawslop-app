@@ -72,6 +72,8 @@ pub extern service Host {
     fn mtime(path: [u8]) -> u64 = "ds_mtime"
     fn cursor(kind: u32) = "ds_cursor"
     fn fullscreen() -> i32 = "ds_fullscreen"
+    fn lights() -> f32 = "ds_lights"
+    fn bar(tall: f32, taken: [f32]) = "ds_bar"
     fn typing(on: u32) = "ds_typing"
     fn menu(row: u32, key: u32, flags: u32) = "ds_menu"
     fn key_name(key: u32, mut out: [u8]) -> i64 = "ds_key_name"

@@ -457,6 +457,7 @@ pub fn App.slice(mut a: App, t: Vec<P>, dot: bool) -> bool needs { Host } {
         if r == 1 { met = true }
     }
     if !met && !dot { for k in 1..order.len() { if a.take_fills(t, order[k]) { return true } } }
+    if !met { for p in t { if a.tell_locked(p) { return false } } }
     a.say(if met { "Nothing crosses that line, so there is no piece to take" } else { "Swipe across a piece of line between two crossings, or over a fill" })
     false
 }

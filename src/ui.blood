@@ -198,6 +198,7 @@ pub fn App.tap(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32) -> bool {
         return true
     }
     a.mean(id, x, y, w, h, "")
+    a.title_takes(x, y, w, h)
     if a.help && id != T_OPEN { return false }
     if o && a.press { a.hot = id }
     o && a.rel && a.hot == id && !a.scrolling
@@ -280,10 +281,12 @@ pub fn App.slider(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, v: f32, l
     let ty = y + 28.0 * d
     let r = v
     a.mean(id, x - 8.0 * d, y, w + 16.0 * d, 41.0 * d, s)
-    if a.over(x - 8.0 * d, y + 17.0 * d, w + 16.0 * d, 24.0 * d) && a.press && !a.help { a.hot = id }
-    if a.hot == id && a.down {
-        let k = clampf((a.mouse.x - x) / w, 0.0, 1.0)
-        r = lo + (hi - lo) * std.f32.pow(k, bend)
+    if a.over(x - 8.0 * d, y + 17.0 * d, w + 16.0 * d, 24.0 * d) && a.press && !a.help {
+        a.sheld_from = a.mouse
+        a.grip_on(id, x + w * std.f32.pow(clampf((v - lo) / (hi - lo), 0.0, 1.0), 1.0 / bend), a.mouse.x, true)
+    }
+    if a.grip_at(id) is .Some(at) {
+        r = lo + (hi - lo) * std.f32.pow(clampf((at - x) / w, 0.0, 1.0), bend)
         a.busy = true
     }
     let k = std.f32.pow(clampf((r - lo) / (hi - lo), 0.0, 1.0), 1.0 / bend)

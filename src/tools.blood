@@ -209,6 +209,8 @@ pub fn App.erase_on(mut a: App, painting: bool) needs { Host, std.tasks.Tasks } 
 }
 /// going: the pen is still down. Then the host is told where, and paints no more than that.
 priv fn erase_way(mut a: App, going: bool) needs { Host, std.tasks.Tasks } {
+    // Beside an open panel: perhaps only a tap to close it.
+    if going && a.beside_.on && a.trail.len() < 2 { return }
     let n = a.trail.len()
     if a.erased >= n { return }
     let from = if a.erased > 0 { a.erased - 1 } else { 0 }
@@ -822,7 +824,8 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
     a.lent_used()
     a.near_.ready = false
     if a.vanish_press(sp) { return }
-    if a.pop != .None && a.pop != .Layers && a.pop != .Press { a.pop = .None }
+    a.beside_on(sp)
+    a.shut_open()
     // Picking in the drawing begins anew.
     if a.tool == .Select { a.book.many.clear() }
     // Another tool may select something else: the picked nodes were of what is selected now.
@@ -1009,6 +1012,19 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
             a.drag = .PenPt
         }
     }
+}
+/// Something lies here, but on a locked layer, where no tool gets hold of it: says so. Otherwise nothing seemed to work.
+fn App.tell_locked(mut a: App, p: P) -> bool {
+    let r = 8.0 * a.px() * a.dpi
+    for l in 0..a.doc.layers.len() {
+        if !a.doc.layers[l].locked || !a.doc.layers[l].visible || a.doc.layers[l].ghost { continue }
+        for i in a.doc.layers[l].items {
+            if p.x < a.pool[i].lo.x - r || p.y < a.pool[i].lo.y - r || p.x > a.pool[i].hi.x + r || p.y > a.pool[i].hi.y + r || !hits(a, i, p, r) { continue }
+            a.say("This layer is locked or hidden")
+            return true
+        }
+    }
+    false
 }
 /// A tap with the Cut tool: the path opens there.
 priv fn cut_tap(mut a: App, p: P) needs { Host } {
@@ -1615,6 +1631,7 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                     a.was_zoom = a.zoom
                     a.was_rot = a.rot
                     a.gest_moved = false
+                    a.gest_lost = false
                     a.palm = false
                 }
                 if n > a.gest { a.gest = n }
@@ -1672,7 +1689,12 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 return true
             }
             if e.dev == 2 && !a.finger && a.tool != .Pick && a.keys.pull == 0 {
-                if a.still { return false }
+                // A finger that only moves the page closes what is open with a tap, as the pen does.
+                a.beside_on(p)
+                if a.still {
+                    a.shut_open()
+                    return false
+                }
                 a.drag = .Pan
                 a.last = p
                 return false
@@ -1713,7 +1735,7 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                     if a.touches.len() == 0 {
                         if a.pad_on { pad_done(mut a) }
                         // Held, it has done its work already.
-                        if !a.gest_moved && a.hold_on.done == 0 && (a.gst.taps || a.gest > 3) && since(a.gest_at, a.gest_t, e, a.now) < 380.0 {
+                        if !a.gest_moved && !a.gest_lost && a.hold_on.done == 0 && (a.gst.taps || a.gest > 3) && since(a.gest_at, a.gest_t, e, a.now) < 380.0 {
                             if a.gest == 2 {
                                 a.do_undo()
                                 a.say("Undo")
@@ -1740,6 +1762,17 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 a.down = false
                 a.rel = true
                 return true
+            }
+            if a.drag == .Pan && e.dev == 2 && p.dist(a.beside_.at) < 8.0 * a.dpi && a.now - a.beside_.t < 400.0 { a.shut_open() }
+            // A tap beside a panel closes that, and paints or takes away nothing.
+            if (a.drag == .Ink || a.drag == .Erase) && a.beside_tap(p) {
+                a.beside_.on = false
+                if a.drag == .Erase {
+                    a.trail.clear()
+                    a.drag = .None
+                }
+                cancel(mut a)
+                return false
             }
             if a.drag != .None { a.release_canvas(e, pen) }
         }
@@ -1811,7 +1844,11 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 for t in a.touches { if t.id == e.id { a.palm = true } }
             }
             // The system takes back what was no finger but a hand.
-            if e.dev == 2 { a.hold_back() }
+            if e.dev == 2 {
+                a.hold_back()
+                // Nor are the others a tap then: with one of two taken back and the other lifted, the last line was undone.
+                a.gest_lost = true
+            }
             a.touches.retain { t => t.id != e.id }
             if a.touches.len() == 0 { a.gest = 0 }
             // The system took the pointer away and it will never lift. A pen line stays as far as it came; a touch taken back was a palm and leaves nothing.

@@ -103,7 +103,7 @@ pub struct Preset { name: str = "", group: u64 = 0, b: Brush = Brush {}, ink: Op
     @std.Json(omit_empty) from: Option<Origin> = .None
 }
 
-pub const MAT_NAMES: [str; 16] = ["Solid", "Ink", "Pencil", "Charcoal", "Dry bristle", "Watercolor", "Oil", "Gradient along", "Gradient across", "Halftone", "Hatching", "Neon", "Foil", "Marble", "Image", "Custom"]
+pub const MAT_NAMES: [str; 16] = ["Solid", "Ink", "Pencil", "Charcoal", "Dry bristle", "Watercolour", "Oil", "Gradient along", "Gradient across", "Halftone", "Hatching", "Neon", "Foil", "Marble", "Image", "Custom"]
 pub const TIP_NAMES: [str; 6] = ["Round", "Square", "Leaf", "Star", "Splat", "Blade"]
 pub const GROUPS: [str; 6] = ["Inking", "Dry media", "Paint", "Texture", "Scatter", "Mine"]
 

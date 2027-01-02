@@ -1,0 +1,312 @@
+/// Real fingers, pens and mice on sliders and beside panels, see grip.blood.
+namespace drawslop
+
+priv fn hand_room(w: f32, h: f32) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.w = w
+    a.h = h
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.finger = true
+    a.build_ui()
+    a
+}
+/// One event, and the frame after it.
+priv fn hand_ev(mut a: App, kind: u32, dev: u32, p: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.press = false
+    a.rel = false
+    a.now += 25.0
+    let _ = a.event(Ev { kind: kind, dev: dev, id: 4, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() })
+    a.build_ui()
+    if a.rel { a.hot = 0 }
+}
+/// From u to v in ten steps, and up again.
+priv fn hand_way(mut a: App, dev: u32, u: P, v: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    hand_ev(mut a, 1, dev, u)
+    for k in 1..=10u64 { hand_ev(mut a, 2, dev, u.mix(v, k.to_f32() / 10.0)) }
+    hand_ev(mut a, 3, dev, v)
+    a.now += 800.0
+}
+/// Where a control lies: what the help would say is under this place.
+priv fn hand_find(mut a: App, id: u64, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Zone> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let m = a.mouse
+    let out: Option<Zone> = .None
+    let y = y0
+    while y < y1 && out.is_none() {
+        let x = x0
+        while x < x1 && out.is_none() {
+            a.mouse = pt(x, y)
+            a.hover = true
+            a.build_ui()
+            if a.tell.id == id { out = .Some(a.tell.box) }
+            x += 60.0
+        }
+        y += 10.0
+    }
+    a.mouse = m
+    out
+}
+/// The Opacity slider of Brush Studio in a low window, where the page scrolls.
+priv fn low_studio() -> (App, Zone) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = hand_room(1100.0, 560.0)
+    a.studio = true
+    a.page = 0
+    a.brush.opacity = 0.5
+    a.build_ui()
+    let z = hand_find(mut a, 721, 700.0, 300.0, 1030.0, 550.0) ?? Zone {}
+    (move a, z)
+}
+test "a finger or pen that scrolls over a slider moves the list and not the slider" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [1u32, 2] {
+            let (a, z) = low_studio()
+            assert z.w > 100.0
+            let at = pt(z.x + z.w * 0.8, z.y + 30.0)
+            hand_way(mut a, dev, at, pt(at.x + 6.0, at.y - 120.0))
+            assert a.brush.opacity == 0.5
+            assert a.scroll[2] > 60.0
+        }
+    }
+}
+test "a slider that is slid askew does not scroll the list along, and does not jump when it is gripped" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [0u32, 1, 2] {
+            let (a, z) = low_studio()
+            // A little beside the dot: the finger lies on it, and nothing happens yet.
+            let dot = pt(z.x + 8.0 + (z.w - 16.0) * 0.48 / 0.98, z.y + 28.0)
+            hand_ev(mut a, 1, dev, dot.add(pt(6.0, 4.0)))
+            // To the last digit: a brush that was only touched is not a changed one.
+            assert a.brush.opacity == 0.5
+            for k in 1..=10u64 { hand_ev(mut a, 2, dev, dot.add(pt(6.0 + 8.0 * k.to_f32(), 4.0 - 3.5 * k.to_f32()))) }
+            hand_ev(mut a, 3, dev, dot.add(pt(86.0, -31.0)))
+            assert a.scroll[2] == 0.0
+            // Eighty on, as far as the hand went.
+            assert std.f32.abs(a.brush.opacity - 0.5 - 80.0 / (z.w - 16.0)) < 0.01
+        }
+    }
+}
+test "a tap on a slider sets it there, with a finger when it lifts" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [0u32, 1, 2] {
+            let (a, z) = low_studio()
+            let at = pt(z.x + 8.0 + (z.w - 16.0) * 0.9, z.y + 28.0)
+            hand_ev(mut a, 1, dev, at)
+            assert dev == 0 || a.brush.opacity == 0.5
+            hand_ev(mut a, 3, dev, at)
+            assert std.f32.abs(a.brush.opacity - 0.9) < 0.01
+        }
+    }
+}
+test "the sliders beside the page do not jump when their knob is gripped off its middle" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [0u32, 1, 2] {
+            let a = hand_room(1200.0, 900.0)
+            let z = hand_find(mut a, 50, 30.0, 100.0, 31.0, 800.0) ?? Zone {}
+            let was = a.brush.size
+            let len = z.h - 16.0
+            let knob = z.y + 8.0 + (1.0 - in_span(was, a.brush.size_span(), SIZE_CURVE)) * len
+            hand_ev(mut a, 1, dev, pt(30.0, knob + 7.0))
+            assert a.brush.size == was
+            hand_ev(mut a, 2, dev, pt(30.0, knob - 30.0))
+            assert a.brush.size > was
+            hand_ev(mut a, 3, dev, pt(30.0, knob - 30.0))
+        }
+    }
+}
+test "a tap beside an open panel only closes it, a stroke is drawn, and a tap with nothing open still makes a dot" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [0u32, 1, 2] { for tool in [Tool.Brush, Tool.Eraser] { for how in [0u64, 1] {
+            let a = hand_room(1200.0, 900.0)
+            hand_way(mut a, 1, pt(400.0, 600.0), pt(800.0, 600.0))
+            a.late_step(-1.0)
+            let n = a.doc.layers[0].items.len()
+            let steps = a.undo.len()
+            assert n == 1
+            a.finger = true
+            a.tool = tool
+            a.erase_how = how
+            a.pop = .Canvas
+            a.build_ui()
+            let at = pt(600.0, 600.0)
+            hand_ev(mut a, 1, dev, at)
+            hand_ev(mut a, 3, dev, at)
+            a.late_step(-1.0)
+            a.now += 900.0
+            assert a.pop == .None && a.drag == .None
+            assert a.doc.layers[0].items.len() == n && a.undo.len() == steps
+            // Once more, now with nothing open: that does something.
+            hand_ev(mut a, 1, dev, at)
+            hand_ev(mut a, 3, dev, at)
+            a.late_step(-1.0)
+            assert a.undo.len() == steps + 1
+            // A real stroke that begins beside a panel is not lost.
+            a.do_undo()
+            a.now += 900.0
+            a.pop = .Canvas
+            a.build_ui()
+            hand_way(mut a, dev, pt(600.0, 400.0), pt(600.0, 700.0))
+            a.late_step(-1.0)
+            assert a.pop == .None && a.undo.len() == steps + 1
+        } } }
+    }
+}
+test "nothing that is touched within a panel reaches the page, in any window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for size in [pt(1280.0, 900.0), pt(800.0, 1280.0), pt(1100.0, 560.0), pt(600.0, 960.0), pt(420.0, 900.0)] {
+            for p in [Pop.Brushes, Pop.Manage, Pop.Color, Pop.Layers, Pop.Blend, Pop.Grain, Pop.File, Pop.Canvas, Pop.Shapes, Pop.Erase, Pop.Photo, Pop.Fill, Pop.Size, Pop.Export, Pop.Keys, Pop.Words, Pop.Guide, Pop.History, Pop.MyPen, Pop.Gestures, Pop.Press, Pop.Mix] { for more in [false, true] {
+                let a = hand_room(size.x, size.y)
+                a.studio = more
+                a.nav = more
+                a.pop = p
+                a.build_ui()
+                a.build_ui()
+                for q in a.lids_new.clone() {
+                    let y = q.z.y + 2.0
+                    while y < q.z.y + q.z.h {
+                        let x = q.z.x + 2.0
+                        while x < q.z.x + q.z.w {
+                            let _ = a.event(Ev { kind: 1, dev: 2, id: 9, x: x, y: y, p: 0.5 })
+                            if a.drag != .Ui && !a.pad_on { bad = "$bad ${x.to_u64()},${y.to_u64()} in ${size.x.to_u64()}" }
+                            let _ = a.event(Ev { kind: 11, dev: 2, id: 9, x: x, y: y })
+                            x += 37.0
+                        }
+                        y += 29.0
+                    }
+                }
+                assert a.doc.layers[0].items.len() == 0 && a.undo.len() == 0
+            } }
+        }
+        assert bad == ""
+    }
+}
+test "a slider with nothing to do says why, and does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = hand_room(1200.0, 900.0)
+        for q in [(Pop.Shapes, 656u32), (Pop.Canvas, 626)] {
+            a.pop = q.0
+            a.toast = ""
+            let was = (a.sides, a.sym_n)
+            let _ = a.event(Ev { kind: BY_NUMBER, key: q.1 })
+            a.build_ui()
+            assert !a.toast.is_empty() && a.sides == was.0 && a.sym_n == was.1
+        }
+    }
+}
+test "the app says Colour everywhere, and files keep their own words" {
+    for b in BLENDS { assert !b.contains("olor") }
+    for b in MAT_NAMES { assert !b.contains("olor") }
+    for p in presets() { assert !shown_name(p).contains("olor") }
+    assert css_blend(6) == "color-dodge" && css_blend(10) == "color"
+}
+test "a finger that only moves the page closes a panel with a tap beside it, and keeps it while it moves the page" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for still in [false, true] {
+            let a = hand_room(1200.0, 900.0)
+            a.finger = false
+            a.still = still
+            a.pop = .Canvas
+            a.build_ui()
+            let was = a.pan
+            hand_ev(mut a, 1, 2, pt(500.0, 600.0))
+            hand_ev(mut a, 3, 2, pt(501.0, 600.0))
+            assert a.pop == .None && a.doc.layers[0].items.len() == 0 && a.pan.dist(was) < 2.0
+            a.now += 900.0
+            a.pop = .Layers
+            a.build_ui()
+            hand_ev(mut a, 1, 2, pt(500.0, 600.0))
+            hand_ev(mut a, 3, 2, pt(501.0, 600.0))
+            assert a.pop == .Layers
+            if still { continue }
+            a.now += 900.0
+            a.pop = .Canvas
+            a.build_ui()
+            hand_way(mut a, 2, pt(500.0, 600.0), pt(560.0, 500.0))
+            assert a.pop == .Canvas && a.pan.dist(was) > 50.0
+        }
+    }
+}
+test "in a low window the layers end above the buttons for a selection, and can be scrolled" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for h in [560.0f32, 640.0, 900.0] { for studio in [false, true] {
+            let a = hand_room(1100.0, h)
+            hand_way(mut a, 1, pt(300.0, 200.0), pt(500.0, 300.0))
+            a.late_step(-1.0)
+            a.tool = .Select
+            a.sel = a.doc.layers[0].items.clone()
+            a.studio = studio
+            a.pop = .Layers
+            for _ in 0..3 { a.build_ui() }
+            assert a.sel.len() == 1 && a.bar_tall > 60.0
+            let q = a.lids_new[a.lids_new.len() - 1].z
+            assert q.y + q.h <= a.h - a.bar_tall && q.h > 200.0
+        } }
+    }
+}
+test "where the studio and the navigator do not fit beside each other only the newest of them stays" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for w in [420.0f32, 600.0, 700.0, 1280.0] {
+            let a = hand_room(w, 960.0)
+            let fits = w > 1000.0
+            a.studio = true
+            a.build_ui()
+            a.nav = true
+            a.build_ui()
+            assert a.nav && a.studio == fits
+            a.nav = true
+            a.studio = false
+            a.build_ui()
+            a.studio = true
+            a.build_ui()
+            assert a.studio && a.nav == fits
+        }
+    }
+}
+test "a tap on the page closes only the list beside the layers, and paints nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for what in 0..4u64 {
+            let a = hand_room(1200.0, 900.0)
+            a.pop = [Pop.Blend, Pop.Grain, Pop.Layers, Pop.Layers][what]
+            a.build_ui()
+            if what > 1 { let _ = a.event(Ev { kind: BY_NUMBER, key: if what == 2 { 3718 } else { 398 } }) }
+            a.build_ui()
+            a.build_ui()
+            assert what < 2 || a.book.ask.is_some() || a.book.printing
+            hand_ev(mut a, 1, 1, pt(300.0, 700.0))
+            hand_ev(mut a, 3, 1, pt(300.0, 700.0))
+            a.late_step(-1.0)
+            assert a.pop == .Layers && a.book.ask.is_none() && !a.book.printing
+            assert a.doc.layers[0].items.len() == 0 && a.undo.len() == 0
+        }
+    }
+}
+test "the lists over a selection stand beside an open window, not under it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for p in [Pop.Words, Pop.Color, Pop.Layers, Pop.None] { for id in [620000u32, 916, 943, 913] {
+            let a = hand_room(1280.0, 900.0)
+            hand_way(mut a, 1, pt(300.0, 200.0), pt(500.0, 300.0))
+            a.late_step(-1.0)
+            a.tool = .Select
+            a.sel = a.doc.layers[0].items.clone()
+            a.pop = p
+            for _ in 0..3 { a.build_ui() }
+            let _ = a.event(Ev { kind: BY_NUMBER, key: id })
+            for _ in 0..3 { a.build_ui() }
+            assert a.reshape.ask || a.lined.ask || a.to_layer || a.same.ask
+            let wide = false
+            for q in a.lids_new {
+                // The bars themselves are wide or stand at the bottom; the list is neither.
+                if q.level > 0 || q.z.y + q.z.h > a.h - a.bar_tall + 1.0 { continue }
+                wide = true
+                for o in a.lids_new { if o.level == 5 { assert q.z.x + q.z.w <= o.z.x || q.z.x >= o.z.x + o.z.w || q.z.y + q.z.h <= o.z.y || q.z.y >= o.z.y + o.z.h } }
+            }
+            assert wide
+        } }
+    }
+}
