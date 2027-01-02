@@ -1481,6 +1481,8 @@ pub const BY_NUMBER: u32 = 99
 /// Handles one event. Returns true when the interface must run before the next one.
 pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     // A script that tries the app presses a button by its number, wherever that is now: "99 0 0 0 0 0 0 617". No hand or key makes this.
+    let e = e
+    if a.robot.on || e.kind == BY_NUMBER { if a.robot_event(e) is .Some(q) { e = q } else { return true } }
     if e.kind == BY_NUMBER {
         a.tell.poke = e.key.to_u64()
         a.frames = 3

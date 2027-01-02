@@ -1,0 +1,24 @@
+name: Quick
+on:
+  push:
+    branches: ["quick/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quick:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Blood
+        run: |
+          curl -fsSL -o /tmp/blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
+          echo "2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468  /tmp/blood.tgz" | sha256sum -c
+          mkdir -p /tmp/blood && tar xzf /tmp/blood.tgz -C /tmp/blood
+      - name: Run
+        run: |
+          set +e; if [ -s quick/args ]; then mapfile -t A < quick/args; timeout 1000 /tmp/blood/blood test "${A[@]}" > log 2>&1; else timeout 900 /tmp/blood/blood check > log 2>&1; fi
+          cat /tmp/bad.txt 2>/dev/null | cut -c1-900 | head -40 | sed 's/^/@@ /'; grep -v " unprepared$\|) native$\|pass cases" log | cut -c1-900 | head -120 | sed 's/^/@@ /'; true

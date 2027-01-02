@@ -1,0 +1,162 @@
+/// For the robots that try the app at random (native/linux/random_try.py and robot_tests.blood): which buttons there are just now, a press on any of them,
+/// and what has to be right after a while. Nothing of this runs unless a script begins it with an event that no hand, pen or key makes.
+namespace drawslop
+
+/// `seen`: every control that was drawn in this picture, with its place; `aim`: the middle of the one that was chosen; `begin`: the drawing as it was when
+/// there was nothing to undo; `end`: as it was before all was undone.
+pub struct Robot { on: bool = false, seen: Vec<(u64, Zone)> = [], aim: P = P {}, last: u64 = 0, begin: str = "", end: str = "", steps: u64 = 0, pressed: str = "", said: Vec<str> = [] }
+/// Event BY_NUMBER with this or more as its key is for the robot.
+pub const ROBOT: u32 = 3000000000
+/// A place so far to the left is counted from `aim`, whose own place is here.
+pub const AIM_X: f32 = -20000.0
+
+/// A control lies here. Of one that is half scrolled away only the part that shows.
+pub fn App.robot_note(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32) {
+    let (x0, y0, x1, y1) = (fmax(x, 0.0), fmax(y, 0.0), fmin(x + w, a.w), fmin(y + h, a.h))
+    if a.clipped {
+        x0 = fmax(x0, a.clip.x)
+        y0 = fmax(y0, a.clip.y)
+        x1 = fmin(x1, a.clip.x + a.clip.w)
+        y1 = fmin(y1, a.clip.y + a.clip.h)
+    }
+    if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return }
+    a.robot.seen.push((id, Zone { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }))
+}
+/// The whole drawing in words, with the strokes themselves where their numbers were.
+pub fn App.robot_told(a: App) -> str {
+    let d = a.doc.clone()
+    for l in mut d.layers {
+        l.tex = 0
+        for g in mut l.groups { for k in 0..g.items.len() { for j in 0..l.items.len() { if l.items[j] == g.items[k] {
+            g.items[k] = j
+            break
+        } } } }
+        for k in 0..l.items.len() {
+            let s = a.pool[l.items[k]].sh.clone()
+            // The space a mask gives is worked out again whenever that is needed.
+            if s.tied > 0 { s.area = [] }
+            l.items[k] = mark_of(std.json.encode(s))
+        }
+    }
+    std.json.encode(d)
+}
+fn App.robot_says(mut a: App, s: str) needs { Host } {
+    a.robot.said.push(s.clone())
+    Host.note("robot: $s")
+}
+/// After a picture was made: with nothing to undo this is how the drawing began.
+pub fn App.robot_looks(mut a: App) {
+    if a.undo.len() > 0 || a.drag != .None || a.opening || a.arrive.on || a.lift.on || a.styling || a.home.on { return }
+    a.robot.begin = a.robot_told()
+}
+/// What an event becomes: none when it was for the robot alone.
+pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if e.kind != BY_NUMBER || e.key < ROBOT {
+        if (e.kind < 4 || e.kind == 10 || e.kind == 11) && e.x < -10000.0 { return .Some(Ev { x: a.robot.aim.x + e.x - AIM_X, y: a.robot.aim.y + e.y, ..e }) }
+        return .Some(e)
+    }
+    a.robot.on = true
+    a.frames = 3
+    let n = (e.key - ROBOT).to_u64()
+    match n {
+        0 => {}
+        1 => a.robot_rest()
+        2 => a.robot_back()
+        3 => a.robot_on()
+        4 => a.robot_again()
+        5 => a.start_new()
+        6 => a.robot_state()
+        _ => if n >= 1000 {
+            if a.robot.seen.len() > 0 {
+                let q = a.robot.seen[(n - 1000) % a.robot.seen.len()]
+                a.robot.aim = pt(q.1.x + q.1.w * 0.5, q.1.y + q.1.h * 0.5)
+                a.robot.last = q.0
+                a.robot.pressed = "${a.robot.pressed} ${q.0}"
+                if a.robot.pressed.len() > 300 { a.robot_presses() }
+            }
+        } else { if n >= 10 && n < 10 + OUT_ENDS.len() {
+            a.errand = Errand { v: [(ExportSet { kind: n - 10 }, "${a.data}/robot.${OUT_ENDS[n - 10]}")], stay: true }
+        } }
+    }
+    .None
+}
+fn App.robot_presses(mut a: App) needs { Host } {
+    if a.robot.pressed.is_empty() { return }
+    Host.note("pressed:${a.robot.pressed}")
+    a.robot.pressed = ""
+}
+/// Everything that is open is shut, and the whole page shows with nothing over it.
+fn App.robot_rest(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.robot_presses()
+    if a.help { a.set_help(false) }
+    a.leave_home()
+    a.zen = false
+    a.quick_shut()
+    // The way a hand would do it, until nothing is open.
+    for _ in 0..6u64 { for k in [5u32, 6u32] {
+        let _ = a.heard(Ev { kind: k, key: 27, t: a.now.to_u32() })
+        a.build_ui()
+    } }
+    a.late_step(-1.0)
+    a.pop = .None
+    a.studio = false
+    a.typing = false
+    a.sel.clear()
+    a.nodes.clear()
+    a.within = .None
+    a.tool = .Brush
+    a.sym = 0
+    a.flipped = false
+    a.toast_t = -99999.0
+    a.zen = true
+    a.fit_view()
+    a.view_new = true
+    a.build_ui()
+}
+fn App.robot_back(mut a: App) needs { Host } {
+    a.robot.end = a.robot_told()
+    a.robot.steps = a.undo.len()
+    let n: u64 = 0
+    while a.undo.len() > 0 && n < 2000 {
+        a.do_undo()
+        n += 1
+    }
+    let same = a.robot_told() == a.robot.begin
+    // The oldest steps are given up when there are too many.
+    a.robot_says(if a.undo.len() > 0 { "WRONG: ${a.undo.len()} of ${a.robot.steps} steps can not be undone" } else { if same || a.robot.steps >= MOST_STEPS { "all ${a.robot.steps} steps undone" } else { "WRONG: all ${a.robot.steps} steps undone is not the beginning${robot_apart(a.robot_told(), a.robot.begin)}" } })
+}
+fn App.robot_on(mut a: App) needs { Host } {
+    let n: u64 = 0
+    while a.redo.len() > 0 && n < 2000 {
+        a.do_redo()
+        n += 1
+    }
+    a.robot_says(if a.undo.len() != a.robot.steps { "WRONG: ${a.undo.len()} of ${a.robot.steps} steps came back" } else { if a.robot_told() == a.robot.end { "all done again" } else { "WRONG: all done again is not the end${robot_apart(a.robot_told(), a.robot.end)}" } })
+}
+/// Saved and opened.
+fn App.robot_again(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let was = a.robot_told()
+    let t = a.encode(true)
+    if !a.load_text(t) { return a.robot_says("WRONG: what was saved can not be opened") }
+    a.robot_says(if a.robot_told() == was { "opened again" } else { "WRONG: opened again it is another drawing${robot_apart(a.robot_told(), was)}" })
+}
+/// Work that goes on though nobody does anything.
+fn App.robot_state(mut a: App) needs { Host } {
+    let s = ""
+    for q in [("merge", a.merge.on), ("drag", a.drag != .None), ("down", a.down), ("opening", a.opening), ("water", a.wet_busy), ("export", a.job.on || a.out_go > 0), ("saving", a.saving.on), ("arriving", a.arrive.on), ("pour", a.pour.on), ("late", a.late.on), ("lift", a.lift.on), ("touches", a.touches.len() > 0), ("tiles", a.want.len() > 0), ("keeping", a.hist.keeping || a.arrive.keeping)] { if q.1 { s = "$s ${q.0}" } }
+    a.robot_says(if s.is_empty() { "at rest" } else { "WRONG: still busy with$s" })
+}
+/// Where two texts part, for the log.
+fn robot_apart(a: str, b: str) -> str {
+    let u: [u8] = a
+    let v: [u8] = b
+    let k: u64 = 0
+    while k < u.len() && k < v.len() && u[k] == v[k] { k += 1 }
+    let from = if k > 90 { k - 90 } else { 0 }
+    ", from ${k}: ${robot_part(u, from, k + 60)} | not ${robot_part(v, from, k + 60)}"
+}
+fn robot_part(v: [u8], from: u64, to: u64) -> str {
+    let o: Vec<u8> = []
+    for k in from..to { if k < v.len() { o.push(if v[k] > 31 && v[k] < 127 { v[k] } else { 63 }) } }
+    std.text.from_utf8(o) ?? ""
+}

@@ -1,0 +1,188 @@
+/// A robot that presses whatever is there, draws, types and uses the keys, in the whole app but for the painting: see robot.blood for what has to be right
+/// after that. More of it: change ROBOT_FROM and ROBOT_MANY. native/linux/random_try.py does the same with the real screen.
+namespace drawslop
+
+const ROBOT_FROM: u64 = 1
+const ROBOT_MANY: u64 = 2
+const ROBOT_STEPS: u64 = 90
+
+/// One round of the app: what came in, a picture, and what the other threads would do in the meantime.
+fn robot_round(mut a: App, evs: [Ev]) needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    a.now += 16.0
+    a.wall += 16000000
+    if evs.len() > 0 { a.wet_settle() }
+    for e in evs {
+        a.press = false
+        a.rel = false
+        a.wheel = 0.0
+        let _ = a.event(Ev { t: a.now.to_u32(), ..e })
+        a.erase_on(false)
+        a.lift_rest(false)
+        held_still(mut a)
+        a.build_ui()
+        if a.rel { a.hot = 0 }
+        a.press = false
+        a.rel = false
+        a.wheel = 0.0
+        a.build_ui()
+    }
+    if evs.len() == 0 { a.build_ui() }
+    a.fingers_held()
+    a.pen_round()
+    a.late_step(3.0)
+    a.loader_step(false, 1.0)
+    a.errand_step()
+    a.batch_step()
+    a.merge_step()
+    a.open_sent()
+    a.brush_back()
+    draw(mut a)
+    if a.frames > 0 { a.frames -= 1 }
+    if evs.len() > 0 || a.drag != .None { a.busy_at = a.now }
+    if !a.down && a.now - a.busy_at > 300.0 { a.tidy() }
+    a.arrive_step(3.0)
+    a.unload_step()
+    a.backup_step()
+    while a.arrive.long.len() > 0 {
+        let j = a.arrive.long.remove(0) ?? break
+        a.took(long_job(move j))
+    }
+    while a.arrive.jobs.len() > 0 {
+        let j = a.arrive.jobs.remove(0) ?? break
+        a.took(do_job(move j))
+    }
+}
+fn robot_desk(seed: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = touch_desk()
+    a.data = "${test_room()}/robot-$seed"
+    let _ = try std.sys.Fs.remove_tree(a.data)
+    let _ = try std.sys.Fs.make_dir_all(a.data)
+    a.wall = 1000 * DAY_NS
+    a.robot.on = true
+    if seed % 3 == 0 {
+        a.w = 800.0
+        a.h = 1180.0
+        a.fit_view()
+    }
+    if seed % 5 == 0 { a.h = 560.0 }
+    a.build_ui()
+    a
+}
+/// A chance from 0 to 1; each call another.
+fn lot(mut n: u64) -> f32 {
+    n += 1
+    rand01(n * 7919 + n / 3)
+}
+fn lot_of(mut n: u64, most: u64) -> u64 { (lot(mut n) * (most.to_f32() - 0.01)).to_u64() }
+fn robot_key(k: u64) -> Ev { Ev { kind: BY_NUMBER, key: ROBOT + k.to_u32() } }
+/// From here to there with the mouse, the pen or a finger. `far`: how many places in between.
+fn robot_drag(mut a: App, dev: u32, from: P, to: P, far: u64) needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if dev < 2 { robot_round(mut a, [Ev { kind: 10, dev: dev, id: 7, x: from.x, y: from.y }]) }
+    robot_round(mut a, [Ev { kind: 1, dev: dev, id: 7, x: from.x, y: from.y, p: 0.4 }])
+    for k in 1..=far {
+        let p = from.mix(to, k.to_f32() / far.to_f32())
+        robot_round(mut a, [Ev { kind: 2, dev: dev, id: 7, x: p.x, y: p.y, p: 0.3 + 0.4 * rand01(k) }])
+    }
+    robot_round(mut a, [Ev { kind: 3, dev: dev, id: 7, x: to.x, y: to.y }])
+}
+fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let r = lot(mut n)
+    let dev = lot_of(mut n, 3).to_u32()
+    let p = pt(70.0 + lot(mut n) * (a.w - 140.0), 70.0 + lot(mut n) * (a.h - 140.0))
+    let q = pt(70.0 + lot(mut n) * (a.w - 140.0), 70.0 + lot(mut n) * (a.h - 140.0))
+    if r < 0.5 {
+        // Whatever button there is; now and then held, or dragged.
+        robot_round(mut a, [robot_key(1000 + lot_of(mut n, 100000))])
+        let at = a.robot.aim
+        let id = a.robot.last
+        let how = lot(mut n)
+        let to = if how < 0.8 { at } else { if how < 0.9 { pt(at.x + lot(mut n) * 120.0 - 60.0, at.y) } else { pt(at.x + lot(mut n) * 20.0, at.y + lot(mut n) * 300.0 - 150.0) } }
+        robot_drag(mut a, dev, at, to, if how < 0.8 { 1 } else { 6 })
+        for _ in 0..lot_of(mut n, 20) { robot_round(mut a, []) }
+        return "b$id${if how < 0.8 { "" } else { "~" }}"
+    }
+    if r < 0.66 {
+        robot_drag(mut a, 1, p, q, 4 + lot_of(mut n, 20))
+        return "pen"
+    }
+    if r < 0.74 {
+        robot_drag(mut a, if dev == 1 { 0 } else { dev }, p, q, 3 + lot_of(mut n, 8))
+        return "drag"
+    }
+    if r < 0.78 {
+        // Two fingers that move the page.
+        for k in [1u32, 2] { robot_round(mut a, [Ev { kind: 1, dev: 2, id: k, x: p.x + 90.0 * k.to_f32(), y: p.y, p: 0.5 }]) }
+        for s in 1..8u64 { for k in [1u32, 2] { robot_round(mut a, [Ev { kind: 2, dev: 2, id: k, x: p.x + (90.0 + 9.0 * s.to_f32()) * k.to_f32(), y: p.y + 8.0 * s.to_f32(), p: 0.5 }]) } }
+        for k in [1u32, 2] { robot_round(mut a, [Ev { kind: 3, dev: 2, id: k, x: p.x + 153.0 * k.to_f32(), y: p.y + 56.0 }]) }
+        return "two"
+    }
+    if r < 0.93 {
+        let special: [u32; 12] = [27, 46, 13, 9, 32, 37, 38, 39, 40, 8, 36, 112]
+        let k = if lot(mut n) < 0.3 { special[lot_of(mut n, 12)] } else { 65 + lot_of(mut n, 26).to_u32() }
+        let f: u32 = [0u32, 0, 8, 8, 24, 16][lot_of(mut n, 6)]
+        robot_round(mut a, [Ev { kind: 5, key: k, flags: f }, Ev { kind: 6, key: k, flags: f }])
+        return "k$k+$f"
+    }
+    if r < 0.96 {
+        let c = 33 + lot_of(mut n, 90).to_u32()
+        robot_round(mut a, [Ev { kind: 13, key: c }])
+        return "t$c"
+    }
+    if r < 0.98 {
+        robot_round(mut a, [robot_key(1)])
+        a.zen = false
+        return "rest"
+    }
+    for _ in 0..40u64 { robot_round(mut a, []) }
+    "wait"
+}
+/// Until nothing goes on any more; false when that never comes.
+fn robot_settles(mut a: App) -> bool needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    for k in 0..4000u64 {
+        robot_round(mut a, [])
+        if k > 5 && a.frames == 0 && a.want.len() == 0 && !a.job.on && a.out_go == 0 && !a.arrive.on && !a.merge.on && !a.pour.on && !a.wet_busy && !a.opening && a.errand.v.len() == 0 { return true }
+    }
+    false
+}
+/// What went wrong in this session, empty when nothing did.
+fn robot_session(seed: u64) -> str needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let a = robot_desk(seed)
+    let n = seed * 100000
+    let story = ""
+    for step in 0..ROBOT_STEPS {
+        story = "$story ${robot_goes(mut a, mut n)}"
+        a.quit = false
+        let wrong = unsound(a)
+        if !wrong.is_empty() { return "\nseed $seed step $step: $wrong, after$story" }
+    }
+    let _ = robot_settles(mut a)
+    robot_round(mut a, [robot_key(1)])
+    a.robot.said.clear()
+    if !robot_settles(mut a) { a.robot.said.push("WRONG: it never comes to rest") }
+    for k in [6u64, 2, 3] {
+        robot_round(mut a, [robot_key(k)])
+        let wrong = unsound(a)
+        if !wrong.is_empty() { a.robot.said.push("WRONG: $wrong after $k") }
+    }
+    for k in 10..17u64 {
+        robot_round(mut a, [robot_key(k)])
+        if !robot_settles(mut a) { a.robot.said.push("WRONG: export $k never ends") }
+    }
+    robot_round(mut a, [robot_key(4)])
+    if !robot_settles(mut a) { a.robot.said.push("WRONG: opened again it never comes to rest") }
+    let wrong = unsound(a)
+    if !wrong.is_empty() { a.robot.said.push("WRONG: opened again $wrong") }
+    let bad = ""
+    for s in a.robot.said { if s.starts_with("WRONG") { bad = "$bad\nseed $seed: $s" } }
+    let _ = try std.sys.Fs.remove_tree(a.data)
+    if bad.is_empty() { "" } else { "$bad\n  after$story" }
+}
+fn robot_runs(part: u64) -> str needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let bad = ""
+    for k in 0..ROBOT_MANY { bad = "$bad${robot_session(ROBOT_FROM + k * 4 + part)}" }
+    bad
+}
+test "a robot that presses everything leaves nothing wrong, one" { provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } { assert robot_runs(0) == "" } }
+test "a robot that presses everything leaves nothing wrong, two" { provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } { assert robot_runs(1) == "" } }
+test "a robot that presses everything leaves nothing wrong, three" { provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } { assert robot_runs(2) == "" } }
+test "a robot that presses everything leaves nothing wrong, four" { provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } { assert robot_runs(3) == "" } }

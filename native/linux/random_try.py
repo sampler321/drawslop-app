@@ -127,11 +127,28 @@ def script(seed, steps):
         if R.random() < .5: key(85); tap(755, 26, 500); tap(810, 92, 600); say('x!'); p('wait 300')
         let_go(); key(66)
     if os.environ.get('WORDS'): does.append((words, 25))
+    def any_button(): # whatever there is on the screen just now: pressed, held, or dragged like a slider. See src/robot.blood
+        for _ in range(R.randint(1, 6)):
+            p(f'99 0 0 0 0 0 0 {ROBOT + 1000 + R.randrange(100000)}'); dev = R.choice([0, 1, 2]); c = R.random(); dx, dy = (0, 0) if c < .8 else (R.uniform(-60, 60), 0) if c < .9 else (R.uniform(-9, 9), R.uniform(-150, 150))
+            if dev < 2: p(f'10 {dev} 7 0 {AIM} 0 0')
+            p(f'1 {dev} 7 0 {AIM} 0 .5' + ('\nwait 700' if R.random() < .04 else ''))
+            for i in range(1, 7 if dx or dy else 1): p(f'2 {dev} 7 0 {AIM + dx * i / 6:.1f} {dy * i / 6:.1f} .5')
+            p(f'3 {dev} 7 0 {AIM + dx:.1f} {dy:.1f} 0\nwait {R.choice([30, 150, 400])}')
+    def any_key(): key(R.choice([27, 46, 13, 9, 32, 37, 38, 39, 40, 8]) if R.random() < .3 else R.randint(65, 90), R.choice([0, 0, 8, 8, 24, 16]))
+    def shut(): p(f'99 0 0 0 0 0 0 {ROBOT + 1}\nwait 100'); key(27) # all panels away
+    if os.environ.get('ALL'): does = [(any_button, 60), (any_key, 8), (paint, 12), (erase, 4), (select, 4), (travel, 3), (undo, 3), (shape, 4), (shut, 4), (lambda: drag(at(), at(), R.randint(3, 12), pen=False), 4)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
     return '\n'.join(o) + '\n'
+
+# What src/robot.blood does for a script: event 99 with one of these numbers. A place at AIM is the middle of the button it chose.
+ROBOT, AIM = 3000000000, -20000
+def checks(O):
+    """After a while of pressing everything (ALL=1): at rest, on the screen as painted from nothing, all undone and done again, every export, opened again. Wrong things are in the log as "robot: WRONG"."""
+    c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}\n'; anew = 'away 500\n' if sys.platform == 'darwin' else 'lost\n'
+    return c(1, 6000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + ''.join(c(k, 4000) for k in range(10, 17)) + c(4, 300) + c(1, 7000) + f'snap {O}-again.png\n' + c(6)
 
 def show(picture): # the whole page, with nothing over it
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'
@@ -161,7 +178,7 @@ def fit(script): # every place in a script, for a screen that is so much finer
     o = []
     for l in script.split('\n'):
         w = l.split()
-        if len(w) >= 7 and w[0].isdigit(): w[4], w[5] = f'{float(w[4]) * SCALE:.1f}', f'{float(w[5]) * SCALE:.1f}'; l = ' '.join(w)
+        if len(w) >= 7 and w[0].isdigit() and float(w[4]) > -10000: w[4], w[5] = f'{float(w[4]) * SCALE:.1f}', f'{float(w[5]) * SCALE:.1f}'; l = ' '.join(w)
         o.append(l)
     return '\n'.join(o)
 

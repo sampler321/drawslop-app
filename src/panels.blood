@@ -1407,6 +1407,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.level = 0
     }
     a.tell_end()
+    if a.robot.on { a.robot_looks() }
     a.quick_draw()
     if a.help { a.pad_z = Zone {} }
     if a.home.on { Host.cursor(0) } else { a.pointer() }
