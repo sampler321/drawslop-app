@@ -61,6 +61,7 @@ struct Chip{
  void CopyResource(ID3D11Resource*t,ID3D11Resource*f){c->CopyResource(t,f);marks(t).changed();}
  void UpdateSubresource(ID3D11Resource*r,UINT i,const D3D11_BOX*x,const void*p,UINT a,UINT b){c->UpdateSubresource(r,i,x,p,a,b);if(Pic*q=known(r))q->changed();}
  void GenerateMips(ID3D11ShaderResourceView*v){c->GenerateMips(v);}void Flush(){c->Flush();}void ClearState(){rt[0]=rt[1]=0;ds=0;put_={};forget();for(auto*&q:seen)SAFE(q);psNow=0;c->ClearState();}
+ bool together=false;void between(){} // Direct3D sees by itself what has to wait for what
  void Begin(ID3D11Asynchronous*a){c->Begin(a);}void End(ID3D11Asynchronous*a){c->End(a);}HRESULT GetData(ID3D11Asynchronous*a,void*p,UINT n,UINT f){return c->GetData(a,p,n,f);}
  HRESULT Map(ID3D11Resource*r,UINT i,D3D11_MAP m,UINT f,D3D11_MAPPED_SUBRESOURCE*o){return c->Map(r,i,m,f,o);}void Unmap(ID3D11Resource*r,UINT i){c->Unmap(r,i);}
  static uint64_t colour(const float*z){uint32_t k[4];memcpy(k,z,16);return 1+(((uint64_t)(k[0]*31u^k[1])*2654435761u^(uint64_t)(k[2]*17u+k[3]))&0xffffffffffull)%((1ull<<40)-1);}
