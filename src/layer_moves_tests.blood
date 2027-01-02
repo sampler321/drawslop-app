@@ -18,9 +18,9 @@ test "holding the eye shows one layer, holding it again shows all" {
     provide { Host, std.sys.Host } {
         let a = two_layers()
         a.solo(1)
-        assert !a.doc.layers[0].visible && a.doc.layers[1].visible
+        assert !a.sees(a.doc.layers[0]) && a.sees(a.doc.layers[1]) && a.doc.layers[0].visible
         a.solo(1)
-        assert a.doc.layers[0].visible && a.doc.layers[1].visible
+        assert a.sees(a.doc.layers[0]) && a.sees(a.doc.layers[1])
     }
 }
 test "the circle erases with the brush in hand and gives it back" {

@@ -150,7 +150,7 @@ fn App.batch_end(mut a: App) needs { Host } {
     // A tablet and a Mac take all of them, the others show the folder they are in.
     let path = ""
     for p in b.made { if path.is_empty() { path = p.clone() } else { if b.share || system_of(a.data) == ON_MAC { path = "$path\n$p" } } }
-    if b.share && n > 0 && !b.halt { let _ = Host.share(path) }
+    if b.share && n > 0 && !b.halt && !a.robot.files { let _ = Host.share(path) }
     a.job = SvgJob { done: if n == 0 { "Nothing was exported" } else { "${so_many(n)} exported" }, more: more.trim().clone(), path: path }
     a.frames = 3
 }
