@@ -206,7 +206,6 @@ pub struct App {
     looks: Vec<str> = [], rows: Vec<u64> = [], rows_for: str = "", tree: Vec<Twig> = [], tree_for: str = "", part_open: str = "", tree_show: bool = false, fling: u64 = 99, bars: Vec<Bar> = [], bar_on: u64 = 99, bar_at: f32 = 0.0, reach: Zone = Zone {}, fling_v: f32 = 0.0, fling_t: f32 = 0.0, fling_y: f32 = 0.0
     // Room on the screen, see room.blood: panels over panels, the scrolling part of a tall one, and how high the bars at the bottom reach
     title_bar: TitleBar = TitleBar {}, compose: Compose = Compose {}, lids: Vec<Lid> = [], lids_new: Vec<Lid> = [], level: u64 = 0, inner: Zone = Zone {}, nested: bool = false, pop_was: Pop = .None, bar_tall: f32 = 0.0, bar_new: f32 = 0.0, keep_view: KeptView = KeptView {}
-    sole: Sole = Sole {}, rub: RubAt = RubAt {}
     nav: bool = false, nav_new: bool = true, nav_look: u64 = 0, nav_w: f32 = 0.0, nav_t: f32 = -9999.0, nav_grab: P = P {}, busy: bool = false, drag_layer: u64 = 999
 }
 
@@ -743,19 +742,14 @@ pub fn App.do_undo(mut a: App) {
         return
     }
     a.gone.on = false
-    if a.undo.len() == 0 { return }
-    // What is taken back is not said any longer.
-    a.toast_t = -99999.0
-    a.go_steps(a.undo.len() - 1)
+    if a.undo.len() > 0 { a.go_steps(a.undo.len() - 1) }
 }
 pub fn App.do_redo(mut a: App) {
     // While a path is being drawn, redo puts its points back.
     if a.pen_can() { return a.pen_forth() }
     if a.pen_live { return }
     if a.lift.on { return }
-    if a.redo.len() == 0 { return }
-    a.toast_t = -99999.0
-    a.go_steps(a.undo.len() + 1)
+    if a.redo.len() > 0 { a.go_steps(a.undo.len() + 1) }
 }
 /// The layer a shape is on. A copy of a layer shares its shapes until they change: then the layer in use counts.
 pub fn App.layer_of(a: App, id: u64) -> Option<u64> {
@@ -793,7 +787,7 @@ pub fn App.add_made(mut a: App, move s: Shape, move m: Mesh) -> u64 needs { Host
     i
 }
 pub fn App.can_draw(mut a: App) -> bool {
-    if a.doc.layers[a.cur].locked || !a.sees(a.doc.layers[a.cur]) {
+    if a.doc.layers[a.cur].locked || !a.doc.layers[a.cur].visible || a.doc.layers[a.cur].ghost {
         a.say("This layer is locked or hidden")
         return false
     }
@@ -873,12 +867,12 @@ pub fn App.sel_box(a: App) -> (P, P) {
 /// Whether something selected lies on a layer that is locked or hidden, and says so: it was selected before that, or all of it was asked for.
 pub fn App.sel_shut(mut a: App) -> bool {
     let shut = false
-    for l in a.doc.layers { shut = shut || l.locked || !a.sees(l) }
+    for l in a.doc.layers { shut = shut || l.locked || !l.visible || l.ghost }
     if !shut { return false }
     let at = a.homes()
     for i in a.sel { if at[i] > 0 {
         let l = at[i].to_u64() - 1
-        if a.doc.layers[l].locked || !a.sees(a.doc.layers[l]) {
+        if a.doc.layers[l].locked || !a.doc.layers[l].visible || a.doc.layers[l].ghost {
             a.say("${a.doc.layers[l].name} is locked or hidden")
             return true
         }
@@ -944,8 +938,6 @@ pub fn App.new_layer(mut a: App, name: str) {
     a.touch()
 }
 pub fn App.reset(mut a: App) {
-    a.sole = Sole {}
-    a.rub = RubAt {}
     a.pinch = PinchBack {}
     a.quick = Quick {}
     a.flipped = false

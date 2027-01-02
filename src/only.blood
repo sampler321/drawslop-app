@@ -20,7 +20,7 @@ pub fn App.in_reach(a: App) -> Vec<u64> {
     let picked: Vec<bool> = Vec.filled(a.pool.len(), false)
     for i in a.sel { picked[i] = true }
     for l in 0..a.doc.layers.len() {
-        if !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
         for i in a.free_items(l) { if picked[i] { v.push(i) } }
     }
     v
@@ -260,4 +260,22 @@ pub fn App.only_marks(mut a: App) {
         z.map(m)
         outline_of(mut a, z, 1.6 * a.dpi, c)
     } }
+}
+/// The words at the bottom, with a cross to erase on the whole layer again.
+pub fn App.only_bar(mut a: App) {
+    if a.tool != .Eraser || !a.picky() || a.drag != .None && a.drag != .Ui { return }
+    let d = a.dpi
+    let t = a.theme()
+    let s = a.fitted(1, a.only_words(), 320.0 * d)
+    let w = a.text_w(1, s) + 66.0 * d
+    let h = 46.0 * d
+    let x = a.bar_x(w)
+    let y = a.h - h - 18.0 * d
+    a.panel(x, y, w, h)
+    a.bar_top(y)
+    a.text(1, x + 18.0 * d, y + h * 0.5, s, t.ink)
+    if a.icon_btn(9108, I_CLOSE, x + w - 26.0 * d, y + h * 0.5, 40.0 * d, false, true) {
+        a.let_go()
+        a.say("Erases on the whole layer again")
+    }
 }
