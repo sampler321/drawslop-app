@@ -46,7 +46,7 @@ static void joined(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*
    Box b=paintOf(s,u,f.m);if(b.empty())continue;keep(s,t,1e12f);id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);[e setScissorRect:rect(b)];[e setFragmentTexture:s.ly[u] atIndex:0];quad(e,pOver);[e endEncoding];s.mip[t].in(b);z.over=join(z.over,b);break;}}}
 /// A layer that is gone, merged or deleted: its picture waits among the last ones, for undo.
 static void shelve(Set&s,int t){LState&z=s.ls[t];size_t most=pastMost();if(&s!=&M||!most||!z.ok||z.soft||!z.over.empty()||!z.over2.empty()||z.made!=lostN+1||z.it.size()!=z.n||!z.n||!s.ly[t])return;uint64_t k=pastKey(z.it,z.m,s);for(auto&p:past)if(p.key==k)return;
- while(past.size()>=most)past.erase(std::min_element(past.begin(),past.end(),[](const Past&a,const Past&b){return a.used<b.used;}));past.push_back({s.ly[t],k,z.it,z.n,++pastNo});}
+ while(past.size()>=most)past.erase(std::min_element(past.begin(),past.end(),[](const Past&a,const Past&b){return a.used<b.used;}));past.push_back({s.ly[t],k,z.it,z.n,++pastNo,z.moved});}
 /// The layer needn't be painted: the part that was put down is all that is on it, and only its edges are still missing.
 static bool comes(const DsLayer&l,const DsDraw*d,size_t a,size_t k){for(auto&q:splits)if(q.of==(int)(l.tex%MAXL)&&q.rest<0&&q.took>=0&&H.w){const LState&z=H.ls[q.right];if(z.ok&&!z.soft&&z.bare&&z.it.size()==k-a&&k>a&&item(d,a).id==z.it[0].id)return true;}return false;}
 static bool settledIn(const Set&s,int t,const float*m,size_t n){const LState&z=s.ls[t];return z.ok&&z.soft!=2&&!s.dirt[t]&&z.n==n&&z.over.empty()&&!z.bare&&!memcmp(z.m,m,24);}

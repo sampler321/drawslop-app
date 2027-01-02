@@ -20,6 +20,7 @@ pub fn App.mirror_view(mut a: App) {
     a.hold = Hold {}
     a.pick_ok = false
     a.loose = true
+    a.rested_zoom = 0.0
     a.view_new = true
     a.nav_new = true
     a.frames = 3

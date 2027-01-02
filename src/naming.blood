@@ -255,9 +255,13 @@ pub fn App.naming_window(mut a: App) needs { Host, std.sys.Fs } {
     let end = xs[xs.len() - 1]
     let off = clampf(xs[a.naming.caret] - room, 0.0, fmax(end - room, 0.0))
     a.clip_to(tx - 2.0 * d, fy, room + 4.0 * d, fh)
+    if a.typing && a.naming.all {
+        a.compose.at = pt(tx, fy + 11.0 * d)
+        a.compose.tall = fh - 22.0 * d
+    }
     if a.naming.all && end > 0.0 { a.box(tx - off - 1.0 * d, fy + 10.0 * d, end + 2.0 * d, fh - 20.0 * d, 3.0 * d, t.on.fade(0.4)) }
     a.text(0, tx - off, fy + fh * 0.5, spelled(a.naming.v), t.ink)
-    if a.typing && !a.naming.all { a.box(tx - off + xs[a.naming.caret], fy + 11.0 * d, 1.5 * d, fh - 22.0 * d, 0.0, t.on) }
+    if a.typing && !a.naming.all { a.caret(tx - off + xs[a.naming.caret], fy + 11.0 * d, fh - 22.0 * d) }
     a.clip_off()
     let by = fy + fh + 14.0 * d
     let bw = (iw - 8.0 * d) * 0.5

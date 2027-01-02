@@ -154,9 +154,13 @@ pub fn App.type_box(mut a: App, id: u64, k: u64, x: f32, y: f32, w: f32, s: str)
     let q = s.clone()
     while a.text_w(1, q) > w - 26.0 * d && q.len() > 1 { q = without_first(q) }
     let tw = a.text_w(1, q)
+    if on && a.form.anew {
+        a.compose.at = pt(x + 12.0 * d, y + 12.0 * d)
+        a.compose.tall = h - 24.0 * d
+    }
     if on && a.form.anew && !q.is_empty() { a.box(x + 9.0 * d, y + 11.0 * d, tw + 6.0 * d, h - 22.0 * d, 4.0 * d, t.on.fade(0.35)) }
     a.text(1, x + 12.0 * d, y + h * 0.5, q, t.ink)
-    if on && !a.form.anew { a.box(x + 13.0 * d + tw, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
+    if on && !a.form.anew { a.caret(x + 13.0 * d + tw, y + 12.0 * d, h - 24.0 * d) }
     if a.tap(id, x, y, w, h) {
         a.write_here()
         a.form.go_to(k)

@@ -4,7 +4,7 @@
 #pragma once
 /// A finished picture of the page in view m. key: what is on it; due: the smaller copies are out of date.
 struct Still{ID3D11Texture2D*t=0;ID3D11RenderTargetView*r=0;ID3D11ShaderResourceView*v=0;UINT w=0,h=0;float m[6]={};uint64_t key=0;bool ok=false,due=false;void drop(){SAFE(r);SAFE(v);SAFE(t);ok=false;}
- bool room(){if(t&&(w!=tw||h!=th))drop();ok=false;if(!t){const bool s=scant;resolved(t,v);scant=s;if(t)D->CreateRenderTargetView(t,0,&r);w=tw;h=th;}if(!t||!r||!v){drop();return false;}return true;}};static Still near_,far_;
+ bool room(){if(t&&(w!=tw||h!=th))drop();ok=false;if(!t){const bool s=scant;resolved(t,v,true);scant=s;if(t)D->CreateRenderTargetView(t,0,&r);w=tw;h=th;}if(!t||!r||!v){drop();return false;}return true;}};static Still near_,far_;
 static struct{bool on=false,good=false;uint64_t key=0,ui=0;uint32_t at=0,from=0;}glide; // on: the page shows a still; key, good: what the last picture of scene() has on it, and whether all of it was sharp; at: when the view last moved; ui: the interface that is on the screen
 static void glideGone(){near_.drop();far_.drop();glide.on=false;glide.key=0;}
 static const uint32_t REST_MS=60,WAIT_MS=300; // how long the view has to lie still before anything is painted, and how long the page may wait to be sharp all at once
@@ -23,7 +23,7 @@ static void glideShow(const DsFrame*f,ID3D11RenderTargetView*to){ID3D11ShaderRes
  if(psr){C->PSSetShader(psr,0,0);around(page,[&]{C->Draw(3,0);});}
  C->PSSetShaderResources(0,4,nul);if(to!=msR)C->OMSetRenderTargets(0,0,0);}
 /// Someone wants to look at the page as it is shown now: a colour is picked from it.
-static bool glideLook(){if(!glide.on||!acR[accI])return false;glideShow(&lf,acR[accI]);ex.stackK=0;return true;}
+static bool glideLook(){if(!glide.on||!acR[accI])return false;glideShow(&lf,acR[accI]);ex.stackK=0;pageGone();return true;}
 /// Before the view moves away from the picture of the last frame.
 static bool glideTake(const DsLayer*l,size_t nl){if(near_.ok&&near_.key==glide.key&&(!far_.ok||far_.key!=glide.key||zoomOf(near_.m)<=zoomOf(far_.m)||zoomOf(far_.m)>=zoomOf(lf.m)))std::swap(near_,far_);
  if(!near_.room())return false;Still&s=near_;

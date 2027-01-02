@@ -75,6 +75,7 @@ pub extern service Host {
     fn lights() -> f32 = "ds_lights"
     fn bar(tall: f32, taken: [f32]) = "ds_bar"
     fn typing(on: u32) = "ds_typing"
+    fn caret(x: f32, y: f32, tall: f32) = "ds_caret"
     fn menu(row: u32, key: u32, flags: u32) = "ds_menu"
     fn key_name(key: u32, mut out: [u8]) -> i64 = "ds_key_name"
     fn title(t: [u8]) = "ds_title"

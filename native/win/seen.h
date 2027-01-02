@@ -35,7 +35,7 @@ static void putAside(const DsDraw*d,size_t a,size_t c,int t,const float*m){const
 /// Is all of the screen in view `now` in the picture of view `was`?
 static bool insideOf(const float*was,const float*now){float w[8];warp(was,now,w);for(int i=0;i<4;i++){float x=i&1?(float)tw:0,y=i&2?(float)th:0,u=w[0]*x+w[1]*y+w[2],v=w[4]*x+w[5]*y+w[6];if(u<-.5f||v<-.5f||u>tw+.5f||v>th+.5f)return false;}return true;}
 /// Looks whether the picture put aside of layer t is of use now; its draws are [a,c). True when it became the picture of the layer, with all there is on it now: when it is of just this view, or the sharper one.
-static bool seenBefore(const DsFrame*f,const DsDraw*d,size_t a,size_t c,int t,bool dirty,float&left,bool&changed){Wide&w=wide_[t];if(!w.t)return false;LState&z=ls[t];const size_t n=c-a;const bool was=w.show;w.show=w.full=false;if(w.w!=tw||w.h!=th){w.drop();return false;}
+static bool seenBefore(const DsFrame*f,const DsDraw*d,size_t a,size_t c,int t,bool dirty,float&left,Changed&changed){Wide&w=wide_[t];if(!w.t)return false;LState&z=ls[t];const size_t n=c-a;const bool was=w.show;w.show=w.full=false;if(w.w!=tw||w.h!=th){w.drop();return false;}
  if(w.ok&&(n<w.n||((dirty||!z.ok)&&wideKey(d,a,w.n)!=w.key)))w.ok=false;
  const bool other=memcmp(z.m,f->m,24)!=0,exact=other&&!memcmp(w.m,f->m,24);
  if(!w.ok||!other){changed|=was;return false;}

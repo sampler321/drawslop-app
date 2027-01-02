@@ -1,0 +1,43 @@
+/// Letters that are still being put together are seen, and are in no text before they are finished.
+namespace drawslop
+
+test "unfinished letters stay out of the text, and the finished ones come in once" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.pop = .Words
+        a.typing = true
+        a.text_.field = true
+        let say = [(17u32, 0u32), (17, 0x304b), (17, 0), (17, 0x304b), (17, 0x3093)]
+        for q in say { let _ = a.event(Ev { kind: q.0, key: q.1, flags: if q.1 == 0x3093 { 1 } else { 0 } }) }
+        assert a.compose.v == [0x304b, 0x3093] && a.compose.part == [false, true] && a.text_.v.len() == 0
+        a.build_ui()
+        assert a.compose.v.len() == 2 && a.compose.tall > 0.0
+        let _ = a.event(Ev { kind: 17 })
+        let _ = a.event(Ev { kind: 13, key: 0x6f22 })
+        assert a.compose.v.len() == 0 && a.text_.v == [0x6f22]
+        // A letter with an accent takes the place of the plain one.
+        let _ = a.event(Ev { kind: 13, key: 8 })
+        let _ = a.event(Ev { kind: 13, key: 0xe9 })
+        assert a.text_.v == [0xe9]
+        // An emoji is one letter, and is there like any other the font may lack.
+        let _ = a.event(Ev { kind: 13, key: 0x1f600 })
+        assert a.text_.v == [0xe9, 0x1f600]
+    }
+}
+test "nothing is put together while nobody types, and it goes when the typing ends" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let _ = a.event(Ev { kind: 17, key: 0x304b })
+        assert a.compose.v.len() == 0
+        a.name_it(1, 0)
+        a.typing = true
+        for c in 0..300u32 { let _ = a.event(Ev { kind: 17, key: 0xac00 + c }) }
+        assert a.compose.v.len() == 200
+        a.build_ui()
+        a.build_ui()
+        assert a.compose.v.len() == 200 && a.compose.at.x > 0.0
+        a.typing = false
+        a.build_ui()
+        assert a.compose.v.len() == 0
+    }
+}

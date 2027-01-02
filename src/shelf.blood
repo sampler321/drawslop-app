@@ -443,12 +443,12 @@ fn field_of(mut a: App, x: f32, y: f32, w: f32, h: f32) {
     let room = w - 90.0 * d
     if a.query.is_empty() {
         a.text(0, tx, y + h * 0.5, if a.text_w(0, "Search ${a.presets.len()} brushes") > room { "Search" } else { "Search ${a.presets.len()} brushes" }, t.dim)
-        if typing { a.box(tx - 1.0 * d, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
+        if typing { a.caret(tx - 1.0 * d, y + 12.0 * d, h - 24.0 * d) }
     } else {
         let s = a.query.clone()
         while a.text_w(0, s) > room && s.len() > 1 { s = without_first(s) }
         a.text(0, tx, y + h * 0.5, s, t.ink)
-        if typing { a.box(tx + a.text_w(0, s) + 1.0 * d, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
+        if typing { a.caret(tx + a.text_w(0, s) + 1.0 * d, y + 12.0 * d, h - 24.0 * d) }
     }
     if a.tap(105, x, y, w, h) { a.write_here() }
     a.reads(105, "Search")

@@ -9,3 +9,5 @@ for f in *.ll; do
     mv "$f.new" "$f"
 done
 rm names.txt
+# Three functions that ask about a file have another name on Intel: the old one stands for a layout from before 2007, and size, kind and date of every file came out wrong. So no font was found there.
+for f in *.ll; do perl -pi -e 's/\@(fstat|lstat|fstatat)(?![\w.\$-])/\@"$1\$INODE64"/g' "$f"; done

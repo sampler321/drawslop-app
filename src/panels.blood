@@ -1468,10 +1468,12 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.tell_end()
     if a.robot.on { a.robot_looks() }
     a.quick_draw()
+    a.compose_draw()
     if a.help { a.pad_z = Zone {} }
     if a.home.on { Host.cursor(0) } else { a.pointer() }
     a.end_ui()
     Host.bar(a.title_bar.tall, a.title_bar.taken)
+    if a.typing { Host.caret(a.compose.at.x, a.compose.at.y, a.compose.tall) }
     // A handle of a gradient is dragged on the page, not in a panel: that is one step as well, however many pictures it takes.
     if !a.down && a.drag != .Grad {
         a.styling = false
