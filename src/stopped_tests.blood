@@ -1,0 +1,56 @@
+/// The app is stopped right after a drawing was put among the others, before the autosave knew of it.
+namespace drawslop
+
+test "a drawing that was just put aside when the app stopped comes back as itself, and one that differs gets a place of its own" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        for other in [false, true] {
+            let a = back_desk("stopped-$other")
+            daub(mut a, 20.0)
+            let _ = a.set_aside()
+            let name = a.kept_as.clone()
+            daub(mut a, 60.0)
+            a.autosave()
+            let before = drawn_text("${a.data}/autosave.slop") ?? ""
+            // The same strokes as the autosave, or one of them moved meanwhile.
+            if other {
+                let i = a.doc.layers[0].items[1]
+                a.pool[i].sh.map(Mat.shift(30.0, 0.0))
+                a.changed = true
+            }
+            let _ = a.set_aside()
+            // It was stopped before the autosave was written once more.
+            assert keep_file("${a.data}/autosave.slop", before)
+            back_date("${a.data}/autosave.slop", IN_JAN)
+            let b = App { data: a.data.clone() }
+            assert b.load_text(drawn_text("${a.data}/autosave.slop") ?? "")
+            assert b.doc.layers[0].items.len() == 2
+            assert (b.kept_as == name) == !other
+            // Either way nothing is written over.
+            let was = drawn_text(a.file_of(name, false)) ?? ""
+            let _ = b.set_aside()
+            assert b.names_in(false).len() == (if other { 2 } else { 1 })
+            if other { assert (drawn_text(a.file_of(name, false)) ?? "") == was }
+        }
+    }
+}
+test "a new drawing that got its name just before the app stopped does not come back twice" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("stopped-new")
+        daub(mut a, 20.0)
+        daub(mut a, 60.0)
+        a.autosave()
+        let before = drawn_text("${a.data}/autosave.slop") ?? ""
+        let _ = a.set_aside()
+        let name = a.kept_as.clone()
+        assert keep_file("${a.data}/autosave.slop", before)
+        back_date("${a.data}/autosave.slop", IN_JAN)
+        let b = App { data: a.data.clone() }
+        assert b.load_text(before) && b.kept_as == name
+        daub(mut b, 90.0)
+        let _ = b.set_aside()
+        assert b.names_in(false).len() == 1
+        // Another drawing that is newer is not taken for it.
+        let c = App { data: a.data.clone() }
+        assert c.load_text(before) && c.kept_as.is_empty()
+    }
+}

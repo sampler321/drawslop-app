@@ -118,7 +118,32 @@ pub fn App.back_here(mut a: App, h: Here) needs { std.sys.Fs } {
     // The layer that was drawn on.
     if h.layer >= 0 && h.layer < a.doc.layers.len().to_i64() { a.cur = h.layer.to_u64() }
     // A drawing on the shelf that is newer than the autosave was written just before the app stopped: this one gets a place of its own then.
-    if h.changed && !h.name.is_empty() && written(a.file_of(h.name, false)) > written("${a.data}/autosave.slop") { a.kept_as = "" }
+    // Unless both hold the very same: then it was only stopped before the autosave knew, and a second one of it would be in the way.
+    if !h.changed || a.data.is_empty() { return }
+    let auto = "${a.data}/autosave.slop"
+    let at = written(auto)
+    if !h.name.is_empty() {
+        let file = a.file_of(h.name, false)
+        if written(file) > at && !same_paint(file, auto) { a.kept_as = "" }
+        return
+    }
+    // A new drawing has no name in the autosave yet.
+    for n in a.names_in(false) { if written(a.file_of(n, false)) > at && same_paint(a.file_of(n, false), auto) {
+        a.kept_as = n.clone()
+        return
+    } }
+}
+/// Whether two files hold the same drawing, stroke for stroke. What comes after the strokes only says where pictures are and where it belongs.
+fn same_paint(x: str, y: str) -> bool needs { std.sys.Fs } {
+    let .Some(p) = drawn_text(x) else { return false }
+    let .Some(q) = drawn_text(y) else { return false }
+    let v = paint_part(p)
+    !v.is_empty() && v == paint_part(q)
+}
+fn paint_part(t: str) -> str {
+    let .Some(p) = (try t.split_once(",\"doc\":")).ok() else { return "" }
+    let .Some(q) = (try p.after.split_once(",\"tips\":")).ok() else { return "" }
+    q.before.clone()
 }
 
 // ---- Keeping

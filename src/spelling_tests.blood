@@ -1,0 +1,20 @@
+/// A brush is found in either spelling, whichever its name has.
+namespace drawslop
+
+test "watercolor finds what watercolour finds, and gray what grey finds" {
+    let a = App {}
+    a.presets = presets()
+    a.presets.push(Preset { name: "My Gray Watercolor", group: 5 })
+    a.presets.push(Preset { name: "Grey Colour Mix", group: 5 })
+    for q in [("watercolor", "watercolour"), ("Live Watercolor", "live watercolour"), ("watercolo", "watercolo"), ("gray", "grey"), ("color", "colour")] {
+        a.query = q.0.clone()
+        a.list_brushes()
+        let one = a.rows.clone()
+        a.query = q.1.clone()
+        a.list_brushes()
+        assert one.len() > 0 && one == a.rows
+    }
+    a.query = "gray"
+    a.list_brushes()
+    assert a.rows.len() >= 2
+}

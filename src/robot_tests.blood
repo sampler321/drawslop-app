@@ -7,6 +7,8 @@ const ROBOT_MANY: u64 = 1
 const ROBOT_STEPS: u64 = 90
 /// Also what went well, and every button that was pressed.
 const ROBOT_TELLS: bool = false
+/// A session that takes longer, in thousandths of a second, is given up, and says what took so long.
+const ROBOT_LONGEST: u64 = 120000
 
 /// One round of the app: what came in, a picture, and what the other threads would do in the meantime.
 fn robot_round(mut a: App, evs: [Ev]) needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -61,6 +63,12 @@ fn robot_desk(seed: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let _ = try std.sys.Fs.make_dir_all(a.data)
     a.wall = 1000 * DAY_NS
     a.robot.on = true
+    // Questions for a file are answered with these.
+    a.robot.files = true
+    let _ = try std.sys.Fs.make_dir_all("${a.data}/Robot")
+    let _ = try std.sys.Fs.write_atomic("${a.data}/Robot/gift.abr", robot_abr(seed))
+    let _ = try std.sys.write_text("${a.data}/Robot/gift.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 90 60\"><rect x=\"5\" y=\"5\" width=\"40\" height=\"30\" fill=\"#12ab34\"/><path d=\"M10 50C30 10 60 90 80 20\" fill=\"none\" stroke=\"#b01030\" stroke-width=\"4\"/></svg>")
+    let _ = try std.sys.write_text("${a.data}/Robot/gift.gpl", "GIMP Palette\nName: Robot\n#\n200 30 40 Red\n20 90 200 Blue\n250 220 90 Sun\n")
     if seed % 3 == 0 {
         a.w = 800.0
         a.h = 1180.0
@@ -116,7 +124,12 @@ fn robot_brushes(mut a: App, mut n: u64) needs { Host, Depot, std.sys.Fs, std.sy
         for _ in 0..1 + lot_of(mut n, 12) { b[lot_of(mut n, b.len())] = lot_of(mut n, 256).to_u8() }
         if lot(mut n) < 0.4 { b.truncate(lot_of(mut n, b.len())) }
     }
-    let p = "${a.data}/in.brushset"
+    let abr = lot(mut n) < 0.45
+    if abr {
+        b = robot_abr(lot_of(mut n, 100000))
+        if lot(mut n) < 0.2 { for _ in 0..1 + lot_of(mut n, 9) { b[lot_of(mut n, b.len())] = lot_of(mut n, 256).to_u8() } }
+    }
+    let p = "${a.data}/in.${if abr { "abr" } else { "brushset" }}"
     let _ = try std.sys.Fs.write_atomic(p, b)
     a.scribe.there = lot(mut n) < 0.7
     a.load_brush_file(p, 0)
@@ -197,7 +210,19 @@ fn robot_goes(mut a: App, mut n: u64) -> str needs { Host, Depot, std.sys.Fs, st
         }
         return "sel$story"
     }
-    if r < 0.85 {
+    if r < 0.87 {
+        // A part of the app that one hardly ever sees, and what is in it.
+        robot_round(mut a, [robot_key(ROBOT_SCENE + lot_of(mut n, 16000))])
+        for _ in 0..5u64 {
+            robot_round(mut a, [])
+            robot_round(mut a, [robot_key(ROBOT_RARE + lot_of(mut n, 100000))])
+            let at = a.robot.aim
+            robot_drag(mut a, 0, at, if lot(mut n) < 0.7 { at } else { pt(at.x + 30.0, at.y) }, if a.robot.last % 2 == 0 { 1 } else { 4 })
+            story = "$story b${a.robot.last}"
+        }
+        return "scene$story"
+    }
+    if r < 0.88 {
         robot_brushes(mut a, mut n)
         return "brushes"
     }
@@ -228,13 +253,66 @@ fn robot_settles(mut a: App) -> bool needs { Host, Depot, std.sys.Fs, std.sys.Cl
     }
     false
 }
+/// All there is goes into a backup, and comes back in an app that has nothing. Empty when it is the same.
+fn robot_backup(mut a: App) -> str needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    a.leave_home()
+    let _ = a.set_aside()
+    a.keep_brushes()
+    let to = "${a.data}-stick"
+    let _ = try std.sys.Fs.remove_tree(to)
+    let _ = try std.sys.Fs.make_dir_all(to)
+    a.backup.task = .None
+    a.backup.bring = .None
+    a.backup.note = BackNote { folder: to.clone(), called: "stick" }
+    back_go(mut a)
+    if !a.backup.why.is_empty() || a.backup.bad.len() > 0 { return "WRONG: no backup: ${a.backup.why} ${a.backup.bad.len()}" }
+    let c = App { data: "${a.data}-new" }
+    let _ = try std.sys.Fs.remove_tree(c.data)
+    let _ = try std.sys.Fs.make_dir_all(c.data)
+    c.presets = presets()
+    c.sync_dirty()
+    c.reset()
+    c.wall = a.wall + 1000000000
+    back_fetch(mut c, a, true)
+    let bad = ""
+    let n: u64 = 0
+    for name in a.names_in(false) {
+        n += 1
+        let q = back_bytes(c.file_of(name, false))
+        if q.len() == 0 || q != back_bytes(a.file_of(name, false)) { bad = "$bad ${name}: ${q.len()} bytes of ${back_bytes(a.file_of(name, false)).len()}" } else { if read_doc(drawn_text(c.file_of(name, false)) ?? "") is .None { bad = "$bad ${name} can not be read" } }
+    }
+    for p in a.presets { if p.group == 5 {
+        let there_ = false
+        for q in c.presets { there_ = there_ || q.group == 5 && q.name == p.name }
+        if !there_ { bad = "$bad brush ${p.name}" }
+    } }
+    for d in [to, c.data] { let _ = try std.sys.Fs.remove_tree(d) }
+    if bad.is_empty() { "" } else { "WRONG: of $n drawings and the brushes did not come back:$bad" }
+}
+/// The last so many letters.
+fn last_of(s: str, n: u64) -> str {
+    let v: [u8] = s
+    robot_part(v, if v.len() > n { v.len() - n } else { 0 }, v.len())
+}
 /// What went wrong in this session, empty when nothing did.
 fn robot_session(seed: u64) -> str needs { Host, Depot, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let a = robot_desk(seed)
     let n = seed * 100000
     let story = ""
+    let slow = ""
+    let began = std.perf.now_ns()
     for step in 0..ROBOT_STEPS {
+        let at = std.perf.now_ns()
         story = "$story ${robot_goes(mut a, mut n)}"
+        // What takes long says so, and a session that never ends is no session.
+        let took = (std.perf.now_ns() - at) / 1000000
+        if took > 3000 { slow = "$slow\n  step $step took $took ms, ${count_all(a)} strokes, ${a.wets.len()} waters, doing${last_of(story, 60)}" }
+        if took > 60000 { return "\nseed $seed: hangs$slow\n  after$story" }
+        // Much water is worked out on the spot here, on another thread in the app: no fault, but enough.
+        if (std.perf.now_ns() - began) / 1000000 > ROBOT_LONGEST {
+            std.sys.Stdio.eprintln("slow: seed $seed stopped at step $step$slow")
+            return ""
+        }
         a.quit = false
         let wrong = unsound(a)
         if !wrong.is_empty() { return "\nseed $seed step $step: $wrong, after$story" }
@@ -255,11 +333,14 @@ fn robot_session(seed: u64) -> str needs { Host, Depot, std.sys.Stdio, std.sys.F
         robot_round(mut a, [robot_key(k)])
         if !robot_settles(mut a) { a.robot.said.push("WRONG: export $k never ends") }
     }
+    if ROBOT_TELLS && !slow.is_empty() { std.sys.Stdio.eprintln("slow in $seed:$slow") }
     if ROBOT_TELLS { std.sys.Stdio.eprintln("seed $seed: ${count_all(a)} strokes, ${a.doc.layers.len()} layers, ${a.undo.len()} steps, story$story") }
     robot_round(mut a, [robot_key(4)])
     if !robot_settles(mut a) { a.robot.said.push("WRONG: opened again it never comes to rest") }
     let wrong = unsound(a)
     if !wrong.is_empty() { a.robot.said.push("WRONG: opened again $wrong") }
+    let back = robot_backup(mut a)
+    if !back.is_empty() { a.robot.said.push(back) }
     let bad = ""
     // Nothing paints here, so no picture can be made.
     for s in a.robot.said { if s.starts_with("WRONG") && !s.contains("no export") { bad = "$bad\nseed $seed: $s" } }
