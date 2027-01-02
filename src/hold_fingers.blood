@@ -31,7 +31,7 @@ fn App.hold_means(a: App) -> u64 {
         }
         if (if at > 0 { (to - at).to_f32() } else { hi - lo }) > PAIR_MS { return 0 }
         // Nothing left to take back: no more looking either.
-        if n == 2 && a.undo.len() == 0 && !a.pen_live || n == 3 && a.redo.len() == 0 { return 0 }
+        if n == 2 && a.undo.len() == 0 && !a.pen_live || n == 3 && !a.can_redo() { return 0 }
         return 2
     }
     if !a.gst.pick || a.own_dev != 2 || a.own_id != a.touches[0].id || a.lent { return 0 }
@@ -86,6 +86,7 @@ pub fn App.hold_back(mut a: App) {
     if h.done == 0 { return }
     if h.pen_live {
         a.pen = h.pen.clone()
+        a.pen_gone = PenGone {}
         a.pen_live = true
         a.pen_on = h.pen_on
     } else { for _ in 0..h.done { if h.redo { a.do_undo() } else { a.do_redo() } } }

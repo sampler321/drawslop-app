@@ -24,7 +24,7 @@ static bool lineRuns(Set&s,const Con&c,const DsFrame&f,const DsDraw*d,size_t k,s
    if(!on){on=true;[e setDepthStencilState:rib?dRib:dOff];[e setStencilReferenceValue:rib?ref:0];[e setRenderPipelineState:material(rows(),x.row)];soak(e,x.row);}
    size_t at=0;id<MTLBuffer>vb=lend(v.data(),v.size(),at);[e setVertexBuffer:vb offset:at*sizeof(DsVtx)atIndex:0];[e setScissorRect:rect(bit)];[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:v.size()];}}
  [e endEncoding];
- float wk[16]={1};wk[3]=memcmp(z.m,f.m,24)?s.mip[t]?2:1:0;warp(z.m,f.m,wk+4);bool zap=clears(d[b-1]);e=onto(s.live,!whole,far);
+ float wk[16]={1};wk[3]=memcmp(z.m,f.m,24)?s.mip[t]?2:1:0;warp(z.m,f.m,wk+4);bool zap=clears(d,b-1,b);e=onto(s.live,!whole,far);
  for(const Box&q:bits){[e setScissorRect:rect(q)];if(over){[e setFragmentBytes:wk length:64 atIndex:2];[e setFragmentTexture:s.ly[t]atIndex:0];quad(e,pWarp[0]);}else quad(e,pZero);[e setFragmentTexture:s.tmp atIndex:0];if(how){const float w[16]={1,(float)how};[e setFragmentBytes:w length:64 atIndex:2];quad(e,pMixed);}else quad(e,zap?pZap:d[b-1].more&1?pAtop:pOver);}
  [e endEncoding];return true;}
 #include "turns.h"

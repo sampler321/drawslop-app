@@ -1,0 +1,25 @@
+/// Redo while a path is drawn with the Pen: the points that undo took come back one by one, before any older step of the drawing does.
+namespace drawslop
+
+/// What the path was before each point that was taken back, the last one on top, and how many steps the drawing had then.
+pub struct PenGone { v: Vec<(Path, Option<u64>)> = [], at: u64 = 0 }
+
+/// Remembers the path as it is now: a point of it is about to go.
+pub fn App.pen_keep(mut a: App) {
+    let at = a.undo.len() + a.marks
+    if a.pen_gone.at != at { a.pen_gone = PenGone { at: at } }
+    a.pen_gone.v.push((a.pen.clone(), a.pen_on))
+}
+/// Whether redo has a point to put back. Once all points are gone and the drawing went further back as well, its own steps come first.
+pub fn App.pen_can(a: App) -> bool { a.tool == .Pen && a.pen_gone.v.len() > 0 && a.pen_gone.at == a.undo.len() + a.marks }
+/// Puts back what undo took last.
+pub fn App.pen_forth(mut a: App) {
+    if (try a.pen_gone.v.pop()).ok() is .Some(q) {
+        a.pen = q.0.clone()
+        a.pen_on = q.1
+        a.pen_live = true
+        a.frames = 3
+    }
+}
+/// Whether there is anything to redo. Under a path that is being drawn the drawing stays as it is.
+pub fn App.can_redo(a: App) -> bool { a.pen_can() || !a.pen_live && a.redo.len() > 0 }

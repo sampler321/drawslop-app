@@ -99,6 +99,11 @@ fn Grounds.of(mut g: Grounds, a: App, ids: Vec<u64>) -> Vec<Vec<P>> {
     g.v.push(a.paint_rings(ids))
     g.v[g.v.len() - 1].clone()
 }
+/// Whether this paint mixes with what lies under it on its layer: in a way of its own, as light does, or with a rim that burns. Erasers and smudges do something else to it.
+fn App.mixes_ground(a: App, i: u64) -> bool {
+    let s: view Shape = a.pool[i].sh
+    !erases(s) && !smears(s) && (s.mode() > 0 || s.stroke && s.brush.mode == MODE_DAB && (s.brush.dab.stroke_blend() > 0 || s.brush.minds_under()))
+}
 /// Whether something in here has to do with paint that lies under it.
 fn App.minds_ground(a: App, ids: [u64]) -> bool {
     for i in ids { if a.pool[i].sh.atop || a.pool[i].sh.mode() > 0 || erases(a.pool[i].sh) || smears(a.pool[i].sh) || is_wet(a.pool[i].sh) || a.pool[i].sh.stroke && a.pool[i].sh.brush.mode == MODE_DAB && (a.pool[i].sh.brush.dab.tool > 0 || a.pool[i].sh.brush.dab.stroke_blend() > 0 || a.pool[i].sh.brush.minds_under()) { return true } }

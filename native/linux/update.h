@@ -42,6 +42,18 @@ static bool updGet(const std::string &url, const std::string &file, std::string 
   return updRun({"curl", "-fsSL", "--connect-timeout", "15", "-A", "Drawslop", "-o", to, url}, text) || updRun({"wget", "-q", "-T", "15", "-U", "Drawslop", "-O", to, url}, text);
 }
 static std::string updSum(const std::string &file) { std::string s; return updRun({"sha256sum", file}, &s) && s.size() > 64 ? s.substr(s[0] == '\\' ? 1 : 0, 64) : ""; }
+/// Starts `me` as soon as this one is gone.
+static bool linuxStartAgain(const std::string &me) {
+  // Not before that: two at once would hand their files to each other. Z: it has ended, and nobody took note of it.
+  char mine[32]; snprintf(mine, sizeof mine, "%d", (int)getpid());
+  const pid_t id = fork();
+  if (!id) {
+    setsid(); for (int f = 3; f < 256; f++) close(f);
+    if (fork()) _exit(0);
+    execl("/bin/sh", "sh", "-c", "while kill -0 \"$1\" 2>/dev/null && ! grep -q \"^State:.Z\" /proc/$1/status 2>/dev/null; do sleep 0.2; done; exec \"$2\"", "sh", mine, me.c_str(), (char *)nullptr); _exit(127);
+  }
+  waitpid(id, nullptr, 0); return id > 0;
+}
 static bool updStart(const std::string &file) {
   const std::string image = updImage(), me = image.empty() ? updSelf() : image;
   if (!image.empty()) {
@@ -53,16 +65,17 @@ static bool updStart(const std::string &file) {
     if (!updRun({"tar", "-xzf", file, "-C", at}, &none) || !updRun({"sh", at + "/drawslop/install.sh"}, &none)) return false;
   }
   remove(file.c_str());
-  // It starts again as soon as this one is gone: two at once would hand their files to each other.
-  char mine[32]; snprintf(mine, sizeof mine, "%d", (int)getpid());
-  const pid_t id = fork();
-  if (!id) {
-    setsid(); for (int f = 3; f < 256; f++) close(f);
-    if (fork()) _exit(0);
-    execl("/bin/sh", "sh", "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"", "sh", mine, me.c_str(), (char *)nullptr); _exit(127);
-  }
-  waitpid(id, nullptr, 0); return id > 0;
+  return linuxStartAgain(me);
 }
 static void updPage(const std::string &u) { linuxSpawnDetached({"xdg-open", u}); }
 static void updClose() { closing = true; push(9, 0, 0, 0, 0, 0, 0); }
 #include "../update.h"
+/// The graphics went away, and the app is closing, which saves: it comes back with the drawing open, as on Windows and Android. A driver that goes away again and again gets a moment, and four times in a row is no use.
+static void lostAgain() {
+  const char *e = getenv("DS_LOST");
+  const int n = nowms() < 20000 ? (e ? atoi(e) : 0) + 1 : 1;
+  if (n > 3) { logf("four times in a row: not started again"); return; }
+  setenv("DS_LOST", std::to_string(n).c_str(), 1);
+  const std::string image = updImage();
+  if (!linuxStartAgain(image.empty() ? updSelf() : image)) logf("could not be started again");
+}

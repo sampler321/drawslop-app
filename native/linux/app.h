@@ -55,11 +55,14 @@ static int64_t told(const DsEv* o, int64_t k) {
  return k;
 }
 
+static void lostAgain(); // see update.h
 static void lost(const char* why) {
  if (glGone) return;
  glGone = true;
+ const bool ends = closing; // closed by hand already: then it stays closed
  closing = true;
- logf("graphics lost (%s); closing", why);
+ logf("graphics lost (%s), %s", why, ends ? "closing already" : "starting again");
+ if (!ends && (!script || getenv("DS_LOST"))) lostAgain();
  for (DsEv e : downs) { e.kind = 11; e.flags |= 256; e.t = nowms(); post(e); }
  push(9, 0, 0, 0, 0, 0, 0);
  if (script) { fclose(script); script = 0; }
@@ -114,6 +117,7 @@ static bool openWindow() {
   if (!script) script = fopen((home + "/" + f).c_str(), "r");
   if (!script) logf("DS_SCRIPT could not be opened: %s", f);
  }
+ if (const char* l = getenv("DS_LOST")) if (const int n = atoi(l); n > 1) usleep((useconds_t)(n - 1) * 2000000); // started again by one that lost its graphics
  if (!script && !firstOne()) _exit(0);
  if (!script || getenv("DS_CRASH")) boxStart(home); // a test leaves no notes, unless it is about them
  if (const char* z = getenv("DS_SIZE")) {
@@ -255,6 +259,7 @@ static bool openWindow() {
 static void noGraphics() {
  logf("no graphics");
  boxOff();
+ if (const char* l = getenv("DS_LOST")) if (atoi(l) > 0) lostAgain(); // gone just now: a driver that starts anew can take a moment
  if (!headless) dslx_wl_close();
  _exit(1);
 }
@@ -369,7 +374,7 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
   }
   if (sscanf(b, "%u %u %u %u %f %f %f %u %f %f %f",
    &e.kind, &e.dev, &e.id, &e.flags, &e.x, &e.y, &e.p, &e.key, &e.tx, &e.ty, &e.tw) >= 7) {
-   e.t = (uint32_t)clock_;
+   e.t = (uint32_t)clock_ - 6 + 2 * (uint32_t)std::min<int64_t>(got, 3); // four in one go came one after the other: with one time all but the first were passed over, and the line had kinks
    o[got++] = e;
    if (clock_ < jam && (size_t)got < room) { if (e.kind == 2) clock_ += 4; continue; }
    if (e.kind == 2 && got < 4 && (size_t)got < room) continue;
@@ -417,7 +422,21 @@ static void drainWayland() {
  }
 }
 
+/// Told to end from outside, as when somebody logs off: once, it is like closing the window.
+static bool toldToEnd() {
+ static bool said;
+ if (!boxTold || said) return false;
+ said = true;
+ logf("told to end: saving and closing");
+ if (closing) return false;
+ closing = true;
+ push(9, 0, 0, 0, 0, 0, 0);
+ return true;
+}
+
 API int64_t ds_pump(DsEv* o, size_t n, uint32_t wait) {
+ if (script && toldToEnd()) { o[0] = Q.back(); Q.clear(); return 1; }
+ toldToEnd();
  if (script) {
   warm();
   int64_t g = 0;
@@ -449,6 +468,7 @@ API int64_t ds_pump(DsEv* o, size_t n, uint32_t wait) {
 
 API int64_t ds_peek(DsEv* o, size_t n) {
  if (script || headless) return 0;
+ toldToEnd();
  dslx_wl_pump(0);
  syncResize();
  drainWayland();

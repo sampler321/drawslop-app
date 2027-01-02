@@ -110,7 +110,7 @@ fn App.look_at_hand(mut a: App) needs { Host } {
         for i in a.doc.layers[l].items { if has[i] {
             n += 1
             // In the hand it would look as if it covered: then the strokes themselves are moved.
-            if a.pool[i].sh.sheet_mode() > 0 { sheets = true }
+            if a.pool[i].sh.sheet_mode() > 0 || a.mixes_ground(i) { sheets = true }
             if own.len() > 0 && own[i] > 0 { continue }
             if a.pool[i].sh.wipe { wipe += 1 } else { if a.pool[i].sh.atop { atop += 1 } }
             if smears(a.pool[i].sh) || (erases(a.pool[i].sh) && !a.pool[i].sh.wipe) { bare += 1 }

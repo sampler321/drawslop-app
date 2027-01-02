@@ -72,3 +72,118 @@ test "two fingers that slide over a panel undo nothing, a tap with two there doe
         }
     }
 }
+test "a locked canvas stays under the mouse, the wheel, held keys and keys for the view, and only Fit, 100% and the navigator move it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.still = true
+        let (pan, zoom) = (a.pan, a.zoom)
+        for f in [2u32, 4] {
+            let _ = a.event(Ev { kind: 1, flags: f, x: 400.0, y: 400.0, p: 0.5 })
+            let _ = a.event(Ev { kind: 2, flags: f, x: 500.0, y: 450.0, p: 0.5 })
+            let _ = a.event(Ev { kind: 3, x: 500.0, y: 450.0 })
+        }
+        for f in [0u32, 8, 16] { let _ = a.event(Ev { kind: 4, flags: f, x: 400.0, y: 400.0, p: 2.0 }) }
+        for dev in 0..3u32 {
+            a.now += 3000.0
+            key_at(mut a, 5, 32)
+            short_line(mut a, dev, 400.0)
+            drag_at(mut a, 3, dev, 500.0, 400.0)
+            key_at(mut a, 6, 32)
+        }
+        for i in [63u64, 64, 66, 67, 68, 69] { a.act(i, false) }
+        assert a.pan.dist(pan) == 0.0 && a.zoom == zoom && a.rot == 0.0
+        assert a.drag == .None && a.doc.layers[0].items.len() == 0 && a.toast.contains("locked")
+        // On purpose it goes.
+        a.act(65, false)
+        assert near_key(a.zoom, a.dpi)
+        a.act(15, false)
+        assert near_key(a.zoom, zoom)
+        // A list still scrolls.
+        a.pop = .Canvas
+        a.build_ui()
+        let _ = a.event(Ev { kind: 4, x: a.w - 200.0, y: 200.0, p: 1.0 })
+        assert a.wheel > 0.0
+    }
+}
+test "turning stops at quarter turns with fingers, a held key and the wheel, and goes on past them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for flip in [false, true] {
+            let a = touch_desk()
+            a.flipped = flip
+            a.turn_snap = 90
+            let q = 1.5707963f32
+            a.rot_free = 0.0
+            a.turn_by(pt(500.0, 400.0), 0.1)
+            assert a.rot == 0.0
+            a.turn_by(pt(500.0, 400.0), 0.4)
+            assert near_key(a.rot, 0.5)
+            a.turn_by(pt(500.0, 400.0), q - 0.6)
+            assert near_key(a.rot, q)
+            a.turn_by(pt(500.0, 400.0), 0.4)
+            assert near_key(a.rot, q + 0.3)
+            a.turn_view(pt(500.0, 400.0), 0.0 - a.rot)
+            for _ in 0..6u64 { let _ = a.event(Ev { kind: 4, flags: 16, x: 500.0, y: 400.0, p: 1.0 }) }
+            assert near_key(a.rot, q)
+        }
+    }
+}
+test "Snap to grid holds a shape to the grid on a turned and mirrored page, and a brush stays free" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for flip in [false, true] { for kind in [G_SQUARE, G_ISO] {
+            let a = touch_desk()
+            a.doc.guide = Guide { kind: kind, step: 50.0 }
+            a.snap = true
+            a.flipped = flip
+            a.turn_view(pt(600.0, 400.0), 0.4)
+            a.pan = a.pan.add(pt(600.0, 400.0).sub(a.screen(a.doc.middle())))
+            a.tool = .Shape
+            let _ = a.event(Ev { kind: 1, x: 451.0, y: 333.0, p: 0.5 })
+            for k in 1..9u64 { let _ = a.event(Ev { kind: 2, x: 451.0 + k.to_f32() * 31.0, y: 333.0 + k.to_f32() * 17.0, p: 0.5 }) }
+            let u = a.from
+            let v = a.last
+            assert a.doc.guide.near(u).dist(u) < 0.05 && a.doc.guide.near(v).dist(v) < 0.05 && u.dist(v) > 40.0
+            let _ = a.event(Ev { kind: 3, x: 699.0, y: 469.0 })
+            assert a.doc.layers[0].items.len() == 1
+        } }
+    }
+}
+test "the photo is moved where the hand goes, in a turned mirror too, is no work on the drawing, and moving it ends with its panel" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.doc.photo = Photo { file: "p.png", how: 2, w: 800.0, h: 600.0 }
+        a.photo_in = "p.png"
+        a.photo_ok = true
+        a.fit_photo()
+        assert pt(a.doc.photo.x, a.doc.photo.y).dist(a.doc.middle()) < 0.01
+        a.flipped = true
+        a.fit_view()
+        a.turn_view(pt(500.0, 400.0), 0.5)
+        let svg = a.svg_flat(ExportSet {})
+        a.pop = .Photo
+        a.build_ui()
+        a.photo_move = true
+        a.build_ui()
+        let was = a.screen(pt(a.doc.photo.x, a.doc.photo.y))
+        for q in [(1u32, 300.0f32), (2, 360.0), (2, 420.0)] {
+            a.press = q.0 == 1
+            let _ = a.event(Ev { kind: q.0, x: q.1, y: 500.0, p: 0.5 })
+            a.build_ui()
+            a.press = false
+        }
+        assert a.screen(pt(a.doc.photo.x, a.doc.photo.y)).dist(was.add(pt(120.0, 0.0))) < 0.5
+        let _ = a.event(Ev { kind: 3, x: 420.0, y: 500.0 })
+        a.build_ui()
+        assert a.undo.len() == 0 && a.doc.layers[0].items.len() == 0
+        // Neither the photo nor guides are in what goes out, and both are in the file.
+        a.doc.guide = Guide { kind: G_TWO, a: pt(1.0, 2.0), b: pt(3.0, 4.0), many: 12.0, follow: true, set: true }
+        a.sym = 3
+        assert a.svg_flat(ExportSet {}) == svg
+        let _ = a.add(flat_box(10.0, 10.0, 50.0, 50.0))
+        let b = touch_desk()
+        assert b.load_text(a.encode(true))
+        assert b.doc.guide.kind == G_TWO && b.doc.guide.follow && b.doc.guide.many == 12.0 && b.doc.photo.file == "p.png" && b.doc.photo.how == 2 && std.f32.abs(b.doc.photo.x - a.doc.photo.x) < 0.1 && std.f32.abs(b.doc.photo.k - a.doc.photo.k) < 0.001
+        a.pop = .None
+        a.build_ui()
+        assert !a.photo_move
+    }
+}

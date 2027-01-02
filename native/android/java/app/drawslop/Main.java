@@ -246,7 +246,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             if (k == 0) { if (!sign) return super.onKeyDown(c, e); stands(); letter(e); return true; }
             Main.this.key(5, k, mods(e.getMetaState()) | (e.getRepeatCount() > 0 ? 64 : 0));
             if (!typing || k >= 16 && k <= 18) return true;
-            if (k != 8) stands(); else if (accent == 0 && !mid.isEmpty()) mid = mid.substring(0, mid.length() - 1);
+            if (k != 8) stands(); else if (accent == 0) mid = Typed.less(mid, 1);
             if (k == 8 && accent != 0) accent = 0; else if (k == 8 || k == 13) { accent = 0; Main.this.key(13, k, 0); } else if (sign) letter(e);
             return true;
         }
@@ -254,16 +254,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         @Override public boolean onKeyPreIme(int c, KeyEvent e) { if (c == KeyEvent.KEYCODE_BACK && typing) { if (e.getAction() == KeyEvent.ACTION_UP) { typing(0); Main.this.key(13, 27, 0); } return true; } return super.onKeyPreIme(c, e); }
         /** The keyboard starts on a new word; what it wrote stays. */
         void stands() { if (!mid.isEmpty()) { mid = ""; getSystemService(InputMethodManager.class).restartInput(this); } }
-        /** Puts this in the place of the word being typed. Letters that no field takes are left out, so that as many are taken back as were written. */
+        /** Puts this in the place of the word being typed, see Typed.java. */
         void write(CharSequence s) {
-            StringBuilder b = new StringBuilder();
-            for (int i = 0; i < s.length(); i++) {
-                char c = s.charAt(i); if (c == '\u2018' || c == '\u2019') c = '\''; else if (c == '\u201c' || c == '\u201d') c = '"'; else if (c == '\u2013' || c == '\u2014') c = '-';
-                if (c == '\n' || c >= 32 && c < 127 || c >= 192 && c < 384) b.append(c);
-            }
-            String to = b.toString(); int same = 0; while (same < mid.length() && same < to.length() && mid.charAt(same) == to.charAt(same)) same++;
-            for (int i = same; i < mid.length(); i++) Main.this.key(13, 8, 0);
-            for (int i = same; i < to.length(); i++) Main.this.key(13, to.charAt(i) == '\n' ? 13 : to.charAt(i), 0);
+            String to = Typed.clean(s); Typed.change(mid, to, c -> Main.this.key(13, c, 0));
             mid = to;
         }
         // Keyboards have a key of their own to put them away, which is not the back key. A look a little later: from one field to the next it goes and comes back.
@@ -285,7 +278,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                 @Override public boolean commitText(CharSequence s, int p) { write(s); mid = ""; return true; }
                 @Override public boolean setComposingText(CharSequence s, int p) { write(s); return true; }
                 @Override public boolean finishComposingText() { mid = ""; return super.finishComposingText(); }
-                @Override public boolean deleteSurroundingText(int a, int b) { for (int i = 0; i < a; i++) Main.this.key(13, 8, 0); mid = mid.substring(0, Math.max(0, mid.length() - Math.max(0, a))); return true; }
+                @Override public boolean deleteSurroundingText(int a, int b) { for (int i = 0; i < a; i++) Main.this.key(13, 8, 0); mid = Typed.less(mid, a); return true; }
                 @Override public boolean deleteSurroundingTextInCodePoints(int a, int b) { return deleteSurroundingText(a, b); }
                 @Override public boolean performEditorAction(int a) { stands(); Main.this.key(13, 13, 0); return true; }
             };

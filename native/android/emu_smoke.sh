@@ -12,6 +12,7 @@ timeout 200 adb wait-for-device || { tail -20 "$O/emulator.log"; exit 1; }
 for i in $(seq 1 100); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
 adb root > /dev/null; sleep 4; adb wait-for-device; adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell setprop debug.angle.feature_overrides_enabled exposeES32ForTesting:exposeNonConformantExtensionsAndVersions
+[ "${PART:-}" != hands ] || { "$(dirname "$0")/hands_try.sh" "$W/a.apk" "$O"; R=$?; adb emu kill > /dev/null 2>&1; exit $R; } # the same tablet, other things to try
 [ -z "${3:-}" ] || { "$(dirname "$0")/update_try.sh" "$W/a.apk" "$3" "$O" "$W/k"; R=$?; adb logcat -d > "$O/log.txt"; adb emu kill > /dev/null 2>&1; exit $R; }
 timeout 120 adb install "$W/a.apk" || exit 1; adb logcat -c
 bad=0; say() { echo "$1"; [ "$2" = ok ] || bad=1; }
@@ -38,7 +39,7 @@ adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumed
 # Names in other scripts, with Android's own fonts: 9-letters.png is to be looked at.
 D=$(adb shell find /data/data/app.drawslop /data/user/0/app.drawslop /storage/emulated/0/Android/data/app.drawslop -name autosave.slop 2>/dev/null | head -1 | tr -d '\r'); D=${D%/*}; adb shell am force-stop app.drawslop; adb shell mkdir -p "$D/Brushes"
 i=0; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do i=$((i+1)); echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$W/s$i"; adb push "$W/s$i" "/data/local/tmp/s$i" > /dev/null; adb shell "cp /data/local/tmp/s$i '$D/Brushes/$n.slopbrush'"; done
-adb shell "chown -R \$(stat -c %u:%g '$D') '$D/Brushes'; chmod -R 770 '$D/Brushes'; restorecon -R '$D/Brushes'"; open; sleep 16; adb shell input tap 725 62; sleep 4; snap 9-letters; [ -n "$(pid)" ] && say "it runs with names in other scripts" ok || say "names in other scripts end it" no
+adb shell "chown -R \$(stat -c %u:%g '$D') '$D/Brushes'; chmod -R 770 '$D/Brushes'; restorecon -R '$D/Brushes'"; open; sleep 16; adb shell input tap 672 62; sleep 4; snap 9-letters; cmp -s "$O/5-again.png" "$O/9-letters.png" && say "the list of brushes did not open" no; [ -n "$(pid)" ] && say "it runs with names in other scripts" ok || say "names in other scripts end it" no
 # Ctrl Shift C puts the page on the clipboard as a picture; opened anew the app takes that for what another app copied, and Ctrl V makes it the photo to draw from.
 adb shell input keycombination 113 59 31; sleep 6; adb shell am force-stop app.drawslop; sleep 2; open; sleep 16; adb shell input keycombination 113 50; sleep 6; snap 10-pasted
 adb shell "ls '$D/Photos'" 2>/dev/null | grep -q . && say "copy as a picture, and paste it" ok || say "the picture was not pasted" no

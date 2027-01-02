@@ -365,7 +365,7 @@ priv fn LiveRun.ribbon_on(mut k: LiveRun, mut m: Mesh, q: Lined, b: Brush, id: u
     let fine = b.at > 0.0
     let n = k.r.len()
     if n == 1 {
-        cap(mut m, R { d: pt(1.0, 0.0), ..k.r[0] }, pt(1.0, 0.0), 0.0, id, true, 1.0, fine)
+        cap(mut m, R { d: pt(1.0, 0.0), ..k.r[0] }, pt(1.0, 0.0), 0.0, id, true, 1.0, fine, b.look.prints())
         m.segs.push(Seg { kind: K_RIBBON })
         if q.dot || q.fixed == 0 { k.r.clear() }
         return
@@ -373,15 +373,15 @@ priv fn LiveRun.ribbon_on(mut k: LiveRun, mut m: Mesh, q: Lined, b: Brush, id: u
     let flat = b.round < 0.6
     // Pieces between two finished points stay. The first of those also has the round end the line begins with.
     if q.fixed > 1 {
-        if k.sure[0] == 0 && !flat { cap(mut m, k.r[0], k.r[0].d.mul(-1.0), q.ends, id, false, -1.0, fine) }
+        if k.sure[0] == 0 && !flat { cap(mut m, k.r[0], k.r[0].d.mul(-1.0), q.ends, id, false, -1.0, fine, b.look.prints()) }
         for j in 0..q.fixed - 1 { ribbon_piece(mut m, k.r[j], k.r[j + 1], q.ends, b, id) }
         ribbon_ends(mut m.v, b, 0)
         grow_box(mut k.lo[0], mut k.hi[0], m.v, k.sure[0] == 0, false)
     }
     let keep = m.v.len()
     if !flat {
-        if k.sure[0] + keep == 0 { cap(mut m, k.r[0], k.r[0].d.mul(-1.0), q.ends, id, false, -1.0, fine) }
-        cap(mut m, k.r[n - 1], k.r[n - 1].d, q.ends, id, false, 1.0, fine)
+        if k.sure[0] + keep == 0 { cap(mut m, k.r[0], k.r[0].d.mul(-1.0), q.ends, id, false, -1.0, fine, b.look.prints()) }
+        cap(mut m, k.r[n - 1], k.r[n - 1].d, q.ends, id, false, 1.0, fine, b.look.prints())
     }
     for j in (if q.fixed > 1 { q.fixed - 1 } else { 0 })..n - 1 { ribbon_piece(mut m, k.r[j], k.r[j + 1], q.ends, b, id) }
     ribbon_ends(mut m.v, b, keep)

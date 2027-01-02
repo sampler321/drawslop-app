@@ -143,7 +143,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){LRESULT done;if(ha
   if(again&&k==VK_ESCAPE)return 0; // what goes on while a key is held, and what happens once, the app knows
   push(d?5:6,0,0,again?64:0,0,0,0);Q.back().key=k;if(k==VK_F4&&m==WM_SYSKEYDOWN)break;return 0;}
  case WM_SYSCHAR:return 0;
- case WM_CHAR:if(w<32&&w!=10&&(mods()&8))return 0;/* Ctrl+H, Ctrl+M and Ctrl+[ are no Backspace, Return and Escape */push(13,0,0,0,0,0,0);Q.back().key=(uint32_t)w;return 0;
+ case WM_CHAR:if(w<32&&w!=10&&(mods()&8))return 0;/* Ctrl+H, Ctrl+M and Ctrl+[ are no Backspace, Return and Escape */{/* an emoji comes in two halves, and neither of them alone is a letter */static uint32_t half;uint32_t c=(uint32_t)w;if(c>=0xD800&&c<0xDC00){half=c;return 0;}if(c>=0xDC00&&c<0xE000){if(!half)return 0;c=0x10000+((half-0xD800)<<10)+(c-0xDC00);}half=0;push(13,0,0,0,0,0,0);Q.back().key=c;}return 0;
  case WM_SIZE:if(w!=SIZE_MINIMIZED){cw=std::max<UINT>(LOWORD(l),64);ch=std::max<UINT>(HIWORD(l),64);sized=true;push(8,0,0,0,(float)cw,(float)ch,0);}return 0;
  case WM_DPICHANGED:{void rescale(float);rescale(HIWORD(w)/96.f);RECT*r=(RECT*)l;SetWindowPos(h,0,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER);return 0;}
  case WM_GETMINMAXINFO:{const UINT q=GetDpiForWindow(h);const LONG z=(LONG)(600*(q?q/96.f:dpi));POINT&t=((MINMAXINFO*)l)->ptMinTrackSize;t={z,z};MONITORINFO mi={sizeof mi};if(GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi))t={std::min(z,mi.rcWork.right-mi.rcWork.left),std::min(z,mi.rcWork.bottom-mi.rcWork.top)};return 0;} // never more than the screen has: 600 points are 1200 dots at 200 %
@@ -401,7 +401,8 @@ static bool screenBox(const float*m,float x0,float y0,float x1,float y1,D3D11_RE
  float e=2;if(old_<0){float z=sqrtf(fabsf(m[0]*m[4]-m[1]*m[3]));if(z>1)e+=2.6f*z;}
  r={(LONG)std::max(0.f,a-e),(LONG)std::max(0.f,b-e),(LONG)std::min((float)tw,c+e),(LONG)std::min((float)th,d+e)};return r.right>r.left&&r.bottom>r.top;}
 /// How far around a stroke its wet edge and its relief look for paint, in dots (padOf() in native/ios/host_ios.mm).
-static int padOf(uint32_t row){if(shp[row+1].c1[3]<-.5f)return 0;const DsShape&b=shp[row+2];float r=std::max(b.c1[3]*zoomNow,1.f);return(int)std::min(8192.f,b.c0[0]+b.c0[1]>0?r*3+4:b.c0[3]>0?r*.2f+4:0);}
+/// A hard edge is as soft as the paint changes from one dot to the next, so it looks one dot past the stroke. What another stroke had left there drew a thin line beside it, as long as that one was.
+static int padOf(uint32_t row){const DsShape&x=shp[row+4];const int least=x.angle>1.5f&&x.amount>0?2:0;if(shp[row+1].c1[3]<-.5f)return least;const DsShape&b=shp[row+2];float r=std::max(b.c1[3]*zoomNow,1.f);return(int)std::min(8192.f,b.c0[0]+b.c0[1]>0?r*3+4:b.c0[3]>0?r*.2f+4:least);}
 /// The dabs that matter of the stroke that is painted, first and how many, when not all do: see fewDabs() in win/near.h.
 static const Runs*fewOf=0,*fewOf2=0;
 static LONG inkX,inkY; // where the paint of a stroke lies, seen from its place on the page

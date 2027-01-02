@@ -1,0 +1,67 @@
+/// An SVG as text, the way other programs write it: in letters of two bytes too, and with the short names Illustrator gives to styles at the top of a file,
+/// which stand for what they are short for.
+namespace drawslop
+
+pub fn read_svg(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(raw) = (try std.sys.Fs.read(path)).ok() else { return .None }
+    svg_text(raw)
+}
+/// `.None` when it is no text at all.
+pub fn svg_text(raw: Vec<u8>) -> Option<str> {
+    let n = raw.len()
+    let low = n > 3 && (raw[0] == 255 && raw[1] == 254 || raw[0] == '<' && raw[1] == 0)
+    let high = n > 3 && (raw[0] == 254 && raw[1] == 255 || raw[0] == 0 && raw[1] == '<')
+    if !low && !high {
+        if raw.contains(0) { return .None }
+        // A name in letters of an old Windows is no reason to refuse the drawing.
+        return .Some(names_told(std.text.from_utf8_lossy(raw)))
+    }
+    let v = raw.clone()
+    if low { for i in 0..n / 2 {
+        v[i * 2] = raw[i * 2 + 1]
+        v[i * 2 + 1] = raw[i * 2]
+    } }
+    // Every line end would be left out with the other signs that are no letters.
+    for i in 0..n / 2 { if v[i * 2] == 0 && v[i * 2 + 1] < 32 { v[i * 2 + 1] = 32 } }
+    .Some(names_told(wide_text(v, 0, n / 2)))
+}
+/// Puts what the names at the top stand for in their places. Once: a name within what a name stands for stays, so a file can not grow without end.
+fn names_told(s: str) -> str {
+    let by: Map<str, str> = Map.new()
+    let i: u64 = 0
+    while true {
+        let at = s.find_from("<!ENTITY", i) ?? break
+        let gt = s.find_from(">", at) ?? break
+        i = at + 8
+        // What it stands for is in quotes, and may have anything in it.
+        let q = i
+        while q < gt && s.byte(q) != '"' && s.byte(q) != '\'' { q += 1 }
+        if q >= gt { continue }
+        let e = q + 1
+        while e < s.len() && s.byte(e) != s.byte(q) { e += 1 }
+        if e >= s.len() { break }
+        by.insert(s[i..q].trim().clone(), s[q + 1..e].clone())
+        i = e
+    }
+    if i == 0 { return s.clone() }
+    let o = std.bytes.Bytes.new()
+    let most = s.len() * 2 + 20000000
+    i = 0
+    while i < s.len() {
+        let at = s.find_from("&", i) ?? s.len()
+        o.push_str(s[i..at])
+        i = at
+        if at >= s.len() { break }
+        let e = at + 1
+        while e < s.len() && e < at + 80 && s.byte(e) != ';' && s.byte(e) > 32 { e += 1 }
+        let told = if e < s.len() && s.byte(e) == ';' && o.len() < most { by.lookup(s[at + 1..e]) } else { Option<str>.None }
+        if told is .Some(v) {
+            o.push_str(v)
+            i = e + 1
+        } else {
+            o.push_str("&")
+            i = at + 1
+        }
+    }
+    o.to_str() ?? s.clone()
+}

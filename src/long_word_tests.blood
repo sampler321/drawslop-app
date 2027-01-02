@@ -1,0 +1,29 @@
+namespace drawslop
+
+/// How far what is drawn reaches to the left and to the right.
+priv fn drawn_span(a: App) -> (f32, f32) {
+    let (lo, hi) = (0.0f32, 0.0f32)
+    for v in a.ui {
+        lo = fmin(lo, v.x)
+        hi = fmax(hi, v.x)
+    }
+    (lo, hi)
+}
+test "a message with a very long name in it stays on the screen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let name = ""
+        for _ in 0..60u64 { name = "${name}lang" }
+        for w in [744.0f32, 834.0, 1194.0] { for s in ["Saved as $name.slop", "$name.slop could not be read", "Saved"] {
+            let a = touch_desk()
+            a.w = w
+            a.h = 1000.0
+            a.toast_t = -99999.0
+            for _ in 0..2u64 { a.build_ui() }
+            let bare = drawn_span(a)
+            a.say(s)
+            for _ in 0..2u64 { a.build_ui() }
+            let now = drawn_span(a)
+            assert now.0 >= bare.0 && now.1 <= bare.1
+        } }
+    }
+}

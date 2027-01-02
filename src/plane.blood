@@ -699,7 +699,11 @@ pub fn stroke_pieces(q: Path, b: Brush, more: f32, tol: f32, steps: u64) -> Vec<
         let a = r[k]
         let c = r[(k + 1) % n]
         let run = c.p.sub(a.p).unit()
-        if run.len() < 0.5 { continue }
+        if run.len() < 0.5 {
+            // A closed line ends on the very spot it began: the corner there is round like all others, or a bite is missing.
+            if q.closed && k + 1 == n && !flat && a.d.dot(c.d) < 0.86 { solid_cap(mut out, c, c.h, c.d, true) }
+            continue
+        }
         let sc = c.d.dot(run) < 0.86
         let na = (if a.d.dot(run) < 0.86 { run } else { a.d }).perp().mul(a.h)
         let nc = (if sc { run } else { c.d }).perp().mul(c.h)

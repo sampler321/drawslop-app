@@ -45,6 +45,31 @@ int main(void) {
         IS(next() && e.kind == 14 && !next());
     }
 
+    /* A pen that is taken away while it draws, or that lifts and leaves in one moment: the line ends first. */
+    for (int i = 0; i < 2; i++) {
+        tool_prox_in(&pen, 0, 1, 0, 0); tool_motion(&pen, 0, F(5), F(6)); tool_down(&pen, 0, 1); tool_frame(&pen, 0, 2);
+        IS(next() && e.kind == 1);
+        if (i) tool_up(&pen, 0);
+        tool_prox_out(&pen, 0); tool_frame(&pen, 0, 3);
+        IS(next() && e.kind == 3 && e.x == 10); IS(next() && e.kind == 14 && e.dev == 1 && !next());
+    }
+    /* A mouse that is unplugged with its button down lets go; one that hangs still does nothing. */
+    ptr_motion(0, 0, 1, F(20), F(30)); IS(next() && e.kind == 10);
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 1); IS(next() && e.kind == 1);
+    pointer_gone(); IS(next() && e.kind == 3 && e.x == 40 && e.y == 60 && !next());
+    ptr_motion(0, 0, 3, F(25), F(30)); IS(next() && e.kind == 10 && !next());
+    pointer_gone(); IS(!next());
+    /* The desktop took the mouse away with its button down, and it comes back with none. */
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 1); IS(next() && e.kind == 1);
+    ptr_enter(0, 0, 2, 0, F(100), F(30)); IS(next() && e.kind == 3 && e.x == 50 && !next());
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 1); IS(next() && e.kind == 1 && e.x == 200);
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 0); IS(next() && e.kind == 3 && !next());
+    /* As many dots on another screen, but half as many points twice as large: that is another size too. */
+    g_wl.logical_w = 2000; g_wl.logical_h = 1400; g_wl.scale = 1; update_phys_dims(); g_wl.resized = 0; while (next()) {}
+    g_wl.logical_w = 1000; g_wl.logical_h = 700; g_wl.scale = 2; update_phys_dims();
+    IS(g_wl.resized && g_wl.phys_w == 2000 && g_wl.phys_h == 1400 && next() && e.kind == 8 && !next());
+    g_wl.resized = 0; update_phys_dims(); IS(!g_wl.resized && !next());
+
     /* Space is held while the window loses the keyboard: it goes up. Shift let go before the key: the key goes up as what it went down as. */
     g_wl.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     g_wl.xkb_keymap = xkb_keymap_new_from_names(g_wl.xkb_ctx, 0, XKB_KEYMAP_COMPILE_NO_FLAGS);

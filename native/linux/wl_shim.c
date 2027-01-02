@@ -62,6 +62,7 @@ static struct {
     struct wp_viewport *viewport;
     struct wp_fractional_scale_manager_v1 *frac_mgr;
     struct wp_fractional_scale_v1 *frac_scale;
+    int frac_told; /* it has said how large things are */
     struct zwp_tablet_manager_v2 *tablet_mgr;
     struct zwp_text_input_manager_v3 *words_mgr;
     struct zwp_text_input_v3 *words;
@@ -93,7 +94,8 @@ static struct {
     uint64_t rep_at; /* when it says it next, 0: nothing is held */
     int32_t rep_rate, rep_wait; /* as the desktop has it: times a second, and how long before the first; the first is 0 until it was told */
     struct wl_callback *frame_cb;
-    struct screen { struct wl_output *out; uint32_t name; int32_t mhz; int on; } screens[SCREENS]; /* mhz: thousandths of a picture a second; on: the window is on it */
+    struct screen { struct wl_output *out; uint32_t name; int32_t mhz; int on; int32_t scale; } screens[SCREENS]; /* mhz: thousandths of a picture a second; on: the window is on it */
+    float dims_w, dims_h, dims_scale; /* what phys_w and phys_h were worked out from */
 
     float logical_w, logical_h;
     float scale;
@@ -114,7 +116,7 @@ static struct {
     uint32_t last_ev_t;
 
     /* Tablet stylus state */
-    int32_t pen_in_prox;
+    int32_t pen_in_prox; int32_t pen_left; /* out of reach, to be said when its line has ended */
     int32_t pen_down;
     uint32_t pen_barrel;
     uint32_t (*sign_of)(uint32_t); /* X11 asks in its own way */
@@ -272,7 +274,9 @@ static void update_phys_dims(void) {
     if (fph < 64.0f) fph = 64.0f;
     uint32_t pw = (uint32_t)fpw;
     uint32_t ph = (uint32_t)fph;
-    if (pw != g_wl.phys_w || ph != g_wl.phys_h) {
+    /* On another screen as many dots can be half as many points twice as large. */
+    if (pw != g_wl.phys_w || ph != g_wl.phys_h || g_wl.logical_w != g_wl.dims_w || g_wl.logical_h != g_wl.dims_h || sc != g_wl.dims_scale) {
+        g_wl.dims_w = g_wl.logical_w; g_wl.dims_h = g_wl.logical_h; g_wl.dims_scale = sc;
         g_wl.phys_w = pw;
         g_wl.phys_h = ph;
         g_wl.resized = 1;
@@ -412,6 +416,7 @@ static void frac_preferred_scale(void *data, struct wp_fractional_scale_v1 *fs, 
     (void)data; (void)fs;
     if (scale > 0) {
         g_wl.scale = (float)scale / 120.0f;
+        g_wl.frac_told = 1;
         update_phys_dims();
     }
 }
@@ -420,8 +425,22 @@ static const struct wp_fractional_scale_v1_listener frac_scale_l = {
 };
 
 /* ---- wl_pointer listener ---- */
+/* The mouse is unplugged, or its battery is empty, with a button down: nobody says any more that it comes up, and the next mouse would go on with the line. The line ends where it was. */
+static void pointer_gone(void) {
+    if (!g_wl.ptr_buttons) return;
+    DsEv ev = {0};
+    ev.kind = 3; ev.id = 1; ev.flags = g_wl.ptr_down_flags | g_wl.mods; ev.p = 0.5f;
+    ev.t = (uint32_t)(mono_ns() / 1000000ull);
+    ev.x = g_wl.ptr_x; ev.y = g_wl.ptr_y;
+    g_wl.ptr_buttons = 0;
+    g_wl.ptr_down_flags = 0;
+    q_push(ev);
+}
 static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)p; (void)s;
+    /* It comes in with a button down as far as is known here: the desktop took it away in the middle of a line, as when the scale of the screen changes, and did not say when it came up.
+       The next line then went on with that one, and was lost. */
+    pointer_gone();
     g_wl.pointer_serial = serial;
     g_wl.ptr_x = (float)wl_fixed_to_double(sx) * g_wl.scale;
     g_wl.ptr_y = (float)wl_fixed_to_double(sy) * g_wl.scale;
@@ -943,14 +962,21 @@ static void tool_prox_in(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial,
     g_wl.pen_in_prox = 1;
     g_wl.pen_p = 0.0f;
 }
-static void tool_prox_out(void *d, struct zwp_tablet_tool_v2 *t) {
-    (void)d; (void)t;
-    g_wl.pen_in_prox = 0;
-    g_wl.pen_down = 0;
+static void pen_gone(void) {
+    g_wl.pen_left = 0;
     g_wl.pen_barrel = 0;
     DsEv ev = {0};
     ev.kind = 14; ev.dev = 1; ev.id = 1;
     q_push(ev);
+}
+static void tool_prox_out(void *d, struct zwp_tablet_tool_v2 *t) {
+    (void)d; (void)t;
+    g_wl.pen_in_prox = 0;
+    /* Taken away while it draws, or lifted in the same moment: first the line ends, in the frame that follows. Said the other way round the ring of the brush stayed on the page. */
+    if (g_wl.pen_down) { g_wl.pen_pending_kind = 3; g_wl.pen_dirty = 1; }
+    g_wl.pen_down = 0;
+    if (g_wl.pen_pending_kind) { g_wl.pen_left = 1; return; }
+    pen_gone();
 }
 static void tool_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial) {
     (void)d; (void)t; g_wl.serial = serial;
@@ -1019,6 +1045,7 @@ static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
     g_wl.pen_pending_kind = 0;
     g_wl.pen_dirty = 0;
     q_push(ev);
+    if (g_wl.pen_left) pen_gone();
 }
 
 static const struct zwp_tablet_tool_v2_listener tool_l = {
@@ -1085,6 +1112,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
         g_wl.pinch = NULL;
         wl_pointer_destroy(g_wl.pointer);
         g_wl.pointer = NULL;
+        pointer_gone();
     }
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !g_wl.keyboard) {
         g_wl.keyboard = wl_seat_get_keyboard(seat);
@@ -1092,6 +1120,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
     } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && g_wl.keyboard) {
         wl_keyboard_destroy(g_wl.keyboard);
         g_wl.keyboard = NULL;
+        kb_leave(NULL, NULL, 0, NULL);
     }
     if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !g_wl.touch) {
         g_wl.touch = wl_seat_get_touch(seat);
@@ -1099,6 +1128,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
     } else if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && g_wl.touch) {
         wl_touch_destroy(g_wl.touch);
         g_wl.touch = NULL;
+        touch_cancel(NULL, NULL);
     }
 }
 static void seat_name(void *data, struct wl_seat *seat, const char *name) { (void)data; (void)seat; (void)name; }
@@ -1115,9 +1145,27 @@ static void out_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w,
     (void)o; (void)w; (void)h;
     if (flags & WL_OUTPUT_MODE_CURRENT) ((struct screen *)data)->mhz = mhz;
 }
-static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode };
+/* How large things are, on a desktop that only knows whole steps (GNOME before 44, older sway): those of the screen the window is on, the finest of several. Without it everything was painted
+   for 100 % there, and blown up by the desktop: blurred. Before the window is on any, the finest there is:
+   a newer desktop says it finer (see above), but only once the window is there, and it opened at 100 % and then jumped. */
+static void scale_of_screens(void) {
+    if (g_wl.frac_told || !g_wl.compositor || (!g_wl.viewport && wl_compositor_get_version(g_wl.compositor) < WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)) return;
+    int32_t here = 0, any = 1;
+    for (int i = 0; i < SCREENS; i++) if (g_wl.screens[i].out) {
+        const int32_t k = g_wl.screens[i].scale;
+        if (k > any) any = k;
+        if (g_wl.screens[i].on && k > here) here = k;
+    }
+    g_wl.scale = (float)(here ? here : any);
+    if (g_wl.surface) update_phys_dims();
+}
+static void out_scale(void *data, struct wl_output *o, int32_t k) { (void)o; ((struct screen *)data)->scale = k < 1 ? 1 : k; if (g_wl.open) scale_of_screens(); }
+static void out_done(void *data, struct wl_output *o) { (void)data; (void)o; }
+static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode, .done = out_done, .scale = out_scale };
 static void surface_on(struct wl_output *o, int on) {
-    for (int i = 0; i < SCREENS; i++) if (o && g_wl.screens[i].out == o) g_wl.screens[i].on = on;
+    int any = 0;
+    for (int i = 0; i < SCREENS; i++) { if (o && g_wl.screens[i].out == o) g_wl.screens[i].on = on; any |= g_wl.screens[i].on; }
+    if (any) scale_of_screens(); /* off the last one (put away) it stays as it is */
 }
 static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 1); }
 static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 0); }
@@ -1167,7 +1215,7 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         for (int i = 0; i < SCREENS; i++) {
             struct screen *s = &g_wl.screens[i];
             if (s->out) continue;
-            *s = (struct screen){ .out = wl_registry_bind(reg, name, &wl_output_interface, 1), .name = name };
+            *s = (struct screen){ .out = wl_registry_bind(reg, name, &wl_output_interface, version < 2 ? version : 2), .name = name, .scale = 1 };
             wl_output_add_listener(s->out, &out_l, s);
             break;
         }
@@ -1252,6 +1300,7 @@ static int32_t wl_open_(uint32_t init_w, uint32_t init_h) {
     wl_surface_commit(g_wl.surface);
 
     wl_display_roundtrip(g_wl.display);
+    scale_of_screens();
     update_phys_dims();
 
     g_wl.egl_window = wl_egl_window_create(g_wl.surface, (int)g_wl.phys_w, (int)g_wl.phys_h);

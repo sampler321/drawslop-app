@@ -1,0 +1,50 @@
+/// SVG files as other programs write them: how their text is read, what is not seen, and colours that stand for another one.
+namespace drawslop
+
+priv fn bytes_of_text(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+priv fn told_col(a: Col, c: u32) -> bool { let b = rgb(c); std.f32.abs(a.r - b.r) + std.f32.abs(a.g - b.g) + std.f32.abs(a.b - b.b) < 0.01 }
+
+test "the short names of an Illustrator file stand for the styles they are short for" {
+    let t = svg_text(bytes_of_text("<!DOCTYPE svg [\n<!ENTITY ns_svg \"http://www.w3.org/2000/svg\">\n<!ENTITY st0 \"fill:#00FF00;stroke:#0000FF;\">\n<!ENTITY a 'a > b'>]><svg xmlns=\"&ns_svg;\"><rect style=\"&st0;\" width=\"9\" height=\"9\"/><path id=\"&amp;&nobody; & \" d=\"M0 0H9V9\"/></svg>")) ?? ""
+    let v = import_svg(t)
+    assert v.len() == 2 && told_col(v[0].fc, 0x00ff00) && v[0].stroke && told_col(v[0].sc, 0x0000ff)
+    assert t.contains("&amp;&nobody; & ")
+}
+test "names that stand for each other do not make a file grow without end" {
+    let t = svg_text(bytes_of_text("<!ENTITY a \"&b;&b;\"><!ENTITY b \"&a;&a;\"><svg>&a;</svg>")) ?? ""
+    assert t.len() < 200
+}
+test "a file in letters of two bytes is read, one that is no text is not" {
+    let s = "<svg>\n<rect\nwidth='9' height='9' fill='red'/></svg>"
+    for high in [true, false] { for told in [true, false] {
+        let b: Vec<u8> = if told { if high { [254, 255] } else { [255, 254] } } else { [] }
+        for i in 0..s.len() {
+            b.push(if high { 0 } else { s.byte(i) })
+            b.push(if high { s.byte(i) } else { 0 })
+        }
+        let v = import_svg(svg_text(b) ?? "")
+        assert v.len() == 1 && told_col(v[0].fc, 0xff0000)
+    } }
+    assert svg_text([1, 2, 0, 4, 5]).is_none() && svg_text([]) is .Some(_)
+    // One letter that is none does not cost the drawing.
+    let odd = bytes_of_text("<svg><g id='")
+    odd.push(233)
+    for c in bytes_of_text("'><rect width='9' height='9'/></g></svg>") { odd.push(c) }
+    assert import_svg(svg_text(odd) ?? "").len() == 1
+}
+test "what is not seen in an SVG does not come in, but a part of it that is does" {
+    let v = import_svg("<svg><style>.h{visibility:hidden}</style><rect width='9' height='9' visibility='hidden'/><g class='h'><rect width='9' height='9' fill='red'/><rect width='9' height='9' fill='blue' visibility='visible'/></g><rect width='9' height='9' fill='lime'/></svg>")
+    assert v.len() == 2 && told_col(v[0].fc, 0x0000ff) && told_col(v[1].fc, 0x00ff00)
+}
+test "currentColor is the colour that holds there, and a short colour can be see-through" {
+    let v = import_svg("<svg color='#f00'><rect width='9' height='9' fill='currentColor'/><g style='color:#00f'><path d='M0 0H9' fill='none' stroke='currentcolor'/></g><rect width='9' height='9' fill='#0f08'/><rect width='9' height='9' fill='#0000'/></svg>")
+    assert v.len() == 4 && told_col(v[0].fc, 0xff0000) && told_col(v[1].sc, 0x0000ff)
+    assert told_col(v[2].fc, 0x00ff00) && std.f32.abs(v[2].fc.a - 0.533) < 0.01 && v[3].fc.a < 0.001
+}
+test "a clip that goes by the size of a shape cuts it to that, wherever the shape is" {
+    let v = import_svg("<svg><clipPath id='c' clipPathUnits='objectBoundingBox'><rect x='0.5' width='0.5' height='1'/></clipPath><g transform='translate(100 0)'><rect x='10' y='10' width='40' height='20' clip-path='url(#c)'/></g><rect width='8' height='8' clip-path='url(#c)'/></svg>")
+    assert v.len() == 2
+    let (e, f) = (bounds(rings(v[0], 0.05)), bounds(rings(v[1], 0.05)))
+    assert std.f32.abs(e.0.x - 130.0) < 0.1 && std.f32.abs(e.1.x - 150.0) < 0.1 && std.f32.abs(e.1.y - 30.0) < 0.1
+    assert std.f32.abs(f.0.x - 4.0) < 0.1 && std.f32.abs(f.1.x - 8.0) < 0.1
+}

@@ -2,6 +2,7 @@
 // when Windows takes something away, the title bar, a keyboard on the glass. Comes in after push() and before the window procedure of host_win.cpp.
 #pragma once
 #include "place.h"
+#include "kinds.h"
 #include <imm.h>
 #pragma comment(lib,"imm32.lib")
 
@@ -13,7 +14,7 @@ static std::wstring home; // the folder of the app, as ds_datadir spells it
 /// A path the way the app knows it. Files in its own folder begin with exactly what ds_datadir said, or a drawing of its own is taken for one from elsewhere and copied. A file has one spelling, however it came in.
 static std::wstring spelled(std::wstring p){for(auto&c:p)if(c==L'\\')c=L'/';size_t k=home.size();if(k&&p.size()>k&&p[k]==L'/'&&CompareStringOrdinal(p.c_str(),(int)k,home.c_str(),(int)k,TRUE)==CSTR_EQUAL)return home+p.substr(k);
  if(p.compare(0,2,L"//")==0)for(auto&c:p)if(c==L'/')c=L'\\'; /* a folder on the network keeps the two backslashes it begins with */ return p;}
-static bool known(const std::wstring&p){size_t d=p.find_last_of(L'.');if(d==std::wstring::npos)return false;std::wstring e=p.substr(d+1);static const wchar_t*K[]={L"slop",L"svg",L"ai",L"abr",L"slopbrush",L"brush",L"brushset",L"brushlibrary",L"png",L"jpg",L"jpeg",L"bmp",L"tif",L"tiff",L"jfif",L"gif",L"webp",L"heic",L"heif",L"avif"};for(auto k:K)if(!_wcsicmp(e.c_str(),k))return true;return false;}
+static bool known(const std::wstring&p){size_t d=p.find_last_of(L'.');if(d==std::wstring::npos)return false;std::wstring e=p.substr(d+1);for(const char*k:KINDS)if(!_wcsicmp(e.c_str(),std::wstring(k,k+strlen(k)).c_str()))return true;return false;}
 static void ask(std::wstring p){if(p.empty()||p.size()>1000||!known(p)||asked.size()>63)return;DWORD a=GetFileAttributesW(p.c_str());if(a==INVALID_FILE_ATTRIBUTES||(a&FILE_ATTRIBUTE_DIRECTORY))return;asked.push_back(spelled(p));}
 /// The files this program was started with, with their whole path: the one that is running has another folder at hand.
 static std::vector<std::wstring>given(){std::vector<std::wstring>o;int c=0;LPWSTR*v=CommandLineToArgvW(GetCommandLineW(),&c);if(!v)return o;for(int i=1;i<c;i++){wchar_t b[1024];DWORD k=GetFullPathNameW(v[i],1024,b,0);if(k&&k<1024&&known(b))o.push_back(b);}LocalFree(v);return o;}

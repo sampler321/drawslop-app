@@ -110,7 +110,7 @@ pub struct App {
     lift: Lift = Lift {}, hand: InHand = InHand {}, rooms: Rooms = Rooms {}, spent: u64 = 0, bares: bool = false, raw: Vec<u64> = [], erased: u64 = 0, cut_at: f32 = 0.0, cut_took: f32 = 0.0
     // Where tips and grains live on the graphics card, and those still to be sent there.
     want: Vec<Want> = [], tip_at: Vec<Slot> = [], grain_at: Vec<Slot> = [], stamp: u64 = 2, made: u32 = 0, sets: Vec<str> = [], next_seed: f32 = 0.37
-    ink: Ink = Ink {}, drag: Drag = .None, tmp_erase: bool = false, from: P = P {}, last: P = P {}, trail: Vec<P> = [], trail_on: bool = false, moved: bool = false, pen: Path = Path {}, pen_live: bool = false, pen_on: Option<u64> = .None
+    ink: Ink = Ink {}, drag: Drag = .None, tmp_erase: bool = false, from: P = P {}, last: P = P {}, trail: Vec<P> = [], trail_on: bool = false, moved: bool = false, pen: Path = Path {}, pen_live: bool = false, pen_on: Option<u64> = .None, pen_gone: PenGone = PenGone {}
     base: Vec<Shape> = [], held_from: Vec<u64> = [], box_lo: P = P {}, box_hi: P = P {}, grab: P = P {}, live: Vec<Vtx> = [], live_segs: Vec<Seg> = [], runs: LiveRuns = LiveRuns {}, oil_line: Vec<LiveRun> = [], wet_line: Vec<LiveRun> = [], wet_fed: u64 = 0, oil_fed: u64 = 0, oil_new: bool = false, late: Late = Late {}, live_runs: Vec<GDraw> = [], in_hand: bool = false, readying: bool = false, ready: [u64; 4] = [0; 4]
     sel: Vec<u64> = [], within: Option<u64> = .None, nodes: Vec<NodeId> = [], node: NodeId = NodeId {}, nw: NodeWork = NodeWork {}, tap_t: f32 = 0.0, tap_p: P = P {}
     // Width tool and Simplify, see widthtool.blood
@@ -718,6 +718,9 @@ pub fn App.do_undo(mut a: App) {
     if a.undo.len() > 0 { a.go_steps(a.undo.len() - 1) }
 }
 pub fn App.do_redo(mut a: App) {
+    // While a path is being drawn, redo puts its points back.
+    if a.pen_can() { return a.pen_forth() }
+    if a.pen_live { return }
     if a.lift.on { return }
     if a.redo.len() > 0 { a.go_steps(a.undo.len() + 1) }
 }
@@ -961,6 +964,7 @@ pub fn App.reset(mut a: App) {
     a.lift = Lift {}
     a.merge = Merge {}
     a.pen = Path {}
+    a.pen_gone = PenGone {}
     a.pen_live = false
     a.pen_on = .None
     a.cur = 0

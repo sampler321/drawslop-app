@@ -1,0 +1,52 @@
+/// Redo while a path is drawn with the Pen.
+namespace drawslop
+
+fn three_points(n: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = steps_desk(n)
+    a.tool = .Pen
+    a.pen = Path { a: [corner_at(pt(300.0, 300.0)), corner_at(pt(400.0, 300.0)), corner_at(pt(400.0, 400.0))] }
+    a.pen_live = true
+    a
+}
+test "redo puts the points of an unfinished path back, and leaves the drawing under it alone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = steps_desk(3)
+        a.do_undo()
+        let (steps, ahead) = (a.undo.len(), a.redo.len())
+        assert ahead == 1
+        a.tool = .Pen
+        a.pen = Path { a: [corner_at(pt(300.0, 300.0)), corner_at(pt(400.0, 300.0)), corner_at(pt(400.0, 400.0))] }
+        a.pen_live = true
+        // Nothing was taken back yet: redo does nothing, and its button says so.
+        assert !a.can_redo()
+        a.do_redo()
+        assert a.pen.a.len() == 3 && a.undo.len() == steps && a.redo.len() == ahead
+        a.do_undo()
+        a.do_undo()
+        assert a.pen.a.len() == 1 && a.can_redo()
+        a.do_redo()
+        a.do_redo()
+        assert a.pen_live && a.pen.a.len() == 3 && a.pen.a[2].p.dist(pt(400.0, 400.0)) < 0.01 && a.undo.len() == steps && a.redo.len() == ahead
+    }
+}
+test "all points gone and then older steps: redo brings them back in the right order" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = three_points(3)
+        for _ in 0..4 { a.do_undo() }
+        assert !a.pen_live && a.undo.len() == 2
+        a.do_redo()
+        assert !a.pen_live && a.undo.len() == 3
+        for _ in 0..3 { a.do_redo() }
+        assert a.pen_live && a.pen.a.len() == 3 && a.undo.len() == 3
+    }
+}
+test "a new point, or another tool, forgets the points that were taken back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = three_points(2)
+        a.do_undo()
+        a.finish_pen(false)
+        assert !a.pen_can() && a.undo.len() == 3
+        a.do_redo()
+        assert !a.pen_live && a.undo.len() == 3
+    }
+}

@@ -38,7 +38,7 @@ static int clip_named(const char *d, size_t n, char *path, size_t m) {
             }
             path[k] = 0;
             const char *dot = strrchr(path, '.');
-            const char *ok[] = { "svg", "png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "heic", "heif", "avif" };
+            const char *ok[] = { "svg", "png", "jpg", "jpeg", "jfif", "bmp", "tif", "tiff", "gif", "webp", "heic", "heif", "avif" };
             struct stat s;
             for (size_t q = 0; dot && q < sizeof ok / sizeof *ok; q++) if (!strcasecmp(dot + 1, ok[q])) return !stat(path, &s) && S_ISREG(s.st_mode);
             return 0;

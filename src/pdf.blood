@@ -357,26 +357,32 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
             // Only where it covers counts, not its colour.
             let k = ls.len() - 1
             if pdf_attr(b, i, e, "stroke").is_some() {
-                put_line_pdf(mut ls[k].clip, b, i, e, true, "")
+                let op = pdf_num(b, i, e, "stroke-opacity", 1.0)
+                put_line_pdf(mut ls[k].clip, b, i, e, true, if op < 0.9985 { "/G${state_of(mut st, op, 0)} gs " } else { "" })
                 i = e + 1
                 continue
             }
+            let op = pdf_num(b, i, e, "fill-opacity", 1.0)
+            if op < 0.9985 { ls[k].clip.push_str("q /G${state_of(mut st, op, 0)} gs\n") }
             ls[k].clip.push_str("1 g\n")
             if pdf_attr(b, i, e, "d") is .Some(q) { put_way(mut ls[k].clip, b, q) }
-            ls[k].clip.push_str("f*\n")
+            ls[k].clip.push_str(if op < 0.9985 { "f*\nQ\n" } else { "f*\n" })
             i = e + 1
             continue
         }
         if t == 'p' && in_base {
             let k = ls.len() - 1
             if pdf_attr(b, i, e, "stroke").is_some() {
-                put_line_pdf(mut ls[k].base, b, i, e, false, "")
+                let op = pdf_num(b, i, e, "stroke-opacity", 1.0)
+                put_line_pdf(mut ls[k].base, b, i, e, false, if op < 0.9985 { "/G${state_of(mut st, op, 0)} gs " } else { "" })
                 i = e + 1
                 continue
             }
+            let op = pdf_num(b, i, e, "fill-opacity", 1.0)
+            if op < 0.9985 { ls[k].base.push_str("q /G${state_of(mut st, op, 0)} gs\n") }
             if pdf_attr(b, i, e, "fill") is .Some(q) { put_fill(mut ls[k].base, b, q) }
             if pdf_attr(b, i, e, "d") is .Some(q) { put_way(mut ls[k].base, b, q) }
-            ls[k].base.push_str("f*\n")
+            ls[k].base.push_str(if op < 0.9985 { "f*\nQ\n" } else { "f*\n" })
             i = e + 1
             continue
         }

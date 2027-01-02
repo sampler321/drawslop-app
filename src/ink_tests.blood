@@ -35,3 +35,13 @@ test "pressure reaches print ink without making it paler elsewhere" {
     let o = spine(q, Brush {}, false)
     assert r[0].a < 0.3 && o[0].a == 1.0
 }
+test "no hard line runs through a dot of soft print, and other dots are as they were" {
+    for mat in [MAT_INK, 0] {
+        let b = Brush { size: 130.0, min_size: 1.0, look: Look { mat: mat, soft: 0.95 } }
+        let m = Mesh {}
+        stroke_mesh(mut m, [S { p: pt(50.0, 50.0), f: 0.6 }], b, false, 2, 7, [])
+        let across: u64 = 0
+        for k in 0..m.v.len() / 3 { if m.v[k * 3 + 1].v * m.v[k * 3 + 2].v < 0.0 || m.v[k * 3].v * m.v[k * 3 + 2].v < 0.0 || m.v[k * 3].v * m.v[k * 3 + 1].v < 0.0 { across += 1 } }
+        assert m.v.len() > 30 && (across == 0) == (mat == MAT_INK)
+    }
+}

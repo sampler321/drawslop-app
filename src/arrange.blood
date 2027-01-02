@@ -274,7 +274,8 @@ fn App.as_own(a: App, i: u64) -> Preset {
     p.name = first_name(p)
     if p.med == 0 {
         let m = medium_of(a.presets[i], a.group_name(p.group))
-        if m <= 18 { p.med = m }
+        // The simple brushes have a place of their own. Elsewhere a plain line of them is ink.
+        if m <= 18 { p.med = m } else { if m == SIMPLE && p.b.mode == MODE_RIBBON { p.med = 4 } }
     }
     p.group = 5
     p

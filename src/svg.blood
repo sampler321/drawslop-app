@@ -275,7 +275,7 @@ priv fn color(given: str) -> Option<Col> {
     if v.starts_with("#") && v.len() >= 4 {
         let n: u32 = 0
         for i in 1..4u64 { n = n * 256 + hex(v.byte(i)) * 17 }
-        return .Some(rgb(n))
+        return .Some(if v.len() == 5 { rgb(n).fade(hex(v.byte(4)).to_f32() / 15.0) } else { rgb(n) })
     }
     if v.starts_with("rgb") {
         // Three numbers up to 255 or in percent, and how solid, with commas or a slash.
@@ -353,7 +353,11 @@ priv fn transform(v: str) -> Mat {
 @derive(Copy)
 struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<Col> = .None, w: f32 = 1.0, op: f32 = 1.0, gone: bool = false, grad: Option<u64> = .None, line: Option<u64> = .None, clip: Option<u64> = .None, even: bool = false, cap: u8 = 0, dash: Option<u64> = .None, fop: f32 = 1.0, sop: f32 = 1.0
     // How its lines turn corners, where its markers begin in the file, and inside one the colours of the line it is on, see svg_lines.blood
-    join: u8 = 0, miter: f32 = 4.0, first: Option<u64> = .None, mid: Option<u64> = .None, last: Option<u64> = .None, line_c: Option<Col> = .None, fill_c: Option<Col> = .None }
+    join: u8 = 0, miter: f32 = 4.0, first: Option<u64> = .None, mid: Option<u64> = .None, last: Option<u64> = .None, line_c: Option<Col> = .None, fill_c: Option<Col> = .None
+    // What "currentColor" stands for, and whether it is there without being seen
+    own: Col = Col {}, unseen: bool = false }
+/// A colour as it is told, where it may also be the one that holds at that place.
+priv fn Ctx.colour(c: Ctx, v: str) -> Option<Col> { if std.text.ascii_lower_str(v.trim()) == "currentcolor" { .Some(c.own) } else { color(v) } }
 /// A gradient as it is told: `tag` holds its numbers, and what it does not say another one may, whose name is `from`.
 struct Shades { round: bool = false, tag: str = "", from: str = "", stops: Vec<Shade> = [] }
 /// What is known of the whole file before any of it is drawn. room: how wide and high a symbol is wanted where it is used, less than 0 when that is not said. dims: how much shows for the most part in each of the clips, for a mask can be see-through all over. at: where each named thing begins, only when something is used again.
@@ -420,6 +424,8 @@ fn sane(p: P) -> bool { std.f32.abs(p.x) + std.f32.abs(p.y) < 1.0e9 }
 fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
     let n = c
     if attr(tag, "transform") is .Some(v) { n.m = transform(v).then(c.m) }
+    if attr(tag, "color") is .Some(v) { if v != "inherit" { n.own = c.colour(v) ?? Col { a: 0.0 } } }
+    if attr(tag, "visibility") is .Some(v) { if v != "inherit" { n.unseen = v != "visible" } }
     if attr(tag, "fill") is .Some(v) { if v != "inherit" {
         n.grad = .None
         if v.starts_with("url") {
@@ -430,9 +436,9 @@ fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
                 if n.fill.is_some() { n.grad = .Some(k) }
             } else {
                 let i = (v.find(")") ?? v.len()) + 1
-                if i < v.len() { n.fill = color(v[i..].trim()) }
+                if i < v.len() { n.fill = n.colour(v[i..]) }
             }
-        } else { n.fill = if v == "context-stroke" { c.line_c } else { if v == "context-fill" { c.fill_c } else { color(v) } } }
+        } else { n.fill = if v == "context-stroke" { c.line_c } else { if v == "context-fill" { c.fill_c } else { n.colour(v) } } }
     } }
     if attr(tag, "stroke") is .Some(v) { if v != "inherit" {
         n.line = .None
@@ -442,7 +448,7 @@ fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
                 n.stroke = mean_of(b.follow(k).0)
                 if n.stroke.is_some() { n.line = .Some(k) }
             }
-        } else { n.stroke = if v == "context-stroke" { c.line_c } else { if v == "context-fill" { c.fill_c } else { color(v) } } }
+        } else { n.stroke = if v == "context-stroke" { c.line_c } else { if v == "context-fill" { c.fill_c } else { n.colour(v) } } }
     } }
     if attr(tag, "fill-rule") is .Some(v) { n.even = v == "evenodd" }
     n.fop = part_attr(tag, "fill-opacity", c.fop, 1.0)
@@ -724,8 +730,10 @@ fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64
             c.dash = if d.len() == 0 { .None } else { .Some(b.dashes.len()) }
             if d.len() > 0 { b.dashes.push(move d) }
         }
-        if deep < 8 && hide == 0 { if attr(tag, "clip-path") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep) } } }
-        if deep < 8 && hide == 0 { if attr(tag, "mask") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep) } } }
+        // An outline told in parts of the size of what it is on: that size is known further down.
+        let sized = ""
+        if deep < 8 && hide == 0 { if attr(tag, "clip-path") is .Some(v) { if v.starts_with("url") { if b.by_size(s, named(v)) { sized = named(v) } else { b.keep_in(s, named(v), mut c, deep, .None) } } } }
+        if deep < 8 && hide == 0 { if attr(tag, "mask") is .Some(v) { if v.starts_with("url") { b.keep_in(s, named(v), mut c, deep, .None) } } }
         let symbol = is_tag(tag, "symbol")
         if symbol || is_tag(tag, "svg") && (stack.len() > 1 || deep > 0) { b.framed(tag, mut c) }
         b.room = .None
@@ -748,6 +756,8 @@ fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64
             } }
             continue
         }
+        // Asked only now: a part of something that is not seen may be seen.
+        if c.unseen { continue }
         let ps: Vec<Path> = []
         if tag.starts_with("path") { if attr(tag, "d") is .Some(d) { ps = parse_path(d) } }
         if tag.starts_with("rect") {
@@ -792,6 +802,10 @@ fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64
             }
         }
         if ps.len() == 0 { continue }
+        if !sized.is_empty() {
+            let e = bounds(rings(Shape { paths: ps.clone() }, 0.05))
+            b.keep_in(s, sized, mut c, deep, .Some(Mat { a: e.1.x - e.0.x, d: e.1.y - e.0.y, e: e.0.x, f: e.0.y }.then(c.m)))
+        }
         let g = Grad {}
         let along = Grad {}
         if c.grad.is_some() || c.line.is_some() {
@@ -1020,22 +1034,30 @@ priv fn SvgBook.framed(mut b: SvgBook, tag: str, mut c: Ctx) {
     }
     c.m = laid.then(c.m)
 }
+/// Whether an outline to cut with is told in parts of the size of what it is on.
+priv fn SvgBook.by_size(b: SvgBook, s: str, name: str) -> bool {
+    let .Some(at) = b.at.lookup(name) else { return false }
+    let head = s[at..(s.find_from(">", at) ?? s.len())]
+    is_tag(head[1..], "clipPath") && head.contains("objectBoundingBox")
+}
 /// From here on only what lies in that outline shows. The same one in the same place is worked out once.
-priv fn SvgBook.keep_in(mut b: SvgBook, s: str, name: str, mut c: Ctx, deep: u64) {
+/// lie: how it lies there, for one that goes by the size of what it is on.
+priv fn SvgBook.keep_in(mut b: SvgBook, s: str, name: str, mut c: Ctx, deep: u64, lie: Option<Mat>) {
     let .Some(at) = b.at.lookup(name) else { return }
     let head = s[at..(s.find_from(">", at) ?? s.len())].clone()
-    // One that goes by the size of what it is on would need that size first.
+    let at_ = lie ?? c.m
+    // One that goes by the size of what it is on needs that size first.
     let mask = is_tag(head[1..], "mask")
     // The room a mask has goes by that size as well when nothing is said, but only what lies in it counts here.
-    if !mask && !is_tag(head[1..], "clipPath") || (if mask { (attr(head, "maskContentUnits") ?? "") == "objectBoundingBox" } else { head.contains("objectBoundingBox") }) { return }
-    let key = "$name ${c.m.a} ${c.m.b} ${c.m.c} ${c.m.d} ${c.m.e} ${c.m.f} ${c.clip ?? 999999}"
+    if !mask && !is_tag(head[1..], "clipPath") || (if mask { (attr(head, "maskContentUnits") ?? "") == "objectBoundingBox" } else { lie.is_none() && head.contains("objectBoundingBox") }) { return }
+    let key = "$name ${at_.a} ${at_.b} ${at_.c} ${at_.d} ${at_.e} ${at_.f} ${c.clip ?? 999999}"
     if b.cut.lookup(key) is .Some(k) {
         c.clip = .Some(k)
         c.op *= b.dims[k]
         return
     }
     let v: Vec<Shape> = []
-    let own = Ctx { m: c.m }
+    let own = Ctx { m: at_ }
     if mask { own = b.enter(own, by_rules(head, b.rules)) }
     b.walk(s, at, end_of(s, at), own, deep + 1, mut v)
     let all: Vec<Path> = []
@@ -1333,10 +1355,15 @@ pub fn put_shape(mut o: std.bytes.Bytes, s: Shape) {
         }
         return paint(mut o, s.fc, 1.0)
     }
-    if s.fill {
+    if s.fill && s.grad.kind == G_TURN && s.grad.stops.len() > 1 { put_bands(mut o, s) } else { if s.fill {
         o.push_str("<path fill-rule=\"evenodd\" d=\"")
         for q in s.paths { put_path(mut o, q) }
         if s.grad.kind == G_LINE || s.grad.kind == G_ROUND { paint_grad(mut o, s.grad, s.fc.a) } else { paint(mut o, s.fc, 1.0) }
+    } }
+    if s.stroke && s.paths.len() > 1 && s.sc.a * s.brush.opacity < 0.9985 {
+        // Each line by itself, as on the screen: where two see-through ones cross it is darker.
+        for q in s.paths { put_shape(mut o, Shape { paths: [q.clone()], fill: false, ..s.clone() }) }
+        return
     }
     if s.stroke {
         if lines_out(s) is .Some(v) { return put_even_lines(mut o, s, v) }

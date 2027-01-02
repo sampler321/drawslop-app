@@ -78,7 +78,7 @@ fn App.blend_menu(mut a: App, x: f32, by: f32, w: f32) needs { Host, std.tasks.T
     let d = a.dpi
     a.level = 6
     let head = if inner { 42.0 * d } else { 0.0 }
-    let m = a.blend_table(a.beside(x, BLEND_WIDE * d, w), by, if picked { a.picked_mode() } else { Option.Some(a.doc.layers[a.cur].blend) }, if picked { T_MIX_ROWS } else { 560 }, if picked { a.shelf.mixes.clone() } else { [] }, head)
+    let m = a.blend_table(a.beside(x, BLEND_WIDE * d, w), by, if picked { a.picked_mode() } else { a.layers_mode() }, if picked { T_MIX_ROWS } else { 560 }, if picked { a.shelf.mixes.clone() } else { [] }, head)
     if inner {
         let z = a.lids_new[a.lids_new.len() - 1].z
         let hw = (z.w - 18.0 * d) * 0.5
@@ -90,13 +90,31 @@ fn App.blend_menu(mut a: App, x: f32, by: f32, w: f32) needs { Host, std.tasks.T
     let .Some(i) = m else { return }
     a.pop = .Layers
     if picked { return a.blend_picked(i) }
+    if a.asked_layers().len() == 0 { return if a.sel.len() > 0 { a.blend_picked(i) } else { a.say("Tap the layers you want first") } }
+    a.blend_layers(i)
+}
+/// How the layers mix that the list is about, or none when they differ.
+fn App.layers_mode(a: App) -> Option<u64> {
+    if !a.wide() { return .Some(a.doc.layers[a.cur].blend) }
+    let v: Option<u64> = .None
+    for l in a.many_layers() {
+        let m = a.doc.layers[l].blend
+        if v is .Some(q) { if q != m { return .None } }
+        v = .Some(m)
+    }
+    .Some(v ?? a.doc.layers[a.cur].blend)
+}
+/// Gives the layer in use, or all that are picked, a way to mix. One that has it already, or the soft light of before, stays as it is, and only what changes is a step.
+pub fn App.blend_layers(mut a: App, m: u64) {
+    let v: Vec<u64> = []
     let ls = a.asked_layers()
-    if ls.len() == 0 { return if a.sel.len() > 0 { a.blend_picked(i) } else { a.say("Tap the layers you want first") } }
-    let same = true
-    for l in ls { if i != a.doc.layers[l].blend && !(i == 29 && a.doc.layers[l].blend == 8) { same = false } }
-    if same { return }
+    for l in ls {
+        let b = a.doc.layers[l].blend
+        if b != m && !(m == 29 && b == 8) { v.push(l) }
+    }
+    if v.len() == 0 { return }
     a.mark()
-    for l in ls { a.doc.layers[l].blend = i }
+    for l in v { a.doc.layers[l].blend = m }
 }
 const BLEND_WIDE: f32 = 278.0
 /// Draws the list, `head` lower than its panel begins, and says what was tapped. now: what there is, none when they differ. ids: the number of its first button,
@@ -173,5 +191,7 @@ fn App.blend_row(mut a: App, id: u64, i: u64, on: bool, x: f32, y: f32, w: f32, 
     if a.over(x, y, w, h) { a.blend_try = .Some(i) }
     if on || a.over(x, y, w, h) { a.box(x, y, w, h, 7.0 * d, if on { t.on } else { t.field }) }
     a.text(0, x + 10.0 * d, y + h * 0.5, BLENDS[i], if on { rgb(0xffffff) } else { t.ink })
-    a.tap(id, x, y, w, h)
+    let hit = a.tap(id, x, y, w, h)
+    // A pen or finger that slid here from another mode of the list shows this one, so this is the one it gets where it lifts.
+    hit || !a.help && a.rel && !a.scrolling && a.hot >= id - i && a.hot < id - i + BLENDS.len() && a.over(x, y, w, h)
 }

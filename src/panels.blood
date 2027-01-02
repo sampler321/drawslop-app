@@ -35,7 +35,7 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     if a.icon_btn(5, I_SHARE, a.w - 72.0 * d, y, b, a.pop == .File, true) { toggle_pop(mut a, .File) }
     if a.icon_btn(1, I_HOME, 30.0 * d, y, b, false, true) { a.go_home() }
     let cu = a.undo.len() > 0 || a.pen_live || a.gone_first()
-    let cr = a.redo.len() > 0
+    let cr = a.can_redo()
     if a.icon_btn(2, I_UNDO, 84.0 * d, y, b, false, cu) { a.do_undo() }
     if a.icon_btn(3, I_REDO, 128.0 * d, y, b, false, cr) { a.do_redo() }
     // On a phone, or in a third of a tablet, the tools move closer together, or the last ones and the colour would lie outside.
@@ -232,7 +232,7 @@ priv fn sidebar(mut a: App) needs { std.sys.Fs } {
     let h = len * 2.0 + 122.0 * d + more
     let y = fmax((a.h - h) * 0.46 + 10.0 * d, a.top() + 118.0 * d)
     let erase = a.sizes_eraser()
-    if !erase && (a.tool == .Brush || a.tool == .Shape) { a.inside_switch(x, y, w) }
+    if !erase && (a.tool == .Brush || a.tool == .Shape || a.tool == .Smudge) { a.inside_switch(x, y, w) }
     a.zone(x, y, w, h)
     a.shadow(x, y, w, h, 12.0 * d)
     a.box(x, y, w, h, 12.0 * d, t.panel)
@@ -485,9 +485,8 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.doc.layers[c].opacity = q
         }
     } }
-    let bl = a.doc.layers[c].blend
     let hw = (w - 42.0 * d) * 0.5
-    if a.btn(402, x + 18.0 * d, by + 50.0 * d, hw, 30.0 * d, if inner { if a.picked_mode() is .Some(m) { "Picked: ${blend_name(m)}" } else { "Picked: Mixed" } } else { blend_name(bl) }, a.pop == .Blend) { a.pop = if a.pop == .Blend { .Layers } else { .Blend } }
+    if a.btn(402, x + 18.0 * d, by + 50.0 * d, hw, 30.0 * d, if inner { if a.picked_mode() is .Some(m) { "Picked: ${blend_name(m)}" } else { "Picked: Mixed" } } else { if a.layers_mode() is .Some(m) { blend_name(m) } else { "Mixed" } }, a.pop == .Blend) { a.pop = if a.pop == .Blend { .Layers } else { .Blend } }
     let gr = a.doc.layers[c].grain
     if a.btn(if wide { 3718 } else { 409 }, x + 24.0 * d + hw, by + 50.0 * d, hw, 30.0 * d, if wide { "Show inside" } else { if gr == 0 { if inner { "Layer: Grain" } else { "Grain" } } else { "Grain: ${INK_NAMES[(gr - 1) % 8]}" } }, gr > 0 && !wide) { if wide { a.ask_held(by + 50.0 * d) } else { a.pop = if a.pop == .Grain { .Layers } else { .Grain } } }
     // A layer others are clipped to can be hidden while its shape still counts.
@@ -967,7 +966,11 @@ priv fn studio(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             if a.btn(810, ix, q, iw, 36.0 * d, "Save as new brush", true) {
                 let mine: u64 = 1
                 for p in a.presets { if p.group == 5 { mine += 1 } }
+                // It is of the kind of the brush it was made from, and somebody else's brush stays that.
+                let of = if a.hand_listed() && !sel && a.presets[a.preset].b.mode == b.mode { a.as_own(a.preset) } else { Preset {} }
                 a.new_preset("My brush $mine", a.for_list(b))
+                a.presets[a.preset].med = of.med
+                a.presets[a.preset].from = of.from.clone()
                 a.brush.opacity = b.opacity
                 if a.keep_brushes() { a.say("Saved under Made by me") }
                 a.name_it(2, a.preset)
@@ -1365,6 +1368,8 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.level = 0
     if (a.pop != .Brushes && a.pop != .Manage && a.pop != .Size && a.pop != .Words && a.pop != .Keys && !a.pal.naming && a.form.field < F_HEX || a.zen) && !a.home.on && a.naming.what == 0 { a.typing = false }
     if a.pop != .Keys || a.zen { a.keys_closed() }
+    // Moving the photo ends with its panel: else the next tap after opening it again would move it.
+    if a.pop != .Photo || a.zen { a.photo_move = false }
     if a.pop != .MyPen || a.zen { a.mypen.setting = 0 }
     if a.pop != .Gestures || a.zen { a.gest_for = .None }
     if a.pop != .Simplify || a.zen { a.end_tune(true) }
@@ -1388,10 +1393,13 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         if a.studio && !a.zen && !a.home.on { for q in a.lids_new { if q.level == 1 && q.z.y < a.top() + 70.0 * d && q.z.x + q.z.w > a.w * 0.6 { free = fmin(free, q.z.x - 10.0 * d) } } }
         let low = free < a.w && free < 330.0 * d || a.pop == .Manage && !a.zen && !a.home.on
         if low { free = a.w }
-        let ls = a.two_lines(1, s, free - (if free < a.w { 56.0 } else { 150.0 }) * d)
+        let room = free - (if free < a.w { 56.0 } else { 150.0 }) * d
+        let ls: Vec<str> = []
+        // A name of a file can be longer than the screen is wide, without one space to break it at.
+        for q in a.two_lines(1, s, room) { if !q.is_empty() { ls.push(a.fitted(1, q, room)) } }
         let w: f32 = 0.0
         for q in ls { w = fmax(w, a.text_w(1, q) + 36.0 * d) }
-        let more = 20.0 * d * (ls.len() - 1).to_f32()
+        let more = 20.0 * d * (fmax(ls.len().to_f32(), 1.0) - 1.0)
         let k = clampf((stay - (a.now - a.toast_t)) / 250.0, 0.0, 1.0)
         let y = if low { a.h - 62.0 * d - more } else { a.top() + 14.0 * d }
         let mid = fmin(a.w * 0.5, free - w * 0.5)

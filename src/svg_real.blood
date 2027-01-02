@@ -1,0 +1,73 @@
+/// The size an SVG has on paper, and gradients that turn around a point, for files that have no such thing.
+namespace drawslop
+
+/// How many dots of the canvas one unit of the file is, by the width and height the file tells for its page. 1 when it tells none, or only parts of a screen.
+/// dpi: how many dots of the drawing fill an inch, 0 when nobody said; then it is the usual 96.
+pub fn svg_real(s: str, dpi: f32) -> f32 {
+    let i: u64 = 0
+    while true {
+        let lt = s.find_from("<svg", i) ?? return 1.0
+        let gt = s.find_from(">", lt) ?? return 1.0
+        i = gt
+        let tag = s[lt + 1..gt]
+        if !is_tag(tag, "svg") { continue }
+        let .Some(v) = attr(tag, "viewBox") else {
+            // Without a box of its own a unit is a dot, whatever the page is told in.
+            return 1.0
+        }
+        let n = numbers_of(v)
+        let (w, h) = (attr(tag, "width") ?? "", attr(tag, "height") ?? "")
+        if n.len() < 4 || w.is_empty() || h.is_empty() || w.ends_with("%") || h.ends_with("%") || w.ends_with("em") || h.ends_with("em") || w == "auto" || h == "auto" { return 1.0 }
+        let paper = false
+        for u in ["mm", "cm", "in", "pt", "pc"] { if w.ends_with(u) { paper = true } }
+        let k = fmin(num_attr(tag, "width", 0.0) / n[2], num_attr(tag, "height", 0.0) / n[3]) * (if paper && dpi > 0.0 { dpi / 96.0 } else { 1.0 })
+        return if k > 0.00001 && k < 100000.0 && std.f32.abs(k - 1.0) > 0.0001 { k } else { 1.0 }
+    }
+    1.0
+}
+/// How many bands a gradient that turns becomes: each differs so little from the next that it looks even.
+const TURN_BANDS: u64 = 90
+/// A shape with such a gradient as bands of one colour each, around its middle.
+fn put_bands(mut o: std.bytes.Bytes, s: Shape) {
+    let g = s.grad.clone()
+    let e = bounds(rings(Shape { paths: s.paths.clone(), fill: true }, 0.05))
+    let far: f32 = 1.0
+    for p in [e.0, e.1, pt(e.0.x, e.1.y), pt(e.1.x, e.0.y)] { far = fmax(far, p.dist(g.a)) }
+    far *= 1.1
+    let to = g.b.sub(g.a)
+    let from = std.f32.atan2(to.y, to.x)
+    let cuts: Vec<f32> = []
+    for k in 0..=TURN_BANDS { cuts.push(k.to_f32() / TURN_BANDS.to_f32()) }
+    // An edge wherever a colour lies.
+    for q in g.stops { if q.at > 0.0001 && q.at < 0.9999 { cuts.push(q.at) } }
+    cuts.sort_by { p, q => if p < q { Ordering.Less } else { if p > q { Ordering.Greater } else { Ordering.Equal } } }
+    let solid = s.fc.a > 0.9985 && g.stops.all { q => q.c.a > 0.9985 }
+    for k in 1..cuts.len() {
+        let (t0, t1) = (cuts[k - 1], cuts[k])
+        if t1 - t0 < 0.00001 { continue }
+        // Each goes on a little under the next one, or what is below would shine through between them. See-through ones would be darker there.
+        let end = if solid && k + 1 < cuts.len() { fmin(t1 + 0.004, 1.0) } else { t1 }
+        let way: Vec<P> = [g.a]
+        for j in 0..3u64 {
+            let u = from + mixf(t0, end, j.to_f32() * 0.5) * 6.2831853
+            way.push(g.a.add(pt(std.f32.cos(u), std.f32.sin(u)).mul(far)))
+        }
+        let q = combine_paths(s.paths, [poly_path(way)], .Intersect, true)
+        if q.len() == 0 { continue }
+        o.push_str("<path fill-rule=\"evenodd\" d=\"")
+        for r in q { put_path(mut o, r) }
+        paint(mut o, g.at((t0 + t1) * 0.5), s.fc.a)
+    }
+}
+/// For the message after an export that has such gradients only as bands.
+fn App.turns_told(a: App, set: ExportSet) -> str {
+    if set.kind == OUT_AI && set.twin { return "" }
+    let base = a.doc.layers.len()
+    for l in 0..a.doc.layers.len() {
+        if !a.doc.layers[l].clip { base = l }
+        if !(if set.one { l == a.cur } else { a.leaves(l, base) }) { continue }
+        for i in a.doc.layers[l].items { if a.pool[i].sh.fill && a.pool[i].sh.grad.kind == G_TURN {
+            return if set.kind == OUT_AI { ". A gradient that turns is bands of colour in other apps" } else { ". A gradient that turns became narrow bands of colour" }
+        } } }
+    ""
+}

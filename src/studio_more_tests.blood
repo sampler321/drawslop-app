@@ -193,3 +193,20 @@ test "with the set of the brush in hand deleted, More is not about another brush
         assert a.hand_listed() && a.held == a.key_of(a.preset) && a.preset == 3
     }
 }
+test "a brush that is saved as new, or copied, is of the kind it was made from" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for copy in [false, true] { for name in ["Studio Ink", "Charcoal Stick"] {
+            let a = studio_desk(Brush {})
+            let at: u64 = 9999
+            for i in 0..a.presets.len() { if a.presets[i].name == name { at = i } }
+            a.pick_brush(at)
+            let kind = medium_of(a.presets[at], "")
+            a.studio = true
+            a.page = if a.brush.mode == MODE_DAB { 11 } else { 7 }
+            a.build_ui()
+            if copy { a.twin_brush(at) } else { press_it(mut a, 810) }
+            let p = a.presets[a.presets.len() - 1].clone()
+            assert p.group == 5 && medium_of(p, "") == (if name == "Studio Ink" { 4 } else { kind })
+        } }
+    }
+}
