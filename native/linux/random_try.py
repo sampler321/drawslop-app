@@ -442,6 +442,7 @@ def sessions(seeds, steps):
     import robot_gifts
     # It answers questions for a file itself, with what it is handed here: no window of the system opens, which on a tablet would lie over the app.
     o = [f'99 0 0 0 0 0 0 {ROBOT + 9}', 'wait 100'] + robot_gifts.lines(random.Random(1), ROBOT)
+    if HOST not in ('mac', 'darwin'): W, H, K = (SIZE + 'x1').split('x')[:3]; o += [f'size {int(W) - 64} {int(H) - 48} {K}', 'wait 1500', f'size {W} {H} {K}', 'wait 500'] # the page lies elsewhere after the first time the window changes: what was seen before that could not be compared
     for s in seeds:
         v = f'99 0 0 0 0 0 0 {ROBOT + 5}\nwait 300\n99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\nstat session-{s}\n' + script(s, steps).replace('wait 1500', 'wait 300', 1) + checks(str(s))
         o += [l for l in fit(v).split('\n') if l]
