@@ -1144,6 +1144,18 @@ fn closer_all_told(m: OwnMade) -> bool { m.off * 1.45 < m.was && m.lost < m.was_
 /// Close by itself, while the shared brush is far off. What is missing is part of how far off it is, so it does not count against it once more.
 /// Told from real pictures: of 148 random strokes in Illustrator, those refused for missing paint that were this close had scores of 14 to 53.
 fn clearly_closer(m: OwnMade) -> bool { m.off < 18.0 && m.was > 30.0 && m.was > m.off * 2.2 && m.lost < 0.25 }
+/// The strokes that may get a brush of their own. Layers that were made from one another have the same strokes: each of those is looked at once, and is the same in all of them. The second time
+/// it had that brush already, without the paper that was asked for, and the app ended.
+fn App.own_list(a: App, j: StrokeJob) -> Vec<u64> {
+    let o: Vec<u64> = []
+    let had: Map<u64, bool> = Map.new()
+    for l in j.layers { for id in a.doc.layers[l].items {
+        if had.lookup(id).is_some() || j.own_pens.contains(id) || !own_wants(j, a.pool[id].sh, id) { continue }
+        had.insert(id, true)
+        o.push(id)
+    } }
+    o
+}
 /// Looks at the next few strokes; false when all are done.
 fn App.own_step(mut a: App, mut j: StrokeJob) -> bool needs { Host, std.tasks.Tasks } {
     if j.own_at == 0 && j.own_ids.len() == 0 {
@@ -1154,7 +1166,7 @@ fn App.own_step(mut a: App, mut j: StrokeJob) -> bool needs { Host, std.tasks.Ta
         }
         // Every other stroke keeps the brush it shares, see Quick in the export sheet.
         if j.quick { return false }
-        for l in j.layers { for id in a.doc.layers[l].items { if !j.own_pens.contains(id) && own_wants(j, a.pool[id].sh, id) { j.own_ids.push(id) } } }
+        j.own_ids = a.own_list(j)
     }
     if j.own_at >= j.own_ids.len() && j.own_ready.len() == 0 && j.own_wait.len() == 0 && j.own_late.len() == 0 {
         // The last ones may have had no picture.
