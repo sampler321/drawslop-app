@@ -90,7 +90,7 @@ pub fn App.width_spot(mut a: App, p: P, reach: f32) -> Option<Spot> {
     let n = a.doc.layers.len()
     for pass in 0..2u64 { for z in 0..n {
         let l = n - 1 - z
-        if (pass == 0) != (l == a.cur) || !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
+        if (pass == 0) != (l == a.cur) || !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
         let m = a.doc.layers[l].items.len()
         let no = a.ticked_some(a.fixed(l))
         let picked = a.ticked(a.sel)
