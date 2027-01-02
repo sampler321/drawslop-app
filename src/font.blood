@@ -3,10 +3,11 @@
 namespace drawslop
 
 /// A font file, and where its parts are. em: how many units its square has. wide: how many letters have a width of their own. map: the list that says which
-/// picture a letter has, and how that list is made. up, down: how high and how deep it goes. cff: for the other kind of curves.
+/// picture a letter has, and how that list is made. up, down: how high and how deep it goes. cff: for the other kind of curves. gsub, gposes, gdef: the lists for letters that join, see shaping.blood.
 pub struct Font {
     b: Vec<u8> = [], em: f32 = 1000.0, count: u64 = 0, glyf: u64 = 0, loca: u64 = 0, long: bool = false, hmtx: u64 = 0, wide: u64 = 0
     map: u64 = 0, map_kind: u64 = 0, sign: bool = false, up: f32 = 0.8, down: f32 = 0.2, gap: f32 = 0.0, kern: u64 = 0, gpos: Vec<u64> = [], cff: Option<Cff> = .None
+    gsub: u64 = 0, gposes: u64 = 0, gdef: u64 = 0
 }
 /// A list of pieces in such a file: how many, where the numbers that say where each begins are, how long those are, and where the pieces begin.
 @derive(Copy)
@@ -131,7 +132,10 @@ pub fn open_font(move b: Vec<u8>, which: u64) -> Option<Font> {
     if best == 0 { return .None }
     let k = font_part(b, at, "kern")
     if k > 0 && n16(b, k) == 0 && n16(b, k + 2) > 0 && n16(b, k + 8) >> 8 == 0 { f.kern = k + 4 }
-    f.gpos = pair_lists(b, font_part(b, at, "GPOS"))
+    f.gposes = font_part(b, at, "GPOS")
+    f.gpos = pair_lists(b, f.gposes)
+    f.gsub = font_part(b, at, "GSUB")
+    f.gdef = font_part(b, at, "GDEF")
     f.b = move b
     .Some(move f)
 }
@@ -246,13 +250,13 @@ fn bits_in(v: u64) -> u64 {
     for k in 0..16u64 { n += (v >> k) & 1 }
     n
 }
+/// Of the numbers for the first letter: how far it is moved, and how much further the next stands.
+fn pair_moves(b: [u8], v1: u64, r: u64) -> P { pt(if v1 & 1 == 1 { s16(b, r) } else { 0.0 }, if v1 & 4 == 4 { s16(b, r + bits_in(v1 & 3) * 2) } else { 0.0 }) }
 /// What one list says of a pair: nothing when it does not know the first of them.
-fn pair_says(b: [u8], at: u64, g: u64, h: u64) -> Option<f32> {
+fn pair_says(b: [u8], at: u64, g: u64, h: u64) -> Option<P> {
     let .Some(k) = place_in_list(b, at + n16(b, at + 2), g) else { return .None }
     let (v1, v2) = (n16(b, at + 4), n16(b, at + 6))
     let size = (bits_in(v1) + bits_in(v2)) * 2
-    // Of the numbers for the first letter the one that says how far the next stands.
-    let skip = bits_in(v1 & 3) * 2
     if n16(b, at) == 1 {
         let set = at + n16(b, at + 10 + k * 2)
         let lo: u64 = 0
@@ -261,7 +265,7 @@ fn pair_says(b: [u8], at: u64, g: u64, h: u64) -> Option<f32> {
             let i = (lo + hi) / 2
             let r = set + 2 + i * (2 + size)
             let v = n16(b, r)
-            if v == h { return .Some(if v1 & 4 == 4 { s16(b, r + 2 + skip) } else { 0.0 }) }
+            if v == h { return .Some(pair_moves(b, v1, r + 2)) }
             if v < h { lo = i + 1 } else { hi = i }
         }
         return .None
@@ -270,13 +274,15 @@ fn pair_says(b: [u8], at: u64, g: u64, h: u64) -> Option<f32> {
     let (c, d) = (class_of(b, at + n16(b, at + 8), g), class_of(b, at + n16(b, at + 10), h))
     let (n, m) = (n16(b, at + 12), n16(b, at + 14))
     if c >= n || d >= m { return .None }
-    .Some(if v1 & 4 == 4 { s16(b, at + 16 + (c * m + d) * size + skip) } else { 0.0 })
+    .Some(pair_moves(b, v1, at + 16 + (c * m + d) * size))
 }
 /// How much closer, or further when above 0, two letters stand than their widths say, in ems.
-pub fn Font.pair(f: Font, g: u64, h: u64) -> f32 {
+pub fn Font.pair(f: Font, g: u64, h: u64) -> f32 { f.pair_both(g, h).y }
+/// The same, and how far the first of them is moved itself.
+pub fn Font.pair_both(f: Font, g: u64, h: u64) -> P {
     let b: [u8] = f.b
     if f.gpos.len() > 0 {
-        let sum: f32 = 0.0
+        let sum = P {}
         for l in f.gpos {
             let kind = n16(b, l)
             for k in 0..std.num.min(n16(b, l + 4), 200u64) {
@@ -288,14 +294,14 @@ pub fn Font.pair(f: Font, g: u64, h: u64) -> f32 {
                 }
                 if sort != 2 { continue }
                 if pair_says(b, at, g, h) is .Some(v) {
-                    sum += v
+                    sum = sum.add(v)
                     break
                 }
             }
         }
-        return sum / f.em
+        return sum.mul(1.0 / f.em)
     }
-    if f.kern == 0 { return 0.0 }
+    if f.kern == 0 { return P {} }
     let want = (g << 16) | h
     let lo: u64 = 0
     let hi = n16(b, f.kern + 6)
@@ -303,10 +309,10 @@ pub fn Font.pair(f: Font, g: u64, h: u64) -> f32 {
         let k = (lo + hi) / 2
         let r = f.kern + 14 + k * 6
         let v = n32(b, r)
-        if v == want { return s16(b, r + 4) / f.em }
+        if v == want { return pt(0.0, s16(b, r + 4) / f.em) }
         if v < want { lo = k + 1 } else { hi = k }
     }
-    0.0
+    P {}
 }
 
 // ---- The curves
