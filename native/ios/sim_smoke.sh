@@ -15,4 +15,10 @@ xcrun simctl terminate "$D" "$ID" || true; go look.txt again
 # Names in other scripts, with the iPad's own fonts: letters.png is to be looked at. The brush is tapped, which opens the list.
 xcrun simctl terminate "$D" "$ID" || true; mkdir -p "$H/Documents/bench/Brushes"; for n in "水彩ブラシ 한글 中文" "Кисти Łódź Ελλ"; do echo '{"presets":[{"name":"'"$n"'","group":5,"b":{}}]}' > "$H/Documents/bench/Brushes/$n.slopbrush"; done
 printf 'wait 2500\n1 1 7 0 496 68 0.5\nwait 60\n3 1 7 0 496 68 0\nwait 2500\n' > "$H/Documents/letters.txt"; go letters.txt letters
+# The hands: a leaning pen, a resting hand that must leave no mark, two fingers that undo, three that redo, a double tap and a squeeze of the Pencil. hands.png is to be looked at.
+xcrun simctl terminate "$D" "$ID" || true
+awk 'function pen(y,tx,ty, i){printf "1 1 7 0 500 %d .1 0 %d %d\n",y,tx,ty;for(i=1;i<60;i++)printf "2 1 7 0 %d %d %.2f 0 %d %d\n",500+i*20,y,.2+i/90,tx,ty;printf "3 1 7 0 1700 %d 0\nwait 400\n",y}
+function tap(n, k){for(k=0;k<n;k++)printf "1 2 %d 0 %d 1500 .5\n",20+k,700+k*160;print "wait 60";for(k=0;k<n;k++)printf "3 2 %d 0 %d 1500 .5\n",20+k,700+k*160;print "wait 900"}
+BEGIN{print "wait 2000";pen(700,0,0);pen(850,55,0);print "1 2 40 0 1500 1400 .5\n1 2 41 0 1600 1450 .5\nwait 200";pen(1000,0,-60);print "3 2 40 0 1501 1401 .5\n3 2 41 0 1601 1451 .5\nwait 1700";tap(2);tap(3)
+print "16 1 1 0 900 1200 0 1 0 0 1\nwait 500\n16 1 1 0 900 1200 0 1 0 0 1\nwait 500\n16 1 1 0 900 1200 0 2 0 0 5\nwait 600\n16 1 1 0 900 1200 0 3 0 0 5\nwait 600\nstat hands"}' > "$H/Documents/hands.txt"; go hands.txt hands
 cat "$O"/*.log | grep BENCH

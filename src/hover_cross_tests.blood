@@ -1,0 +1,33 @@
+/// A pen that hovers has to show where it will draw, also where the system shows no pointer for it.
+namespace drawslop
+
+/// How much more is drawn for the interface once the pen hovers over the middle of the page.
+priv fn more_drawn(data: str, tool: Tool, size: f32) -> u64 needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = Brush { size: size, ..a.presets[0].b }
+    a.data = data.clone()
+    a.w = 834.0
+    a.h = 1194.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.tool = tool
+    for _ in 0..3u64 { a.build_ui() }
+    let was = a.ui.len()
+    let _ = a.event(Ev { kind: 10, dev: 1, id: 1, x: 420.0, y: 620.0, p: 0.5, t: 10000 })
+    for _ in 0..3u64 { a.build_ui() }
+    if a.ui.len() > was { a.ui.len() - was } else { 0 }
+}
+test "a hovering pen shows on a tablet with a small brush and with the tools that have no outline" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for tool in [Tool.Brush, Tool.Pen, Tool.Shape, Tool.Fill] { for data in ["/var/mobile/x/Documents", "/data/user/0/app/files"] { assert more_drawn(data, tool, 1.0) > 0 } }
+        assert more_drawn("/var/mobile/x/Documents", .Brush, 300.0) > 0
+    }
+}
+test "a computer shows its own cross and gets no second one" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert more_drawn("/home/x/.local/share/drawslop", .Brush, 1.0) == 0 }
+}

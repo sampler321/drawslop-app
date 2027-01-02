@@ -1,0 +1,44 @@
+/// Another colour for a stroke of live oil that has met paint: it shows, and looks as if it had been painted in that colour.
+namespace drawslop
+
+/// The colours along a stroke of this colour that goes through a blue band.
+fn through_blue(c: Col) -> str {
+    let b = oil_of("Live Oil Chunky")
+    let q = Bed.sized(900.0, 500.0)
+    let under: Vec<S> = []
+    for i in 0..40u64 { under.push(S { p: pt(300.0, 20.0 + i.to_f32() * 10.0), w: 1.0, f: 0.7 }) }
+    let u = Carry.start(b, rgb(0x2050c0), 0.2)
+    u.run(mut q, spine(under, b, false), b, true)
+    let o = Carry.start(b, c, 0.3)
+    o.run(mut q, spine(level_line(200.0, 0.7, 800.0), b, false), b, true)
+    o.keep(740.0)
+}
+fn bytes_off(a: Vec<u8>, b: Vec<u8>) -> f32 {
+    let n: f32 = 0.0
+    for k in 0..a.len() { if k % 4 < 3 { n += std.f32.abs(a[k].to_f32() - b[k].to_f32()) } }
+    n / (a.len().to_f32() * 0.75)
+}
+test "a stroke of live oil that met other paint takes another colour as if it had been painted in it" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let gold = rgb(0xe0b020)
+    for to in [rgb(0x20a040), rgb(0xc02020)] {
+        let kept = through_blue(gold)
+        let was = oil_px(kept)
+        let want = oil_px(through_blue(to))
+        assert was.len() > 0 && was.len() == want.len()
+        let a = App { w: 1200.0, h: 800.0 }
+        a.sync_dirty()
+        a.reset()
+        let i = a.alloc(Shape { paths: [Path { a: [corner_at(pt(60.0, 200.0)), corner_at(pt(800.0, 200.0))] }], sc: gold, brush: oil_of("Live Oil Chunky"), oil: kept, seed: 0.3 })
+        a.dye_oil(i, to, a.pool[i].sh.sc2)
+        a.pool[i].sh.sc = to
+        let now = oil_px(a.pool[i].sh.oil)
+        // It was nearly all wrong, and is nearly all right.
+        assert bytes_off(was, want) > 40.0
+        assert bytes_off(now, want) < 14.0
+        // Where it began there was nothing but its own.
+        for j in 0..TRACKS { for m in 0..3u64 { assert std.f32.abs(now[j * 4 + m].to_f32() - want[j * 4 + m].to_f32()) < 6.0 } }
+        // Sliding on and back in one go takes nothing away.
+        a.dye_oil(i, gold, a.pool[i].sh.sc2)
+        assert bytes_off(oil_px(a.pool[i].sh.oil), was) < 2.0
+    }
+} }

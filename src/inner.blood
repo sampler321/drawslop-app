@@ -14,6 +14,7 @@ pub fn App.fade_picked(mut a: App, to: f32) needs { Host, std.tasks.Tasks } {
     if a.sel.len() == 0 { return }
     let k = fmax(to, 0.02) / a.picked_solid()
     if !a.styling {
+        if a.sel_shut() { return }
         a.hand.base = a.picked_solid()
         a.edit_sel_soon()
         a.styling = true

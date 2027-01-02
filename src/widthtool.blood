@@ -11,7 +11,7 @@ pub struct WView { ver: u32 = 0, ws: Vec<Vec<Wp>> = [] }
 @derive(Copy)
 pub struct Spot { id: u64 = 0, path: u64 = 0, u: f32 = 0.0, on: Option<u64> = .None, c: P = P {}, n: P = P {}, k: f32 = 1.0, half: f32 = 0.0, len: f32 = 1.0, knob: bool = false }
 /// What a width drag began with.
-pub struct Grip { s: Spot = Spot {}, d0: f32 = 0.0, side: f32 = 0.0, w0: Vec<Wp> = [], ids: Vec<u64> = [], whole: bool = false, again: bool = false, off: bool = false, now: f32 = 0.0 }
+pub struct Grip { s: Spot = Spot {}, d0: f32 = 0.0, side: f32 = 0.0, w0: Vec<Wp> = [], ids: Vec<u64> = [], whole: bool = false, again: bool = false, off: bool = false, now: f32 = 0.0, pen: bool = false, born: Option<u64> = .None, most: f32 = 0.0 }
 /// One go at simplifying: everything it needs to follow the sliders, and to go back.
 pub struct Tune { on: bool = false, made: bool = false, sel: Vec<u64> = [], old: Vec<u64> = [], redo: Vec<Doc> = [], parts: Vec<Vec<Peeled>> = [], nodes: f32 = 0.0, widths: f32 = 0.0, n0: u64 = 0, n1: u64 = 0, w0: u64 = 0, w1: u64 = 0 }
 
@@ -80,7 +80,12 @@ pub fn App.width_spot(mut a: App, p: P, reach: f32) -> Option<Spot> {
             }
         }
     }
-    if out.is_some() { return out }
+    // Straight on a handle there is no doubt. A little beside one, a line right under the pen is what was meant.
+    let pts = a.dpi * a.px()
+    if out.is_some() && best < 11.0 * pts { return out }
+    let knob = out
+    out = .None
+    let clear = reach
     best = reach
     let n = a.doc.layers.len()
     for pass in 0..2u64 { for z in 0..n {
@@ -111,7 +116,8 @@ pub fn App.width_spot(mut a: App, p: P, reach: f32) -> Option<Spot> {
             let d = fmax(at.2 - s.half, 0.0) - (if picked[id] { reach * 0.5 } else { 0.0 })
             if d >= best { continue }
             best = d
-            let near = 20.0 * a.dpi * a.px() / r.len
+            clear = at.2 - s.half
+            let near = 20.0 * pts / r.len
             for i in 0..ws[j].len() {
                 let g = std.f32.abs(ws[j][i].at - s.u)
                 if a.pool[id].sh.paths[j].closed { g = fmin(g, 1.0 - g) }
@@ -123,7 +129,7 @@ pub fn App.width_spot(mut a: App, p: P, reach: f32) -> Option<Spot> {
             out = .Some(s)
         }
     } }
-    out
+    if knob.is_some() && clear > 3.0 * pts { knob } else { out }
 }
 pub fn App.width_reach(a: App, dev: u32) -> f32 { (if dev == 0 { 15.0 } else { 24.0 }) * a.dpi * a.px() }
 /// The reflections of a stroke that was drawn with symmetry, while symmetry is still on.
@@ -161,7 +167,7 @@ pub fn App.press_width(mut a: App, p: P, dev: u32) needs { Host } {
         a.spot = .None
         return
     }
-    let g = Grip { s: s, d0: p.sub(s.c).dot(s.n), whole: a.shift || a.circle, now: s.half }
+    let g = Grip { s: s, d0: p.sub(s.c).dot(s.n), whole: a.shift || a.circle, now: s.half, pen: dev != 0 }
     if a.spot is .Some(o) { g.again = s.knob && o.id == s.id && o.path == s.path && o.on == s.on }
     let t = twins(a, s.id)
     if !a.sel.contains(s.id) { a.sel = [s.id] }
@@ -169,6 +175,7 @@ pub fn App.press_width(mut a: App, p: P, dev: u32) needs { Host } {
     g.ids = [s.id]
     for o in t { g.ids.push(o) }
     g.w0 = a.width_view(s.id)[s.path].clone()
+    for q in a.width_view(s.id) { g.most = fmax(g.most, width_most(q) * a.pool[s.id].sh.brush.size * 0.5) }
     a.spot = .Some(s)
     a.grip = move g
     a.moved = false
@@ -176,36 +183,33 @@ pub fn App.press_width(mut a: App, p: P, dev: u32) needs { Host } {
 }
 /// Fresh pool entries for the selection with width points of their own; `ids` and the chosen place move along.
 priv fn own_widths(mut a: App, mut ids: Vec<u64>) needs { Host, std.tasks.Tasks } {
-    let was = a.sel.clone()
     let ws: Vec<Vec<Vec<Wp>>> = []
     for id in ids { ws.push(a.width_view(id)) }
-    a.edit_sel()
-    for i in 0..ids.len() {
-        for k in 0..was.len() { if was[k] == ids[i] {
-            ids[i] = a.sel[k]
-            break
-        } }
-        for j in 0..ws[i].len() { a.pool[ids[i]].sh.paths[j].ws = ws[i][j].clone() }
-    }
-    if a.spot is .Some(s) { for k in 0..was.len() { if was[k] == s.id {
-        a.spot = .Some(Spot { id: a.sel[k], ..s })
+    let new = a.edit_some_soon(ids.clone())
+    if a.spot is .Some(s) { for k in 0..ids.len() { if ids[k] == s.id {
+        a.spot = .Some(Spot { id: new[k], ..s })
         break
     } } }
+    for i in 0..new.len() { for j in 0..ws[i].len() { a.pool[new[i]].sh.paths[j].ws = ws[i][j].clone() } }
+    ids = move new
 }
+/// New widths for one path. What is drawn of them follows with the next picture, once, however many places the pen passed until then.
 priv fn put_widths(mut a: App, ids: Vec<u64>, path: u64, ws: Vec<Wp>) needs { Host } {
     for id in ids {
         if path >= a.pool[id].sh.paths.len() { continue }
         a.pool[id].sh.paths[path].ws = ws.clone()
         bake(mut a.pool[id].sh.paths[path])
-        a.rebuild(id)
-        if a.layer_of(id) is .Some(l) { a.soil(l) }
+        // What was kept of it goes by when it was last drawn, and that is still to come.
+        let _ = a.wview.remove(id)
     }
+    a.refresh_some_soon(ids)
 }
 pub fn App.drag_width(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     let s = a.grip.s
     let d = p.sub(s.c).dot(s.n)
     let pts = a.dpi * a.px()
-    if !a.moved && p.dist(a.from) < 2.0 * pts { return }
+    // A pen or a finger that only taps slides a little too.
+    if !a.moved && p.dist(a.from) < (if a.grip.pen { 4.0 } else { 2.0 }) * pts { return }
     if a.grip.side == 0.0 {
         // Away from the middle makes it wider. From the middle itself, the first way it goes does.
         let way = d - a.grip.d0
@@ -224,9 +228,15 @@ pub fn App.drag_width(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
             a.grip.ids = move ids
         }
     }
-    let h = fmax(s.half + a.grip.side * (d - a.grip.d0), 0.0)
+    // The widest place follows the hand when all of it changes: measured at a thin tip it would grow out of the page at once.
+    if a.grip.whole {
+        let all = fmax(a.grip.most, 0.02 * s.k)
+        let to = fmax(hand_width(all, a.grip.side * a.grip.d0, a.grip.side * d, 12.0 * pts), 0.02 * all)
+        a.grip.now = s.half * to / all
+        return size_all(mut a, to / all)
+    }
+    let h = hand_width(s.half, a.grip.side * a.grip.d0, a.grip.side * d, 12.0 * pts)
     a.grip.now = h
-    if a.grip.whole { return size_all(mut a, fmax(h, 0.02 * s.k) / fmax(s.half, 0.02 * s.k)) }
     let along = std.f32.abs(p.sub(a.from).cross(s.n))
     let ids = a.grip.ids.clone()
     let v = a.grip.w0.clone()
@@ -239,14 +249,27 @@ pub fn App.drag_width(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     } }
     let closed = a.pool[ids[0]].sh.paths[s.path].closed
     let most = fmax(8.0, SIZE_MAX * 2.0 / fmax(a.pool[ids[0]].sh.brush.size, 0.01))
-    let out = pull_width(v.clone(), closed, s.u, s.on, h / s.k, most, 20.0 * pts / s.len)
+    let near = 20.0 * pts / s.len
+    // As the overlay has it, which lights up what will move.
+    let wide = 120.0 * pts / s.len
+    let room = 240.0 * pts / s.len
+    let out = push_width(v.clone(), closed, s.u, s.on, h / s.k, most, near, wide, room)
     // One place may be closed, but not all of the stroke: it would be gone, and no slider could bring it back.
     let least = clampf(0.75 * pts / fmax(s.k, 0.001), 0.02, 1.0)
-    if width_most(out) < least {
-        out = pull_width(v, closed, s.u, s.on, least, most, 20.0 * pts / s.len)
+    if width_most(out.0) < least {
+        out = push_width(v, closed, s.u, s.on, least, most, near, wide, room)
         a.grip.now = least * s.k
     }
-    put_widths(mut a, ids, s.path, out)
+    a.grip.born = out.1
+    if out.1.is_some() { if a.spot is .Some(o) { a.spot = .Some(Spot { on: out.1, ..o }) } }
+    put_widths(mut a, ids, s.path, out.0)
+}
+/// Half the width for a hand that took hold `from` the middle and is at `to` now. Outwards the edge goes along with the hand. Inwards it gets
+/// thinner, a thin line slower than the hand, or it would be gone at a touch; and past where nothing is left it grows again on the other side.
+pub fn hand_width(half: f32, from: f32, to: f32, least: f32) -> f32 {
+    let r = fmax(fmax(from, half), least)
+    let x = std.f32.abs(to - from + r)
+    if x >= r { half + x - r } else { half * x / r }
 }
 fn width_most(v: [Wp]) -> f32 {
     let most: f32 = 0.0
@@ -378,6 +401,7 @@ pub fn App.run_tune(mut a: App) needs { Host, std.tasks.Tasks } {
     let w = a.simp.widths
     if n == a.tune.nodes && w == a.tune.widths { return }
     if !a.tune.made {
+        if a.sel_shut() { return }
         let redo = a.redo.clone()
         a.edit_sel_soon()
         a.tune.redo = move redo
@@ -449,15 +473,18 @@ pub fn App.width_overlay(mut a: App) needs { Host, std.tasks.Tasks } {
         if lit is .Some(s) { if !shown.contains(s.id) { shown.push(s.id) } }
     } }
     let held = a.spot_now()
-    if a.drag == .Width { if held is .Some(h) { lit = .Some(Spot { id: h.id, ..a.grip.s }) } }
+    if a.drag == .Width { if held is .Some(h) { lit = .Some(Spot { id: h.id, on: if a.grip.born.is_some() { a.grip.born } else { a.grip.s.on }, ..a.grip.s }) } }
     let at = a.homes()
     let picked = a.ticked(a.sel)
+    let still = (a.drag == .Width && a.moved) || a.sizing
+    for id in a.sel { if !a.pool[id].sh.stroke { still = false } }
+    if still { a.trace_as(a.still_sig(), 1.4 * d, c) }
     for id in shown {
         if at[id] == 0 || !a.pool[id].sh.stroke || a.out_of_sight(id, a.knob_off(0.0) + 12.0 * d * a.px()) { continue }
         let ws = a.width_view(id)
         for j in 0..ws.len() {
             if a.pool[id].sh.paths[j].segs() == 0 { continue }
-            a.width_line(id, j, c.fade(if picked[id] { 1.0 } else { 0.6 }))
+            if !still { a.width_line(id, j, c.fade(if picked[id] { 1.0 } else { 0.6 })) }
             let r = ruler(a.pool[id].sh.paths[j])
             let was = pt(-1.0e9, -1.0e9)
             for i in 0..ws[j].len() {
@@ -465,7 +492,7 @@ pub fn App.width_overlay(mut a: App) needs { Host, std.tasks.Tasks } {
                 let on = false
                 if held is .Some(h) { if h.id == id && h.path == j && h.on == .Some(i) && !a.grip.off { on = true } }
                 let near = false
-                if lit is .Some(h) { if h.id == id && h.path == j { near = if h.on is .Some(x) { x == i } else { beside(ws[j], a.pool[id].sh.paths[j].closed, h.u, i) } } }
+                if lit is .Some(h) { if h.id == id && h.path == j { near = if h.on is .Some(x) { x == i } else { close_pair(ws[j], a.pool[id].sh.paths[j].closed, h.u, 120.0 * d * a.px() / r.len) && beside(ws[j], a.pool[id].sh.paths[j].closed, h.u, i) } } }
                 let mid = m.apply(s.c)
                 // Crowded ones wait for a closer look; they still follow the hand.
                 if !on && !near && mid.dist(was) < 17.0 * d { continue }
@@ -483,6 +510,8 @@ pub fn App.width_overlay(mut a: App) needs { Host, std.tasks.Tasks } {
             }
         }
     }
+    // Where the pen would take hold, when that is not a point yet.
+    if a.drag == .None { if lit is .Some(h) { if h.on.is_none() { a.dot(m.apply(h.c), 4.0 * d, c) } } }
     if a.drag == .Width && a.moved {
         let p = a.mouse
         let s = if a.grip.off { "Let go to remove" } else { width_label(a.grip.now * 2.0) }

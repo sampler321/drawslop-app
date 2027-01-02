@@ -1,0 +1,52 @@
+/// A brush from a file with numbers no brush has: a damaged file, or one somebody wrote by hand. They come down to what the app can draw with. The bounds lie
+/// far outside what any slider or import gives, so a real brush goes through as it is, to the bit.
+namespace drawslop
+
+const BOUND: f32 = 100.0
+const BOUND_SIZE: f32 = 30000.0
+fn in_bounds(v: f32, lo: f32, hi: f32) -> f32 { if v >= lo && v <= hi { v } else { if v > hi { hi } else { lo } } }
+fn small_bound(v: f32) -> f32 { in_bounds(v, 0.0 - BOUND, BOUND) }
+fn Ctl.bounded(c: Ctl) -> Ctl { Ctl { n: in_bounds(c.n, 0.0, 1000000.0), jit: small_bound(c.jit), min: small_bound(c.min), ..c } }
+fn PsTip.bounded(p: PsTip) -> PsTip { PsTip { hard: small_bound(p.hard), scat: small_bound(p.scat), sc: p.sc.bounded(), cnt: p.cnt.bounded(), wide: in_bounds(p.wide, 0.0, 10000.0), ..p } }
+fn Ps.bounded(p: Ps) -> Ps {
+    Ps {
+        size: p.size.bounded(), tscale: small_bound(p.tscale), ang: p.ang.bounded(), rnd: p.rnd.bounded(), op: p.op.bounded(), fl: p.fl.bounded(), wet: p.wet.bounded(), mix: p.mix.bounded()
+        dep: p.dep.bounded(), fgbg: p.fgbg.bounded(), hue: small_bound(p.hue), sat: small_bound(p.sat), bri: small_bound(p.bri), pur: small_bound(p.pur), a: p.a.bounded(), b: p.b.bounded()
+        thin: small_bound(p.thin), press: small_bound(p.press), drop: small_bound(p.drop), loose: small_bound(p.loose), ..p
+    }
+}
+fn Tip.bounded(t: Tip) -> Tip {
+    Tip {
+        size: in_bounds(t.size, 0.0, BOUND), spacing: in_bounds(t.spacing, 0.0, BOUND), flow: in_bounds(t.flow, 0.0, BOUND), build: small_bound(t.build), side: small_bound(t.side), run: small_bound(t.run)
+        count: in_bounds(t.count, 0.0, BOUND), count_jit: small_bound(t.count_jit), round: small_bound(t.round), angle: in_bounds(t.angle, -10000.0, 10000.0), turn: small_bound(t.turn), follow: small_bound(t.follow)
+        flip: small_bound(t.flip), size_jit: small_bound(t.size_jit), round_jit: small_bound(t.round_jit), flow_jit: small_bound(t.flow_jit), gscale: in_bounds(t.gscale, 0.0001, 10000.0), depth: small_bound(t.depth)
+        contrast: small_bound(t.contrast), bright: small_bound(t.bright), move_g: small_bound(t.move_g), gangle: in_bounds(t.gangle, -10000.0, 10000.0), ..t
+    }
+}
+fn Dab.bounded(d: Dab) -> Dab {
+    Dab {
+        main: d.main.bounded(), second: d.second.bounded(), p_size: small_bound(d.p_size), p_flow: small_bound(d.p_flow), p_grain: small_bound(d.p_grain), bleed: small_bound(d.bleed), p_dark: small_bound(d.p_dark)
+        t_size: small_bound(d.t_size), t_flow: small_bound(d.t_flow), aim: small_bound(d.aim), v_size: small_bound(d.v_size), v_space: small_bound(d.v_space), hue: small_bound(d.hue), sat: small_bound(d.sat)
+        light: small_bound(d.light), mix: small_bound(d.mix), s_hue: small_bound(d.s_hue), s_light: small_bound(d.s_light), wet: small_bound(d.wet), burnt: small_bound(d.burnt), gran: small_bound(d.gran)
+        relief: small_bound(d.relief), wetness: small_bound(d.wetness), load: small_bound(d.load), blendin: small_bound(d.blendin), ps: if d.ps is .Some(p) { .Some(p.bounded()) } else { .None }, ..d
+    }
+}
+fn Quirks.bounded(x: Quirks) -> Quirks {
+    Quirks {
+        gap: small_bound(x.gap), fall: small_bound(x.fall), fade_in: small_bound(x.fade_in), fade_out: small_bound(x.fade_out), blunt: small_bound(x.blunt), calm: small_bound(x.calm), quick: small_bound(x.quick)
+        spin: small_bound(x.spin), slim: small_bound(x.slim), s_sat: small_bound(x.s_sat), s_mix: small_bound(x.s_mix), shade: small_bound(x.shade), least: in_bounds(x.least, 0.0, BOUND_SIZE), most: in_bounds(x.most, 0.0, BOUND_SIZE)
+        op_least: small_bound(x.op_least), op_most: small_bound(x.op_most), ..x
+    }
+}
+pub fn Brush.bounded(b: Brush) -> Brush {
+    let l = b.look
+    Brush {
+        size: in_bounds(b.size, 0.05, BOUND_SIZE), opacity: in_bounds(b.opacity, 0.0, 1.0), smooth: small_bound(b.smooth), stab: small_bound(b.stab), min_size: small_bound(b.min_size), curve: in_bounds(b.curve, 0.0, BOUND)
+        press_op: small_bound(b.press_op), speed: small_bound(b.speed), tilt: small_bound(b.tilt), lead: small_bound(b.lead), taper_in: in_bounds(b.taper_in, 0.0, 1000.0), taper_out: in_bounds(b.taper_out, 0.0, 1000.0)
+        round: small_bound(b.round), angle: in_bounds(b.angle, -10000.0, 10000.0), pen_turn: in_bounds(b.pen_turn, -10000.0, 10000.0), wobble: small_bound(b.wobble), spacing: in_bounds(b.spacing, 0.0, 1000.0)
+        scatter: small_bound(b.scatter), count: in_bounds(b.count, 0.0, BOUND), turn: small_bound(b.turn), size_jit: small_bound(b.size_jit), col_jit: small_bound(b.col_jit), flow_jit: small_bound(b.flow_jit)
+        along: small_bound(b.along), wet: small_bound(b.wet), load: small_bound(b.load), ends: small_bound(b.ends), at: in_bounds(b.at, 0.0, BOUND_SIZE)
+        look: Look { scale: in_bounds(l.scale, 0.0001, 10000.0), amount: small_bound(l.amount), angle: in_bounds(l.angle, -10000.0, 10000.0), soft: small_bound(l.soft), rough: small_bound(l.rough), follow: small_bound(l.follow), uneven: small_bound(l.uneven), grit: small_bound(l.grit), fade_to: small_bound(l.fade_to), fade_dir: in_bounds(l.fade_dir, -10000.0, 10000.0), ..l }
+        dab: b.dab.bounded(), small: if b.small is .Some(x) { .Some(x.bounded()) } else { .None }, bend: if b.bend is .Some(c) { .Some(c.fixed()) } else { .None }, ..b
+    }
+}

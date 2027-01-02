@@ -1,0 +1,33 @@
+/// A swatch tapped for several things at once, when the first of them has that colour already.
+namespace drawslop
+
+test "a swatch gives its colour to all that is selected, also when the first has it already" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for how in 0..3u64 {
+            let a = hex_desk(1280.0, 900.0)
+            a.pop = .None
+            let q: Vec<Path> = [poly_path([pt(100.0, 100.0), pt(300.0, 100.0), pt(300.0, 300.0)])]
+            let one = a.add(Shape { paths: q.clone(), fill: true, stroke: false, fc: rgb(0x17191f) })
+            let two = a.add(Shape { paths: q.clone(), fill: how != 1, stroke: how == 1, fc: rgb(0xc8352b), sc: rgb(0xc8352b) })
+            if how == 2 { a.pool[one].sh.grad = fitted_grad(G_LINE, two_shades(rgb(0x17191f), rgb(0xffffff)), pt(100.0, 100.0), pt(300.0, 300.0)) }
+            a.tool = .Select
+            a.sel = if how == 2 { [one] } else { [one, two] }
+            a.col = rgb(0x17191f)
+            a.pop = .Color
+            a.build_ui()
+            a.build_ui()
+            let n = a.undo.len()
+            let z = a.lids[a.lids.len() - 1].z
+            // The first colour of the palette Basic.
+            hex_poke(mut a, z.x + 34.0, z.y + 549.0)
+            for i in a.sel {
+                let s = a.pool[i].sh.clone()
+                assert (if s.fill { s.fc } else { s.sc }).pack() == rgb(0x17191f).pack() && s.grad.kind == 0
+            }
+            assert a.undo.len() == n + 1
+            // Once more there is nothing left to change.
+            hex_poke(mut a, z.x + 34.0, z.y + 549.0)
+            assert a.undo.len() == n + 1
+        }
+    }
+}

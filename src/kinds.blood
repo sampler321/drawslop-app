@@ -1,0 +1,101 @@
+/// What kind of thing lies in a layer, for the list of layers: each has the sign of its tool, and its own word. Paint that only changes other paint, a smudge or an eraser,
+/// has no colour of its own; where its picture would be empty the way it went is drawn in grey.
+namespace drawslop
+
+const KIND_PAINT: u64 = 0
+const KIND_SMUDGE: u64 = 1
+const KIND_RUB: u64 = 2
+const KIND_WATER: u64 = 3
+const KIND_FILL: u64 = 4
+const KIND_SHAPE: u64 = 5
+const KIND_PICTURE: u64 = 6
+const KIND_GRAIN: u64 = 7
+const KIND_TEXT: u64 = 8
+/// No more of them are drawn in a small picture.
+const WAYS_MOST: u64 = 24
+
+fn kind_of(s: Shape) -> u64 {
+    if s.burn.len() > 0 { return KIND_GRAIN }
+    if !s.tex.is_empty() { return KIND_PICTURE }
+    if s.wipe || erases(s) { return KIND_RUB }
+    if smears(s) { return KIND_SMUDGE }
+    if is_wet(s) { return KIND_WATER }
+    if s.stroke { return if s.fill { KIND_SHAPE } else { KIND_PAINT } }
+    if s.fill { KIND_FILL } else { KIND_SHAPE }
+}
+fn kind_sign(k: u64) -> str {
+    match k {
+        KIND_SMUDGE => I_SMUDGE
+        KIND_RUB => I_ERASER
+        KIND_WATER => I_DROP
+        KIND_FILL => I_FILL
+        KIND_SHAPE => I_SHAPE
+        KIND_PICTURE => I_PHOTO
+        KIND_GRAIN => I_GRID
+        KIND_TEXT => I_TEXT
+        _ => I_BRUSH
+    }
+}
+/// Smudges and erasers: nothing to see of them but what they did.
+fn no_colour(k: u64) -> bool { k == KIND_SMUDGE || k == KIND_RUB }
+/// The kind all of these are; none when they differ, or when there is nothing.
+fn App.one_kind(a: App, ids: [u64]) -> Option<u64> {
+    let out: Option<u64> = .None
+    for i in ids {
+        if is_gap(a.pool[i].sh) { return .None }
+        let k = kind_of(a.pool[i].sh)
+        if out is .Some(o) { if o != k { return .None } } else { out = .Some(k) }
+    }
+    out
+}
+/// The same for a group: the letters of a text are a text.
+fn App.group_kind(a: App, g: Group) -> Option<u64> { if g.said.len() > 0 { .Some(KIND_TEXT) } else { a.one_kind(g.items) } }
+/// When a whole layer only smudges or only rubs out: which of the two.
+fn App.layer_kind(a: App, l: u64) -> Option<u64> {
+    let v: view Vec<u64> = a.doc.layers[l].items
+    if v.len() == 0 || !no_colour(kind_of(a.pool[v[0]].sh)) { return .None }
+    a.one_kind(a.doc.layers[l].items)
+}
+/// How many there are of a kind, in words.
+fn kind_many(k: Option<u64>, n: u64) -> str {
+    let w = match k ?? KIND_PAINT {
+        KIND_SMUDGE => "smudge"
+        KIND_RUB => "eraser line"
+        KIND_FILL | KIND_SHAPE => "shape"
+        KIND_PICTURE => "picture"
+        KIND_TEXT => return "Text"
+        _ => "line"
+    }
+    "$n $w${if n == 1 { "" } else { "s" }}"
+}
+/// The ways of these in grey, in a small picture at x, y. `lo` and `hi`: which part of the page that picture shows, or nothing for just around them.
+fn App.small_ways(mut a: App, ids: Vec<u64>, page: Option<(P, P)>, x: f32, y: f32, w: f32, h: f32, c: Col) {
+    let lo = pt(1.0e9, 1.0e9)
+    let hi = pt(-1.0e9, -1.0e9)
+    if page is .Some(q) {
+        lo = q.0
+        hi = q.1
+    } else { for i in ids {
+        if a.pool[i].hi.x <= a.pool[i].lo.x { continue }
+        lo = pt(fmin(lo.x, a.pool[i].lo.x), fmin(lo.y, a.pool[i].lo.y))
+        hi = pt(fmax(hi.x, a.pool[i].hi.x), fmax(hi.y, a.pool[i].hi.y))
+    } }
+    if hi.x <= lo.x || hi.y <= lo.y { return }
+    let k = fmin(w / (hi.x - lo.x), h / (hi.y - lo.y))
+    let o = pt(x + (w - (hi.x - lo.x) * k) * 0.5 - lo.x * k, y + (h - (hi.y - lo.y) * k) * 0.5 - lo.y * k)
+    let v: Vec<(P, P)> = []
+    for z in 0..(if ids.len() < WAYS_MOST { ids.len() } else { WAYS_MOST }) { for q in a.pool[ids[z]].sh.paths {
+        let n = q.a.len()
+        let skip = n / 12 + 1
+        let was = P {}
+        let i: u64 = 0
+        while i < n {
+            let e = o.add(q.a[i].p.mul(k))
+            let p = pt(clampf(e.x, x, x + w), clampf(e.y, y, y + h))
+            if i > 0 { v.push((was, p)) }
+            was = p
+            i = if i + skip < n || i + 1 >= n { i + skip } else { n - 1 }
+        }
+    } }
+    for e in v { a.line(e.0, e.1, 1.6 * a.dpi, c) }
+}

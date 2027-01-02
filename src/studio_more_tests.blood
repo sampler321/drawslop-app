@@ -1,0 +1,195 @@
+/// The page More of Brush Studio is about the brush one thinks it is about.
+namespace drawslop
+
+test "a set that is brought in twice leaves the brush in hand where it is in the list" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("more-twice")
+        a.pick_brush(9)
+        let (held, at) = (a.held.clone(), a.preset)
+        assert at == 9 && !held.is_empty()
+        let b = pro_set_file("Chalky", 2)
+        let _ = pro_bring(mut a, "a.brushset", b.clone())
+        assert a.preset == at && a.held == held
+        let n = a.presets.len()
+        let _ = pro_bring(mut a, "a.brushset", b.clone())
+        assert a.presets.len() == n && a.preset == at && a.held == held
+    }
+}
+test "with the brush in hand deleted, More offers nothing that would be about another brush" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("more-gone")
+        a.pick_brush(a.presets.len() - 1)
+        let b = std.json.encode(a.brush)
+        a.pop = .None
+        a.studio = true
+        a.page = 7
+        if a.brush.mode == MODE_DAB { a.page = 11 }
+        a.build_ui()
+        press_it(mut a, 815)
+        assert a.held.is_empty() && std.json.encode(a.brush) == b
+        a.tell.poke = 813
+        a.build_ui()
+        assert a.tell.poke == 813 && std.json.encode(a.brush) == b
+        a.tell.poke = 0
+        // Undo gives it its place again.
+        take_back(mut a)
+        a.build_ui()
+        assert !a.held.is_empty() && a.preset == a.presets.len() - 1
+        press_it(mut a, 813)
+    }
+}
+test "the angle of a nib is there once it is not round" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for r in [(1.0f32, false), (0.5, true)] {
+            let a = studio_desk(Brush { size: 20.0, round: r.0 })
+            a.page = 3
+            a.build_ui()
+            a.build_ui()
+            let there = false
+            for e in studio_controls(mut a) { there = there || e.0 == 751 }
+            assert there == r.1
+        }
+    }
+}
+/// The controls of the page that is open: where each is.
+fn more_place(mut a: App, id: u64) -> Option<Zone> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for e in studio_controls(mut a) { if e.0 == id { return .Some(e.1) } }
+    .None
+}
+test "More has no hole where a button is not there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for own in [false, true] {
+            let a = studio_desk(Brush { size: 20.0 })
+            if own { a.presets.push(Preset { name: "Mine too", group: 5, b: Brush { size: 20.0 } }) }
+            a.pick_brush(if own { a.presets.len() - 1 } else { 0 })
+            a.brush.dab = Dab {}
+            a.studio = true
+            a.page = if a.brush.mode == MODE_DAB { 11 } else { 7 }
+            a.build_ui()
+            a.build_ui()
+            let y: f32 = 0.0
+            for id in [810u64, 811, 812, 813, 814, 818] {
+                if id == 814 && !own { continue }
+                let .Some(z) = more_place(mut a, id) else { assert false; return }
+                assert y == 0.0 || std.f32.abs(z.y - y - 44.0) < 1.0
+                y = z.y
+            }
+            assert more_place(mut a, 814).is_some() == own
+        }
+    }
+}
+test "a picture that was not chosen leaves the material as it is, for the brush and for a chosen stroke" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // No window for files here: as if somebody closed it.
+        let a = studio_desk(Brush { size: 20.0, look: Look { mat: 2 } })
+        a.page = 5
+        a.build_ui()
+        press_it(mut a, 797)
+        assert a.brush.look.mat == 2
+        let b = hands_desk(Brush { size: 30.0, look: Look { mat: 3 } })
+        let hand = std.json.encode(b.brush)
+        b.page = 5
+        b.build_ui()
+        press_it(mut b, 797)
+        assert b.pool[b.sel[0]].sh.brush.look.mat == 3 && std.json.encode(b.brush) == hand
+        press_it(mut b, 798)
+        assert b.pool[b.sel[0]].sh.brush.look.mat == 15 && std.json.encode(b.brush) == hand
+    }
+}
+test "a print that takes all its ink from the hand has no second slider for that" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for g in [(1.0f32, false), (0.5, true)] {
+            let a = studio_desk(Brush { size: 60.0, look: Look { mat: 9, print: true, kind: 8, grit: g.0 } })
+            a.page = 1
+            a.build_ui()
+            a.build_ui()
+            assert more_place(mut a, 732).is_some() == g.1
+        }
+    }
+}
+test "Back to normal on the page Turning is all of it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = studio_desk(Brush {})
+        a.studio = false
+        a.pop = .MyPen
+        a.mypen.page = 2
+        a.mypen.turns = true
+        a.build_ui()
+        press_it(mut a, 609031)
+        assert !a.mypen.box.pens[0].roll
+        a.mypen.box.pens[0].roll0 = 30.0
+        press_it(mut a, 609033)
+        assert a.mypen.box.pens[0].roll && a.mypen.box.pens[0].roll0 == 0.0
+    }
+}
+test "a new brush is never saved over the one that was in hand before" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("more-new")
+        a.pick_brush(1)
+        let was = std.json.encode(a.presets[1])
+        a.pop = .Brushes
+        a.group = 5
+        a.build_ui()
+        press_it(mut a, 104)
+        assert a.studio && a.held.is_empty() && a.brush.mode == MODE_DAB
+        a.page = 11
+        a.build_ui()
+        for id in [813u64, 814, 815, 818] { assert more_place(mut a, id).is_none() }
+        // In the list none is in hand, so none has the buttons for that.
+        a.studio = false
+        a.pop = .Brushes
+        a.group = 5
+        a.build_ui()
+        a.tell.poke = 970001
+        a.build_ui()
+        assert a.tell.poke == 970001
+        a.tell.poke = 0
+        assert std.json.encode(a.presets[1]) == was
+    }
+}
+test "a copy of a brush keeps its kind, its colour and who made it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("more-copy")
+        a.presets.push(Preset { name: "Xyz", group: 7, med: 8, ink: .Some(rgb(0xff0000)), from: .Some(Origin { app: "Procreate", by: "Somebody" }), b: Brush { size: 31.0 } })
+        a.shelf_rev += 1
+        a.twin_brush(a.presets.len() - 1)
+        let p = a.presets[a.preset].clone()
+        assert p.name == "Xyz copy" && p.group == 5 && p.med == 8 && p.ink.is_some() && p.b.size == 31.0 && from_others(p)
+        let b = App { data: a.data.clone() }
+        b.load_kept()
+        let there = false
+        for q in b.presets { if q.name == "Xyz copy" { there = q.med == 8 && q.ink.is_some() && from_others(q) } }
+        assert there
+    }
+}
+test "undo of the order of the sets finds a set that got another name since" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("more-order")
+        let _ = a.place_set(6, 1)
+        assert a.place_set(8, 0)
+        let was = a.sets_in_order()
+        assert a.place_set(8, 3)
+        a.name_it(3, 8)
+        a.naming.v = letters("Renamed")
+        a.name_done(true)
+        assert a.sets[2] == "Renamed"
+        take_back(mut a)
+        assert a.sets_in_order() == was
+    }
+}
+test "with the set of the brush in hand deleted, More is not about another brush either" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("more-set")
+        a.pick_brush(3)
+        a.drop_set(6)
+        assert !a.hand_listed()
+        a.pop = .None
+        a.studio = true
+        a.page = 7
+        a.build_ui()
+        a.build_ui()
+        for id in [813u64, 814, 815, 818] { assert more_place(mut a, id).is_none() }
+        take_back(mut a)
+        assert a.hand_listed() && a.held == a.key_of(a.preset) && a.preset == 3
+    }
+}

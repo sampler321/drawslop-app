@@ -97,7 +97,8 @@ static bool hands(HWND h,UINT m,WPARAM w,LPARAM l,LRESULT&r){r=0;switch(m){
  case WM_KILLFOCUS:push(6,0,0,0,0,0,0);return false;
  // Put away: saved, as a tablet does when the app goes to the background. Shutting down is in host_win.cpp.
  case WM_DISPLAYCHANGE:hzOf=0;fill(h);return false; // it may show more or fewer pictures a second now, see pace.h
- case WM_SIZE:if(w==SIZE_MINIMIZED)push(12,0,0,0,0,0,0);return false;
+ // What is being drawn ends here, as far as it came: a window that is put away lies far outside the screen, and the line ran off to there.
+ case WM_SIZE:if(w==SIZE_MINIMIZED){lostHands(256);mouseHeld=false;push(12,0,0,0,0,0,0);}return false;
  case WM_WINDOWPOSCHANGED:if(!full)return false;r=DefWindowProcW(h,m,w,l);fill(h);return true;
  case WM_ENDSESSION:if(w)keepPlace();return false; // nothing runs after this, see atexit in ds_open
  // The PC goes to sleep, and its battery may not last: saved, as an iPad does when it is locked.

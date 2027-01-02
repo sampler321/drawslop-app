@@ -1,0 +1,71 @@
+/// Somebody who tidies up without thinking: moves, copies, orders, renames, deletes, undoes, brings in and puts back, in any order. After every step the disk has
+/// what the list has, the brush in hand is the one it was, and no brush is ever gone that was not deleted for good.
+namespace drawslop
+
+fn tidy_robot(name: str, seed: u64, steps: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = shelf_screen("robot-$name")
+    a.open_manager()
+    a.pick_brush(4)
+    a.open_manager()
+    for i in 0..a.presets.len() { a.star(i) }
+    let s = seed
+    let did = ""
+    let file = pro_set_file("Robots", 3)
+    for n in 0..steps {
+        s = (s * 1103515245 + 12345) % 2147483648
+        let r = s / 64
+        let some: Vec<u64> = []
+        for i in 0..a.presets.len() { if (r + i * 7) % 5 == 0 { some.push(i) } }
+        let set = if a.sets.len() > 0 { 6 + r % a.sets.len() } else { 5 }
+        let what = (s / 4096) % 12
+        did = "$did $what"
+        // What there is: every brush that is somewhere, also among what was deleted.
+        let before = robot_all(a)
+        let hand = if !a.hand_listed() { 0.0 } else { a.presets[a.preset].b.size }
+        match what {
+            0 | 1 => { let _ = a.bring_to(some, set, "", false) }
+            2 => { let _ = a.bring_to(some, set, "", true) }
+            3 => { let _ = a.bring_to(some, NO_ONE, "Set $n", r % 2 == 0) }
+            4 => { let _ = a.reorder(set, some, r % 6) }
+            5 => a.drop_brushes(some)
+            6 => a.drop_set(set)
+            7 | 8 => if a.gone_first() {
+                a.do_undo()
+                a.brush_back()
+            }
+            9 => if a.tidy.bin.len() > 0 { a.brushes_back(r % a.tidy.bin.len()) }
+            10 => if set >= 6 {
+                a.name_it(3, set)
+                a.naming.v = letters(if r % 3 == 0 { "set ${r % 4}" } else { "Name $n" })
+                a.name_done(true)
+            }
+            _ => if r % 2 == 0 { let _ = pro_bring(mut a, "robots.brushset", file.clone()) } else { let _ = a.place_set(set, r % 5) }
+        }
+        a.build_ui()
+        a.build_ui()
+        let now = robot_all(a)
+        for q in before { if !now.contains(q) && !(what == 7 || what == 8) { return "$did lost $q of ${before.len()} now ${now.len()} ${a.toast} set $set" } }
+        if on_disk(a) != in_hand(a) { return "$did disk ${on_disk(a).len()} ${in_hand(a).len()} ${a.sets.len()} ${a.toast} r $r" }
+        if a.hand_listed() {
+            if a.key_of(a.preset) != a.held { return "$did held ${a.held} ${a.key_of(a.preset)}" }
+            if hand > 0.0 && a.presets[a.preset].b.size != hand { return "$did hand" }
+        }
+        for k in a.shelf.fav { if !k.starts_with("Removed/") && a.brush_at(k).is_none() { return "$did star $k" } }
+        // A start from these files has the same sets.
+        for g in 0..a.sets.len() { for h in 0..g { if a.sets[g] == a.sets[h] { return "$did twice ${a.sets[g]}" } } }
+    }
+    ""
+}
+/// The sizes of all brushes that are in the list or in the folder of what was deleted: in this screen every brush has its own.
+fn robot_all(a: App) -> Vec<str> needs { std.sys.Fs } {
+    let v: Vec<str> = []
+    for p in a.presets { if p.group >= 5 { let t = "${p.name} ${p.b.size}"; if !v.contains(t) { v.push(t) } } }
+    for q in a.tidy.bin {
+        let t = (try std.sys.Fs.read_text("${a.removed_dir()}/${if q.loose { "$BIN_LOOSE/" } else { "" }}${q.name}.slopbrush")).ok() ?? ""
+        if read_set(t) is .Some(f) { for p in f.presets { let t = "${p.name} ${p.b.size}"; if !v.contains(t) { v.push(t) } } }
+    }
+    v
+}
+test "a robot tidies the brushes, 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { let bad = ""; for k in 0..4u64 { bad = "$bad | ${tidy_robot("a$k", 101 + k * 977, 40)}" }; assert bad == " |  |  |  | " } }
+test "a robot tidies the brushes, 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { let bad = ""; for k in 0..4u64 { bad = "$bad | ${tidy_robot("b$k", 7717 + k * 977, 40)}" }; assert bad == " |  |  |  | " } }
+test "a robot tidies the brushes, 3" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { let bad = ""; for k in 0..4u64 { bad = "$bad | ${tidy_robot("c$k", 99991 + k * 977, 40)}" }; assert bad == " |  |  |  | " } }

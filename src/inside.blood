@@ -84,7 +84,7 @@ pub fn App.fill_menu(mut a: App) needs { std.sys.Fs } {
     }
     y += 66.0 * d
     a.inp.gap = a.slider(988, x + 18.0 * d, y + 58.0 * d, w - 36.0 * d, "Close gaps", a.inp.gap, 0.0, 40.0, 1.0, 3)
-    let q = a.slider(987, x + 18.0 * d, y + 110.0 * d, w - 36.0 * d, "Tuck", a.inp.tuck, 0.0, 1.0, 1.0, 0)
+    let q = a.slider(987, x + 18.0 * d, y + 110.0 * d, w - 36.0 * d, "Reach under the line", a.inp.tuck, 0.0, 1.0, 1.0, 0)
     a.inp.tuck = q
     if a.rel { a.keep_inside() }
     // As Fresco's bucket at no opacity: a tap takes colour away.

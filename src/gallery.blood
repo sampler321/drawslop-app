@@ -325,7 +325,11 @@ pub fn App.more_menu(mut a: App) needs { Host, std.sys.Fs } {
             a.sort_as(what - 2)
             if what == 4 { a.say("Hold a drawing, then drag it to its place") }
         }
-        6 => a.name_folder(ASK_FOLDER, "Folder")
+        6 => {
+            // Left over from a Move to that was shut with Escape: that drawing went into the new folder unasked.
+            a.home.picked.clear()
+            a.name_folder(ASK_FOLDER, "Folder")
+        }
         7 => a.open_backup()
         _ => a.show_bin(true)
     }
@@ -467,7 +471,7 @@ pub fn App.gallery_asks(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } 
         for c in a.home.all { v.push(c.name.clone()) }
     }
     let n = v.len()
-    let r = if what == ASK_MANY { a.ask_sure("Delete ${so_many(n)}?", "They go to Recently deleted. You can put them back for 30 days, after that they are gone.", "Keep", "Delete", true) } else { a.ask_sure(if what == ASK_EMPTY { "Empty Recently deleted?" } else { "Delete ${so_many(n)} for good?" }, "${if n == 1 { "1 drawing" } else { "$n drawings" }} and what was kept of earlier versions will be gone. This can't be undone.", "Keep", "Delete for good", true) }
+    let r = if what == ASK_MANY { a.ask_sure("Delete ${so_many(n)}?", if n == 1 { "It goes to Recently deleted. You can put it back for 30 days, after that it is gone." } else { "They go to Recently deleted. You can put them back for 30 days, after that they are gone." }, "Keep", "Delete", true) } else { a.ask_sure(if what == ASK_EMPTY { "Empty Recently deleted?" } else { "Delete ${so_many(n)} for good?" }, "${if n == 1 { "1 drawing" } else { "$n drawings" }} and what was kept of earlier versions will be gone. This can't be undone.", "Keep", "Delete for good", true) }
     if r == 0 { return }
     a.home.asks = 0
     if r == 1 { return }

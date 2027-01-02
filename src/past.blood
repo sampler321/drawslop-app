@@ -18,13 +18,19 @@ pub const BIN: str = "Recently deleted"
 /// Days a deleted drawing stays.
 pub const BIN_DAYS: i64 = 30
 pub const DAY_NS: i64 = 86400000000000
+/// The first of January 2025: there was no Drawslop before that.
+const FIRST_NS: i64 = 1735689600000000000
 
-/// The number in "Drawing 12.slop", 0 for other names.
+/// The number in "Drawing 12.slop", 0 for other names. Only the first one: "Drawing 1 copy 2" is not number twelve.
 fn number_of(name: str) -> u64 {
     let n: u64 = 0
+    let any = false
     for k in 0..name.len() {
         let c = name.byte(k)
-        if c >= 48 && c <= 57 && n < 100000000 { n = n * 10 + (c - 48).to_u64() }
+        if c >= 48 && c <= 57 {
+            any = true
+            if n < 100000000 { n = n * 10 + (c - 48).to_u64() }
+        } else { if any { break } }
     }
     n
 }
@@ -40,6 +46,10 @@ pub fn safe_name(s: str) -> str {
     while r.starts_with(".") || r.starts_with(" ") { r = cut_text(r, 1, r.len()) }
     while r.ends_with(".") || r.ends_with(" ") { r = cut_text(r, 0, r.len() - 1) }
     if r.len() > 180 { r = cut_text(r, 0, r.floor_char_boundary(180)) }
+    // Windows keeps these names for itself, with any ending: what is written to "Con.slop" is not in any file.
+    let bare = r.split(".")[0].trim().lower()
+    for q in ["con", "prn", "aux", "nul"] { if bare == q { return "_$r" } }
+    if bare.len() == 4 && (bare.starts_with("com") || bare.starts_with("lpt")) && bare.byte(3) >= 48 && bare.byte(3) <= 57 { return "_$r" }
     if r.is_empty() { "Drawing" } else { r }
 }
 fn App.shelf_dir(a: App, bin: bool) -> str { if bin { "${a.data}/$BIN" } else { "${a.data}/Drawings" } }
@@ -125,7 +135,7 @@ pub fn App.set_aside(mut a: App) -> bool needs { Host, std.sys.Fs } {
     // An empty canvas is not a drawing, and never replaces one that was.
     if a.data.is_empty() { return true }
     if a.is_empty() {
-        if a.kept_as.is_empty() { let _ = try std.sys.Fs.remove_tree(a.early_dir("", false)) }
+        if a.kept_as.is_empty() { a.wiped_off() }
         return true
     }
     if a.stale() || !there(a.file_of(a.kept_as, false)) {
@@ -134,7 +144,7 @@ pub fn App.set_aside(mut a: App) -> bool needs { Host, std.sys.Fs } {
         if had.is_empty() { a.kept_as = a.next_name() }
         if !keep_over(a.file_of(a.kept_as, false), a.early_to(), a.wall, a.encode(true)) {
             a.kept_as = move had
-            a.say("Could not keep this drawing, so it stays open")
+            a.say("Could not keep this drawing, so it stays open. There may be no space left")
             return false
         }
         if had.is_empty() {
@@ -146,6 +156,28 @@ pub fn App.set_aside(mut a: App) -> bool needs { Host, std.sys.Fs } {
     }
     if written(a.preview_of(a.kept_as, false)) < written(a.file_of(a.kept_as, false)) { a.take_preview() }
     true
+}
+/// Everything was wiped off a drawing that never had a file. What the app kept of it while it was being made, every ten minutes, was thrown away with that: hours of work, when it was
+/// done by accident. Now the last of it is in Recently deleted, like any other drawing, with the ones before it.
+fn App.wiped_off(mut a: App) needs { std.sys.Fs } {
+    let dir = a.early_dir("", false)
+    let v = early_in(dir)
+    if v.len() > 0 {
+        let q = v[v.len() - 1].clone()
+        let name = a.next_name()
+        let _ = try std.sys.Fs.create_dir("${a.data}/$BIN")
+        if !(try std.sys.Fs.rename("$dir/${q.file}", a.file_of(name, true))).is_ok() { return }
+        let _ = try std.sys.Fs.make_dir_all("${a.data}/Previews/$BIN")
+        let _ = try std.sys.Fs.rename("$dir/${q.at}.png", a.preview_of(name, true))
+        let _ = try std.sys.Fs.remove("$dir/${q.at}.name")
+        move_early(dir, a.early_dir(name, true))
+        let t = a.ties()
+        t.gone.retain { g => g.name != name }
+        t.gone.push(Gone { name: name, at: a.wall })
+        a.keep_ties(t)
+        a.say("What you wiped off is in Recently deleted")
+    }
+    let _ = try std.sys.Fs.remove_tree(dir)
 }
 /// Its own file has the latest now.
 fn App.kept_now(mut a: App) needs { Host, std.sys.Fs } {
@@ -184,7 +216,7 @@ pub fn App.aside_done(mut a: App, ok: bool) needs { Host, std.sys.Fs } {
         a.kept_now()
     } else {
         a.kept_as = a.arrive.had.clone()
-        a.say("Could not keep this drawing, so it stays open")
+        a.say("Could not keep this drawing, so it stays open. There may be no space left")
     }
     if a.home.on {
         a.home.until = a.now + 3000.0
@@ -228,6 +260,8 @@ fn App.no_home(mut a: App) {
     a.drawn = false
     a.early_at = 0
 }
+/// Said of a drawing that can't be read. Its earlier versions are files of their own, and mostly whole.
+pub fn App.unread_words(a: App, name: str) -> str needs { std.sys.Fs } { if !name.is_empty() && early_in(a.early_dir(name, false)).len() > 0 { "Could not read that drawing. Tap the dots under it, then Earlier versions" } else { "Could not read that drawing" } }
 /// Opens one of your drawings. The one on the canvas is kept first.
 pub fn App.open_past(mut a: App, name: str) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if name == a.kept_as { return }
@@ -237,12 +271,12 @@ pub fn App.open_past(mut a: App, name: str) needs { Host, std.sys.Fs, std.tasks.
 pub fn App.load_past(mut a: App, name: str, file: str, seen: str) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.scribe.there && !a.arrive.on { return a.send_past(name, file, seen) }
     let .Some(t) = drawn_text(file) else {
-        a.say("Could not read that drawing")
+        a.say(a.unread_words(name))
         return false
     }
     if !a.set_aside() { return false }
     if !a.load_text(t) {
-        a.say("Could not read that drawing")
+        a.say(a.unread_words(name))
         return false
     }
     a.opening = true
@@ -613,8 +647,8 @@ pub fn App.empty_bin(mut a: App) needs { std.sys.Fs } {
     for n in names {
         let at: i64 = 0
         for q in t.gone { if q.name == n { at = q.at } }
-        // A date in the future means the clock was wrong: count from now.
-        if at <= 0 || at > a.wall + DAY_NS {
+        // A date in the future, or from before there was an app, means the clock was wrong then: count from now. A tablet that had been empty for long thinks it is 1970.
+        if at <= 0 || at > a.wall + DAY_NS || at < FIRST_NS && a.wall >= FIRST_NS {
             t.gone.retain { q => q.name != n }
             t.gone.push(Gone { name: n.clone(), at: a.wall })
             new = true

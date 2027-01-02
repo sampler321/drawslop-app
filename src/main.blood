@@ -164,7 +164,7 @@ fn show(mut a: App) needs { Host } {
     let f = GFrame {
         m0: m.a, m1: m.c, m2: m.e, m3: m.b, m4: m.d, m5: m.f, w: a.w, h: a.h, ax: a.doc.x, ay: a.doc.y, aw: a.doc.w, ah: a.doc.h
         br: a.doc.bg.r, bg: a.doc.bg.g, bb: a.doc.bg.b, ba: if a.doc.clear { 2.0 } else { 1.0 }, dr: t.desk.r, dg: t.desk.g, db: t.desk.b, da: 1.0
-        paper: a.doc.paper, time: a.now * 0.001, grid: if a.doc.guide.kind == G_SQUARE { fmax(a.doc.guide.step, 1.0) } else { 0.0 }
+        paper: a.doc.paper, time: a.now * 0.001, grid: if a.doc.guide.kind == G_SQUARE { a.step_seen() } else { 0.0 }
         nav: if nav { a.nav_w } else { 0.0 }
         px: ph.x - ph.w * ph.k * 0.5, py: ph.y - ph.h * ph.k * 0.5, pw: ph.w * ph.k, ph: ph.h * ph.k, pa: if ph.how == 2 && a.photo_ok { ph.op } else { 0.0 }
         sw: SHEET_WIDE * a.doc.sheet.size, sa: if a.doc.sheet.kind > 0 { a.doc.sheet.op } else { 0.0 }, sg: if a.doc.sheet.grey { 1.0 } else { 0.0 }

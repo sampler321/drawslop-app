@@ -1,0 +1,61 @@
+/// The sizes of an iPad's screen, and of a window as wide as half of one. Every panel has to fit in each of them. Narrower ones do not come: the app asks for the whole screen
+/// (UIRequiresFullScreen), and Brush Studio alone is wider than a third of it.
+namespace drawslop
+
+priv fn pad(w: f32, h: f32, dpi: f32) -> App needs { Host } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.dpi = dpi
+    a.w = w * dpi
+    a.h = h * dpi
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a
+}
+/// Which panels lie partly outside a window of this size: their places in the list, with an s when the studio is open too.
+priv fn outside_at(w: f32, h: f32) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let pops: [Pop; 26] = [.Brushes, .Manage, .Color, .Layers, .File, .Canvas, .Shapes, .Erase, .Blend, .Grain, .Photo, .Simplify, .Fill, .Scan, .Size, .Export, .Words, .Tint, .Measure, .Guide, .History, .Mix, .Offset, .MyPen, .Gestures, .Press]
+    let bad = ""
+    for i in 0..pops.len() { for studio in [false, true] {
+        let a = pad(w, h, 2.0)
+        let id = a.add(Shape { paths: [poly_path([pt(10.0, 10.0), pt(300.0, 10.0), pt(300.0, 300.0)])], fill: true, stroke: false })
+        a.sel = [id]
+        a.tool = .Select
+        a.studio = studio
+        a.pop = pops[i]
+        for _ in 0..3u64 { a.build_ui() }
+        let out = false
+        for q in a.lids_new { if q.z.x < -0.5 || q.z.y < -0.5 || q.z.x + q.z.w > a.w + 0.5 || q.z.y + q.z.h > a.h + 0.5 { out = true } }
+        if out { bad = "$bad $i${if studio { "s" } else { "" }}" }
+    } }
+    bad
+}
+test "every panel fits in a whole iPad, lying and upright" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        assert outside_at(1194.0, 834.0) == ""
+        assert outside_at(834.0, 1194.0) == ""
+        assert outside_at(1366.0, 1024.0) == ""
+        assert outside_at(1024.0, 1366.0) == ""
+        assert outside_at(744.0, 1133.0) == ""
+        assert outside_at(1133.0, 744.0) == ""
+    }
+}
+test "every panel fits in a large part of an iPad" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        assert outside_at(981.0, 1024.0) == ""
+        assert outside_at(694.0, 768.0) == ""
+        assert outside_at(678.0, 1024.0) == ""
+    }
+}
+test "every panel fits in half an iPad" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        assert outside_at(639.0, 834.0) == ""
+        assert outside_at(597.0, 834.0) == ""
+        assert outside_at(507.0, 768.0) == ""
+    }
+}

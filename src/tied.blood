@@ -74,6 +74,7 @@ pub fn App.is_tied(a: App) -> bool {
     a.sel.len() > 0
 }
 pub fn App.tie_ask(mut a: App) {
+    if !a.tying && a.sel_shut() { return }
     a.tying = !a.tying
     a.way.ask = false
     a.book.space = 0
@@ -195,6 +196,7 @@ fn App.in_order(a: App, ids: [u64]) -> Vec<u64> {
 }
 /// Shows what is selected whole again.
 pub fn App.untie(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.sel_shut() { return }
     a.mark()
     let out: Vec<u64> = []
     let old: Vec<u64> = []

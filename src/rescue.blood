@@ -1,0 +1,153 @@
+/// A drawing that can't be read as it stands. One number that is none (the sum of a brush that went wrong) or one damaged spot in one stroke made the whole drawing unreadable, with the
+/// thousand other strokes in it. So such numbers are not written any more, and in a file that has them, or a damaged stroke, everything else is read.
+namespace drawslop
+
+/// Whether the text can have a number that is none. Asked of every stroke at every save, so it only passes over the letters once; the brush model of Photoshop ("ps") is rightly nothing in most strokes.
+fn odd_numbers(t: [u8]) -> bool {
+    let n = t.len()
+    for i in 0..n {
+        let c = t[i]
+        if c != 58 && c != 44 && c != 91 || i + 2 >= n { continue }
+        let e = if t[i + 1] == 45 { t[i + 2] } else { t[i + 1] }
+        // n, N, i, I: nan, null and inf.
+        if e != 110 && e != 78 && e != 105 && e != 73 { continue }
+        if c == 58 && e == 110 && i >= 4 && t[i - 1] == 34 && t[i - 2] == 115 && t[i - 3] == 112 && t[i - 4] == 34 { continue }
+        return true
+    }
+    false
+}
+fn is_figure(c: u8) -> bool { c >= 48 && c <= 57 }
+/// What stands for a number nobody knows, when the same thing has no other value nearby.
+fn plain_number(key: str) -> str {
+    for q in ["opacity", "op", "k", "w", "h", "size", "a", "grain_size", "grain_ink"] { if q == key { return "1" } }
+    "0"
+}
+/// The same text with every number that is none replaced: by the last one of that name before it, so that a point lies on its neighbour, or else the first one after it.
+/// nulls: "null" counts as one too. It can also mean that there is nothing, so that is tried last.
+pub fn mended_numbers(t: [u8], nulls: bool) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    let n = t.len()
+    let last: std.Map<str, str> = std.Map.new()
+    let key = ""
+    let i: u64 = 0
+    while i < n {
+        let c = t[i]
+        if c == 34 {
+            let e = i + 1
+            while e < n && t[e] != 34 { e += (if t[e] == 92 { 2 } else { 1 }) }
+            e = std.num.min(e + 1, n)
+            if e < n && t[e] == 58 { key = std.text.from_utf8_lossy(t[i + 1..e - 1]) }
+            o.push_bytes(t[i..e])
+            i = e
+            continue
+        }
+        if c == 123 || c == 125 || c == 91 || c == 93 || c == 58 || c == 44 || c <= 32 {
+            o.push_bytes(t[i..i + 1])
+            i += 1
+            continue
+        }
+        let e = i
+        while e < n && t[e] != 44 && t[e] != 125 && t[e] != 93 && t[e] > 32 { e += 1 }
+        let w = std.text.from_utf8_lossy(t[i..e])
+        i = e
+        if is_figure(c) || c == 45 && w.len() > 1 && is_figure(w.byte(1)) {
+            last.insert(key.clone(), w.clone())
+            o.push_str(w)
+            continue
+        }
+        if w == "true" || w == "false" || w == "null" && !nulls {
+            o.push_str(w)
+            continue
+        }
+        if last.lookup(key) is .Some(q) { o.push_str(q) } else { o.push_str(next_number(t, e, key)) }
+    }
+    o
+}
+/// The first number of this name from here on.
+fn next_number(t: [u8], from: u64, key: str) -> str {
+    let want = "\"$key\":"
+    let at = from
+    while at < t.len() {
+        at = std.bytes.find(t, at, t.len(), want) + want.len()
+        if at >= t.len() { break }
+        if is_figure(t[at]) || t[at] == 45 && at + 1 < t.len() && is_figure(t[at + 1]) {
+            let e = at
+            while e < t.len() && t[e] != 44 && t[e] != 125 && t[e] != 93 { e += 1 }
+            return std.text.from_utf8_lossy(t[at..e])
+        }
+    }
+    plain_number(key)
+}
+/// A stroke as text, without numbers that are none.
+pub fn sound_text(t: str) -> str {
+    let b: [u8] = t
+    if !odd_numbers(b) { return t.clone() }
+    if (try std.json.decode<Shape>(t)).ok().is_some() { return t.clone() }
+    for nulls in [false, true] {
+        let s = mended_numbers(b, nulls).to_str() ?? ""
+        if (try std.json.decode<Shape>(s)).ok().is_some() { return s }
+    }
+    t.clone()
+}
+/// The same for what a drawing is besides its strokes.
+pub fn sound_doc(t: str) -> str {
+    let b: [u8] = t
+    if !odd_numbers(b) || (try std.json.decode<Doc>(t)).ok().is_some() { return t.clone() }
+    for nulls in [false, true] {
+        let s = mended_numbers(b, nulls).to_str() ?? ""
+        if (try std.json.decode<Doc>(s)).ok().is_some() { return s }
+    }
+    t.clone()
+}
+fn one_stroke(b: [u8]) -> Option<Shape> {
+    if (try some_strokes(b)).ok() is .Some(v) { if v.len() == 1 { return .Some(v[0].clone()) } }
+    for nulls in [false, true] {
+        let s = mended_numbers(b, nulls)
+        if (try some_strokes(s)).ok() is .Some(v) { if v.len() == 1 { return .Some(v[0].clone()) } }
+    }
+    .None
+}
+/// Reads a drawing stroke by stroke. One that is beyond reading leaves an empty place, so that all the others keep theirs, and is noted in `hurt`.
+fn rescued_doc(b: [u8]) -> Option<FileDoc> needs { std.tasks.Tasks } {
+    let o = std.bytes.Bytes.new()
+    let cuts: Vec<(u64, u64)> = []
+    if strokes_in(b) is .Some(z) {
+        cuts = cuts_in(b, z.0, z.1, 1)
+        o.push_bytes(b[0..z.0])
+        o.push_bytes(b[z.1..b.len()])
+    } else { if cut_short(b) is .Some(z) {
+        // It ends halfway, as a copy from a stick that was pulled out: the layers come first, then the strokes, up to where it stops.
+        cuts = cuts_in(b, z.0, z.1, 1)
+        o.push_bytes(b[0..z.0])
+        o.push_str("]}")
+    } else { o.push_bytes(b) } }
+    let d: Option<FileDoc> = (try std.json.decode_bytes<FileDoc>(o)).ok()
+    for nulls in [false, true] { if d.is_none() { d = (try std.json.decode_bytes<FileDoc>(mended_numbers(o, nulls))).ok() } }
+    let f = d ?? return .None
+    let got = std.tasks.par_map_dynamic(cuts, 64, { c => one_stroke(b[c.0..c.1]) })
+    for i in 0..got.len() { if std.mem.replace(mut got[i], .None) is .Some(s) { f.shapes.push(move s) } else {
+        f.hurt.push(i)
+        f.shapes.push(Shape { fill: false, stroke: false })
+    } }
+    // All of it damaged is no drawing.
+    if cuts.len() > 0 && f.hurt.len() == cuts.len() { return .None }
+    if strokes_in(b).is_none() && cuts.len() > 0 {
+        // The places of those that never came stay empty.
+        for l in f.doc.layers { for i in l.items { while i >= f.shapes.len() && f.shapes.len() < 1000000 { f.shapes.push(Shape { fill: false, stroke: false }) } } }
+        f.hurt = [CUT_OFF]
+    }
+    .Some(f)
+}
+/// In `hurt`: the file ends halfway.
+const CUT_OFF: u64 = 1000000000
+/// Where the strokes are in a file that stops before they end.
+fn cut_short(b: [u8]) -> Option<(u64, u64)> {
+    let from = std.bytes.find(b, 0, b.len(), STROKES) + STROKES.len()
+    if from + 1 >= b.len() || b[from] != '{' { .None } else { .Some((from, b.len())) }
+}
+/// What is said of a drawing of which some strokes could not be read.
+pub fn hurt_words(v: Vec<u64>) -> str {
+    let n = v.len()
+    if n == 1 && v[0] == CUT_OFF { return "This file ends halfway. What was in it is here, but strokes are missing and brushes can look plainer" }
+    "${if n == 1 { "One stroke of this drawing was damaged and is gone" } else { "$n strokes of this drawing were damaged and are gone" }}. All the others are here"
+}

@@ -1,0 +1,39 @@
+/// What somebody sees who types a text with wrong turns: spaces first, and letters the font does not have.
+namespace drawslop
+
+test "spaces typed before the first letter are no steps to undo, and stand before it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "   ")
+        assert a.undo.len() == 0 && a.doc.layers[a.cur].items.len() == 0
+        type_all(mut a, "Hi")
+        assert a.undo.len() == 1 && a.doc.layers[a.cur].items.len() == 2
+        let .Some(q) = a.text_group() else { assert false; return }
+        assert a.doc.layers[q.0].groups[q.1].said[0].s == "   Hi"
+        a.do_undo()
+        assert a.doc.layers[a.cur].items.len() == 0
+    }
+}
+test "a letter the font does not have is told when it is typed, one it has is not" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Hi\nyou")
+        assert a.toast.is_empty()
+        let _ = a.type_in(0x4e2d)
+        assert a.toast.contains("DejaVu Sans")
+    }
+}
+test "signs that come along with an emoji are no boxes of their own, and nothing is said about them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() { return }
+        let a = text_desk()
+        a.open_text()
+        type_all(mut a, "Hi")
+        for c in [0xfe0fu32, 0xfeff, 0x2060] { let _ = a.type_in(c) }
+        assert a.doc.layers[a.cur].items.len() == 2 && a.toast.is_empty()
+    }
+}

@@ -22,6 +22,7 @@ pub fn App.swap_do(mut a: App) needs { Host, std.tasks.Tasks } {
     let any = false
     for id in a.sel { if a.pool[id].sh.stroke { any = true } }
     if !any { return a.say("Only lines have a brush, not fills") }
+    if a.sel_shut() { return }
     let new = a.presets[i].b
     a.edit_sel_soon()
     let n: u64 = 0

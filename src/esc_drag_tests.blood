@@ -1,0 +1,71 @@
+/// Esc in the middle of a drag, and handles that are only tapped.
+namespace drawslop
+
+fn esc_at(mut a: App, kind: u32, p: P) needs { Host, std.sys.Fs, std.tasks.Tasks } { let _ = a.event(Ev { kind: kind, dev: 0, id: 3, x: p.x, y: p.y, p: 0.5, t: a.now.to_u32() }) }
+fn esc_room(n: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = stacked(1)
+    a.pop = .None
+    for k in 0..n { let _ = a.add(Shape { paths: [poly_path([pt(100.0 + k.to_f32(), 100.0), pt(300.0, 100.0), pt(300.0, 260.0), pt(100.0, 260.0)])], fill: true, stroke: false }) }
+    a.tool = .Select
+    a.sel = a.doc.layers[0].items.clone()
+    a.undo.clear()
+    a
+}
+test "Esc puts back what is dragged, resized or turned, and it stays selected" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for lifted in [false, true] { for how in 0..3u64 {
+        let a = esc_room(2)
+        // In the hand as a picture, or the strokes themselves.
+        a.hand.most = if lifted { 3 | 256 } else { 0 }
+        if lifted { a.zoom = 4.0 }
+        let was = step_told(a)
+        let b = a.sel_box()
+        let from = if how == 0 { a.screen(b.0.mix(b.1, 0.5)) } else { if how == 1 { a.screen(b.1) } else { a.screen(pt((b.0.x + b.1.x) * 0.5, b.0.y)).sub(pt(0.0, 34.0 * a.dpi)) } }
+        esc_at(mut a, 1, from)
+        esc_at(mut a, 2, from.add(pt(20.0, 9.0)))
+        esc_at(mut a, 2, from.add(pt(60.0, 30.0)))
+        assert a.moved && (lifted || step_told(a) != was)
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert a.drag == .None && step_told(a) == was && a.undo.len() == 0 && a.redo.len() == 0
+        assert a.sel == a.doc.layers[0].items && !a.lift.on
+        // What the hand still does after that is nothing.
+        esc_at(mut a, 2, from.add(pt(90.0, 50.0)))
+        esc_at(mut a, 3, from.add(pt(90.0, 50.0)))
+        assert step_told(a) == was && a.undo.len() == 0
+        // A second Esc lets go of it, as ever.
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        assert a.sel.len() == 0
+    } } }
+}
+test "a tap on a handle makes no step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for turn in [false, true] {
+        let a = esc_room(1)
+        let b = a.sel_box()
+        let p = if turn { a.screen(pt((b.0.x + b.1.x) * 0.5, b.0.y)).sub(pt(0.0, 34.0 * a.dpi)) } else { a.screen(b.1) }
+        esc_at(mut a, 1, p)
+        assert a.drag == (if turn { Drag.Turn } else { Drag.Scale })
+        esc_at(mut a, 3, p)
+        assert a.undo.len() == 0 && a.sel.len() == 1
+        esc_at(mut a, 1, p)
+        esc_at(mut a, 2, p.add(pt(40.0, 24.0)))
+        esc_at(mut a, 3, p.add(pt(40.0, 24.0)))
+        assert a.undo.len() == 1
+    } }
+}
+test "Mask inside no longer waits for a tap once the selection is gone" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = esc_room(2)
+        a.sel = [a.doc.layers[0].items[1]]
+        a.tie_ask()
+        a.build_ui()
+        assert a.tying
+        let _ = a.event(Ev { kind: 5, key: 27 })
+        a.build_ui()
+        assert !a.tying && a.sel.len() == 0
+        a.sel = [a.doc.layers[0].items[1]]
+        let was = step_told(a)
+        let p = a.screen(pt(200.0, 180.0))
+        esc_at(mut a, 1, p)
+        esc_at(mut a, 3, p)
+        assert step_told(a) == was && !a.is_tied()
+    }
+}

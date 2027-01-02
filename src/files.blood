@@ -80,14 +80,20 @@ pub fn App.put_doc(mut a: App, f: FileDoc) needs { Host, std.sys.Fs } {
     a.back_here(f.here)
     a.kept_mark = a.doc_mark()
     if f.v > FILE_KNOWN { a.say(NEWER_FILE) }
+    if f.hurt.len() > 0 {
+        a.say(hurt_words(f.hurt))
+        a.toast_t += 4000.0
+    }
 }
 /// Puts a picture that came with a document in the folder Photos. The name is only ever a name: false when it is a path.
 fn App.unpack_photo(a: App, name: str, packed: str) -> bool needs { std.sys.Fs } {
     if name.contains("/") || name.contains("\\") || name.contains("..") || name.contains(":") { return false }
     if name.is_empty() || packed.is_empty() { return true }
     let to = "${a.data}/Photos/$name"
-    if (try std.sys.Fs.exists(to)).ok() ?? false { return true }
+    // An empty file is no photo: a tablet that was switched off too early can leave one, and the next save then took the photo out of the drawing.
+    if (try std.sys.Fs.stat(to)).ok() is .Some(s) { if s.len > 0 { return true } }
     let raw = (try std.enc.base64_decode_vec(packed, .Standard)).ok() ?? []
+    if raw.len() == 0 { return true }
     let _ = try std.sys.Fs.create_dir("${a.data}/Photos")
     let _ = try std.sys.Fs.write_atomic(to, raw)
     true
@@ -193,7 +199,7 @@ pub fn App.load_brush_file(mut a: App, p: str, mode: u64) needs { Host, std.sys.
     let parts = base.split("/")
     let name = parts[parts.len() - 1].replace(".svg", "")
     if a.brush_from(import_svg(t), mode, name) {
-        if a.keep_brushes() { a.say("Brush added to Mine") }
+        if a.keep_brushes() { a.say("Brush added to Made by me") }
     } else { a.say("No usable shapes in that SVG") }
 }
 /// Says so and gives false when they could not be written.
@@ -216,7 +222,10 @@ pub fn App.keep_damaged(mut a: App, name: str, what: str) needs { std.sys.Fs } {
 }
 pub fn App.load_kept(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if drawn_text("${a.data}/brushes.json") is .Some(t) {
-        if (try std.json.decode<BrushFile>(t)).ok() is .Some(f) { let _ = a.add_pack(f, 5) } else { a.keep_damaged("brushes.json", "Your own brushes") }
+        let f = (try std.json.decode<BrushFile>(t)).ok()
+        // A number that is none in one of them does not cost the others.
+        for nulls in [false, true] { if f.is_none() { f = (try std.json.decode<BrushFile>(mended_numbers(t, nulls).to_str() ?? "")).ok() } }
+        if f is .Some(q) { let _ = a.add_pack(q, 5) } else { a.keep_damaged("brushes.json", "Your own brushes") }
     }
     a.load_sets()
     a.load_prefs()
@@ -259,20 +268,21 @@ pub fn App.sync_photo(mut a: App) needs { Host } {
     a.photo_ok = Host.photo(if a.photo_in.is_empty() { "" } else { "${a.data}/Photos/${a.photo_in}" }, mut size) != 0
     if !a.photo_ok && !a.photo_in.is_empty() { a.say("The reference photo is missing") }
 }
-pub fn App.load_texture(mut a: App) needs { Host, std.sys.Fs } {
-    let .Some(p) = a.ask(5) else { return }
+/// Asks for a picture for the Image material. Whether there is one now.
+pub fn App.load_texture(mut a: App) -> bool needs { Host, std.sys.Fs } {
+    let .Some(p) = a.ask(5) else { return false }
     if Host.texture(p) != 0 {
-        a.brush.look.mat = 14
         a.say("Texture loaded into the Image material")
         a.touch()
         // Kept with the drawing, so it looks the same tomorrow and elsewhere.
         a.doc.skin = a.keep_photo(p) ?? ""
         a.skin_in = a.doc.skin.clone()
         a.changed = true
-    } else {
-        a.skin_in = "?"
-        a.say("Could not read that image")
+        return true
     }
+    a.skin_in = "?"
+    a.say("Could not read that image")
+    false
 }
 /// Hands the document's Image material to the graphics card when another one is there. Without a name it is the plain weave.
 pub fn App.sync_skin(mut a: App) needs { Host } {
@@ -289,7 +299,6 @@ pub fn App.edit_shader(mut a: App) needs { Host, std.sys.Fs } {
     let p = "${a.data}/brush-shader.hlsl"
     if !((try std.sys.Fs.exists(p)).ok() ?? false) { let _ = write(p, SHADER) }
     Host.reveal(p)
-    a.brush.look.mat = 15
 }
 /// Recompiles the shader when its file changes. A broken one keeps the last good version.
 pub fn App.watch_shader(mut a: App) needs { Host, std.sys.Fs } {

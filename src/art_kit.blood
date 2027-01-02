@@ -651,3 +651,22 @@ pub fn App.add_drawn_brushes(mut a: App) {
     ]
     for q in v { a.presets.push(Preset { name: q.0.clone(), group: q.1, med: q.2, b: homed(Brush { tip: a.take_art(drawn_art(q.3, q.0)), ..q.4 }) }) }
 }
+/// A tap with a brush that bends a drawing along the line: there is no line to bend it along, and nothing came, though undo had a step for it. So a tap lays it
+/// down once, level on the screen: a pattern as long as it is drawn, a stretched one no longer than twice its width.
+pub fn App.tapped(a: App, q: Path) -> Path {
+    let b = a.brush
+    let n = q.a.len()
+    if b.mode != MODE_ART && b.mode != MODE_PATTERN || n == 0 || q.closed || b.tip < 6 || b.tip - 6 >= a.art.len() { return q.clone() }
+    let far: f32 = 0.0
+    for e in q.a { far = fmax(far, e.p.dist(q.a[0].p)) }
+    if far > 2.0 * a.px() * a.dpi { return q.clone() }
+    let long = fmax(a.art[b.tip - 6].aspect, 0.05) * b.size
+    if b.mode == MODE_ART { long = fmin(long, b.size * 2.0) }
+    let way = a.world(pt(1000.0, 0.0)).sub(a.world(pt(0.0, 0.0))).unit().mul(long * 0.5)
+    let top = q.a[0]
+    for e in q.a { if e.w > top.w { top = e } }
+    let c = top.p
+    let out: Vec<Anchor> = []
+    for p in [c.sub(way), c.add(way)] { out.push(Anchor { p: p, i: p, o: p, smooth: false, ..top }) }
+    Path { a: out }
+}

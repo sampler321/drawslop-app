@@ -148,30 +148,60 @@ pub fn App.folder_tap(mut a: App, id: u64, add: bool) {
     a.book.own = true
     if a.pop == .Blend { a.pop = .Layers }
 }
-/// One place up or down for a layer alone. At the edge of a folder it goes in or out first, and lies over and under the same layers; a closed folder is passed in one go.
-pub fn App.step_layer(mut a: App, c: u64, up: bool) {
+/// Where the stack of this layer ends: itself and what is clipped to it. One that is clipped itself stands alone.
+fn App.stack_end(a: App, c: u64) -> u64 {
+    let e = c + 1
+    if c == 0 || !a.doc.layers[c].clip { while e < a.doc.layers.len() && a.doc.layers[e].clip { e += 1 } }
+    e
+}
+/// Whether the arrow has anywhere to take this layer.
+fn App.can_go(a: App, c: u64, up: bool) -> bool {
     let n = a.doc.layers.len()
-    if c >= n || (if up { c + 1 >= n && a.doc.layers[c].folder == 0 } else { c == 0 && a.doc.layers[c].folder == 0 }) { return }
-    let own = a.doc.layers[c].folder
-    let edge = if up { c + 1 >= n } else { c == 0 }
-    let next = if edge { 0 } else { a.doc.layers[if up { c + 1 } else { c - 1 }].folder }
+    if c >= n { return false }
+    if c > 0 && a.doc.layers[c].clip { return !up || c + 1 < n }
+    a.doc.layers[c].folder > 0 || (if up { a.stack_end(c) < n } else { c > 0 })
+}
+/// One place up or down for a layer alone. At the edge of a folder it goes in or out first, and lies over and under the same layers; a closed folder is passed in one go.
+/// What is clipped to it goes along, and it never lands between another layer and what is clipped to that.
+pub fn App.step_layer(mut a: App, c: u64, up: bool) {
+    if !a.can_go(c, up) { return }
     let t = a.doc.layers[c].tex
+    a.mark()
+    a.go_one(c, up)
+    for l in 0..a.doc.layers.len() { if a.doc.layers[l].tex == t { a.cur = l } }
+    a.touch()
+}
+/// The step itself, where there is room for it.
+fn App.go_one(mut a: App, c: u64, up: bool) {
+    let n = a.doc.layers.len()
+    // One that is clipped goes past its neighbour; its folder is that of the layer it is clipped to then.
+    if c > 0 && a.doc.layers[c].clip {
+        a.doc.layers.swap(c, if up { c + 1 } else { c - 1 })
+        return a.doc.tidy_folders()
+    }
+    let e = a.stack_end(c)
+    let own = a.doc.layers[c].folder
+    let edge = if up { e >= n } else { c == 0 }
+    let next = if edge { 0 } else { a.doc.layers[if up { e } else { c - 1 }].folder }
+    let gap = c
     if own != next || edge {
-        a.mark()
         let shut = false
         if own == 0 { if a.folder_at(next) is .Some(k) { shut = a.doc.folders[k].shut } }
         if shut {
             let v = a.in_folder(next)
-            let k = a.doc.layers.remove(c) ?? Layer {}
-            a.doc.layers.insert(if up { v[v.len() - 1] } else { v[0] }, move k) ?? ()
+            gap = if up { v[v.len() - 1] + 1 } else { v[0] }
         } else { a.doc.layers[c].folder = if own > 0 { 0 } else { next } }
-    } else {
-        a.mark()
-        a.doc.layers.swap(c, if up { c + 1 } else { c - 1 })
+    } else { if up { gap = a.stack_end(e) } else {
+        gap = c - 1
+        while gap > 0 && a.doc.layers[gap].clip { gap -= 1 }
+    } }
+    if gap != c {
+        let v: Vec<Layer> = []
+        for _ in c..e { v.push(a.doc.layers.remove(c) ?? Layer {}) }
+        let at = if gap > c { gap - (e - c) } else { gap }
+        for k in 0..v.len() { a.doc.layers.insert(at + k, v[k].clone()) ?? () }
     }
-    for l in 0..n { if a.doc.layers[l].tex == t { a.cur = l } }
     a.doc.tidy_folders()
-    a.touch()
 }
 /// The picked folder past what is next to it: a layer with all that is clipped to it, or a whole other folder.
 fn App.step_folder(mut a: App, id: u64, up: bool) -> bool {
