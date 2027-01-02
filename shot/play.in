@@ -1,0 +1,15 @@
+
+k() { for c in "$@"; do printf '5 0 0 0 0 0 0 %s\n6 0 0 0 0 0 0 %s\n' $c $c; done; echo "wait 60"; }
+ctrl() { i=0; while [ $i -lt $2 ]; do printf '5 0 0 %s 0 0 0 90\n6 0 0 %s 0 0 0 90\nwait 30\n' $1 $1; i=$((i+1)); done; echo "wait 300"; }
+curve() { awk -v x=$1 -v y=$2 -v w=$3 -v h=$4 -v s=$5 'BEGIN{printf "1 1 7 0 %.1f %.1f .4\n",x,y;for(i=1;i<=40;i++){printf "2 1 7 0 %.1f %.1f %.2f\n",x+w*i/40,y+h*sin(i/5),.5+.3*sin(i/13);if(i==24)print "wait 8\nsnap " s};printf "3 1 7 0 %.1f %.1f 0\n",x+w,y+h*sin(8)}'; echo "wait 500"; }
+z() { awk -v z=$1 'BEGIN{W=1280;H=900;for(q=1;q<=2;q++)printf "1 2 %d 0 %.1f %.1f .5\n",q,W/2+(q*2-3)*120,H/2;for(i=1;i<=12;i++){s=1+(z-1)*i/12;for(q=1;q<=2;q++)printf "2 2 %d 0 %.2f %.2f .5\n",q,W/2+(q*2-3)*120*s,H/2+10*i};for(q=1;q<=2;q++)printf "3 2 %d 0 %.2f %.2f .5\n",q,W/2+(q*2-3)*120*z,H/2+120}'; echo "wait $2"; }
+echo "wait 1500"; snap 00
+k 66; curve 380 400 500 60 $T/01live.png; snap 01
+k 69; curve 380 420 500 50 $T/02live.png; snap 02
+k 83; curve 380 380 500 70 $T/03live.png; snap 03
+ctrl 8 2; snap 04; ctrl 24 2; snap 05
+z 1.8 40; snap 06early; k 66; curve 380 300 500 60 $T/06live.png; echo "wait 1200"; snap 06
+k 69; curve 400 320 400 90 $T/07live.png; snap 07; ctrl 8 1; snap 08
+z .5 1500; snap 09; curve 300 300 600 200 $T/10live.png; snap 10
+tap 1254 82; echo "wait 400"; snap 11layers; tap 1046 418; echo "wait 500"; snap 12; k 27; k 66; curve 380 500 500 60 $T/13live.png; snap 13
+k 83; z 1.5 1200; curve 380 400 500 70 $T/14live.png; snap 14; ctrl 8 4; snap 15
