@@ -521,7 +521,7 @@ fn App.tiny(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, c: Col) {
 fn App.take_row(mut a: App, r: Line, add: bool) needs { Host, std.tasks.Tasks } {
     let l = a.doc.layers[r.l].clone()
     if l.locked { return a.say("This layer is locked") }
-    if !l.visible || l.ghost { return a.say("This layer is hidden") }
+    if !a.sees(l) { return a.say("This layer is hidden") }
     if r.g > 0 {
         if l.groups[r.g - 1].hide { return a.say("Hidden. Tap its eye to show it") }
         if l.groups[r.g - 1].lock { return a.say("Locked. Tap its lock first") }

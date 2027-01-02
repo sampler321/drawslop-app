@@ -30,7 +30,7 @@ fn Fence.skips(f: Fence, id: u64) -> bool { id < f.skip.len() && f.skip[id] }
 priv fn App.walls(a: App) -> Vec<u64> {
     let v: Vec<u64> = []
     for l in a.doc.layers {
-        if !l.visible || l.ghost { continue }
+        if !a.sees(l) { continue }
         for id in l.items { if !a.fence.skips(id) && a.pool[id].sh.stroke && !a.pool[id].sh.atop && !a.pool[id].sh.penned() && a.pool[id].sh.tex.is_empty() && !a.pool[id].sh.wipe && (a.pool[id].sh.fill || !erases(a.pool[id].sh) && !smears(a.pool[id].sh)) { v.push(id) } }
     }
     v
@@ -178,7 +178,7 @@ pub fn App.area_at(mut a: App, p: P) -> (Vec<Vec<P>>, f32) {
     let above = false
     let walls = a.ticked(a.fence.ids)
     for l in 0..a.doc.layers.len() {
-        if !a.doc.layers[l].visible || a.doc.layers[l].ghost { continue }
+        if !a.sees(a.doc.layers[l]) { continue }
         for id in a.doc.layers[l].items.clone() {
             if a.fence.skips(id) { continue }
             if top.is_some() && erases(a.pool[id].sh) && hits(a, id, p, 0.0) {
@@ -243,7 +243,7 @@ priv fn App.less_fills(a: App, move v: Vec<Vec<P>>, p: P, on: u64) -> Vec<Vec<P>
     let cut: Vec<Vec<P>> = []
     let past = on == 999999999
     for l in a.doc.layers {
-        if !l.visible || l.ghost { continue }
+        if !a.sees(l) { continue }
         for id in l.items {
             if id == on {
                 past = true
