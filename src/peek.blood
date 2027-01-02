@@ -20,7 +20,7 @@ fn App.glimpse(mut a: App) -> Option<u64> needs { Host } {
     for k in 0..a.doc.layers.len() {
         let t = a.doc.layers[k].tex % 64
         if a.dirty[t] { a.peeked.had[t] = false }
-        if a.shown_as(k) > 0 && whole && !a.dirty[t] { a.peeked.had[t] = true }
+        if a.doc.layers[k].visible && whole && !a.dirty[t] { a.peeked.had[t] = true }
     }
     if a.opening || a.job.on || a.drag != .None || !(a.pop == .Layers || a.pop == .Blend || a.pop == .Grain) {
         a.peeked.at = .None
@@ -29,7 +29,7 @@ fn App.glimpse(mut a: App) -> Option<u64> needs { Host } {
     let next: Option<u64> = .None
     for k in 0..a.doc.layers.len() {
         let t = a.doc.layers[k].tex % 64
-        if a.shown_as(k) > 0 || a.doc.layers[k].items.len() == 0 || a.peeked.had[t] { continue }
+        if a.doc.layers[k].visible || a.doc.layers[k].items.len() == 0 || a.peeked.had[t] { continue }
         if a.peeked.at is .Some(q) { if q == t { return .Some(k) } }
         if next.is_none() { next = .Some(k) }
     }
@@ -43,7 +43,7 @@ fn App.glimpse(mut a: App) -> Option<u64> needs { Host } {
 }
 /// How layer `k` goes to the painter: 0 hidden, 1 shown, 2 painted but not shown. What is clipped to a hidden layer stays out of sight while that one is painted.
 fn App.seen_as(a: App, k: u64, peek: Option<u64>) -> u32 {
-    let own = a.shown_as(k)
+    let own: u32 = if a.doc.layers[k].visible { if a.doc.layers[k].ghost { 2 } else { 1 } } else { 0 }
     let .Some(p) = peek else { return own }
     if p == k { return 2 }
     if a.doc.layers[k].clip && !a.doc.layers[p].clip && k > p {
