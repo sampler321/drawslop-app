@@ -611,6 +611,7 @@ static void tune(float ms){if(ms>12)if(ms>40){const Did&q=didProbed;logf("slow f
 /// Only this part of the picture is being painted, see win/part.h: what stays clear of it is left out.
 static bool partly=false;static D3D11_RECT part;static bool inPart(const D3D11_RECT&r){return !partly||(r.left<part.right&&r.right>part.left&&r.top<part.bottom&&r.bottom>part.top);}
 #include "win/ahead.h"
+#include "win/printed.h"
 #include "win/pen_under.h"
 /// Lays one finished mixing stroke on the picture in msT, in fine steps so soft strokes don't band.
 static void mixStroke(const DsFrame*f,const DsDraw*d,size_t q,const D3D11_RECT&r){const DsDraw&x=d[q];if(!vbS)return;did.mix++;Carried k=carryOf(d,q);again(f);Boxes in;reachOf(f->m,x,r,in);if(!k||!under(in.data(),in.size())||!fineTex(mx))return;for(auto&b:in)over(udV,mx.r,b);mixDabs(mx.r,r,vbS,x.start,x.count,x.row&RM,*k);for(auto&b:in)over(mx.v,msR,b);}
@@ -862,6 +863,7 @@ static bool liveSpot(const DsFrame*f,const DsDraw*d,size_t a,size_t b,int t){aut
  if(few){C->fence.on=msT;C->fence.r=C->fence.from=r;grow(C->fence.from,4);partly=true;part=r;}drawRun(f,d,a,b);if(few){C->fence.on=0;partly=false;}tip.keep(d,a,b);DotsFor dots_(DOT_COPY);
  C->OMSetRenderTargets(0,0,0);CALM const D3D11_BOX x={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(ex.liveT,0,x.left,x.top,0,msT,0,&x);w.box=now;w.live=marks(ex.liveT).no;return true;}
 static bool mixSpot(const D3D11_RECT&r){if(paintAll||(oldWay&1&&SOFT)||!msT||!msR||!dsV||!ex.liveV)return false;liveNew.n++;liveNew.r=r.right>r.left&&r.bottom>r.top?r:D3D11_RECT{};return true;}
+#include "win/printed_live.h"
 /// The box of the window that draws [a,c) can have painted in. False: that is not known.
 static bool newBox(const DsFrame*f,const DsDraw*d,size_t a,size_t c,D3D11_RECT&o){o={(LONG)tw,(LONG)th,0,0};for(size_t q=a;q<c;q++){const DsDraw&x=d[q];if(!x.count||x.kind==8||x.kind==GROUND)continue;if(x.kind>7)return false;D3D11_RECT v;if(screenBox(f->m,x.x0,x.y0,x.x1,x.y1,v))o={std::min(o.left,v.left-6),std::min(o.top,v.top-6),std::max(o.right,v.right+6),std::max(o.bottom,v.bottom+6)};}
  o={std::max(o.left,(LONG)0),std::max(o.top,(LONG)0),std::min(o.right,(LONG)tw),std::min(o.bottom,(LONG)th)};if(o.right<=o.left||o.bottom<=o.top)o={};return true;}
@@ -889,7 +891,7 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   if(!lyV[t]&&!inNav){widesGone();SAFE(lyT[t]);layerTex(t);} // what is shown now goes before what was put aside
   if(l[i].dirty&&!inNav)lendBack();
   if(!inNav&&!force)tailIn(f,d,a,c,b,t);
-  const bool late_=!inNav&&late[t]&&job.t!=t;if(late_)late[t]=false;const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty||(!inNav&&stillNow(t))||(late_&&z.ok&&!memcmp(z.m,f->m,24));
+  const bool late_=!inNav&&late[t]&&job.t!=t;if(late_)late[t]=false;const bool dirty_=(!inNav&&miniGoes(f,d,a,c,t,l[i].dirty,force||toFile,left,changed))||l[i].dirty||(!inNav&&stillNow(t))||(late_&&z.ok&&!memcmp(z.m,f->m,24))||(!force&&!toFile&&!toCome&&z.ok&&n>z.n&&!memcmp(z.m,f->m,24)&&crossed(d,a,a+z.n,c)); // the last: see win/printed.h
   const bool back=!force&&!inNav&&seenBefore(f,d,a,c,t,dirty_,left,changed);
   bool same=z.ok&&!memcmp(z.m,f->m,24);if(dirty_&&!back&&!inNav&&!force&&!toFile&&jobGoes(f,d,a,c,t))late[t]=true;/* looked at again when it is done */else if(dirty_&&!back&&(inNav||force||!mendPart(f,d,a,c,t,left,changed))){if(!inNav){items[t].clear();spotGone(t);busy.anew++;}z.ok=false;same=false;if(job.t==t)job.t=-1;}
   if(!same&&!inNav&&spots[t].waits){spots[t].waits=false;z.ok=false;} // the view moved on meanwhile: what it shows is not what its draws are
@@ -944,9 +946,10 @@ static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t
   bool mixing=false;for(UINT q=c;q<b;q++)mixing|=d[q].kind==7;bool cut=false;for(UINT q=c;q<b;q++)cut|=(d[q].more&2)!=0;bool sheet=false;for(UINT q=c;q<b;q++)sheet|=d[q].kind==GROUND;if(c<b&&!(mixing&&inNav)&&(inNav||force||!tailIn(f,d,a,c,b,t))){Quick quick_(!mixing&&!cut&&!sheet&&!inNav);resolved(ex.liveT,ex.liveV);if(mixing){liveMixing=true;Bef*o=0;if(d[b-1].more&2){begin(lyV[t],z.m,f->m);o=before();}Hold held(o);
    const bool spot=!cut&&!inNav;
    if(!spot)begin(0,0,0);if(liveMixes(f,d,c,b,z.m,lyV[t],z.n,spot)){liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}if(o){D3D11_RECT w={0,0,(LONG)tw,(LONG)th};outside(*o,d[maskAt(d,b-1)],w);}}else{
-   if(!inNav&&!cut&&liveSpot(f,d,c,b,t)){liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}
+   D3D11_RECT fit_;const bool fit=!inNav&&!force&&!cut&&!sheet&&fitsIn(f,d,a,c,b,t,fit_);if(!fit)fitWas.was=false;
+   if(!inNav&&!cut&&liveSpot(f,d,c,b,t)){if(fit)fitLive(f,d,a,b,fit_,liveNew.n==1);liveAt=livedAt=t;memcpy(livedM,f->m,24);continue;}
    begin(lyV[t],z.m,f->m);drawRun(f,d,c,b);}finish(ex.liveT);
-   if(!inNav){if(!mixing&&!cut)liveWas(f,d,c,b,t);else liveLast.t=-1;}
+   if(!inNav){if(!mixing&&!cut)liveWas(f,d,c,b,t);else liveLast.t=-1;if(!mixing&&!cut&&!sheet&&ex.liveT&&ex.liveV){D3D11_RECT q;if(!force&&fitsIn(f,d,a,c,b,t,q))fitLive(f,d,a,b,q,false);}}
    lmWas.at=0;if(mixing&&!cut&&!inNav&&ex.liveT){lmWas.at=ex.liveT;lmWas.live=marks(ex.liveT).no;}
    if(ex.liveV){liveAt=t;if(!inNav){livedAt=t;memcpy(livedM,f->m,24);}}}}
  if(!force&&!pending)job.t=-1; // begun for a view that was left again, and nothing waits for it: later it would go on in a target that is new and empty by then
