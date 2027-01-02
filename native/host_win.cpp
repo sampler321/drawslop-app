@@ -349,6 +349,9 @@ API int32_t ds_open(void){
 static double clock_;
 /// DS_REAL=1: in a script time goes on within a frame as well, so what works for some milliseconds at a time (a fill) ends when it should.
 static double inFrame();
+static uint32_t penAt;static bool penWas=false; // when a pen was last seen over the glass or on it
+static void penSeen(const DsEv&e){if(e.dev==1&&(e.kind==10||(e.kind>0&&e.kind<4))){penWas=true;penAt=nowms();}}
+static bool easily=false; // what is painted now only helps later, and a pen may come down any moment: in small portions
 static bool wholeDue(),wholeWants(); // see win/whole.h
 #ifndef _WIN32
 static bool aheadWants(); // see android/sharp_page.h
@@ -619,11 +622,12 @@ static const float LEAST=3e6f,IDLE=20; // a tablet's chip is slower than any of 
 #else
 static const float LEAST=6e6f,IDLE=12;
 #endif
+#include "win/aim.h"
 static double screenMs(); // how long the screen shows one picture; each system has its own
 /// So long may the brushes take in a frame. A screen that shows 144 pictures a second is over with one before 9 ms are.
 /// DS_HZ=144, for tests: as if the screen did so many; without it a test takes it for 60, wherever it runs.
 /// What every frame needs besides (`idleMs`) has to fit in as well: where it does not, the picture takes two turns of the screen anyway, and gets the work of two.
-static float aimMs(){static const double hz=script&&getenv("DS_HZ")?std::max(24.,atof(getenv("DS_HZ"))):60;const double one=script?1000/hz:screenMs(),room=one*.9-idleMs;return one>16||room<3?9:(float)std::clamp(std::min(one*.54,room),3.,9.);}
+static float aimMs(){static const double hz=script&&getenv("DS_HZ")?std::max(24.,atof(getenv("DS_HZ"))):60;return paintMs(script?1000/hz:screenMs(),idleMs);}
 /// Little work says little about how much would fit, unless that little took too long already. That was not looked at until 31 Dec: on a laptop a full layer that took 18 ms was painted for every
 /// picture of a page that moves, for the share was thought to be more than twice as much, and nothing ever said otherwise.
 /// Dots in millions.
@@ -914,7 +918,7 @@ static struct Busy{int n=0,anew=0,begun=0,done=0,owe=0;UINT at=0,of=0,kind=0;cha
 /// Water on top of a layer is painted apart from it. A smudge under the pen takes up what the layer shows, and only that lies under it: as long as there is one the water belongs to the layer,
 /// or all of it was gone from the page until the pen was lifted. [c,b): what is painted apart. Returns where that begins then.
 static UINT underSmudge(const DsDraw*d,UINT c,UINT b){bool rubs=false;for(UINT q=c;q<b&&!rubs;q++)rubs=d[q].kind==7&&d[q].src==1;if(rubs)while(c<b&&d[c].src==2)c++;return c;}
-static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force){const float BUDGET=opening&&!inNav&&liveV.empty()?share*4:mayDo(d,nd);/* a drawing that is being opened may take more of each frame, as on the iPad */if(!canPaint())return 0;auto finish=[](ID3D11Texture2D*t,auto...more){if(t&&msT)::finish(t,more...);}; // for one of them there may have been no memory
+static int scene(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force){const float BUDGET=opening&&!inNav&&liveV.empty()?share*4:inNav&&easily?share*.6f:mayDo(d,nd);/* a drawing that is being opened may take more of each frame, as on the iPad */if(!canPaint())return 0;auto finish=[](ID3D11Texture2D*t,auto...more){if(t&&msT)::finish(t,more...);}; // for one of them there may have been no memory
  if(FAILED(D->GetDeviceRemovedReason()))return 0; // the card is gone: no texture can be made, and what is asked of one that is not there ends the app
  ID3D11ShaderResourceView*nul[8]={};C->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);C->RSSetState(rs);ID3D11SamplerState*ss[2]={sW,sC};C->PSSetSamplers(0,2,ss);viewport(tw,th);cbuf(cbF,f,false);ID3D11Buffer*cb[2]={cbF,cbC};C->VSSetConstantBuffers(0,2,cb);C->PSSetConstantBuffers(0,2,cb);C->OMSetDepthStencilState(dOff,0);C->PSSetShaderResources(0,8,nul);
  if(toFile||(force&&!inNav))widesGone(); // a file needs the room; and what changed is not looked at below when all is painted anew
