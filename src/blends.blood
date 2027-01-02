@@ -65,6 +65,16 @@ pub fn near_blend(b: u64) -> u64 {
         _ => 0
     }
 }
+/// The mode an SVG calls so, 0 for what is not known. Figma has two more names than the others.
+pub fn blend_called(v: str) -> u64 {
+    let w = v.trim()
+    if w.is_empty() { return 0 }
+    if w == "plus-lighter" { return 14 }
+    if w == "plus-darker" { return 13 }
+    // From the end: the soft light of all others is the last of the two.
+    for k in 1..CSS_BLENDS.len() { if CSS_BLENDS[CSS_BLENDS.len() - k] == w { return CSS_BLENDS.len() - k } }
+    0
+}
 pub fn css_blend(b: u64) -> str { CSS_BLENDS[near_blend(b)].clone() }
 
 /// The list, for the layer in use or all that are picked; while something inside the layer is picked it is about that, unless Layer is tapped.

@@ -76,3 +76,38 @@ test "a texture that was pushed with a held arrow while it was placed takes no o
         }
     }
 }
+test "a layer that is added while a texture is placed stays, and the texture is placed with it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.place_stamp(0)
+        a.mark()
+        a.new_layer("Second")
+        // The bar with Cancel is gone: the texture is placed.
+        assert !a.stamp_bar() && a.placing.is_none()
+        assert a.doc.layers.len() == 2 && a.cur == 1
+    }
+}
+test "a layer that is added while paths are simplified stays, and the one in use is there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for keep in [false, true] {
+            let b = touch_desk()
+            b.mark()
+            let v: Vec<P> = []
+            for k in 0..30u64 { v.push(pt(100.0 + 20.0 * k.to_f32(), 300.0 + 40.0 * rand01(k))) }
+            let i = b.add(Shape { paths: [poly_path(v)], stroke: true })
+            b.sel = [i]
+            b.open_tune()
+            b.simp.nodes = 0.5
+            b.run_tune()
+            assert b.tune.made && b.undo.len() == 2
+            b.simp.nodes = 0.0
+            b.run_tune()
+            b.mark()
+            b.new_layer("Second")
+            b.end_tune(keep)
+            assert b.doc.layers.len() == 2 && b.cur == 1 && b.undo.len() == 3
+            while b.undo.len() > 0 { b.do_undo() }
+            assert b.doc.layers.len() == 1 && b.doc.layers[0].items.len() == 0
+        }
+    }
+}

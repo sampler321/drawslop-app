@@ -198,6 +198,7 @@ pub fn App.tap(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32) -> bool {
         return true
     }
     a.mean(id, x, y, w, h, "")
+    a.title_takes(x, y, w, h)
     if a.help && id != T_OPEN { return false }
     if o && a.press { a.hot = id }
     o && a.rel && a.hot == id && !a.scrolling

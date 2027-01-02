@@ -29,23 +29,25 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     a.zone(0.0, 0.0, a.w, h)
     a.box(-4.0, -4.0, a.w + 8.0, h + 4.0, 0.0, t.bar)
     a.box(0.0, h - 1.0, a.w, 1.0, 0.0, t.line)
+    a.title_begin(h)
     let y = 26.0 * d
     let b = 40.0 * d
+    let left = a.title_bar.lights
     if a.icon_btn(4, I_FULL, a.w - 26.0 * d, y, b, false, true) { a.full_screen() }
     if a.icon_btn(5, I_SHARE, a.w - 72.0 * d, y, b, a.pop == .File, true) { toggle_pop(mut a, .File) }
-    if a.icon_btn(1, I_HOME, 30.0 * d, y, b, false, true) { a.go_home() }
+    if a.icon_btn(1, I_HOME, left + 30.0 * d, y, b, false, true) { a.go_home() }
     let cu = a.undo.len() > 0 || a.pen_live || a.gone_first()
     let cr = a.can_redo()
-    if a.icon_btn(2, I_UNDO, 84.0 * d, y, b, false, cu) { a.do_undo() }
-    if a.icon_btn(3, I_REDO, 128.0 * d, y, b, false, cr) { a.do_redo() }
+    if a.icon_btn(2, I_UNDO, left + 84.0 * d, y, b, false, cu) { a.do_undo() }
+    if a.icon_btn(3, I_REDO, left + 128.0 * d, y, b, false, cr) { a.do_redo() }
     // On a phone, or in a third of a tablet, the tools move closer together, or the last ones and the colour would lie outside.
     let step = clampf((a.w / d - 72.0) / 11.0, 22.0, 46.0) * d
     // In one row they end before the buttons on the right, with the colours in between.
-    if !a.two_rows() { step = fmin(step, (a.w - (if a.w > 815.0 * d { 138.0 } else { 92.0 }) * d - 217.0 * d) / 11.0) }
+    if !a.two_rows() { step = fmin(step, (a.w - (if a.help_on_top() { 138.0 } else { 92.0 }) * d - left - 217.0 * d) / 11.0) }
     if step < 42.0 * d { b = step - 2.0 * d }
     // A narrow window has the tools and colours in a row of their own.
     if a.two_rows() { y = 72.0 * d }
-    let x0 = fmax(a.w * 0.5 - step * 5.5, if a.two_rows() { fmin(30.0 * d, b * 0.5 + 6.0 * d) } else { 172.0 * d })
+    let x0 = fmax(a.w * 0.5 - step * 5.5, if a.two_rows() { fmin(30.0 * d, b * 0.5 + 6.0 * d) } else { left + 172.0 * d })
     for n in 0..11u64 {
         let i = TOOL_ROW[n]
         let k = tool_at(i)
@@ -97,9 +99,10 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     a.colour_dots(x0 + 11.0 * step + 8.0 * d, y)
     b = 40.0 * d
     // In a narrow window the bar is full, and the help button goes to the side bar.
-    let hm = if a.w > 815.0 * d { pt(a.w - 118.0 * d, y) } else { pt(a.w - 26.0 * d, a.h - 102.0 * d) }
+    let hm = if a.help_on_top() { pt(a.w - 118.0 * d, y) } else { pt(a.w - 26.0 * d, a.h - 102.0 * d) }
     a.tell.home = Zone { x: hm.x - b * 0.5, y: hm.y - b * 0.5, w: b, h: b }
     if a.icon_btn(T_HELP, I_HELP, hm.x, hm.y, b, a.help, true) { a.set_help(true) }
+    a.title_end()
 }
 priv fn taskbar(mut a: App) {
     let d = a.dpi
@@ -113,7 +116,7 @@ priv fn taskbar(mut a: App) {
     let cx = x + w * 0.5
     let y = top + 30.0 * d
     // In a low window the buttons move closer together, so that none lies under those at the bottom: zoom, and in a narrow one help.
-    let k = clampf((a.h - (if a.w > 815.0 * d { 80.0 } else { 126.0 }) * d - y - 20.0 * d) / (354.0 * d), 0.5, 1.0)
+    let k = clampf((a.h - (if a.help_on_top() { 80.0 } else { 126.0 }) * d - y - 20.0 * d) / (354.0 * d), 0.5, 1.0)
     let b = fmin(40.0, 46.0 * k) * d
     if a.icon_btn(40, I_LAYERS, cx, y, b, a.pop == .Layers || a.pop == .Blend || a.pop == .Grain, true) { a.pop = if a.pop == .Layers || a.pop == .Blend || a.pop == .Grain { .None } else { .Layers } }
     if a.icon_btn(41, I_STUDIO, cx, y + 46.0 * k * d, b, a.studio, true) { a.studio = !a.studio }
@@ -1310,6 +1313,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.wheel = 0.0
     }
     a.swap_do()
+    a.title_clear()
     a.tell_begin()
     if a.home.on { a.home_screen() } else {
         a.settle_colour()
@@ -1457,6 +1461,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.help { a.pad_z = Zone {} }
     if a.home.on { Host.cursor(0) } else { a.pointer() }
     a.end_ui()
+    Host.bar(a.title_bar.tall, a.title_bar.taken)
     // A handle of a gradient is dragged on the page, not in a panel: that is one step as well, however many pictures it takes.
     if !a.down && a.drag != .Grad {
         a.styling = false

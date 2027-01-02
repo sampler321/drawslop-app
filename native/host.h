@@ -65,3 +65,5 @@ typedef struct { float u0, v0, u1, v1, w, h, ox, oy, adv; } DsGlyph;
 // kind 5 with key 1000: the back button or swipe of an Android tablet, see src/back.blood. void ds_leave(void): the app goes to the background, nothing ends; only Android has that.
 // A line for the app's log.   void ds_note(const uint8_t *what, size_t n);
 // An export begins (1) or is over (0). What it paints in between comes out the same every time, also when it has to wait for something to be ready.   void ds_exporting(uint32_t on);
+// Where the bar at the top of the app is the title bar too, as on a Mac. float ds_lights(void): how many pixels of it the window's own buttons take from the left; 0 where none lie in it. A change comes with an event of kind 8.
+// void ds_bar(float h, const float *taken, size_t n): how tall the bar is, and the x, y, width and height of every button the app has in it. The window is moved by the rest. h = 0: by nothing.

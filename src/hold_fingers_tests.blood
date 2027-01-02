@@ -221,3 +221,26 @@ test "small writing, the eraser, a selection and a switched off hold take no col
         assert a.col.pack() == c
     }
 }
+/// The system takes back the side of a hand, all of it or one spot of it, before or after the other spots lift: none of that is a tap. The next real tap is one.
+test "a finger that is taken back is never part of a tap" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for n in 2..5u64 { for lost in 1..1u64 << n { for back in 0..2u64 {
+            let a = steps_desk(4)
+            a.do_undo()
+            let (was, zen) = (step_told(a), a.zen)
+            lay_fingers(mut a, n, 10.0)
+            a.now += 60.0
+            for i in 0..n {
+                let k = if back == 1 { n - 1 - i } else { i }
+                let gone = lost >> k & 1 == 1
+                let _ = a.event(Ev { kind: if gone { 11 } else { 3 }, dev: 2, id: (k + 1).to_u32(), flags: if gone { 128 } else { 0 }, x: 500.0 + 80.0 * k.to_f32(), y: 420.0, t: a.now.to_u32() })
+            }
+            assert step_told(a) == was && a.zen == zen && a.touches.len() == 0
+            a.now += 1000.0
+            lay_fingers(mut a, 2, 10.0)
+            a.now += 60.0
+            lift_fingers(mut a, 2)
+            assert a.undo.len() == 2
+        } } }
+    }
+}

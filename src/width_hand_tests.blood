@@ -164,3 +164,20 @@ test "a width that is dragged is worked out once for each picture, in the hand, 
         assert a.doc.layers[0].items[0] == other && a.undo.len() == 0
     }
 }
+test "of a long stroke only the stretch that changed goes to the graphics card, and with it the whole is right" {
+    let s = long_wave(700, Brush { size: 9.0, min_size: 0.1 })
+    s.paths[0].ws = width_points(s.paths[0], s.brush)
+    let n = s.paths[0].ws.len()
+    assert n > 8
+    bake(mut s.paths[0])
+    let was = shape_mesh(s, 9, [])
+    s.paths[0].ws[n / 2].w = s.paths[0].ws[n / 2].w + 0.05
+    bake(mut s.paths[0])
+    let now = shape_mesh(s, 9, [])
+    assert was.v.len() == now.v.len()
+    let (from, to) = news_in(was.v, now.v)
+    assert to > from && (to - from) * 2 < now.v.len()
+    for k in 0..from { assert same_vtx(was.v[k], now.v[k]) }
+    for k in to..now.v.len() { assert same_vtx(was.v[k], now.v[k]) }
+    assert news_in(now.v, now.v).0 == news_in(now.v, now.v).1 && news_in([], now.v).0 == 0 && news_in([], now.v).1 == now.v.len()
+}

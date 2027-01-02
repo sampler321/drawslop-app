@@ -170,7 +170,7 @@ ROBOT, AIM, RARE = 3000000000, -20000, 500000
 def checks(O):
     """After a while of pressing everything (ALL=1): at rest, on the screen as painted from nothing, all undone and done again, every export, opened again. Wrong things are in the log as "robot: WRONG"."""
     c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}\n'; W, H, K = (SIZE + 'x1').split('x')[:3]; anew = 'away 500\n' if os.environ.get('HOST', sys.platform) in ('mac', 'darwin') else f'size {int(W) - 64} {int(H) - 48} {K}\nwait 1500\nsize {W} {H} {K}\nwait 500\n' + c(1)
-    return c(1, 6000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + (''.join(c(k, 20) for k in range(10, 17)) + 'wait 150000\n' if int(O.split('/')[-1]) % 4 == 0 else '') + c(4, 300) + c(1, 7000) + f'snap {O}-again.png\n' + c(6)
+    return c(1, 6000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + (''.join(c(k, 20) for k in range(10, 17)) + 'wait 150000\n' if int(O.split('/')[-1]) % int(os.environ.get('EXPORTS', 4)) == 0 else '') + c(4, 300) + c(1, 7000) + f'snap {O}-again.png\n' + c(6)
 
 def show(picture): # the whole page, with nothing over it
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'

@@ -190,33 +190,36 @@ pub fn App.home_bar(mut a: App, top: f32) needs { Host, std.sys.Fs, std.tasks.Ta
     let d = a.dpi
     let t = a.theme()
     let y = top * 0.5
-    let bh = 44.0 * d
+    let bh = fmin(44.0 * d, top - 16.0 * d)
+    let left = a.title_bar.lights
+    // Where the title begins.
+    let at = left + 62.0 * d
     let right = a.w - 16.0 * d
     if a.home.choose {
-        if a.icon_btn(G_DONE, I_CLOSE, 32.0 * d, y, bh, false, true) { return a.choose_end() }
+        if a.icon_btn(G_DONE, I_CLOSE, left + 32.0 * d, y, bh, false, true) { return a.choose_end() }
         let n = a.home.picked.len()
         let all = a.home.cards.len() > 0
         for c in a.home.cards { if !a.home.picked.contains(c.name) { all = false } }
         if a.home.cards.len() > 0 && a.btn(G_ALL, right - 76.0 * d, y - bh * 0.5, 76.0 * d, bh, if all { "None" } else { "All" }, false) {
             if all { a.home.picked.clear() } else { for c in a.home.cards { if !a.home.picked.contains(c.name) { a.home.picked.push(c.name.clone()) } } }
         }
-        let room = right - 92.0 * d - 62.0 * d
-        return a.text(2, 62.0 * d, y, if n > 0 { "$n chosen" } else { if a.text_w(2, "Tap the drawings you want") <= room { "Tap the drawings you want" } else { "Tap drawings" } }, t.ink)
+        let room = right - 92.0 * d - at
+        return a.text(2, at, y, if n > 0 { "$n chosen" } else { if a.text_w(2, "Tap the drawings you want") <= room { "Tap the drawings you want" } else { "Tap drawings" } }, t.ink)
     }
     if a.home.finding {
-        if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, bh, false, true) { return a.find_end() }
-        let fw = fmin(right - 62.0 * d - 84.0 * d, 480.0 * d)
+        if a.icon_btn(1801, I_BACKWARD, left + 32.0 * d, y, bh, false, true) { return a.find_end() }
+        let fw = fmin(right - at - 84.0 * d, 480.0 * d)
         let s = a.home.find.clone()
-        a.type_box(G_FIELD, F_FIND, 62.0 * d, y - bh * 0.5, fw, s)
-        if s.is_empty() { a.text(1, 78.0 * d, y, "Search", t.dim) } else { if a.icon_btn(G_CLEAR, I_CLOSE, 62.0 * d + fw - 22.0 * d, y, bh, false, true) {
+        a.type_box(G_FIELD, F_FIND, at, y - 22.0 * d, fw, s)
+        if s.is_empty() { a.text(1, at + 16.0 * d, y, "Search", t.dim) } else { if a.icon_btn(G_CLEAR, I_CLOSE, at + fw - 22.0 * d, y, bh, false, true) {
             a.home.find = ""
             a.find_start()
             a.sift()
         } }
-        if a.home.cards.len() > 0 && a.btn(G_SELECT, 62.0 * d + fw + 8.0 * d, y - bh * 0.5, 76.0 * d, bh, "Select", false) { a.choose_start() }
+        if a.home.cards.len() > 0 && a.btn(G_SELECT, at + fw + 8.0 * d, y - bh * 0.5, 76.0 * d, bh, "Select", false) { a.choose_start() }
         return
     }
-    if a.icon_btn(1801, I_BACKWARD, 32.0 * d, y, bh, false, true) { if a.home.bin || !a.home.old.is_empty() { return a.show_bin(false) } else { if a.home.pile > 0 { return a.open_drawer(0) } else { return a.leave_home() } } }
+    if a.icon_btn(1801, I_BACKWARD, left + 32.0 * d, y, bh, false, true) { if a.home.bin || !a.home.old.is_empty() { return a.show_bin(false) } else { if a.home.pile > 0 { return a.open_drawer(0) } else { return a.leave_home() } } }
     if a.home.bin {
         let x = right
         if a.home.cards.len() > 0 {
@@ -225,14 +228,14 @@ pub fn App.home_bar(mut a: App, top: f32) needs { Host, std.sys.Fs, std.tasks.Ta
             x -= 84.0 * d
             if a.btn(G_SELECT, x, y - bh * 0.5, 76.0 * d, bh, "Select", false) { return a.choose_start() }
         }
-        return a.text(2, 62.0 * d, y, if x - 62.0 * d < a.text_w(2, "Recently deleted") + 8.0 * d { "Deleted" } else { "Recently deleted" }, t.ink)
+        return a.text(2, at, y, if x - at < a.text_w(2, "Recently deleted") + 8.0 * d { "Deleted" } else { "Recently deleted" }, t.ink)
     }
-    if !a.home.old.is_empty() { return a.text(2, 62.0 * d, y, a.fitted(2, "Earlier versions of ${a.home.old}", a.w - 90.0 * d), t.ink) }
+    if !a.home.old.is_empty() { return a.text(2, at, y, a.fitted(2, "Earlier versions of ${a.home.old}", a.w - left - 90.0 * d), t.ink) }
     // In a narrow window the buttons say less, and in a very narrow one the title makes room for them.
     let title = a.home_title()
     let tw = a.text_w(2, title) / d
-    let k = home_bar_for(a.w / d, tw)
-    if home_fits(a.w / d, tw, k) { a.text(2, 62.0 * d, y, title, t.ink) } else { tw = 0.0 }
+    let k = home_bar_for((a.w - left) / d, tw)
+    if home_fits((a.w - left) / d, tw, k) { a.text(2, at, y, title, t.ink) } else { tw = 0.0 }
     let x = right
     let bar = HOME_BARS[k]
     for i in 0..6u64 {
@@ -269,7 +272,7 @@ pub fn App.home_bar(mut a: App, top: f32) needs { Host, std.sys.Fs, std.tasks.Ta
         }
     }
     // A newer version, when there is room for it beside the title.
-    let after = (78.0 + tw) * d
+    let after = left + (78.0 + tw) * d
     if a.newer.shows() && after + 192.0 * d < x { if a.btn(1809, after, y - bh * 0.5, 184.0 * d, bh, a.newer.says(), true) { a.newer_tap() } }
 }
 /// The name of the folder that is open.

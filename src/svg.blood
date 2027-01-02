@@ -355,7 +355,7 @@ struct Ctx { m: Mat = Mat {}, fill: Option<Col> = .Some(Col {}), stroke: Option<
     // How its lines turn corners, where its markers begin in the file, and inside one the colours of the line it is on, see svg_lines.blood
     join: u8 = 0, miter: f32 = 4.0, first: Option<u64> = .None, mid: Option<u64> = .None, last: Option<u64> = .None, line_c: Option<Col> = .None, fill_c: Option<Col> = .None
     // What "currentColor" stands for, and whether it is there without being seen
-    own: Col = Col {}, unseen: bool = false }
+    own: Col = Col {}, unseen: bool = false, mix: u64 = 0 }
 /// A colour as it is told, where it may also be the one that holds at that place.
 priv fn Ctx.colour(c: Ctx, v: str) -> Option<Col> { if std.text.ascii_lower_str(v.trim()) == "currentcolor" { .Some(c.own) } else { color(v) } }
 /// A gradient as it is told: `tag` holds its numbers, and what it does not say another one may, whose name is `from`.
@@ -425,6 +425,7 @@ fn SvgBook.enter(b: SvgBook, c: Ctx, tag: str) -> Ctx {
     let n = c
     if attr(tag, "transform") is .Some(v) { n.m = transform(v).then(c.m) }
     if attr(tag, "color") is .Some(v) { if v != "inherit" { n.own = c.colour(v) ?? Col { a: 0.0 } } }
+    if attr(tag, "mix-blend-mode") is .Some(v) { n.mix = blend_called(v) }
     if attr(tag, "visibility") is .Some(v) { if v != "inherit" { n.unseen = v != "visible" } }
     if attr(tag, "fill") is .Some(v) { if v != "inherit" {
         n.grad = .None
@@ -560,7 +561,6 @@ pub fn svg_lost(s: str) -> str {
     }
     let v: Vec<str> = []
     for k in 0..kinds.len() { if there[k] { v.push(kinds[k].1.clone()) } }
-    if s.contains("mix-blend-mode") && !s.contains("mix-blend-mode:normal") && !s.contains("mix-blend-mode: normal") { v.push("blending") }
     if v.len() == 0 { return "" }
     let o = v[0].clone()
     for k in 1..v.len() { o = if k + 1 == v.len() { "$o and ${v[k]}" } else { "$o, ${v[k]}" } }
@@ -695,9 +695,11 @@ fn SvgBook.walk(mut b: SvgBook, s: str, from: u64, to: u64, base: Ctx, deep: u64
                 let c = stack[stack.len() - 1]
                 stack.truncate(stack.len() - 1)
                 let was = stack[stack.len() - 1].op
+                let mix = stack[stack.len() - 1].mix
                 let at = first[first.len() - 1]
                 first.truncate(first.len() - 1)
-                if c.op < was * 0.8 { see_through(mut out, at, c.op) }
+                // One that mixes as a whole neither: what lies on top in it hides the rest.
+                if c.op < was * 0.8 || c.mix > 0 && c.mix != mix { see_through(mut out, at, c.op) }
             }
             continue
         }
@@ -1165,7 +1167,9 @@ priv fn svg_boxed(v: Vec<Path>, lo: P, hi: P) -> bool {
     lo.x > e.0.x - 0.01 && lo.y > e.0.y - 0.01 && hi.x < e.1.x + 0.01 && hi.y < e.1.y + 0.01
 }
 /// Puts a shape down, cut to what it is kept in. One with a line keeps its outline and only shows less.
-priv fn SvgBook.show(b: SvgBook, c: Ctx, mut out: Vec<Shape>, move q: Shape) {
+priv fn SvgBook.show(b: SvgBook, c: Ctx, mut out: Vec<Shape>, move q_: Shape) {
+    let q = move q_
+    if c.mix > 0 { q.set_mode(c.mix) }
     let .Some(k) = c.clip else { return out.push(move q) }
     let e = bounds(rings(q, 0.05))
     let w = if q.stroke { q.brush.size * 0.75 } else { 0.0 }
