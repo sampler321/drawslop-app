@@ -1,0 +1,2 @@
+mkdir -p /tmp/gfx /tmp/go; tar xf /tmp/in/open.slop -C /tmp/gfx; rm -f /tmp/in/open.slop $T/d/autosave.slop; bash /tmp/gfx/go.sh /tmp/go > $T/res.txt.png 2>&1; for f in /tmp/go/*.log; do cp $f $T/$(basename $f).png; done; for d in /tmp/go/*/; do for f in $d*; do [ -f $f ] && cp $f $T/$(basename $d)-$(basename $f); done; done
+echo "wait 10"
