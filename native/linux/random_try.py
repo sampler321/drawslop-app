@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """random_try.py PROGRAM FOLDER SEED… : a robot works at random with the tools, colours, layers and panels; then the drawing is opened again. The app may not end by itself, and what was on
 the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
-seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part. BRUSHES=FILE.abr brings those in first and
+seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part; KIND=wet, erase, rub, pick or layers: mostly live watercolour and oil, erasers of every kind with every brush (rub: on a page that stays full), what is selected and then moved, resized or recoloured, or clipping, masks, folders and one layer alone. BRUSHES=FILE.abr brings those in first and
 paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
 import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageFilter
@@ -175,10 +175,36 @@ def script(seed, steps):
         for _ in range(R.randint(1, 4)): drag(at(), at(), R.randint(3, 30), bend=R.uniform(0, 60))
         if R.random() < .5: key(90, 8)
         key(66)
+    press_ = lambda n, w=100: p(f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}'); hand = lambda k: press_(HAND + 8 * R.randrange(400000) + k); stack = lambda ks: press_(LAYER + 24 * R.randrange(40000) + R.choice(ks), R.choice([20, 200, 600]))
+    def strokes(most=4): b = at(); [drag(b if R.random() < .5 else at(), b := at(), R.randint(4, 40), bend=R.uniform(0, 90)) for _ in range(R.randint(1, most))]
+    def any_paint(): R.random() < .6 and colour(); hand(0); strokes(3)
+    def wet(): R.random() < .7 and colour(); R.random() < .8 and hand(1); strokes()
+    def rub(): hand(2); strokes(); R.random() < .3 and undo(); key(66)
+    def pick(): # everything, a part, or one thing; then moved, pulled at a corner or the turning dot, coloured, copied or put in another order
+        key(86)
+        if R.random() < .3: key(65, 8)
+        elif R.random() < .6: drag((R.uniform(170, 600), R.uniform(90, 350)), at(), 6, pen=False)
+        else: tap(*at(), 200)
+        for _ in range(R.randint(1, 4)):
+            c = R.random()
+            if c < .45: drag(at(), at(), R.randint(2, 14), pen=False)
+            elif c < .6: tap(900, 26, 400); tap(726 + 44 * R.randrange(8), 610 + 44 * R.randrange(3), 200); key(27); key(86)
+            elif c < .7: undo()
+            elif c < .85: any_button()
+            else: key(*R.choice([(68, 8), (71, 8), (71, 24), (46, 0), (67, 8), (86, 8), (37, 0), (39, 16)]))
+        let_go(); key(66)
+    def pile(): [stack([0, 1, 5, 7, 7, 8, 9, 11, 11, 11, 12, 13, 14, 14, 15, 16, 23]) if R.random() < .6 else hand(R.choice([3, 3, 4, 5, 5, 6, 7, 7])) for _ in range(R.randint(1, 4))]
+    def near(): [stack([17, 18, 19, 19, 20, 21, 21, 22]) for _ in range(R.randint(1, 3))] # closer, turned, undone and done again
+    K = os.environ.get('KIND'); more = [(any_paint, 12), (near, 12), (undo, 6), (travel, 5)]
+    if K == 'wet': does = [(wet, 45), (rub, 7), (smudge, 7), (pick, 5), (pile, 7), (fill, 2)] + more
+    if K == 'erase': does = [(rub, 45), (wet, 7), (smudge, 4), (pile, 6), (fill, 4), (shape, 5), (pick, 3)] + more
+    if K == 'rub': does = [(lambda: (hand(2), strokes(2), R.random() < .3 and undo(), key(66)), 38), (any_paint, 38), (wet, 7), (smudge, 4), (near, 6), (undo, 3), (travel, 4)] # a page that stays full, or there is nothing left to compare
+    if K == 'pick': does = [(pick, 45), (shape, 7), (wet, 5), (rub, 5), (groups, 5), (smudge, 4), (pile, 4)] + more
+    if K == 'layers': does = [(pile, 45), (groups, 8), (inside, 6), (shape, 6), (wet, 7), (rub, 7), (pick, 7), (smudge, 5)] + more
     if os.environ.get('SMUDGES'): does = [(smudge, 45), (paint, 18), (cut, 9), (select, 9), (travel, 8), (undo, 8), (layers, 6), (fill, 3), (shape, 3)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
-    paint(); paint()
+    paint(); paint(); [any_paint() for _ in range(6 if K == 'rub' else 0)]
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
     if os.environ.get('ALL'): # whatever was hidden, locked or only inside something: paint to look at, on a layer of its own
         shut(); press(43); tap(30, 90, 200)
@@ -189,7 +215,7 @@ def script(seed, steps):
 # What src/robot.blood does for a script: event 99 with one of these numbers. A place at AIM is the middle of the button it chose.
 ROBOT, AIM, RARE = 3000000000, -20000, 500000
 HOST = os.environ.get('HOST', sys.platform); SLOW = HOST in ('android', 'darwin', 'win', 'win32') # short waits: on Windows everything is painted without a graphics card; (the app with a window on a Mac as well); there the clock of a script is the real one, and the tablet GitHub's computer plays ends by itself in full drawings
-SCENE, LAYER, KEEP = 700000, 800000, 100000000
+SCENE, LAYER, HAND, KEEP = 700000, 800000, 50000000, 100000000
 def checks(O):
     """After a while of pressing everything (ALL=1): at rest, on the screen as painted from nothing, all undone and done again, every export, opened again. Wrong things are in the log as "robot: WRONG"."""
     c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {min(w, 3500) if SLOW else w}\n'; W, H, K = (SIZE + 'x1').split('x')[:3]; number = int(O.split('/')[-1]) if O.split('/')[-1].isdigit() else 0
@@ -335,6 +361,34 @@ def grained(program, folder):
         if paint < 8000 or grain and full > .97 * paint: bad.append(f'grain {grain}: {paint} dots of paint, {full} of them full')
     print('\n'.join(bad) if bad else 'grain on a layer: right', flush=True); return bool(bad)
 
+def holed_drawing():
+    """Broad strokes inside a page that has thirty small holes, as one that was rubbed out here and there: the drawing, and the holes."""
+    R = random.Random(5); at = lambda x, y: dict(x=x, y=y); corner = lambda x, y: dict(p=at(x, y), i=at(x, y), o=at(x, y), smooth=False, w=1.0)
+    holes = [(R.uniform(100, 2300), R.uniform(100, 1500)) for _ in range(30)]; ring = [[at(0, 0), at(2400, 0), at(2400, 1600), at(0, 1600)]] + [[at(x - 12, y - 12), at(x - 12, y + 12), at(x + 12, y + 12), at(x + 12, y - 12)] for x, y in holes]
+    b = dict(size=150.0, min_size=1.0, mode=4, dab=dict(main=dict(spacing=.08, flow=1.0, contrast=0.0), ps=dict(a=dict(hard=1.0)), p_grain=0.0))
+    v = [dict(paths=[dict(a=[corner(120, y), corner(2280, y)])], fill=False, stroke=True, sc=dict(r=.8, g=.2, b=.2, a=1.0), brush=b, area=ring) for y in range(150, 1500, 200)]
+    return dict(v=1, doc=dict(layers=[dict(name='One', items=list(range(len(v))))], w=2400.0, h=1600.0, paper=0.0), shapes=v, areas=[]), holes
+def holed(program, folder, shown=None):
+    """The same on the screen: paint is missing in the holes and nowhere else. iPad and Mac left out some of the rest."""
+    import json
+    d, holes = holed_drawing(); P = shown or f'{folder}/holed.png'
+    if not shown:
+        T = tempfile.mkdtemp(); os.mkdir(T + '/d')
+        with open(T + '/d/autosave.slop', 'w') as f: json.dump(d, f)
+        with open(T + '/s', 'w') as f: f.write('wait 5000\n' + show(P))
+        env = dict(os.environ, HOME=T, DS_DATA=T + '/d', DS_SIZE='1280x800' if sys.platform == 'darwin' else '1280x800x1', DS_SCRIPT=T + '/s', LIBGL_ALWAYS_SOFTWARE='1', MESA_SHADER_CACHE_DIR='/tmp/random-shaders')
+        subprocess.run([program], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200); shutil.rmtree(T, ignore_errors=True)
+    im = Image.open(P).convert('RGB'); x = im.load(); red = lambda q: q[0] - q[1] > 90; on = [(i, j) for j in range(im.size[1]) for i in range(im.size[0]) if red(x[i, j])]
+    if not on: print('a page with holes: no paint at all', flush=True); return True
+    # The first stroke begins at 120 - 75 and the last one ends at 1350 + 75: that is where the page lies.
+    l, t = min(q[0] for q in on), min(q[1] for q in on); k = (max(q[1] for q in on) + 1 - t) / 1350; bad = 0; n = 0
+    for y in range(150, 1500, 200):
+        for dy in (-50, 0, 50):
+            for u in range(120, 2280, 8):
+                if min(max(abs(u - a), abs(y + dy - b)) for a, b in holes) < 24: continue
+                n += 1; bad += not red(x[int(l + (u - 45) * k), int(t + (y + dy - 75) * k)])
+    print(f'a page with holes: {bad} of {n} places have lost their paint' if bad else 'a page with holes: right', flush=True); return bad > 0
+
 MODES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
 def mixed(b, s, m):
     """What colour s on colour b gives in blend mode m (src/blends.blood), worked out by itself: the same formulas as blendf() in native/shaders.hlsl.h."""
@@ -388,6 +442,7 @@ def sessions(seeds, steps):
     import robot_gifts
     # It answers questions for a file itself, with what it is handed here: no window of the system opens, which on a tablet would lie over the app.
     o = [f'99 0 0 0 0 0 0 {ROBOT + 9}', 'wait 100'] + robot_gifts.lines(random.Random(1), ROBOT)
+    if HOST not in ('mac', 'darwin'): W, H, K = (SIZE + 'x1').split('x')[:3]; o += [f'size {int(W) - 64} {int(H) - 48} {K}', 'wait 1500', f'size {W} {H} {K}', 'wait 500'] # the page lies elsewhere after the first time the window changes: what was seen before that could not be compared
     for s in seeds:
         v = f'99 0 0 0 0 0 0 {ROBOT + 5}\nwait 300\n99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\nstat session-{s}\n' + script(s, steps).replace('wait 1500', 'wait 300', 1) + checks(str(s))
         o += [l for l in fit(v).split('\n') if l]
@@ -459,6 +514,16 @@ def judged_layers(folder, seeds):
     log = open(f'{folder}/log.txt', errors='replace').read() if os.path.exists(f'{folder}/log.txt') else ''
     for l in sorted({'WRONG' + l.split('WRONG', 1)[1][:200] for l in log.split('\n') if 'WRONG' in l})[:12]: print('  ', l)
     print(f'{there} looks'); return bad + (there == 0)
+def exported(screen, begin, export):
+    """The page on the screen beside the exported picture, both a little blurred: how large a part is clearly another. begin: the empty page, to see where it lies."""
+    a = Image.open(screen).convert('RGB'); page = Image.open(begin).convert('L').point(lambda v: 255 if v > 200 else 0); w, h = page.size
+    # Where most of a row or a column is light: a button in the corner is light too.
+    wide = page.resize((w, 1), Image.BOX).point(lambda v: 255 if v > 100 else 0).getbbox(); high = page.resize((1, h), Image.BOX).point(lambda v: 255 if v > 100 else 0).getbbox()
+    if not wide or not high: return None
+    box = (wide[0], high[1], wide[2], high[3])
+    a = a.crop(box); b = Image.open(export).convert('RGB').resize(a.size, Image.BOX); n = max(4, a.size[0] // 110) # wide enough for a coarse grain, which falls on other dots at another size
+    d = ImageChops.difference(a.filter(ImageFilter.BoxBlur(n)), b.filter(ImageFilter.BoxBlur(n))).convert('L'); far = sum(d.histogram()[25:])
+    return f'{far} dots at {d.point(lambda v: 255 if v > 24 else 0).getbbox()}' if far > a.size[0] * a.size[1] * .0004 else None
 def judged(folder, seeds):
     if os.environ.get('LAYERS'): return judged_layers(folder, seeds)
     """What is wrong with the sessions of many(), from their pictures and the log."""
@@ -472,6 +537,9 @@ def judged(folder, seeds):
             if not os.path.exists(P('screen')) or not os.path.exists(P(n)): v.append(f'no picture ({n})'); continue
             w = unlike(P('screen'), P(n))
             if w: v.append(f'the screen {what}: {w}')
+        if all(os.path.exists(P(n)) for n in ('screen', 'begin', 'export')):
+            w = exported(P('screen'), P('begin'), P('export'))
+            if w: v.append(f'the screen is not what is exported: {w}')
         print(f'{s}: ' + ('\n    '.join(v) if v else 'right'), flush=True); bad += bool(v)
     return bad
 
@@ -491,6 +559,7 @@ if __name__ == '__main__':
     if held(program, folder): bad = 1
     if mixes(program, folder): bad = 1
     if grained(program, folder): bad = 1
+    if holed(program, folder): bad = 1
     wrong = one(program, folder, 'smudges', 0, smudges(), 20)[1]; print('smudges on smudges:', wrong or 'right', flush=True); bad = 1 if wrong and wrong != 'too long' else bad
     hung = 0
     with cf.ThreadPoolExecutor(int(os.environ.get('JOBS', 2))) as x:
