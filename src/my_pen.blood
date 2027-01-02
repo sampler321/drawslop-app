@@ -408,7 +408,10 @@ fn App.pen_turn_page(mut a: App, x: f32, y: f32, w: f32) {
     if a.btn(609032, x, y + h + 50.0 * d, bw, 38.0 * d, "Set as zero", false) {
         if a.mypen.turns { a.mypen.box.pens[at].roll0 = a.mypen.turn } else { a.say("This pen does not tell how it is turned") }
     }
-    if a.btn(609033, x + bw + 8.0 * d, y + h + 50.0 * d, bw, 38.0 * d, "Back to normal", false) { a.mypen.box.pens[at].roll0 = 0.0 }
+    if a.btn(609033, x + bw + 8.0 * d, y + h + 50.0 * d, bw, 38.0 * d, "Back to normal", false) {
+        a.mypen.box.pens[at].roll0 = 0.0
+        a.mypen.box.pens[at].roll = true
+    }
     if !a.mypen.turns { a.text(3, x, y + h + 106.0 * d, "Only some pens tell how they are turned. Yours has not yet.", t.dim) }
 }
 /// For the help mode, and the names of the buttons without words.

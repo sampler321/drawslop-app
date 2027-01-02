@@ -1,0 +1,56 @@
+/// What was selected before its layer was locked or hidden stays as it is, whatever is tried with it.
+namespace drawslop
+
+fn shut_room(hidden: bool) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = stacked(2)
+    a.pop = .None
+    a.cur = 0
+    for y in [100.0f32, 220.0f32] {
+        let i = a.add(Shape { paths: [poly_path([pt(100.0, y), pt(300.0, y), pt(300.0, y + 80.0), pt(140.0, y + 90.0)])], fill: true, stroke: y > 200.0, brush: a.presets[0].b })
+        a.sel.push(i)
+    }
+    a.tool = .Select
+    if hidden { a.eye_tap(0) } else { a.lock_tap(0) }
+    a
+}
+test "what is selected on a layer that was locked or hidden since stays as it is" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } { for hidden in [false, true] { for k in 0..19u64 {
+        let a = shut_room(hidden)
+        let was = step_told(a)
+        let n = a.undo.len()
+        match k {
+            0 => a.duplicate_sel()
+            1 => a.order_sel(false)
+            2 => a.bool_sel(.Subtract)
+            3 => a.bool_sel(.Exclude)
+            4 => a.outline_sel()
+            5 => a.join_sel()
+            6 => a.group_sel()
+            7 => a.sel_to(1)
+            8 => a.sel_to_new()
+            9 => {
+                a.pop = .Brushes
+                a.swap_to = .Some(4)
+                a.swap_do()
+            }
+            10 => a.grad_open()
+            11 => a.fade_picked(0.5)
+            12 => a.untie()
+            13 => {
+                a.simp.nodes = 0.9
+                a.run_tune()
+            }
+            18 => a.step_sel(true)
+            // Dragged, turned, resized and distorted by hand.
+            _ => {
+                let b = a.sel_box()
+                let mid = b.0.mix(b.1, 0.5)
+                let at = if k == 14 { a.screen(pt(150.0, 150.0)) } else { if k == 15 { a.screen(b.1) } else { if k == 16 { a.screen(pt(mid.x, b.0.y)).sub(pt(0.0, 34.0 * a.dpi)) } else { a.screen(b.0) } } }
+                if k == 17 { a.bend = Bend { on: true } }
+                for q in [(1u32, 0.0f32), (2, 20.0), (2, 60.0), (3, 60.0)] { drag_at(mut a, q.0, 0, at.x + q.1, at.y + q.1 * 0.5) }
+            }
+        }
+        assert step_told(a) == was && a.undo.len() == n && a.doc.layers.len() == 2 && a.drag == .None
+        assert a.toast.contains("locked or hidden")
+    } } }
+}

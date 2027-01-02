@@ -137,7 +137,9 @@ fn App.beside_box(a: App, z: Zone, w: f32, h: f32) -> P {
             }
         } } }
     }
-    pt(clampf(x, g, fmax(a.w - w - g, g)), clampf(y, 58.0 * d, fmax(a.h - h - g, 58.0 * d)))
+    // A card stays off the tools, also where they have a row of their own; a small name may lie there.
+    let least = if h > 40.0 * d { a.top() + 6.0 * d } else { 58.0 * d }
+    pt(clampf(x, g, fmax(a.w - w - g, g)), clampf(y, least, fmax(a.h - h - g, least)))
 }
 /// Cuts text into lines that fit a width.
 pub fn App.lines_of(a: App, f: u64, s: str, w: f32) -> Vec<str> {

@@ -1,0 +1,28 @@
+namespace drawslop
+// Closing the window while a line is being drawn: the line stays, as far as it came.
+
+test "a line under the pen stays when the window is closed" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [0u32, 1, 2] {
+            let a = touch_desk()
+            a.finger = true
+            let e = Ev { dev: dev, id: 30 + dev, x: 400.0, y: 400.0, p: 0.6 }
+            let _ = a.event(Ev { kind: 1, ..e })
+            for i in 1..12u64 { let _ = a.event(Ev { kind: 2, x: 400.0 + i.to_f32() * 12.0, t: i.to_u32() * 8, ..e }) }
+            assert a.drag == .Ink
+            let _ = a.event(Ev { kind: 9 })
+            assert a.quit && a.drag == .None && a.doc.layers[0].items.len() == 1
+        }
+    }
+}
+test "closing with a slider in hand or nothing in hand only closes" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.drag = .Ui
+        let _ = a.event(Ev { kind: 9 })
+        assert a.quit && a.drag == .None && a.doc.layers[0].items.len() == 0
+        let b = touch_desk()
+        let _ = b.event(Ev { kind: 9 })
+        assert b.quit && b.doc.layers[0].items.len() == 0
+    }
+}

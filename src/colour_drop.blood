@@ -34,6 +34,18 @@ pub fn App.drop_on(mut a: App, id: u64, line: bool, c: Col) needs { Host, std.ta
     let had = a.sel.clone()
     // One of what is selected: then all of that.
     if !had.contains(id) { a.sel = [id] }
+    // All of it has this colour already: no step to undo.
+    let new = false
+    for n in a.sel {
+        let s: view Shape = a.pool[n].sh
+        if erases(s) || smears(s) || s.burn.len() > 0 { continue }
+        let ink = line && s.stroke || !s.fill && s.tex.is_empty()
+        if !same_col(if ink { s.sc } else { s.fc }, c) || !ink && s.grad.kind > 0 { new = true }
+    }
+    if !new {
+        a.sel = had
+        return
+    }
     a.edit_sel()
     for n in a.sel.clone() {
         if line || !a.pool[n].sh.fill {

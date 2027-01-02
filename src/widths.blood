@@ -770,6 +770,40 @@ pub fn pull_width(v: Vec<Wp>, closed: bool, u: f32, on: Option<u64>, to: f32, mo
     }
     pulled(v, share, way * hi, most)
 }
+/// Whether a place has a width point on both sides, less than `wide` from each other.
+pub fn close_pair(v: [Wp], closed: bool, u: f32, wide: f32) -> bool {
+    let n = v.len()
+    if n < 2 { return false }
+    let i = first_at(v, u)
+    if !closed && (i == 0 || i == n) { return false }
+    let l = if i > 0 { v[i - 1].at } else { v[n - 1].at - 1.0 }
+    let r = if i < n { v[i].at } else { v[0].at + 1.0 }
+    r - l < wide
+}
+/// The same for the hand of the width tool: what is drawn changes around the place it holds and not all along the line. Where the points on both
+/// sides lie further apart than `wide` the place gets a point of its own, and beyond `room` the width stays as it was. Returns that new point.
+pub fn push_width(v: Vec<Wp>, closed: bool, u: f32, on: Option<u64>, to: f32, most: f32, reach: f32, wide: f32, room: f32) -> (Vec<Wp>, Option<u64>) {
+    let n = v.len()
+    if on.is_some() || n == 0 { return (pull_width(v, closed, u, on, to, most, reach), .None) }
+    let i = first_at(v, u)
+    if close_pair(v, closed, u, wide) { return (pull_width(v, closed, u, on, to, most, reach), .None) }
+    let l = if i > 0 { v[i - 1].at } else { if closed { v[n - 1].at - 1.0 } else { -1.0 } }
+    let r = if i < n { v[i].at } else { if closed { v[0].at + 1.0 } else { 2.0 } }
+    let out = v.clone()
+    for side in [-1.0f32, 1.0] {
+        let gap = if side < 0.0 { u - l } else { r - u }
+        // Closed with one point only: half way round is as far as it goes.
+        let far = if closed { fmin(room, 0.45) } else { room }
+        let at = u + side * far
+        if gap <= far * 1.25 { continue }
+        if closed { at = if at < 0.0 { at + 1.0 } else { if at >= 1.0 { at - 1.0 } else { at } } } else { at = clampf(at, 0.0, 1.0) }
+        if std.f32.abs(at - u) < 0.00001 { continue }
+        out.insert(first_at(out, at), Wp { at: at, w: width_in(v, closed, at) }) ?? ()
+    }
+    let k = first_at(out, u)
+    out.insert(k, Wp { at: u, w: clampf(to, 0.0, most) }) ?? ()
+    (move out, .Some(k))
+}
 priv fn pulled(v: [Wp], share: [f32], by: f32, most: f32) -> Vec<Wp> {
     let out: Vec<Wp> = []
     for k in 0..v.len() { out.push(Wp { at: v[k].at, w: if share[k] > 0.0 { clampf(v[k].w + by * share[k], 0.0, fmax(most, v[k].w)) } else { v[k].w } }) }

@@ -1,0 +1,184 @@
+namespace drawslop
+
+fn clips(mut a: App, ls: [u64]) { for l in ls { a.doc.layers[l].clip = true } }
+test "an arrow takes what is clipped along, and no layer lands between another and what is clipped to it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // C and D are clipped to B.
+        let a = stacked(5)
+        clips(mut a, [2, 3])
+        let n = a.undo.len()
+        a.step_layer(1, true)
+        assert stack_of(a) == "AEBCD" && a.doc.layers[a.cur].name == "B" && a.undo.len() == n + 1
+        // At the top there is no step, and nothing to undo.
+        assert !a.can_go(a.cur, true)
+        a.step_layer(a.cur, true)
+        assert stack_of(a) == "AEBCD" && a.undo.len() == n + 1
+        a.step_layer(a.cur, false)
+        a.step_layer(a.cur, false)
+        assert stack_of(a) == "BCDAE"
+        a.step_layer(3, false)
+        assert stack_of(a) == "ABCDE"
+        // E down over all of them in one go.
+        a.step_layer(4, false)
+        assert stack_of(a) == "AEBCD"
+        // One that is clipped goes by itself.
+        a.step_layer(3, true)
+        assert stack_of(a) == "AEBDC"
+        // Several at once.
+        pick_these(mut a, [2, 0])
+        a.step_many(true)
+        assert stack_of(a) == "EABDC"
+        a.step_many(false)
+        assert stack_of(a) == "ABDCE"
+    }
+}
+test "a clipped layer leaves the folder of its layer with one step, and a stack goes in and out whole" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        clips(mut a, [2])
+        pick_these(mut a, [1])
+        a.folder_many()
+        a.book.many.clear()
+        assert nest_of(a) == "A1(BC)D"
+        a.step_layer(2, true)
+        assert nest_of(a) == "A1(B)DC"
+        a.do_undo()
+        a.step_layer(1, true)
+        assert nest_of(a) == "ABCD"
+    }
+}
+test "merging down says what would change, and refuses what is hidden or locked" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pile()
+        a.cur = 2
+        a.doc.layers[2].visible = false
+        a.merge_down()
+        assert a.doc.layers.len() == 3 && a.undo.len() == 0
+        a.doc.layers[2].visible = true
+        a.doc.layers[1].locked = true
+        a.merge_down()
+        assert a.doc.layers.len() == 3
+        a.doc.layers[1].locked = false
+        // Onto a clipped one its paint would be cut off.
+        a.doc.layers[1].clip = true
+        a.merge_down()
+        assert a.doc.layers.len() == 3 && a.undo.len() == 0
+        a.merge_down()
+        assert a.doc.layers.len() == 2 && a.undo.len() == 1
+        // Two plain ones are one at once.
+        let b = pile()
+        b.cur = 2
+        b.merge_down()
+        assert b.doc.layers.len() == 2
+    }
+}
+test "the plus gives a number that is free, and a full drawing no step to undo" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pile()
+        a.cur = 1
+        a.bin_layer()
+        a.add_layer()
+        let names: Vec<str> = []
+        for l in a.doc.layers { assert !names.contains(l.name) ; names.push(l.name.clone()) }
+        while a.doc.layers.len() < MOST_LAYERS { a.add_layer() }
+        let n = a.undo.len()
+        a.add_layer()
+        assert a.doc.layers.len() == MOST_LAYERS && a.undo.len() == n
+    }
+}
+test "the sliders of a layer are one step to undo each, and the drawing is not saved any more" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(2)
+        a.changed = false
+        let n = a.undo.len()
+        let z = a.book.z
+        let y = z.y + 124.0 + 8.0 + 28.0
+        drag_at(mut a, 1, 0, z.x + 200.0, y)
+        drag_at(mut a, 2, 0, z.x + 150.0, y)
+        drag_at(mut a, 2, 0, z.x + 100.0, y)
+        drag_at(mut a, 3, 0, z.x + 100.0, y)
+        a.build_ui()
+        let op = a.doc.layers[a.cur].opacity
+        assert op < 0.5 && a.undo.len() == n + 1 && a.changed
+        a.do_undo()
+        assert a.doc.layers[a.cur].opacity == 1.0
+        a.do_redo()
+        assert a.doc.layers[a.cur].opacity == op
+        // The next push is a step of its own.
+        drag_at(mut a, 1, 0, z.x + 180.0, y)
+        drag_at(mut a, 3, 0, z.x + 180.0, y)
+        assert a.undo.len() == n + 2
+    }
+}
+test "a blend mode goes to all that are picked, also when the one in use has it already" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(3)
+        a.doc.layers[2].blend = 1
+        a.cur = 2
+        a.book.choose = true
+        pick_these(mut a, [1, 2])
+        a.pop = .Blend
+        a.build_ui()
+        let n = a.undo.len()
+        let hit = a.lids_new[a.lids_new.len() - 1].z
+        // Multiply: the first row under Normal and the line below it.
+        let rh = clampf((a.h - a.top() - 56.0) / 15.0, 17.0, 30.0)
+        poked(mut a, hit.x + 50.0, hit.y + 8.0 + rh * 1.5 + 9.0)
+        assert a.doc.layers[1].blend == 1 && a.doc.layers[2].blend == 1 && a.doc.layers[0].blend == 0 && a.undo.len() == n + 1
+    }
+}
+test "a new layer goes over what is clipped, and never in between" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        clips(mut a, [2])
+        a.cur = 1
+        a.add_layer()
+        assert stack_of(a) == "ABCLayer 5D" && a.cur == 3 && !a.doc.layers[3].clip
+        a.do_undo()
+        assert stack_of(a) == "ABCD"
+    }
+}
+test "the list shows the layer in use when it opens, after the plus and after a step back" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        while a.doc.layers.len() < 50 { a.add_layer() }
+        let seen = [3u64, 30, 0]
+        for c in seen {
+            a.pop = .None
+            a.build_ui()
+            a.cur = c
+            a.pop = .Layers
+            a.build_ui()
+            a.build_ui()
+            let y = (49 - c).to_f32() * 62.0
+            assert a.scroll[1] <= y && a.scroll[1] + a.book.z.h >= y + 62.0
+        }
+        a.add_layer()
+        a.build_ui()
+        assert a.cur == 1 && a.scroll[1] + a.book.z.h >= 49.0 * 62.0
+        // Scrolling away from it stays as it is.
+        a.scroll[1] = 0.0
+        a.build_ui()
+        assert a.scroll[1] == 0.0
+    }
+}
+test "the eye brings back a layer that only clips, and a locked layer can't be thrown away" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(3)
+        clips(mut a, [2])
+        a.toggle_ghost(1)
+        assert a.doc.layers[1].ghost
+        a.eye_tap(1)
+        assert a.doc.layers[1].visible && !a.doc.layers[1].ghost
+        a.eye_tap(1)
+        assert !a.doc.layers[1].visible
+        a.cur = 0
+        a.lock_tap(0)
+        let n = a.undo.len()
+        a.bin_layer()
+        assert a.doc.layers.len() == 3 && a.undo.len() == n
+        a.lock_tap(0)
+        a.bin_layer()
+        assert a.doc.layers.len() == 2
+    }
+}

@@ -181,6 +181,7 @@ pub fn App.grad_now(a: App) -> Grad {
 pub fn App.grad_open(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.grad.on { return a.grad_close() }
     if a.grad_ids().len() == 0 { return a.say("Gradients go in filled shapes. For a line: tap Outline in the bar first, or use Gradient along in the Brush Studio") }
+    if a.sel_shut() { return }
     a.grad = GradEdit { on: true, base: a.col, seen: a.col }
     a.bend = Bend {}
     a.pop = .None
@@ -211,6 +212,7 @@ fn App.grad_take(mut a: App, k: u64) {
 fn App.grad_put(mut a: App, g: Grad) needs { Host, std.tasks.Tasks } {
     if a.grad_ids().len() == 0 { return }
     if !a.styling {
+        if a.sel_shut() { return }
         a.edit_sel_soon()
         a.styling = true
     }

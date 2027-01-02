@@ -225,8 +225,8 @@ pub fn App.size_window(mut a: App) {
     let d = a.dpi
     let t = a.theme()
     let w = 330.0 * d
-    let x = a.w - 62.0 * d - w - a.studio_w()
-    let y = 62.0 * d
+    let x = a.right_x(w)
+    let y = a.top() + 10.0 * d
     y = a.tall_panel(x, y, w, 512.0 * d)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d

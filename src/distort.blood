@@ -222,6 +222,10 @@ pub fn App.grab_bend(mut a: App, p: P, r: f32) -> bool {
     found
 }
 pub fn App.drag_bend(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
+    if !a.moved && a.sel_shut() {
+        a.drag = .None
+        return
+    }
     let d = p.sub(a.bend.from)
     let q = a.bend.was
     let k = a.bend.hold

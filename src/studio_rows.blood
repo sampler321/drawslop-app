@@ -145,7 +145,8 @@ pub fn App.line_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32,
             b = a.press_curve(b, mut p)
             if !ps || b.min_size < 1.0 { b.min_size = a.slider(730, x, p.next(ROW), w, "Smallest width", b.min_size, 0.0, 1.0, 1.0, 0) }
             // Wet paint always covers as much as there is on the brush, and a smudge has no strength of its own.
-            if !wet && b.minds_press() { b.press_op = a.slider(732, x, p.next(ROW), w, "Pressure to opacity", b.press_op, 0.0, 1.0, 1.0, 0) }
+            // Nor does it do anything for a print that already goes all the way from no ink to all of it with the hand: that is on its page Texture.
+            if !wet && b.minds_press() && !(!dab && b.look.prints() && b.look.grit >= 0.995) { b.press_op = a.slider(732, x, p.next(ROW), w, "Pressure to opacity", b.press_op, 0.0, 1.0, 1.0, 0) }
             // Both are worked into a line as it is drawn.
             if !sel {
                 b.speed = a.slider(733, x, p.next(ROW), w, "Thinner with speed", b.speed, 0.0, 1.0, 1.0, 0)
@@ -166,9 +167,10 @@ pub fn App.line_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32,
         3 if b.mode == MODE_OIL => b = a.oil_tip_page(b, mut p, sel)
         3 => {
             b.round = a.slider(750, x, p.next(ROW), w, "Roundness", b.round, 0.04, 1.0, 1.0, 0)
-            b.angle = a.slider(751, x, p.next(ROW), w, "Angle", b.angle, 0.0, 3.1415927, 1.0, 2)
-            a.small_words(mut p, if b.mode == MODE_STAMP { "Lower roundness squashes the stamp." } else { "Low roundness gives a broad-nib pen." })
             // A round nib looks the same however it is turned.
+            let turns = b.round < 0.995 || b.mode == MODE_STAMP && b.tip != 0
+            if turns { b.angle = a.slider(751, x, p.next(ROW), w, "Angle", b.angle, 0.0, 3.1415927, 1.0, 2) }
+            a.small_words(mut p, if b.mode == MODE_STAMP { "Lower roundness squashes the stamp." } else { "Low roundness gives a broad-nib pen." })
             if b.mode == MODE_STAMP || b.round < 0.995 { b = a.tip_way_row(b, x, p.next(TIP_WAY_H), w) }
         }
         4 => b = a.type_page(b, mut p, sel)

@@ -126,3 +126,23 @@ test "printing layer by layer keeps every layer, its name, its order and what it
         assert a.print_it() && a.doc.layers[0].name == "Yellow ink" && a.doc.layers[1].name == "Blue ink"
     }
 }
+test "the colour circle let go of over an open space fills it, with every tool, and the same colour twice is no second step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for tool in [Tool.Brush, .Eraser, .Pen, .Select, .Node, .Width, .Fill, .Shape, .Cut, .Pick, .Smudge] {
+            let a = dye_bench()
+            let _ = a.add(Shape { paths: [ellipse_path(pt(800.0, 700.0), 300.0, 300.0)], sc: rgb(0x111111), brush: Brush { size: 12.0, min_size: 1.0 } })
+            a.tool = tool
+            a.col = rgb(0xd03030)
+            a.build_ui()
+            let n = a.undo.len()
+            drag_colour(mut a, pt(800.0, 700.0))
+            a.pour_step(-1.0)
+            let some = false
+            for i in a.doc.layers[0].items { if a.pool[i].sh.fill && alike(a.pool[i].sh.fc, rgb(0xd03030)) { some = true } }
+            assert some && a.undo.len() == n + 1 && a.tool == tool
+            drag_colour(mut a, pt(800.0, 700.0))
+            a.pour_step(-1.0)
+            assert a.undo.len() == n + 1
+        }
+    }
+}

@@ -181,7 +181,8 @@ pub fn App.quick_draw(mut a: App) {
         a.dot(p, r, if lit { t.on } else { t.panel })
         a.ring(p.x - r, p.y - r, r * 2.0, r * 2.0, r, if lit { t.on } else { t.line })
         a.icon(job_icon(n), p.x, p.y, 23.0 * d, if lit { rgb(0xffffff) } else { t.ink })
-        let s = a.fitted(3, job_name(n), 76.0 * d)
+        // Those at the sides have room for more: "Mirror the view" was cut short.
+        let s = a.fitted(3, job_name(n), (if i % 3 == 2 { 88.0 } else { 78.0 }) * d)
         let w = a.text_w(3, s) + 12.0 * d
         a.box(p.x - w * 0.5, p.y + r + 3.0 * d, w, 17.0 * d, 8.0 * d, t.panel.fade(0.94))
         a.text_mid(3, p.x, p.y + r + 11.5 * d, s, t.ink)

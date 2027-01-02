@@ -190,7 +190,7 @@ priv fn carves(a: App, id: u64) -> bool {
     a.pool[id].sh.stroke && b.mode == MODE_RIBBON && b.look.mat == 0 && b.press_op == 0.0 && !b.pales() && a.eraser < b.size * 0.7
 }
 /// Drags that go by where the pen is, not by the way it came.
-pub fn App.only_last(a: App) -> bool { a.drag == .Move || a.drag == .Scale || a.drag == .Turn || a.drag == .Bend || a.drag == .Node || a.drag == .Segment || a.drag == .Round || a.drag == .HandleIn || a.drag == .HandleOut || a.drag == .Shape || a.drag == .Grad || a.drag == .Slide }
+pub fn App.only_last(a: App) -> bool { a.drag == .Move || a.drag == .Scale || a.drag == .Turn || a.drag == .Bend || a.drag == .Node || a.drag == .Segment || a.drag == .Round || a.drag == .HandleIn || a.drag == .HandleOut || a.drag == .Shape || a.drag == .Grad || a.drag == .Slide || a.drag == .Width }
 /// Erases along the part of the way that is new. Once per picture: a line that is cut is worked out once then, however fast the pen reports.
 /// A cut waits until the one before it can be seen: in a heavy painting every new one made the painter start over, and nothing changed on the
 /// screen until the pen lifted. The way itself is kept, so nothing is skipped.
@@ -377,6 +377,7 @@ pub fn App.take_back(mut a: App) {
 }
 /// The stroke under the pen has its path: it goes into the drawing, or takes away from it.
 pub fn App.stroke_done(mut a: App, q: Path) needs { Host, std.tasks.Tasks } {
+    let q = a.tapped(q)
     let from = a.pool.len()
     let made = a.new_shape([q.clone()])
     made.atop = a.inside_now()
@@ -912,15 +913,13 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
                 let top = a.screen(pt(c.x, b.0.y))
                 let hs: Vec<P> = [b.0, pt(b.1.x, b.0.y), b.1, pt(b.0.x, b.1.y), pt(c.x, b.0.y), pt(b.1.x, c.y), pt(c.x, b.1.y), pt(b.0.x, c.y)]
                 if sp.dist(top.sub(a.screen(c).sub(top).unit().mul(34.0 * a.dpi))) < 16.0 * a.dpi {
-                    start_edit(mut a)
-                    a.drag = .Turn
+                    if !a.sel_shut() { a.drag = .Turn }
                     return
                 }
                 for h in hs {
                     if h.dist(p) < grab {
                         a.grab = h
-                        start_edit(mut a)
-                        a.drag = .Scale
+                        if !a.sel_shut() { a.drag = .Scale }
                         return
                     }
                 }
@@ -974,6 +973,8 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
                 return
             }
             a.from = snapped(mut a, p)
+            // Where the pen really was: a corner may have jumped to something near it.
+            a.trail = [p]
             a.drag = .Shape
         }
         .Pen => {
@@ -1027,12 +1028,46 @@ priv fn cut_tap(mut a: App, p: P) needs { Host } {
         a.say(if q.closed { "Path opened" } else { "Path cut" })
     }
 }
-priv fn start_edit(mut a: App) needs { Host, std.tasks.Tasks } {
-    if a.lift_up() { return }
+/// Takes what is selected in the hand. False when its layer was locked or hidden since: then it stays where it is.
+priv fn start_edit(mut a: App) -> bool needs { Host, std.tasks.Tasks } {
+    if a.sel_shut() { return false }
+    a.held_from = a.sel.clone()
+    if a.lift_up() { return true }
     a.edit_sel_soon()
     let v: Vec<Shape> = []
     for i in a.sel { v.push(a.pool[i].sh.clone()) }
     a.base = move v
+    true
+}
+/// The first pull at a handle. Before that nothing is changed: a tap on one made a step to undo.
+fn pull_begins(mut a: App, p: P) -> bool needs { Host, std.tasks.Tasks } {
+    if a.moved { return true }
+    if p.dist(a.from) < 0.5 * a.px() * a.dpi { return false }
+    if !start_edit(mut a) {
+        a.drag = .None
+        return false
+    }
+    a.moved = true
+    true
+}
+/// Esc while something is dragged, resized or turned: it goes back to where it was and stays selected. False when nothing is in the hand.
+fn App.drag_undone(mut a: App) -> bool needs { Host, std.tasks.Tasks } {
+    if a.drag != .Move && a.drag != .Scale && a.drag != .Turn { return false }
+    a.drag = .None
+    if !a.moved { return true }
+    if a.lift.on {
+        // Nothing was changed yet: it is let go of where it was.
+        a.lift.m = Mat {}
+        a.lift.k = 1.0
+        a.put_down()
+        a.hand.m = Mat {}
+        return true
+    }
+    a.do_undo()
+    // Given up, it is no step to go to either.
+    a.redo.clear()
+    a.sel = a.held_from.clone()
+    true
 }
 fn apply_base(mut a: App, m: Mat, k: f32) needs { Host, std.tasks.Tasks } {
     let uneven = m.b == 0.0 && m.c == 0.0 && std.f32.abs(std.f32.abs(m.a) - std.f32.abs(m.d)) > 0.003 * fmax(std.f32.abs(m.a), std.f32.abs(m.d))
@@ -1102,7 +1137,10 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
         .Move => {
             if !a.moved && !far { return }
             if !a.moved {
-                start_edit(mut a)
+                if !start_edit(mut a) {
+                    a.drag = .None
+                    return
+                }
                 a.moved = true
             }
             // Put down on whole dots its picture can stay as it is, unless it is in line with something: then that counts.
@@ -1115,6 +1153,7 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
         .Live => a.live_move(p)
         .Build => a.build_move(p)
         .Scale => {
+            if !pull_begins(mut a, p) { return }
             let c = a.box_lo.mix(a.box_hi, 0.5)
             let o = pt(c.x * 2.0 - a.grab.x, c.y * 2.0 - a.grab.y)
             let sx = if std.f32.abs(a.grab.x - o.x) > 0.01 { (p.x - o.x) / (a.grab.x - o.x) } else { 1.0 }
@@ -1132,6 +1171,7 @@ pub fn App.move_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.Ta
             a.near_settle(o, to.0, to.1, (sx, sy))
         }
         .Turn => {
+            if !pull_begins(mut a, p) { return }
             let c = a.box_lo.mix(a.box_hi, 0.5)
             // The dot stands above it on the page, however that is turned or mirrored: taken there it has turned nothing yet.
             let g = std.f32.atan2(p.y - c.y, p.x - c.x) + 1.5707963
@@ -1267,7 +1307,11 @@ pub fn App.release_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks
         .Shape => {
             let to = snapped(mut a, p)
             let q = shape_path(a.shape_kind, a.from, to, a.sides, a.shift || a.circle)
-            if a.from.dist(p) > 3.0 * a.px() {
+            let came = if a.trail.len() > 0 { a.trail[0] } else { a.from }
+            a.trail.clear()
+            // Nothing for a tap, and nothing that can not be seen: a box whose sides fell on one line.
+            let far = came.dist(p) > 3.0 * a.px() && a.from.dist(to) > a.px()
+            if far && (a.shape_kind == 4 || a.shape_stroke || a.shift || a.circle || fmin(std.f32.abs(to.x - a.from.x), std.f32.abs(to.y - a.from.y)) > a.px() * 0.1) {
                 a.lay_shape([move q], a.shape_kind == 4)
             }
         }
@@ -1631,6 +1675,8 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 for t in mut a.touches { if t.id == e.id { t.at = p } }
                 if a.touches.len() >= 2 {
                     if a.drag != .Ui && !a.more { gesture(mut a) }
+                    // Sliding over a panel or a list with two fingers is no tap: lifting them took back the last stroke.
+                    if a.drag == .Ui { for t in a.touches { if t.at.dist(t.first) > 9.0 * a.dpi { a.gest_moved = true } } }
                     if !a.book.adding { return false }
                 }
                 if a.gest > 1 { return false }
@@ -1693,6 +1739,8 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
                 a.wheel += e.p
                 return true
             }
+            // Not under a line that is being drawn: a hand that brushed a touchpad on Windows bent it.
+            if a.drag == .Ink || a.drag == .Erase { return false }
             if a.ctrl || !a.shift { a.zoom_at(p, std.f32.pow(1.18, e.p)) } else {
                 // Steps of the wheel are 5 degrees; with stops they are 15, and land on them.
                 if a.turn_snap == 0 { a.turn_view(p, e.p * 0.0872665) } else {
@@ -1710,6 +1758,7 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
         }
         15 => return a.trackpad(e)
         5 => {
+            if e.key == 27 && a.drag_undone() { return true }
             if a.lift.on && (e.key < 16 || e.key > 18) {
                 a.put_down()
                 a.drag = .None
@@ -1729,6 +1778,8 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
             a.view_new = true
         }
         9 => {
+            // So is the line under the pen, as far as it came: it will never lift.
+            if a.drag != .None { let _ = a.event(Ev { kind: 11, dev: a.own_dev, id: a.own_id, flags: 256, t: e.t }) }
             // A path that was not ended is work too.
             if a.pen_live { a.finish_pen(false) }
             a.quit = true

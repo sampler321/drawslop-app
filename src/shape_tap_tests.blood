@@ -1,0 +1,31 @@
+/// A tap with the Shapes tool, near something a corner jumps to.
+namespace drawslop
+
+priv fn shape_by(mut a: App, u: P, v: P) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for q in [(1u32, u), (2u32, v), (3u32, v)] {
+        a.now += 20.0
+        let p = a.screen(q.1)
+        let _ = a.event(Ev { kind: q.0, x: p.x, y: p.y, p: 0.5, dev: 1, id: 7, t: a.now.to_u32() })
+    }
+    a.now += 2000.0
+}
+test "a tap beside a shape lays nothing, wherever the corner jumps to, and a drag still does" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.tool = .Shape
+        shape_by(mut a, pt(600.0, 400.0), pt(1000.0, 800.0))
+        assert a.doc.layers[0].items.len() == 1
+        // All around the corner, near and not so near.
+        for kind in 0..6u64 {
+            a.shape_kind = kind
+            for i in 0..12u64 {
+                let p = pt(600.0 - i.to_f32() * 2.0 - 1.0, 400.0 - i.to_f32() * 1.5)
+                shape_by(mut a, p, p)
+            }
+        }
+        assert a.doc.layers[0].items.len() == 1 && a.undo.len() == 1 && a.trail.len() == 0
+        a.shape_kind = 0
+        shape_by(mut a, pt(1200.0, 500.0), pt(1400.0, 700.0))
+        assert a.doc.layers[0].items.len() == 2 && a.undo.len() == 2
+    }
+}

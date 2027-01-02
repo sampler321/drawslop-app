@@ -101,7 +101,7 @@ pub fn App.keep_shape(mut a: App, tex: str, aspect: f32, name: str) needs { Host
     let _ = try std.sys.Fs.create_dir("${a.data}/Shapes")
     if !(try std.sys.write_text("${a.data}/Shapes/$id.slopshape", std.json.encode(q))).is_ok() { return a.say("Could not keep that shape") }
     a.mine.push(move q)
-    a.say("Kept: Shapes, Textures, Mine")
+    a.say("Kept: Shapes, Stamps, Mine")
 }
 /// Reads the kept shapes the first time they are wanted, so the app starts as fast as ever.
 pub fn App.load_mine(mut a: App) needs { Host, std.sys.Fs } {

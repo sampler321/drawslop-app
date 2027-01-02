@@ -1007,7 +1007,7 @@ API int32_t ds_look(uint32_t x,uint32_t y,uint32_t r,float*o,size_t n){if(n<3||!
 #endif
  D3D11_TEXTURE2D_DESC d;acT[accI]->GetDesc(&d);d.MipLevels=1;d.Width=w;d.Height=h;d.Usage=D3D11_USAGE_STAGING;d.BindFlags=d.MiscFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;ID3D11Texture2D*t=0;if(FAILED(D->CreateTexture2D(&d,0,&t)))return 0;D3D11_BOX b={(UINT)x0,(UINT)y0,0,(UINT)x1,(UINT)y1,1};C->CopySubresourceRegion(t,0,0,0,0,acT[accI],0,&b);D3D11_MAPPED_SUBRESOURCE m;if(FAILED(C->Map(t,0,D3D11_MAP_READ,0,&m))){SAFE(t);return 0;}
  float s[3]={};for(int j=0;j<h;j++)for(int i=0;i<w;i++)for(int k=0;k<3;k++)s[k]+=((uint8_t*)m.pData)[j*m.RowPitch+i*4+k];C->Unmap(t,0);SAFE(t);for(int k=0;k<3;k++)o[k]=s[k]/(w*h*255.f);return 1;}
-API int32_t ds_water(uint32_t sl,uint32_t w,uint32_t h,uint32_t x0,uint32_t y0,uint32_t x1,uint32_t y1,const uint8_t*px,size_t n){if(!w||!h||w>8192||h>8192||sl>63||n<(size_t)w*h*4||x1>w||y1>h)return 0;if(poolT.size()<=sl){poolT.resize(sl+1,0);poolV.resize(sl+1,0);}
+API int32_t ds_water(uint32_t sl,uint32_t w,uint32_t h,uint32_t x0,uint32_t y0,uint32_t x1,uint32_t y1,const uint8_t*px,size_t n){if(!w||!h||w>8192||h>8192||sl>4095||n<(size_t)w*h*4||x1>w||y1>h)return 0;if(poolT.size()<=sl){poolT.resize(sl+1,0);poolV.resize(sl+1,0);}
  D3D11_TEXTURE2D_DESC d={};if(poolT[sl])poolT[sl]->GetDesc(&d);if(!poolT[sl]||d.Width!=w||d.Height!=h){SAFE(poolV[sl]);SAFE(poolT[sl]);poolV[sl]=0;poolT[sl]=0;d={w,h,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};if(FAILED(D->CreateTexture2D(&d,0,&poolT[sl])))return 0;D->CreateShaderResourceView(poolT[sl],0,&poolV[sl]);x0=y0=0;x1=w;y1=h;}
  if(poolG.size()<=sl)poolG.resize(sl+1,0);poolG[sl]++;if(ripples.size()<=sl)ripples.resize(sl+1);{auto&v=ripples[sl];if(v.size()>=64)v.erase(v.begin(),v.begin()+32);v.push_back({poolG[sl],(int)x0,(int)y0,(int)x1,(int)y1});}
  if(x1>x0&&y1>y0){D3D11_BOX b={x0,y0,0,x1,y1,1};C->UpdateSubresource(poolT[sl],0,&b,px+((size_t)y0*w+x0)*4,w*4,0);}return 1;}
@@ -1179,7 +1179,7 @@ API int32_t ds_export(const uint8_t*p,size_t n,uint32_t w,uint32_t h,const float
 #endif
  filePaints=scant=false;torn=was;ms=oms;tw=th=0;return going?going:ok;}
 // Pieces of the drawing for the vector export. The next ds_frame makes its own pictures again, because tw and th differ from the window or are 0.
-API int32_t ds_hands(void){return 3|256;} // see native/win/hand.h; 256: only moving, turning and resizing
+API int32_t ds_hands(void){return 3|256|512;} // see native/win/hand.h; 256: only moving, turning and resizing; 512: takes what lies over it as well
 #include "win/pieces.h"
 /// An export can take minutes without anybody touching the PC: meanwhile it does not go to sleep. A tablet never does while the app is open.
 API void ds_exporting(uint32_t on){lendBack(true);if(!on)fileStop();

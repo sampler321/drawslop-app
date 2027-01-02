@@ -1,0 +1,54 @@
+namespace drawslop
+
+priv fn narrow(w: f32, h: f32) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.w = w
+    a.h = h
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.build_ui()
+    a
+}
+/// The newest panel that is drawn.
+priv fn newest(a: App) -> Zone { a.lids_new[a.lids_new.len() - 1].z }
+test "in a window with two rows of buttons no panel lies over the tools, nor beside the screen with the studio open" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for studio in [false, true] { for w in [600.0f32, 760.0, 1280.0] {
+            let a = narrow(w, 960.0)
+            a.studio = studio
+            for p in [Pop.Export, Pop.Size, Pop.Guide, Pop.Canvas, Pop.Photo, Pop.File, Pop.MyPen, Pop.Gestures, Pop.History] {
+                a.pop = p
+                a.build_ui()
+                let z = newest(a)
+                assert z.y >= a.top() && z.x >= 0.0 && z.x + z.w <= a.w
+            }
+        } }
+    }
+}
+test "the card of the help stays off the tools in a narrow window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = narrow(600.0, 960.0)
+        a.build_ui()
+        a.set_help(true)
+        a.tell.new = false
+        a.tell.ask = 40
+        a.tell.spot = Zone { x: 554.0, y: 108.0, w: 40.0, h: 40.0 }
+        a.build_ui()
+        assert newest(a).y >= a.top()
+    }
+}
+test "the button of the canvas stays lit while its guides are open, and closes them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = narrow(1200.0, 800.0)
+        a.pop = .Guide
+        let _ = a.event(Ev { kind: BY_NUMBER, key: 42 })
+        a.build_ui()
+        assert a.pop == .None
+    }
+}

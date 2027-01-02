@@ -1,0 +1,54 @@
+/// Brush Studio with strokes chosen: what is set there is about those strokes, in one step to undo, and never about the brush in hand.
+namespace drawslop
+
+fn hands_desk(b: Brush) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = studio_desk(Brush { size: 17.0 })
+    let id = a.add(Shape { paths: [poly_path([pt(10.0, 10.0), pt(300.0, 40.0), pt(420.0, 200.0)])], stroke: true, brush: homed(b) })
+    a.tool = .Select
+    a.sel = [id]
+    a.build_ui()
+    a
+}
+/// What goes wrong with the controls of this brush when a stroke of it is chosen.
+fn hands_wrong(b: Brush) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let bad = ""
+    let a = hands_desk(b)
+    let hand = std.json.encode(a.brush)
+    let home = std.json.encode(a.pool[a.sel[0]].sh.brush)
+    for page in studio_pages(homed(b), false) {
+        a.page = page
+        a.build_ui()
+        a.build_ui()
+        for e in studio_controls(mut a) {
+            if studio_no_setting(e.0) { continue }
+            for u in [0.15f32, 0.5, 0.85] {
+                a.page = page
+                a.pop = .None
+                a.styling = false
+                a.build_ui()
+                let steps = a.undo.len()
+                studio_press(mut a, pt(e.1.x + e.1.w * u, e.1.y + fmin(e.1.h * 0.7, 29.0)))
+                a.styling = false
+                a.build_ui()
+                let now = std.json.encode(a.pool[a.sel[0]].sh.brush)
+                if std.json.encode(a.brush) != hand { bad = "$bad ${page_name(homed(b), page)}/${e.0} changes the hand;" }
+                if now == home {
+                    if a.undo.len() != steps { bad = "$bad ${page_name(homed(b), page)}/${e.0} step for nothing;" }
+                    continue
+                }
+                if a.undo.len() != steps + 1 { bad = "$bad ${page_name(homed(b), page)}/${e.0} ${a.undo.len() - steps} steps;" }
+                a.do_undo()
+                if a.sel.len() == 0 { a.sel = a.doc.layers[0].items.clone() }
+                if std.json.encode(a.pool[a.sel[0]].sh.brush) != home { bad = "$bad ${page_name(homed(b), page)}/${e.0} undo;" }
+            }
+        }
+    }
+    bad
+}
+test "what the Studio sets on a chosen stroke of a line is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(Brush { size: 40.0, min_size: 0.3, curve: 1.5, round: 0.4, press_op: 0.4, look: Look { mat: 2, rough: 0.2 } }) == "" } }
+test "what the Studio sets on a chosen stroke of stamps is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(Brush { mode: MODE_STAMP, tip: 2, size: 40.0, min_size: 0.3, curve: 1.5, round: 0.4, look: Look { mat: 2 } }) == "" } }
+test "what the Studio sets on a chosen stroke of live watercolour is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(Brush { mode: MODE_WATER, size: 40.0 }) == "" } }
+test "what the Studio sets on a chosen stroke of live oil is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(Brush { mode: MODE_OIL, size: 40.0 }) == "" } }
+test "what the Studio sets on a chosen stroke of a textured brush is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(busy_dab(0)) == "" } }
+test "what the Studio sets on a chosen stroke of a smudging brush is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(busy_dab(1)) == "" } }
+test "what the Studio sets on a chosen stroke of a Photoshop brush is one step, goes back, and leaves the hand alone" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert hands_wrong(busy_ps()) == "" } }

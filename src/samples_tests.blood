@@ -103,6 +103,7 @@ test "the row that was just tapped shows its stroke at once" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         let a = big_sets()
         a.preset = a.rows[1]
+        a.held = "a brush of the list"
         a.build_ui()
         // Its tip has come.
         a.want.clear()

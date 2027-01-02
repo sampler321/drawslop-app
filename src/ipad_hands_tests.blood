@@ -1,0 +1,112 @@
+/// The hands on an iPad in every mixture: a Pencil that leans, hovers, is tapped and squeezed, a resting hand, fingers, touches the system takes away, and a tablet that is turned in the middle of it.
+namespace drawslop
+
+priv fn slate() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = App {}
+    a.presets = presets()
+    a.brush = a.presets[0].b
+    a.dpi = 2.0
+    a.w = 1668.0
+    a.h = 2388.0
+    a.now = 10000.0
+    a.font = Vec.filled(380, Glyph {})
+    Host.glyphs(mut a.font)
+    a.sync_dirty()
+    a.reset()
+    a.fit_view()
+    a.build_ui()
+    a
+}
+/// A round of the app after an event, as its loop does it.
+priv fn ipad_round(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.fingers_held()
+    a.build_ui()
+    if a.rel { a.hot = 0 }
+    a.press = false
+    a.rel = false
+}
+priv fn held_word(a: App) -> str { if a.touches.len() > 0 { "touches ${a.touches.len()}" } else { if a.gest > 0 { "gesture ${a.gest}" } else { if a.drag != .None { "drag" } else { if a.palm { "palm" } else { "" } } } } }
+priv fn round_of(from: u64, to: u64) -> str needs { Host, std.sys.Host, std.tasks.Tasks } {
+    let sizes: [P; 4] = [pt(1668.0, 2388.0), pt(2388.0, 1668.0), pt(1488.0, 2266.0), pt(1278.0, 1668.0)]
+    let tools: [Tool; 10] = [.Brush, .Eraser, .Pen, .Select, .Node, .Width, .Fill, .Shape, .Cut, .Pick]
+    let bad = ""
+    for turn in from..to {
+        let a = slate()
+        for i in 0..3u64 { let _ = a.add(Shape { paths: [poly_path([pt(200.0 + 300.0 * i.to_f32(), 200.0), pt(450.0 + 300.0 * i.to_f32(), 260.0), pt(300.0 + 300.0 * i.to_f32(), 700.0)])], fill: i != 1, stroke: i == 1 }) }
+        a.tool = tools[turn % 10]
+        if turn % 3 == 1 { a.sel = [a.doc.layers[0].items[turn % 3]] }
+        a.finger = turn % 4 == 2
+        a.studio = turn % 5 == 3
+        let n: u64 = 7919 * (turn + 1)
+        // 0 the pen, 1 to 4 fingers.
+        let down: Vec<bool> = [false, false, false, false, false]
+        let at: Vec<P> = Vec.filled(5, pt(700.0, 900.0))
+        let story = ""
+        for step in 0..90u64 {
+            n += 1
+            a.now += 2.0 + rand01(n * 31) * 50.0
+            let t = a.now.to_u32()
+            let what = (rand01(n * 17 + 5) * 13.999).to_u64()
+            let k = (rand01(n * 13 + 3) * 4.999).to_u64()
+            let dev: u32 = if k == 0 { 1 } else { 2 }
+            let lean = rand01(n * 29) * 120.0 - 60.0
+            let e = match what {
+                0 | 1 | 2 | 3 => {
+                    if down[k] { at[k] = at[k].add(pt(rand01(n * 3) * 160.0 - 80.0, rand01(n * 5) * 160.0 - 80.0)) } else { at[k] = pt(rand01(n * 7) * a.w, rand01(n * 11) * a.h) }
+                    let kind: u32 = if down[k] { 2 } else { 1 }
+                    down[k] = true
+                    Ev { kind: kind, dev: dev, id: k.to_u32() + 1, x: at[k].x, y: at[k].y, p: rand01(n * 19), tx: lean, ty: lean * 0.5, t: t }
+                }
+                4 | 5 | 6 => {
+                    if !down[k] { continue }
+                    down[k] = false
+                    Ev { kind: if what == 6 { 11 } else { 3 }, dev: dev, id: k.to_u32() + 1, x: at[k].x, y: at[k].y, t: t }
+                }
+                7 => if down[0] { continue } else { Ev { kind: 10, dev: 1, id: 1, x: rand01(n * 7) * a.w, y: rand01(n * 11) * a.h, p: 0.5, tx: lean, t: t } }
+                8 => Ev { kind: 14, dev: 1, id: 1, t: t }
+                9 | 10 => Ev { kind: 16, dev: 1, id: 1, key: (1 + n % 4).to_u32(), tw: (n % 7).to_f32(), x: rand01(n * 7) * a.w, y: rand01(n * 11) * a.h, t: t }
+                11 => {
+                    let s = sizes[n % 4]
+                    Ev { kind: 8, x: s.x, y: s.y, t: t }
+                }
+                12 => Ev { kind: 12, t: t }
+                _ => if down[0] { Ev { kind: 2, dev: 1, id: 1, x: at[0].x + 3.0, y: at[0].y, p: 0.6, t: t } } else { continue }
+            }
+            story = "$story ${e.kind}"
+            let _ = a.event(e)
+            ipad_round(mut a)
+            for s in a.pool { for q in s.sh.paths { for z in q.a { if !(std.f32.abs(z.p.x) < 1.0e6) || !(std.f32.abs(z.p.y) < 1.0e6) { bad = "$bad\n$turn.$step: a point is lost" } } } }
+        }
+        for k in 0..5u64 { if down[k] {
+            let _ = a.event(Ev { kind: 3, dev: if k == 0 { 1 } else { 2 }, id: k.to_u32() + 1, x: at[k].x, y: at[k].y, t: a.now.to_u32() })
+            ipad_round(mut a)
+        } }
+        a.now += 3000.0
+        ipad_round(mut a)
+        let w = held_word(a)
+        if w.len() > 0 { bad = "$bad\n$turn: $w after$story" }
+    }
+    bad
+}
+test "nothing stays held on an iPad, 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert round_of(0, 25) == "" } }
+test "nothing stays held on an iPad, 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert round_of(25, 50) == "" } }
+test "nothing stays held on an iPad, 3" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert round_of(50, 75) == "" } }
+test "nothing stays held on an iPad, 4" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert round_of(75, 100) == "" } }
+test "a line under way when the iPad's app is left is in the drawing before it is saved, and the touch that goes on afterwards adds nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for dev in [1u32, 2] {
+            let a = slate()
+            a.finger = dev == 2
+            let _ = a.event(Ev { kind: 1, dev: dev, id: 5, x: 500.0, y: 1200.0, p: 0.5, t: 10000 })
+            for i in 1..40u64 {
+                a.now += 8.0
+                let _ = a.event(Ev { kind: 2, dev: dev, id: 5, x: 500.0 + i.to_f32() * 10.0, y: 1200.0, p: 0.5, t: a.now.to_u32() })
+            }
+            // What the host sends, in this order: letGo in native/ios/host_ios.mm, and then that it is saved.
+            let _ = a.event(Ev { kind: 11, dev: dev, id: 5, flags: 256, x: 890.0, y: 1200.0, t: a.now.to_u32() })
+            assert a.drag == .None && a.doc.layers[0].items.len() == 1
+            for k in [2u32, 11] { let _ = a.event(Ev { kind: k, dev: dev, id: 5, x: 1100.0, y: 1500.0, p: 0.5, t: a.now.to_u32() + 50 }) }
+            assert a.drag == .None && a.doc.layers[0].items.len() == 1 && a.touches.len() == 0
+        }
+    }
+}

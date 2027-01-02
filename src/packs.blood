@@ -130,7 +130,7 @@ pub fn App.pack_file(a: App, ps: Vec<Preset>, whole: bool) -> str needs { std.sy
 /// Adds a brush file's brushes to one group. Returns how many.
 pub fn App.add_pack(mut a: App, f: BrushFile, group: u64) -> u64 {
     let l = a.unstow(f.art, f.tips, f.grains)
-    for q in f.presets { a.presets.push(Preset { group: group, b: homed(leaning(q.name, a.tip_sides(l.fix(q.b)))), ..q.clone() }) }
+    for q in f.presets { a.presets.push(Preset { group: group, b: homed(leaning(q.name, a.tip_sides(l.fix(q.b.bounded())))), ..q.clone() }) }
     f.presets.len()
 }
 pub fn App.group_name(a: App, g: u64) -> str { if g < 6 { GROUPS[g].clone() } else { if g - 6 < a.sets.len() { a.sets[g - 6].clone() } else { "" } } }
@@ -193,7 +193,8 @@ fn App.same_again(mut a: App, g: u64, name: str) -> u64 {
         if was != now { continue }
         a.presets.retain { p => p.group != g }
         a.sets.truncate(a.sets.len() - 1)
-        a.preset = 0
+        // The brush in hand keeps its place: the page More of the Studio goes by that.
+        a.preset = if a.brush_at(a.held) is .Some(k) { k } else { 0 }
         a.shelf_rev += 1
         return 6 + i
     }
@@ -265,7 +266,7 @@ pub fn App.unload(mut a: App, c: Crate) -> str needs { std.sys.Fs } {
         let _ = a.add_pack(f, 5)
         a.group = 5
         if !a.keep_brushes() { return a.toast.clone() }
-        return "Brush added to Mine"
+        return "Brush added to Made by me"
     }
     let n = a.add_pack(f, a.fresh_group(c.name))
     let g = a.same_again(5 + a.sets.len(), c.name)

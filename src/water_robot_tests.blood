@@ -1,0 +1,264 @@
+/// A robot that does random things with live watercolour while it runs: after every step each stroke has its pool, with its paint in the picture the graphics card got, and the drawing looks the same when it is opened again.
+namespace drawslop
+
+/// The other thread's work, with the table of colours the app has already.
+fn App.pond_done(mut a: App, mut o: Pond) {
+    if a.pig.up.len() == 0 { a.pig = pig_table() }
+    let t = std.mem.replace(mut a.pig, Pig {})
+    o.run(t)
+    a.pig = move t
+}
+/// One picture: the water goes on, and pools come back from the other thread after a while or at once. What is wrong, or nothing.
+fn wash_frame(mut a: App, n: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.now += 16.0
+    a.stamp += 1
+    a.fill_bare()
+    a.sync_water()
+    while a.ponds.len() > 0 && rand01(n * 13 + a.stamp * 7) < 0.7 {
+        let o = a.ponds.remove(if rand01(n + a.stamp) < 0.5 { 0 } else { a.ponds.len() - 1 }) ?? Pond {}
+        a.pond_done(mut o)
+        a.wet_back(move o)
+    }
+    let ds: Vec<GDraw> = []
+    for k in 0..a.doc.layers.len() { a.item_draws(k, a.doc.layers[k].items, k == a.cur && a.wet_now(), .None, mut ds) }
+    let ls: Vec<GLayer> = []
+    a.hand_parts(mut ls, mut ds)
+    for k in 0..a.dirty.len() { a.dirty[k] = false }
+    let gone = not_in(a)
+    if gone > 0 { return "$gone strokes are not in the pool they show from" }
+    let t = off_pool(a, ds)
+    if t.0 > 0 { "${t.0} of ${t.1} draws in another pool" } else { "" }
+}
+/// As the main loop does it before anything but a move of the pen: all pools come home, and what waited for them goes in.
+fn pools_home(mut a: App) needs { Host } {
+    while a.ponds.len() > 0 {
+        let o = a.ponds.remove(0) ?? Pond {}
+        a.pond_done(mut o)
+        a.wet_back(move o)
+    }
+    a.wet_settle()
+}
+/// Strokes whose row points at a pool that does not have them: those are not to be seen, if only for a moment.
+fn not_in(a: App) -> u64 {
+    let n: u64 = 0
+    for l in 0..a.doc.layers.len() { for r in a.wet_runs(l, false) { for i in r {
+        let g = a.table[SLOTS + i * ROWS + 1]
+        if g.mat != 16.0 { continue }
+        let there = false
+        for t in a.wets { if t.slot.to_f32() == g.follow { for k in 0..t.ids.len() { if t.ids[k] == i && t.vers[k] == a.pool[i].ver { there = true } } } }
+        if !there { n += 1 }
+    } } }
+    n
+}
+/// Every pool at rest: what is not right with what the card has.
+fn washed_out(a: App) -> str {
+    for l in 0..a.doc.layers.len() { for r in a.wet_runs(l, false) {
+        if r.len() == 0 { continue }
+        let slot = a.table[SLOTS + r[0] * ROWS + 1].follow
+        let w = a.wets.len()
+        for k in 0..a.wets.len() { if a.wets[k].slot.to_f32() == slot { w = k } }
+        if w == a.wets.len() { return "no pool for a stroke" }
+        let t: view Wet = a.wets[w]
+        if t.away || t.pool.left > 0 { return "a pool that never rests" }
+        if t.ids != r { return "a pool with ${t.ids.len()} strokes for ${r.len()}" }
+        if t.cw != t.w || t.ch != t.h || t.cx != t.x || t.cy != t.y || t.px.len() != t.w * t.h * 4 { return "a picture the card does not have" }
+        for i in r { for e in a.pool[i].sh.paths[0].a {
+            let x = std.f32.floor(e.p.x / t.cell).to_i64() - t.x
+            let y = std.f32.floor(e.p.y / t.cell).to_i64() - t.y
+            if x < 0 || y < 0 || x >= t.w.to_i64() || y >= t.h.to_i64() { return "a stroke past its pool" }
+            if t.px[(y.to_u64() * t.w + x.to_u64()) * 4 + 3] < 20 { return "a stroke without paint" }
+        } }
+    } }
+    ""
+}
+/// Lets all of it come to rest.
+fn all_dry(mut a: App, n: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    for k in 0..900u64 {
+        let s = wash_frame(mut a, n + k)
+        if !s.is_empty() { return s }
+        if a.ponds.len() == 0 && !a.wet_away() && !a.wet_busy {
+            let still = true
+            for w in a.wets { if w.used == a.stamp && (w.pool.left > 0 || w.owed || w.fresh) { still = false } }
+            if still { return washed_out(a) }
+        }
+    }
+    "it never rests"
+}
+/// A stroke, frame by frame, of `many` frames; broken off at the end for one in a while.
+fn wash_on(mut a: App, n: u64, many: u64, off: bool) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let p = pt(300.0 + rand01(n * 7) * 1300.0, 250.0 + rand01(n * 9 + 4) * 900.0)
+    let q = pt(p.x + 500.0 * rand01(n * 3) - 250.0, p.y + 500.0 * rand01(n * 5) - 250.0)
+    for k in 0..=many {
+        let t = k.to_f32() / many.to_f32()
+        let z = a.screen(pt(mixf(p.x, q.x, t) + 30.0 * std.f32.sin(t * 5.0), mixf(p.y, q.y, t)))
+        if k == 0 || k == many { pools_home(mut a) }
+        let _ = a.event(Ev { kind: if k == 0 { 1 } else { if k == many { if off { 11 } else { 3 } } else { 2 } }, dev: 1, id: 7, x: z.x, y: z.y, p: 0.6, t: a.now.to_u32() })
+        let s = wash_frame(mut a, n + k)
+        if !s.is_empty() { return s }
+    }
+    a.late_step(-1.0)
+    ""
+}
+/// The pictures of all pools, by layer and place, as few numbers: how strong the paint is at every node of every stroke, and its colour.
+fn paint_told(a: App) -> Vec<f32> {
+    let o: Vec<f32> = []
+    for l in 0..a.doc.layers.len() { for r in a.wet_runs(l, false) { for i in r {
+        let slot = a.table[SLOTS + i * ROWS + 1].follow
+        for t in a.wets { if t.slot.to_f32() == slot { for e in a.pool[i].sh.paths[0].a {
+            let x = std.f32.floor(e.p.x / t.cell).to_i64() - t.x
+            let y = std.f32.floor(e.p.y / t.cell).to_i64() - t.y
+            if x < 0 || y < 0 || x >= t.w.to_i64() || y >= t.h.to_i64() { continue }
+            for m in 0..4u64 { o.push(t.px[(y.to_u64() * t.w + x.to_u64()) * 4 + m].to_f32()) }
+        } } }
+    } } }
+    o
+}
+fn water_robot(from: u64, to: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let bad = ""
+    for seed in from..to {
+        let a = App { w: 1112.0, h: 834.0, dpi: 1.0 }
+        a.sync_dirty()
+        a.reset()
+        a.fit_view()
+        a.now = 50000.0
+        a.hand.most = 64
+        a.pond_on = seed % 3 != 0
+        let story = ""
+        let wrong = ""
+        for step in 0..26u64 {
+            let n = seed * 1000 + step * 17 + 5
+            let q = rand01(n * 57 + 1)
+            let what = if step < 3 { 0 } else { (rand01(n * 31) * 21.999).to_u64() }
+            story = "$story $what"
+            let any = a.sel.len() > 0
+            pools_home(mut a)
+            if what < 6 {
+                a.tool = .Brush
+                a.sel.clear()
+                let w = Brush { mode: MODE_WATER, size: 40.0, min_size: 0.5, smooth: 0.25 }
+                let b = if what < 3 { w } else { if what == 3 { Brush { size: 20.0 } } else { if what == 4 { Brush { size: 140.0, wet: 1.0, opacity: 0.6, ..w } } else { Brush { size: 70.0, head: .Some(Head { kind: HEAD_FLAT, edge: 0.5, grain: 0.3, hold: 1 }), ..w } } } }
+                b.at = b.size
+                a.brush = b
+                a.col = Col { r: q, g: rand01(n * 5), b: rand01(n * 11) }
+                wrong = wash_on(mut a, n, 14, rand01(n * 77) < 0.12)
+            } else { match what {
+                6 | 7 | 8 => {
+                    a.tool = .Select
+                    a.sel.clear()
+                    for i in a.doc.layers[a.cur].items { if rand01(n * 91 + i) < 0.45 { a.sel.push(i) } }
+                }
+                9 | 10 => if any { a.map_sel(Mat.shift(q * 300.0 - 150.0, rand01(n) * 200.0 - 100.0)) }
+                11 => if any { a.map_sel(Mat.turn_at(pt(900.0, 700.0), q)) }
+                12 | 13 => if any {
+                    // As the colour panel does it, in a few steps of one pull.
+                    a.edit_sel_soon()
+                    for z in 0..4u64 {
+                        let c = Col { r: rand01(n + z), g: q, b: 1.0 - q }
+                        pools_home(mut a)
+                        for i in a.sel { a.pool[i].sh.sc = c }
+                        let s = a.sel.clone()
+                        a.rebuild_all(s)
+                        a.soil_all(s)
+                        a.hand_redo()
+                        if wrong.is_empty() { wrong = wash_frame(mut a, n + z) }
+                    }
+                }
+                14 => if any && q < 0.5 { a.delete_sel() }
+                15 => {
+                    a.sel.clear()
+                    for _ in 0..1 + (q * 3.0).to_u64() {
+                        pools_home(mut a)
+                        a.do_undo()
+                        if wrong.is_empty() && q < 0.5 { wrong = wash_frame(mut a, n) }
+                    }
+                    pools_home(mut a)
+                    if q < 0.6 { a.do_redo() }
+                }
+                16 => if any && count_all(a) < 40 { a.duplicate_sel() }
+                17 => if any { a.order_sel(q < 0.5) }
+                18 => if q < 0.5 { a.cur = (q * 1.999 * a.doc.layers.len().to_f32()).to_u64() % a.doc.layers.len() } else { if a.doc.layers.len() < 4 && count_all(a) < 40 { if q < 0.75 { a.new_layer("L$n") } else { a.copy_layer(a.cur) } } }
+                19 => {
+                    let v = a.doc.layers[a.cur].visible
+                    a.doc.layers[a.cur].visible = false
+                    a.touch()
+                    wrong = wash_frame(mut a, n)
+                    pools_home(mut a)
+                    a.doc.layers[a.cur].visible = v
+                    a.touch()
+                }
+                20 => if any && count_all(a) < 40 {
+                    a.copy_sel()
+                    if q < 0.5 { a.delete_sel() }
+                    a.paste_sel()
+                }
+                _ => wrong = all_dry(mut a, n)
+            } }
+            for k in 0..(q * 5.0).to_u64() { if wrong.is_empty() { wrong = wash_frame(mut a, n + k) } }
+            if !wrong.is_empty() {
+                bad = "$bad\nseed $seed step $step: $wrong, all:$story"
+                break
+            }
+        }
+        if !wrong.is_empty() { continue }
+        a.sel.clear()
+        wrong = all_dry(mut a, seed)
+        if !wrong.is_empty() {
+            bad = "$bad\nseed $seed at the end: $wrong, all:$story"
+            continue
+        }
+        let b = App { w: 1112.0, h: 834.0, dpi: 1.0 }
+        b.sync_dirty()
+        if !b.load_text(a.encode(true)) {
+            bad = "$bad\nseed $seed: can not be opened again"
+            continue
+        }
+        b.opening = false
+        wrong = all_dry(mut b, seed)
+        let u = paint_told(a)
+        let v = paint_told(b)
+        let most: f32 = 0.0
+        if u.len() == v.len() { for k in 0..u.len() { most = fmax(most, std.f32.abs(u[k] - v[k])) } } else { most = 999.0 }
+        if !wrong.is_empty() || most > 6.0 { bad = "$bad\nseed $seed: opened again $wrong, ${most} of 255 other, ${u.len()} ${v.len()}, all:$story" }
+    }
+    bad
+}
+test "no watercolour is lost, whatever is done to it while it runs (1)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(0, 1)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (2)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(1, 2)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (3)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(2, 3)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (4)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(3, 4)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (5)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(4, 5)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (6)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(5, 6)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (7)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(6, 7)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (8)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(7, 8)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (9)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(8, 9)
+    assert s == ""
+} }
+test "no watercolour is lost, whatever is done to it while it runs (10)" { provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+    let s = water_robot(9, 10)
+    assert s == ""
+} }

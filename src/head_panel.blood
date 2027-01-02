@@ -173,11 +173,46 @@ fn dye_two(kept: str, c: Col, c2: Col, to: Col, to2: Col) -> str {
     }
     pack_px(px)
 }
-/// Call it before a shape gets other colours: a stroke painted with two has them along its line too.
+/// The same for a brush with one colour. How much of a place is the stroke's own is told by how far its colour is from that, against the one that is furthest: that much of it
+/// changes, and what the brush met stays. Without it a stroke that had met any paint, if only its own, kept its old colour on the page whatever colour it was given.
+fn dye_one(kept: str, c: Col, to: Col) -> str {
+    let px = oil_px(kept)
+    let a = to_pig(c)
+    let x = to_pig(to)
+    let v: Vec<[f32; 3]> = []
+    let far: f32 = 0.0
+    for k in 0..px.len() / 4 {
+        let p = to_pig(Col { r: px[k * 4].to_f32() / 255.0, g: px[k * 4 + 1].to_f32() / 255.0, b: px[k * 4 + 2].to_f32() / 255.0 })
+        far = fmax(far, pig_away(p, a))
+        v.push(p)
+    }
+    // The furthest is rarely only the other's, and where all are near there was hardly any other.
+    let whole = fmax(far * 1.1, 0.5)
+    for k in 0..v.len() {
+        let p = v[k]
+        let own = clampf(1.0 - pig_away(p, a) / whole, 0.0, 1.0)
+        let o: [f32; 3] = [0.0, 0.0, 0.0]
+        for i in 0..3u64 { o[i] = p[i] + (x[i] - a[i]) * own }
+        let q = from_pig(o)
+        px[k * 4] = oil_byte(q.r)
+        px[k * 4 + 1] = oil_byte(q.g)
+        px[k * 4 + 2] = oil_byte(q.b)
+    }
+    pack_px(px)
+}
+fn pig_away(p: [f32; 3], q: [f32; 3]) -> f32 {
+    let u = p[0] - q[0]
+    let v = p[1] - q[1]
+    let w = p[2] - q[2]
+    std.f32.sqrt(u * u + v * v + w * w)
+}
+/// Call it before a shape gets other colours: live oil has them along its line too.
 pub fn App.dye_oil(mut a: App, id: u64, to: Col, to2: Col) {
     let b = a.pool[id].sh.brush
     if b.mode != MODE_OIL || a.pool[id].sh.oil.is_empty() || !a.pool[id].sh.stroke { return }
-    if b.head is .Some(h) { if !h.two { return } } else { return }
+    let two = if b.head is .Some(h) { h.two } else { false }
+    // The second colour is not in the paint of a brush with one.
+    if !two && to.pack() == a.pool[id].sh.sc.pack() { return }
     let now = a.pool[id].sh.oil.clone()
     let at: Option<u64> = .None
     for i in 0..a.dyes.len() { if a.dyes[i].id == id && a.dyes[i].made == now { at = .Some(i) } }
@@ -188,7 +223,7 @@ pub fn App.dye_oil(mut a: App, id: u64, to: Col, to2: Col) {
         k = a.dyes.len()
         a.dyes.push(Dyed { id: id, was: now, c: a.pool[id].sh.sc, c2: a.pool[id].sh.sc2 })
     }
-    let made = dye_two(a.dyes[k].was, a.dyes[k].c, a.dyes[k].c2, to, to2)
+    let made = if two { dye_two(a.dyes[k].was, a.dyes[k].c, a.dyes[k].c2, to, to2) } else { dye_one(a.dyes[k].was, a.dyes[k].c, to) }
     a.dyes[k].made = made.clone()
     a.pool[id].sh.oil = move made
     a.oil_place(id)

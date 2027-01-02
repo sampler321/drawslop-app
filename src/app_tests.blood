@@ -363,7 +363,7 @@ priv fn width_count(mut a: App, id: u64) -> u64 {
     for v in a.width_view(id) { n += v.len() }
     n
 }
-test "fifty presses anywhere on strokes, at any zoom, change the width there and add no point" {
+test "fifty presses anywhere on strokes, at any zoom, change the width there, with a point of its own only where others are far" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         let a = sheet()
         a.zones.clear()
@@ -404,7 +404,8 @@ test "fifty presses anywhere on strokes, at any zoom, change the width there and
             assert a.sel.len() == 1 && a.undo.len() == steps + 1
             let now = path_at_share(a.pool[a.sel[0]].sh.paths[0], sp.u).w
             assert now > was + 0.001
-            assert width_count(mut a, a.sel[0]) == mine
+            let more = width_count(mut a, a.sel[0])
+            assert more >= mine && more <= mine + 3
             // The painted edge moved as far as the pen did.
             let moved = (now - was) * sp.k * a.zoom
             assert std.f32.abs(moved - from.dist(to)) < 1.5
