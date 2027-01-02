@@ -1,0 +1,192 @@
+/// What the eraser works on, said and chosen where the eraser is: the whole layer, or only strokes somebody taps. And when it goes over paint of another layer, and so does
+/// nothing, it says where that paint is.
+namespace drawslop
+
+/// ask: the next tap chooses a stroke to erase in; more: besides those there are. hit: the one the last press chose, until the finger is up: a second finger takes it back.
+/// from: the last step when the eraser came down. note: the layer in use and the one the paint is on, as their numbers, since when; told: those it was said of already.
+pub struct RubAt { ask: bool = false, more: bool = false, hit: Option<u64> = .None, was: Vec<u64> = [], from: u64 = 0, note: Option<(u64, u64)> = .None, since: f32 = 0.0, told: Vec<(u64, u64)> = [] }
+const NOTE_STAYS: f32 = 9000.0
+
+/// The next tap is for choosing a stroke.
+pub fn App.rub_ask(mut a: App, more: bool) {
+    a.rub.ask = true
+    a.rub.more = more
+    a.rub.note = .None
+    // All of what was chosen is erased: then it begins anew.
+    if a.sel.len() == 0 { a.only.clear() }
+    if a.toast.starts_with("Eraser: ") { a.toast_t = -9999.0 }
+    if a.pop == .Erase { a.pop = .None }
+    a.frames = 3
+}
+/// The whole layer again.
+pub fn App.rub_layer(mut a: App) {
+    a.rub.ask = false
+    a.let_go()
+}
+/// The stroke under a tap, on any layer that is in sight and open, first on the one in use. Never an eraser stroke: there is nothing of it to see.
+fn App.rub_find(a: App, p: P) -> Option<(u64, u64)> {
+    let n = a.doc.layers.len()
+    for slack in [a.px(), 9.0 * a.px() * a.dpi] { for k in 0..=n {
+        if k > 0 && n - k == a.cur { continue }
+        let l = if k == 0 { a.cur } else { n - k }
+        if !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
+        let v = a.free_items(l)
+        for j in 0..v.len() {
+            let i = v[v.len() - 1 - j]
+            if a.far_off(i, p, slack) || erases(a.pool[i].sh) || smears(a.pool[i].sh) || is_gap(a.pool[i].sh) || !hits(a, i, p, slack) { continue }
+            return .Some((l, i))
+        }
+    } }
+    .None
+}
+fn App.far_off(a: App, i: u64, p: P, r: f32) -> bool { p.x < a.pool[i].lo.x - r || p.y < a.pool[i].lo.y - r || p.x > a.pool[i].hi.x + r || p.y > a.pool[i].hi.y + r }
+pub fn App.rub_tap(mut a: App, p: P) {
+    let .Some(q) = a.rub_find(p) else { return a.say("There is no stroke. Tap one you can see") }
+    a.rub.was = a.sel.clone()
+    a.rub.hit = .Some(q.1)
+    if a.rub.more && a.sel.len() > 0 { if a.sel.contains(q.1) { if a.sel.len() > 1 { a.sel.retain { i => i != q.1 } } } else { a.sel.push(q.1) } } else { a.sel = [q.1] }
+    a.only.clear()
+    a.nodes.clear()
+    a.within = .None
+    a.cur = q.0
+    a.rub.ask = false
+    a.book.flash = a.now
+    a.frames = 3
+}
+/// A second finger came: that was no tap.
+fn App.rub_untap(mut a: App) {
+    if a.rub.hit.is_none() { return }
+    a.rub.hit = .None
+    a.sel = a.rub.was.clone()
+    a.rub.ask = true
+}
+/// What it works on, in a few words.
+pub fn App.rub_words(a: App) -> str {
+    if a.rub.ask { return if a.rub.more && a.sel.len() > 0 { "Tap another stroke" } else { "Tap the stroke to erase in" } }
+    if a.picky() { a.only_words() } else { "Erases on ${a.doc.layers[a.cur].name}" }
+}
+/// The choice in the menu of the eraser.
+fn App.rub_choice(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let t = a.theme()
+    a.box(x, y, w, 1.0, 0.0, t.line)
+    a.text(3, x, y + 19.0 * d, a.fitted(3, a.rub_words(), w), t.dim)
+    let bw = (w - 8.0 * d) * 0.5
+    let one = a.picky() || a.rub.ask
+    if a.btn(660002, x, y + 34.0 * d, bw, 36.0 * d, "This layer", !one) { a.rub_layer() }
+    if a.btn(660003, x + bw + 8.0 * d, y + 34.0 * d, bw, 36.0 * d, "Selected strokes", one) { a.rub_ask(false) }
+}
+/// How much taller the menu is for it.
+const RUB_CHOICE: f32 = 88.0
+/// The bar at the bottom while the eraser is in the hand.
+pub fn App.only_bar(mut a: App) {
+    if a.tool != .Eraser {
+        a.rub.ask = false
+        return
+    }
+    let d = a.dpi
+    let t = a.theme()
+    let one = a.picky() || a.rub.ask
+    let word = if a.rub.ask { "" } else { if a.picky() { "Add" } else { "Only a stroke" } }
+    let bw = if word.is_empty() { 0.0 } else { a.text_w(1, word) + 28.0 * d }
+    let side = bw + (if one { 48.0 * d } else { 6.0 * d })
+    let s = a.fitted(1, a.rub_words(), fmax(fmin(a.bar_most() - side - 32.0 * d, 320.0 * d), 60.0 * d))
+    let w = a.text_w(1, s) + 32.0 * d + side
+    let h = 46.0 * d
+    let x = a.bar_x(w)
+    let y = a.h - h - 18.0 * d
+    a.panel(x, y, w, h)
+    a.bar_top(y)
+    a.text(1, x + 18.0 * d, y + h * 0.5, s, t.ink)
+    let rx = x + w - side
+    if bw > 0.0 && a.btn(660004, rx, y + 5.0 * d, bw, 36.0 * d, word, false) { a.rub_ask(a.picky()) }
+    if one && a.icon_btn(9108, I_CLOSE, x + w - 26.0 * d, y + h * 0.5, 40.0 * d, false, true) {
+        // Asked for another one: what was chosen stays.
+        if a.rub.ask && a.sel.len() > 0 { a.rub.ask = false } else {
+            a.rub_layer()
+            a.say("Erases on the whole layer again")
+        }
+    }
+}
+
+// ---- Nothing happened, because the paint is on another layer
+/// The layer above all others that shows paint along this way, other than the one in use. Paint that was rubbed out there does not count.
+fn App.paint_else(a: App, way: [P], r: f32) -> Option<u64> {
+    if way.len() == 0 { return .None }
+    // Some places along it are enough.
+    let at: Vec<P> = []
+    let step = way.len() / 24 + 1
+    for k in 0..way.len() { if k % step == 0 || k + 1 == way.len() { at.push(way[k]) } }
+    let n = a.doc.layers.len()
+    for k in 0..n {
+        let l = n - 1 - k
+        if l == a.cur || !a.sees(a.doc.layers[l]) || a.doc.layers[l].opacity < 0.01 { continue }
+        let gone: Vec<u64> = []
+        for g in a.doc.layers[l].groups { if g.hide { gone.append_copy(g.items) } }
+        let shut = a.ticked_some(gone)
+        let v: view Vec<u64> = a.doc.layers[l].items
+        for p in at { for j in 0..v.len() {
+            let i = v[v.len() - 1 - j]
+            if shut.len() > 0 && shut[i] || a.far_off(i, p, r) { continue }
+            if erases(a.pool[i].sh) {
+                if hits(a, i, p, 0.0) { break }
+                continue
+            }
+            if !smears(a.pool[i].sh) && !is_gap(a.pool[i].sh) && a.touched(i, [p], r) { return .Some(l) }
+        } }
+    }
+    .None
+}
+/// The eraser lifted and nothing changed: says where the paint is that it went over. Once for these two layers; after that the bar says enough.
+pub fn App.rub_missed(mut a: App, way: [P], r: f32) {
+    if a.picky() { return }
+    let .Some(l) = a.paint_else(way, r) else { return }
+    let q = (a.doc.layers[a.cur].tex, a.doc.layers[l].tex)
+    if a.rub.told.contains(q) && a.rub.note != .Some(q) { return }
+    if !a.rub.told.contains(q) { a.rub.told.push(q) }
+    a.rub.note = .Some(q)
+    a.rub.since = a.now
+    a.frames = 3
+}
+/// That message, with a button that goes there.
+pub fn App.rub_note(mut a: App) {
+    let .Some(q) = a.rub.note else { return }
+    let to = a.layer_by(q.1)
+    if to.is_none() || a.tool != .Eraser && a.tool != .Brush || a.picky() || a.rub.ask || a.doc.layers[a.cur].tex != q.0 || a.now - a.rub.since > NOTE_STAYS || a.marks != a.rub.from {
+        a.rub.note = .None
+        return
+    }
+    let l = to ?? return
+    let d = a.dpi
+    let t = a.theme()
+    let say = "This paint is on ${a.fitted(1, a.doc.layers[l].name, 180.0 * d)}${if a.doc.layers[l].locked { ", which is locked" } else { "" }}"
+    let bw = 80.0 * d
+    let free = if a.pop == .Layers || a.pop == .Blend || a.pop == .Grain { a.book.z.x - 10.0 * d } else { a.w - 60.0 * d }
+    let w = a.text_w(1, say) + bw + 32.0 * d
+    let low = free < w + 60.0 * d
+    let ls = a.two_lines(1, say, a.w - bw - 48.0 * d)
+    w = bw + 32.0 * d
+    for s in ls { w = fmax(w, a.text_w(1, s) + bw + 32.0 * d) }
+    let h = if ls.len() > 1 { 58.0 * d } else { 42.0 * d }
+    let x = if low { fmax((a.w - w) * 0.5, 4.0 * d) } else { fmax(fmin(a.w * 0.5, free - w * 0.5) - w * 0.5, 56.0 * d) }
+    let y = if low { a.h - a.bar_tall - h - 62.0 * d } else { a.top() + 58.0 * d }
+    a.panel(x, y, w, h)
+    for i in 0..ls.len() { a.text(1, x + 16.0 * d, y + h * 0.5 + (i.to_f32() - (ls.len().to_f32() - 1.0) * 0.5) * 20.0 * d, ls[i], t.ink) }
+    if a.btn(660005, x + w - bw - 4.0 * d, y + (h - 34.0 * d) * 0.5, bw, 34.0 * d, "Go there", true) {
+        a.rub.note = .None
+        a.onto_layer(l)
+        a.say("You are on ${a.doc.layers[l].name} now")
+    }
+}
+/// The buttons of this file and of sole.blood in the help.
+fn find_words(id: u64) -> (str, str) {
+    match id {
+        660000 => said("", "Shows only the layer you are on, or only those you picked, so you can work on it. The others are not hidden in the drawing: tap it again and all is as it was.")
+        660001 => said("Show all layers", "You see only a part of your layers now. Tap this to see all of them again. They are all still there.")
+        660002 => said("", "Erases everything you go over on the layer you are on.")
+        660003 => said("", "Erases only in strokes you choose. Tap this, then tap the stroke. All around it stays.")
+        660004 => said("", "Lets you tap a stroke. The eraser then works only in that one.")
+        660005 => said("", "Goes to the layer this paint is on, so you can erase there.")
+        _ => said("", "")
+    }
+}
