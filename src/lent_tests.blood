@@ -1,0 +1,239 @@
+/// Letters that the chosen font lacks come from another one, and nothing else changes.
+namespace drawslop
+
+const SERIF: str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
+const MONO: str = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+/// A desk whose font is DejaVu Serif, without Hebrew and Arabic; DejaVu Sans has both.
+fn serif_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = text_desk()
+    a.text_.rows = [FontRow { file: SANS, family: "DejaVu Sans", style: "Book" }, FontRow { file: SERIF, family: "DejaVu Serif", style: "Book" }]
+    a.text_.q.file = SERIF
+    a.text_.q.name = "DejaVu Serif Book"
+    a.open_text()
+    a
+}
+fn said_now(a: App) -> Said {
+    let .Some(q) = a.text_group() else { return Said {} }
+    a.doc.layers[q.0].groups[q.1].said[0].clone()
+}
+fn same_outlines(a: Vec<Path>, b: Vec<Path>, by: f32) -> bool {
+    let (u, v) = (nodes_of(a), nodes_of(b))
+    if u.len() != v.len() || u.len() == 0 { return false }
+    for i in 0..u.len() { if u[i].sub(u[0]).dist(v[i].sub(v[0])) > by { return false } }
+    true
+}
+test "only the letters a font lacks come from another, it is said once, and it is kept" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
+        let a = serif_desk()
+        type_all(mut a, "Hi ")
+        assert a.toast.is_empty() && said_now(a).other.len() == 0
+        type_all(mut a, "ש")
+        assert a.toast == "Letters that DejaVu Serif does not have come from DejaVu Sans"
+        a.toast = ""
+        type_all(mut a, "לום 12")
+        assert a.toast.is_empty()
+        let q = said_now(a)
+        assert q.other.len() == 1 && q.other[0].file == SANS && q.other[0].name == "DejaVu Sans Book" && letters(q.other[0].s).len() == 4
+        assert a.sel.len() == 8
+        // H, i and the numbers are those of the serif font.
+        let .Some(f) = font_from(SERIF, 0) else { return }
+        let hi = Said { s: "Hi", file: SERIF, size: q.size }
+        hi.put(Mat {})
+        let alone = said_rings(f, hi)
+        for i in 0..2u64 { assert same_outlines(a.pool[a.sel[i]].sh.paths, alone[i], 0.05) }
+        // Opened again it is the same to the dot, and nothing is asked or said.
+        let b = App {}
+        b.sync_dirty()
+        assert b.load_text(a.encode(true))
+        b.text_.rows = a.text_.rows.clone()
+        b.text_.asked = true
+        b.text_.here = true
+        let z = b.doc.layers[0].groups[0].said[0].clone()
+        assert z.other.len() == 1 && z.other[0].s == q.other[0].s
+        let .Some(g) = b.whole_font(z) else { assert false; return }
+        let again = said_rings(g, z)
+        assert again.len() == a.sel.len()
+        for i in 0..again.len() { assert same_outlines(again[i], a.pool[a.sel[i]].sh.paths, 0.05) }
+    }
+}
+test "Arabic from another font is the same as in that font alone: joined, in order and with its marks" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(f) = font_from(SANS, 0) else { return }
+        let .Some(g) = font_from(SERIF, 0) else { return }
+        for s in ["السلام", "بَيْت", "שָׁלוֹם"] { for space in [0.0f32, 0.2] {
+            let alone = laid_out(f, Said { s: s.clone(), space: space, order: .Some(1) })
+            g.more = [f.clone()]
+            let lent = laid_out(g, Said { s: s.clone(), space: space, order: .Some(1), other: [Lent { file: SANS, s: s.clone() }] })
+            assert alone.len() == lent.len() && alone.len() > 0
+            for i in 0..alone.len() { assert lent[i].0 == (alone[i].0 | 1u64 << 32) && lent[i].1.dist(alone[i].1) < 0.0001 }
+        } }
+        // Lines stay as far apart, and words of both stand beside each other without lying on each other.
+        let v = laid_out(g, Said { s: "abc\nسلام ok\nabc", order: .Some(1), other: [Lent { file: SANS, s: "سلام" }] })
+        assert v[v.len() - 1].1.y == 2.4
+        let end: f32 = -1.0
+        for e in v { if e.1.y > 1.0 && e.1.y < 1.5 {
+            assert e.1.x >= end - 0.01
+            end = e.1.x
+        } }
+    }
+}
+test "old text with boxes stays as it is until its words change" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
+        let a = serif_desk()
+        type_all(mut a, "Hi שלום")
+        let .Some(q) = a.text_group() else { assert false; return }
+        // As an older version left it.
+        let old = a.doc.layers[q.0].groups[q.1].said[0].clone()
+        old.other = []
+        let .Some(f) = font_from(SERIF, 0) else { return }
+        let boxes = said_rings(f, old)
+        assert boxes.len() == a.sel.len()
+        for i in 0..boxes.len() { a.pool[a.sel[i]].sh.paths = boxes[i].clone() }
+        a.doc.layers[q.0].groups[q.1].said[0] = old.clone()
+        a.text_.id = 0
+        a.text_menu()
+        a.text_.q.lead = 1.5
+        a.text_write(3)
+        assert said_now(a).other.len() == 0 && same_outlines(a.pool[a.sel[3]].sh.paths, boxes[3], 0.05)
+        // One letter more: now they are there.
+        let _ = a.type_in(33)
+        assert said_now(a).other.len() == 1 && !same_outlines(a.pool[a.sel[3]].sh.paths, boxes[3], 0.05)
+        // What is there already is where it was.
+        assert nodes_of(a.pool[a.sel[0]].sh.paths)[0].dist(nodes_of(boxes[0])[0]) < 0.1
+    }
+}
+test "another font that has the letters lends nothing, and a letter that nobody has is told" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
+        let a = serif_desk()
+        type_all(mut a, "אב")
+        assert said_now(a).other.len() == 1
+        a.take_font(a.text_.rows[0].clone())
+        assert said_now(a).other.len() == 0 && a.text_.font.more.len() == 0
+        a.toast = ""
+        let _ = a.type_in(0x4e2d)
+        assert a.toast == "DejaVu Sans does not have this letter. Choose another font" && a.text_.lacks.contains(0x4e2d)
+        a.take_font(a.text_.rows[1].clone())
+        assert said_now(a).other.len() == 1 && a.toast == "DejaVu Serif does not have one of these letters"
+        // Undone and done again the panel has what the page has.
+        a.do_undo()
+        a.text_menu()
+        assert a.text_.q.other.len() == said_now(a).other.len()
+    }
+}
+test "a place from a stranger's drawing is not read, also not for letters that are lent" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(b) = (try std.sys.Fs.read(SANS)).ok() else { return }
+        if font_from(SERIF, 0).is_none() { return }
+        let a = serif_desk()
+        type_all(mut a, "Hi שלום")
+        let evil = "/tmp/drawslop-evil-lent.ttf"
+        let _ = try std.sys.Fs.write(evil, b)
+        let .Some(q) = a.text_group() else { assert false; return }
+        a.doc.layers[q.0].groups[q.1].said[0].other = [Lent { file: evil.clone(), name: "Nobody Knows", s: "שלום" }]
+        let .Some(f) = a.whole_font(said_now(a)) else { assert false; return }
+        assert f.more.len() == 1 && f.more[0].b.len() == 0 && said_rings(f, said_now(a)).len() == a.sel.len()
+        // Once it is changed the letters come from a font that is here.
+        a.text_.id = 0
+        a.text_menu()
+        let _ = a.type_in(33)
+        assert said_now(a).other.len() == 1 && said_now(a).other[0].file == SANS
+        // Many of them, and words that make no sense, do no harm.
+        let many: Vec<Lent> = []
+        for i in 0..300u64 { many.push(Lent { file: if i & 1 == 0 { SANS } else { "" }, which: i, s: "א\nH" }) }
+        a.doc.layers[q.0].groups[q.1].said[0].other = many
+        a.text_.id = 0
+        a.text_menu()
+        let _ = a.type_in(33)
+        assert said_now(a).other.len() <= LENT_MOST
+        let _ = try std.sys.Fs.remove(evil)
+    }
+}
+test "which letters belong together" {
+    assert script_of(0x628) == ARABIC && script_of(0x5d0) == HEBREW && script_of(0x3b1) == GREEK && script_of(0x416) == CYRILLIC && script_of(0x4e2d) == EAST && script_of(0x3042) == EAST && script_of(0xd55c) == HANGUL
+    assert script_of(65) == 0 && script_of(0x2013) == 0 && script_of(0xe9) == 0 && script_of(0x20ac) == 0 && script_of(0xe01) > 16
+}
+test "a word of which the font has some letters comes from one font as a whole" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() || font_from(MONO, 0).is_none() { return }
+        let a = serif_desk()
+        a.text_.rows.push(FontRow { file: MONO, family: "DejaVu Sans Mono", style: "Book" })
+        a.take_font(a.text_.rows[2].clone())
+        let f = a.text_.font.clone()
+        // Two Arabic letters: one it has, one it lacks.
+        let (yes, no) = (0u32, 0u32)
+        let (had, has_not) = (yes, no)
+        for c in 0x621u32..0x6d0 { if f.glyph(c) > 0 { had = c } else { if font_from(SANS, 0) is .Some(s) { if s.glyph(c) > 0 && has_not == 0 { has_not = c } } } }
+        if had == 0 || has_not == 0 { return }
+        let _ = a.type_in(had)
+        assert said_now(a).other.len() == 0
+        let _ = a.type_in(has_not)
+        assert said_now(a).other.len() == 1 && letters(said_now(a).other[0].s).len() == 2
+    }
+}
+test "Japanese letters are not left with a Chinese font whose name begins the same" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(f) = font_from(SANS, 0) else { return }
+        let a = App {}
+        a.text_.rows = [FontRow { file: "a", family: "Hiragino Sans GB", style: "W3" }, FontRow { file: "b", family: "Hiragino Sans", style: "W3" }]
+        // DejaVu Sans stands in for both, it has no such letters at all.
+        assert !a.same_east(f, Lent { file: "b" }) && !good_for(EAST, true, false).contains("Hiragino Sans GB") && good_for(EAST, false, false).contains("Hiragino Sans GB")
+        assert with_kana(letters("日本語の")) && !with_kana(letters("中文"))
+    }
+}
+test "of fonts that have the letters the one is taken that knows where Hebrew points go" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(f) = font_from(SANS, 0) else { return }
+        let .Some(g) = font_from(SERIF, 0) else { return }
+        assert f.knows(ARABIC) && f.knows(HEBREW) && !g.knows(ARABIC) && g.knows(GREEK)
+    }
+}
+test "text with letters of two fonts goes on a line, and its words can be changed there" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
+        let a = serif_desk()
+        let id = a.add(thin_line([pt(100.0, 900.0), pt(1900.0, 900.0)]))
+        a.sel = []
+        type_all(mut a, "Hi שלום سلام")
+        let n = a.sel.len()
+        a.pop = .None
+        a.typing = false
+        a.sel.push(id)
+        a.shape_row_do(624000)
+        a.way_step()
+        let (q, v) = way_text(a)
+        assert q.way.len() == 1 && q.other.len() == 1 && v.len() == n && q.way[0].at.len() == n * 3
+        assert feet_off(a).1 < q.size * 0.4
+        // Wider apart, and one letter more.
+        a.sel = v
+        a.open_text()
+        a.text_menu()
+        a.text_.q.space = 0.2
+        a.text_write(4)
+        let _ = a.type_in(33)
+        let (w, u) = way_text(a)
+        assert w.way.len() == 1 && w.space == 0.2 && u.len() == n + 1 && w.other.len() == 1 && feet_off(a).1 < w.size * 0.4
+    }
+}
+test "instead of a font for menus the full one is taken, best from the same file" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = App {}
+        a.text_.rows = [FontRow { file: "R", family: "Yu Gothic", style: "Regular" }, FontRow { file: "M", family: "Yu Gothic", style: "Medium" }, FontRow { file: "M", which: 1, family: "Yu Gothic UI", style: "Regular" }, FontRow { file: "S", family: "Segoe UI", style: "Regular" }]
+        assert a.full_sibling(.Some(2)) == .Some(1) && a.full_sibling(.Some(3)) == .Some(3) && a.full_sibling(.Some(0)) == .Some(0) && a.full_sibling(.None) is .None
+        a.text_.rows[1].file = "other"
+        assert a.full_sibling(.Some(2)) == .Some(0)
+    }
+}
+test "the font that lends is as heavy and as slanted as the chosen one" {
+    let a = App {}
+    for s in ["W0", "W3", "W6", "Thin", "Bold", "Bold Italic"] { a.text_.rows.push(FontRow { file: s.clone(), family: "F", style: s.clone() }) }
+    for q in [("Regular", 1u64), ("Book", 1), ("Light", 1), ("Thin", 0), ("Bold", 2), ("Bold Italic", 5), ("Italic", 5)] {
+        a.text_.q.file = "main"
+        a.text_.rows.push(FontRow { file: "main", family: "M", style: q.0.clone() })
+        assert a.most_like([0, 1, 2, 3, 4, 5]) == .Some(q.1)
+        a.text_.rows.truncate(6)
+    }
+    assert a.most_like([]) is .None
+}

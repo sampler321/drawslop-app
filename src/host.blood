@@ -41,6 +41,8 @@ pub extern service Host {
     fn spot(b: [f32]) = "ds_spot"
     /// One letter beyond the plain ones, in one of the four letterings. 0: there is no room for more, and all of them have to be asked for again.
     fn letter(c: u32, f: u32, mut g: [Glyph]) -> i32 = "ds_letter"
+    /// Which font of the system has the letters s, for somebody who writes with another that lacks them: its number in the file, or -, a new line, and the file. 0: none.
+    fn font_for(file: [u8], which: u32, weight: u32, slant: u32, s: [u8], mut out: [u8]) -> i64 = "ds_font_for"
     fn verts(at: u64, v: [Vtx], keep: u32) -> i32 = "ds_verts"
     fn hands() -> i32 = "ds_hands"
     fn shapes(s: [GShape]) = "ds_shapes"
