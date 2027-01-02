@@ -32,14 +32,18 @@ static void besides(const DsFrame&f,Box b,std::vector<Box>&o){const float*m=f.m;
 static void layAll(Set&s,const DsFrame&f,const Con&c,const DsLayer*l,size_t nl,const std::vector<Lay>&y,const std::vector<Box>&spots,id<MTLTexture>to,bool fresh,bool live,const float*shk,bool every){
  if(&s==&M)laidNo[0]++;if(&s==&N)laidNo[1]++;
  auto r=pass(to);r.colorAttachments[0].loadAction=fresh?MTLLoadActionDontCare:MTLLoadActionLoad;spoil(r.colorAttachments[0]);Box far={0,0,0,0};for(Box b:spots)far=join(far,b);id<MTLRenderCommandEncoder>e=upTo(r,to,far);
- for(Box b:spots){[e setScissorRect:rect(b)];[e setFragmentTexture:s.art atIndex:0];quad(e,pRaw);
+ // The grey and white squares of a page one can see through are only a sign for that, and nothing that layers mix with: they are laid on nothing, as in a file, and the squares go behind all of it.
+ const bool see=f.bg[3]>1.5f;
+ for(Box b:spots){[e setScissorRect:rect(b)];if(see)quad(e,pZero);else{[e setFragmentTexture:s.art atIndex:0];quad(e,pRaw);}
+  auto small=[&](id<MTLRenderPipelineState>how){[e setScissorRect:rect(b)];
   // Layers that still show an earlier view leave the rest of the canvas empty: the small picture fills it.
-  if(&s==&M&&madeN&&N.ac)for(size_t i=0;i<nl;i++){int t=l[i].tex%MAXL;if(!l[i].visible||!memcmp(s.ls[t].m,f.m,24)||inParts(s,t)||!s.ly[t])continue;float a[16]={1},b[16]={1};a[3]=b[3]=1;warp(smallM,f.m,a+4);warp(s.ls[t].m,f.m,b+4);[e setFragmentBytes:a length:64 atIndex:2];[e setFragmentBytes:b length:64 atIndex:3];[e setFragmentTexture:N.ac atIndex:0];[e setFragmentTexture:s.ly[t] atIndex:1];quad(e,pUnder);break;}
+  if(&s==&M&&madeN&&N.ac)for(const Lay&q:y){const int t=q.t;/* only one that is laid: of those it is known where they were, and that is laid again once they are right. Below others, clipped to a layer that is hidden, the small picture stayed on the page, with that layer */if(q.k[3]<.5f||!s.ly[t])continue;float a[16]={1},b[16]={1};a[3]=b[3]=1;warp(smallM,f.m,a+4);warp(s.ls[t].m,f.m,b+4);[e setFragmentBytes:a length:64 atIndex:2];[e setFragmentBytes:b length:64 atIndex:3];[e setFragmentTexture:N.ac atIndex:0];[e setFragmentTexture:s.ly[t] atIndex:1];quad(e,how);break;}};if(!see)small(pUnder);
   for(const Lay&q:y){Box in=every?b:meet(b,q.at);if(in.empty())continue;
 #if TARGET_OS_SIMULATOR
    {[e endEncoding];id<MTLTexture>u=soFar(to);r.colorAttachments[0].loadAction=MTLLoadActionLoad;e=[cmd() renderCommandEncoderWithDescriptor:r];[e setFragmentTexture:u atIndex:3];}
 #endif
    [e setScissorRect:rect(in)];layOne(e,s,c,q,live);}
+  if(see){small(pUnderB);[e setScissorRect:rect(b)];[e setFragmentTexture:s.art atIndex:0];quad(e,pBehind);}
   if(&s==&M){std::vector<Box>o;if(every)o.push_back(b);else besides(f,b,o);[e setFragmentBytes:&c length:sizeof c atIndex:1];for(Box q:o){[e setScissorRect:rect(q)];quad(e,pRim);}} // paint stays on the page, on the screen; a file may ask for all of it
   if(shk[1]>0){[e setScissorRect:rect(b)];[e setFragmentBytes:&c length:sizeof c atIndex:1];[e setFragmentBytes:shk length:16 atIndex:2];[e setFragmentTexture:sheetT atIndex:0];quad(e,pSheet);}}
  [e endEncoding];}
