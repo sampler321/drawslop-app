@@ -39,7 +39,7 @@ def play(program, w, **env):
 
 if __name__ == '__main__':
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); bad = 0
-    ways = [(way + '-' + kind, {**({'DS_SOFT': '1'} if way == 'tablet' else {}), **env}) for way in ('pc', 'tablet') for kind, env in (('now', {}), ('one', {'DS_ONEMIX': '1'}))] + [('pen', {'DS_SOFT': '1', 'DS_AHEAD': '1'})]
+    ways = [(way + '-' + kind, {**({'DS_SOFT': '1'} if way == 'tablet' else {}), **env}) for way in ('pc', 'tablet') for kind, env in (('now', {}), ('one', {'DS_ONEMIX': '1'}), ('late', {'DS_LATEMIX': '1', 'DS_SLOW': '2'}))] + [('pen', {'DS_SOFT': '1', 'DS_AHEAD': '1'})]
     with ThreadPoolExecutor(int(os.environ.get('JOBS', '3'))) as pool: got = dict(zip([w[0] for w in ways], pool.map(lambda a: play(program, f'{folder}/{a[0]}', **a[1]), ways)))
     for way in ('pc', 'tablet'):
         try:
@@ -47,6 +47,9 @@ if __name__ == '__main__':
         except (KeyError, OSError) as e: print(f'WRONG {way}: {e} is missing'); bad += 1; continue
         print(f'{way}: {now[2]} steps of smudging in {now[3]} waits, {one[3]} one after the other; {now[0]}M dots, {one[0]}M')
         if ImageChops.difference(a, b).getbbox(): print(f'WRONG {way}: the picture is not the same'); bad += 1
+        # One is begun alone, and others come beside it later: it goes on where it was.
+        late = got[f'{way}-late'].get('opened'); c = Image.open(f'{folder}/{way}-late/open.png').convert('RGB') if late else a; q = sum(ImageChops.difference(c, b).convert('L').histogram()[5:]); print(f'{way}, begun alone: {late and late[3]} waits, {q} dots are not the same')
+        if not late or late[3] >= one[3] or q > 30: print(f'WRONG {way}: a smudge that was begun alone does not go on with others beside it'); bad += 1
         if not one[2] or now[3] * 3 > one[3] * 2: print(f'WRONG {way}: the chip is waited for too often'); bad += 1
     pen = got['pen']; print('pen:', pen)
     if 'away' not in pen or pen['near'][1]: print('WRONG pen: something was painted ahead while the pen was near'); bad += 1
