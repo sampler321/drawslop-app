@@ -10,6 +10,7 @@ static void widesGone(){for(auto&w:wide_)w.drop();
 #endif
 }
 static void wideGone(int t){wide_[t].drop();}
+static bool isPart(int t); // see win/fit.h
 static bool owing(int t); // see win/shift.h
 static float zoomOf(const float*m){return sqrtf(fabsf(m[0]*m[4]-m[1]*m[3]));}
 static uint64_t wideKey(const DsDraw*d,size_t a,size_t n){uint64_t h=1469598103934665603ull;for(size_t q=a;q<a+n;q++){float b[6]={d[q].x0,d[q].y0,d[q].x1,d[q].y1,(float)d[q].more,(float)(d[q].row>>30)};h=hash(b,24,(h^idAt(d,q))*1099511628211ull);}return h;}
@@ -27,7 +28,7 @@ static size_t widesMost(){
 /// The view moves all the time: what takes longer than a frame would be begun anew in every one, and thrown away.
 static bool movingOn(const float*m){static float was[6];static uint32_t at;static bool any=false,on=false;if(!any||memcmp(was,m,24)){on=any;any=true;memcpy(was,m,24);at=nowms();}else if(on&&nowms()-at>=80)on=false;return on;}
 /// Before the picture of layer t, whose draws are [a,c), gives way to one in view `m`.
-static void putAside(const DsDraw*d,size_t a,size_t c,int t,const float*m){const LState&z=ls[t];Wide&w=wide_[t];if(inNav||handHas[t]||owing(t)||roughAt(t)||!z.ok||!z.n||z.n>c-a||!lyT[t]||!memcmp(z.m,m,24))return;if(w.t&&(w.w!=tw||w.h!=th))w.drop();
+static void putAside(const DsDraw*d,size_t a,size_t c,int t,const float*m){const LState&z=ls[t];Wide&w=wide_[t];if(inNav||isPart(t)||handHas[t]||owing(t)||roughAt(t)||!z.ok||!z.n||z.n>c-a||!lyT[t]||!memcmp(z.m,m,24))return;if(w.t&&(w.w!=tw||w.h!=th))w.drop();
  if(w.ok&&zoomOf(z.m)>zoomOf(w.m)*1.001f&&zoomOf(w.m)<zoomOf(m)*.999f)return; // that one shows more
  float cost=0;const float least=share*.5f;for(size_t q=a;q<a+z.n&&cost<least;q++)cost+=drawCost(d[q],z.m);if(cost<least)return; // painted again in no time
  if(!w.t){size_t n=0;Wide*o=0;for(auto&x:wide_)if(x.t){n++;if(!o||x.used<o->used)o=&x;}const size_t most=widesMost();if(!most)return;if(n>=most)o->drop();}

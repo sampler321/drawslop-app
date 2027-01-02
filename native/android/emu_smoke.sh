@@ -12,6 +12,7 @@ timeout 200 adb wait-for-device || { tail -20 "$O/emulator.log"; exit 1; }
 for i in $(seq 1 100); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
 adb root > /dev/null; sleep 4; adb wait-for-device; adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell setprop debug.angle.feature_overrides_enabled exposeES32ForTesting:exposeNonConformantExtensionsAndVersions
+[ "${PART:-}" != robots ] || { "$(dirname "$0")/robots_try.sh" "$W/a.apk" "$O"; R=$?; adb emu kill > /dev/null 2>&1; exit $R; }
 [ "${PART:-}" != hands ] || { "$(dirname "$0")/hands_try.sh" "$W/a.apk" "$O"; R=$?; adb emu kill > /dev/null 2>&1; exit $R; } # the same tablet, other things to try
 [ -z "${3:-}" ] || { "$(dirname "$0")/update_try.sh" "$W/a.apk" "$3" "$O" "$W/k"; R=$?; adb logcat -d > "$O/log.txt"; adb emu kill > /dev/null 2>&1; exit $R; }
 timeout 120 adb install "$W/a.apk" || exit 1; adb logcat -c
