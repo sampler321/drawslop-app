@@ -6,6 +6,8 @@ static bool checking(){static int k=-1;if(k<0){const char*s=getenv("DS_SCRIPT"),
 static bool calmly(){static int k=-1;if(k<0){const char*s=getenv("DS_SCRIPT");k=s&&strstr(s,"calm");}return k>0;}
 /// What is held now and at its highest: pictures, buffers, and their bytes. Counted always, it is two sums.
 struct Held{double now=0,most=0;int n=0,mostN=0;void add(double b){now+=b;n++;most=std::max(most,now);mostN=std::max(mostN,n);}void sub(double b){now-=b;n--;}};static Held heldPics,heldBufs;
+/// For tests: steps of smudging, how often the chip had to be done with some before the next, pictures made and how large they were together.
+static struct{uint64_t steps=0,waits=0;UINT made=0;double mb=0;}labour;
 static struct Checks{const std::string*src=0;/* the shader that is being put together */const char*srcOf="";std::map<std::string,int>said,live,peak;/* pictures by size and kind: now, and when they took most */double peakAt=0;const char*where="";UINT draws=0,steps=0,mostDraws=0,mostSteps=0,verts=0,mostVerts=0;int shown=0;
  /// A picture comes (1) or goes (-1).
  void pic(const std::string&k,int n){if(!(live[k]+=n))live.erase(k);if(heldPics.now>peakAt+4e7){peakAt=heldPics.now;peak=live;}}
