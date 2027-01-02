@@ -1,8 +1,6 @@
 // The Android side of the app: window, pen, keyboard, files and pictures. Java (app/drawslop/Main.java) asks the system, this passes it on.
 #pragma once
 #include <jni.h>
-#include <android/font.h>
-#include <android/font_matcher.h>
 #include <android/native_window_jni.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -31,11 +29,6 @@ static bool threw(){if(!E->ExceptionCheck())return false;E->ExceptionDescribe();
 static std::vector<uint8_t>decode(const uint8_t*p,size_t n,int most,int how,int&w,int&h){static jmethodID m=E->GetStaticMethodID(Me,"decode","(Ljava/lang/String;II[I)[B");jstring s=E->NewStringUTF(wide(p,n).c_str());jintArray z=E->NewIntArray(2);auto a=(jbyteArray)E->CallStaticObjectMethod(Me,m,s,most,how,z);if(threw())a=0;jint q[2]={};E->GetIntArrayRegion(z,0,2,q);w=q[0];h=q[1];auto v=bytesOf(a);E->DeleteLocalRef(s);E->DeleteLocalRef(z);if(v.size()<(size_t)w*h*4)v.clear();return v;}
 static void lettersAgain();
 static bool letterOf(uint32_t c,int f,std::vector<uint8_t>&px,int&w,int&h,float&adv){static jmethodID m=E->GetStaticMethodID(Me,"letter","(IIF[F)[B");jfloatArray q=E->NewFloatArray(3);px=bytesOf((jbyteArray)E->CallStaticObjectMethod(Me,m,(jint)c,(jint)f,(jfloat)dpi,q));if(threw()){E->DeleteLocalRef(q);return false;}float z[3]={};E->GetFloatArrayRegion(q,0,3,z);E->DeleteLocalRef(q);w=(int)z[0];h=(int)z[1];adv=z[2];return!px.empty();}
-/// Which font of Android has letters that another one lacks: Android knows, for every script and the language of this device.
-API int64_t ds_font_for(const uint8_t*,size_t,uint32_t,uint32_t weight,uint32_t slant,const uint8_t*p,size_t n,uint8_t*o,size_t m){std::vector<uint16_t>s;
- for(size_t i=0;i<n;){const uint8_t b=p[i];const int k=b<0x80?1:b<0xE0?2:b<0xF0?3:4;if(i+k>n)break;uint32_t c=k==1?b:b&(0xFF>>(k+1));for(int j=1;j<k;j++)c=c<<6|(p[i+j]&63);i+=k;if(c>0xFFFF){s.push_back((uint16_t)(0xD800+((c-0x10000)>>10)));s.push_back((uint16_t)(0xDC00+((c-0x10000)&1023)));}else s.push_back((uint16_t)c);}
- if(s.empty())return 0;AFontMatcher*q=AFontMatcher_create();AFontMatcher_setStyle(q,(uint16_t)std::clamp(weight,1u,999u),slant!=0);uint32_t len=0;AFont*f=AFontMatcher_match(q,"sans-serif",s.data(),(uint32_t)s.size(),&len);int64_t r=0;
- if(f){if(const char*t=AFont_getFontFilePath(f))r=out(std::to_string(AFont_getCollectionIndex(f))+"\n"+t,o,m);AFont_close(f);}AFontMatcher_destroy(q);return r;}
 static void fonts(){SAFE(atlasV);static jmethodID m=E->GetStaticMethodID(Me,"letters","(IF[F)[B");jfloatArray q=E->NewFloatArray(FONTS*95*7);auto v=bytesOf((jbyteArray)E->CallStaticObjectMethod(Me,m,(jint)AT,(jfloat)dpi,q));if(threw()||v.size()<AT*AT)return;std::vector<float>g(FONTS*95*7);E->GetFloatArrayRegion(q,0,(jsize)g.size(),g.data());E->DeleteLocalRef(q);
  for(int i=0;i<FONTS*95;i++){const float*z=&g[(size_t)i*7];glyphs[i]={z[0],z[1]*AT/ATH,z[2],z[3]*AT/ATH,z[4],z[5],-2,0,z[6]};}v.resize((size_t)AT*ATH);D3D11_TEXTURE2D_DESC d={AT,ATH,1,1,DXGI_FORMAT_R8_UNORM,{1,0},0,D3D11_BIND_SHADER_RESOURCE,0,0};D3D11_SUBRESOURCE_DATA sd={v.data(),AT};ID3D11Texture2D*t=0;D->CreateTexture2D(&d,&sd,&t);D->CreateShaderResourceView(t,0,&atlasV);SAFE(t);lettersAgain();}
 /// soon: only what the picture holds is taken over here, and it is packed and written while the app goes on, see fileOut.
