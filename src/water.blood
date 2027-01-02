@@ -706,6 +706,8 @@ pub fn Pond.run(mut o: Pond, pig: Pig) {
         o.t.lay_on(mut l)
         // All of it is there: its first picture is made here as well, that is work for a large pool.
         if o.t.ids.len() >= l.of {
+            // A drawing that opens shows it at rest.
+            while l.opening && o.t.pool.left > 0 { o.t.pool.tick() }
             o.t.fresh = true
             o.box = o.t.picture(pig)
         }
@@ -957,8 +959,9 @@ pub fn App.sync_water(mut a: App) needs { Host } {
                 a.wet_busy = true
                 a.frames = 3
             }
+            // While a drawing opens all pools go at once, each on a thread of its own.
             // Known to be more than one picture has time for: not in this one either, now that the hand rests or has let go. Nor while the pen is in other water.
-            let over = short && !mine && !hold && apart && (a.wet_slow || a.wet_live)
+            let over = short && !mine && !hold && apart && (a.wet_slow || a.wet_live || a.opening)
             // By the clock of the computer: that of a script stands still within a picture.
             let laid_from = std.perf.now_ns()
             if !mine && a.wets[w].away {
