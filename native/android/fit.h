@@ -10,7 +10,9 @@ struct Fit{struct Pic{ID3D11Texture2D*t=0,*z=0;ID3D11RenderTargetView*r=0;ID3D11
  static void turn(){for(int i=0;i<4;i++)if(pics()[i].t&&++pics()[i].rest>180)pics()[i].drop();}
  static UINT up(UINT v,UINT k){return(v+k-1)/k*k;}
  static bool off(){static const bool o=getenv("DS_NOFIT")!=0;return o;}
- static bool box(const float*m,const DsDraw*d,size_t a,size_t c,D3D11_RECT&o){return fitBox(m,d,a,c,o);}
+ /// The box of the window that draws [a,c) can reach, on whole squares of 16: a chip works on two by two dots at once, and they have to be the same four as on the page. False: that is not known.
+ static bool box(const float*m,const DsDraw*d,size_t a,size_t c,D3D11_RECT&o){o={(LONG)tw,(LONG)th,0,0};for(size_t q=a;q<c;q++){const DsDraw&x=d[q];if(!x.count||x.kind==8||x.kind==GROUND)continue;if(x.kind>7)return false;D3D11_RECT v;if(screenBox(m,x.x0,x.y0,x.x1,x.y1,v))o={std::min(o.left,v.left),std::min(o.top,v.top),std::max(o.right,v.right),std::max(o.bottom,v.bottom)};}
+  if(o.right<=o.left||o.bottom<=o.top){o={0,0,16,16};return true;}o.left=std::max<LONG>(0,o.left-8)&~15;o.top=std::max<LONG>(0,o.top-8)&~15;o.right=std::min<LONG>((LONG)tw,o.left+(LONG)up((UINT)(o.right+8-o.left),128));o.bottom=std::min<LONG>((LONG)th,o.top+(LONG)up((UINT)(o.bottom+8-o.top),128));return true;}
  /// How much of the window a layer's picture comes to, 1 when it is as large.
  static float share_(const float*m,const DsDraw*d,size_t a,size_t c){D3D11_RECT r;if(off()||inNav||!box(m,d,a,c,r))return 1;const int k=which(r);return k<0?1:(float)((double)size(k).w*size(k).h/((double)tw*th));}
  struct Size{UINT w,h;};static Size size(int k){const UINT W=up(tw/2,64)+64,H=up(th/2,64)+64;return k==0?Size{512,512}:k==1?Size{W,H}:k==2?Size{tw,H}:Size{W,th};}
