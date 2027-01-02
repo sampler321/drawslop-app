@@ -270,6 +270,7 @@ static void fonts(){SAFE(atlasV);const int Q=dpi>2?4:8,R=(int)(44*dpi)*Q;BITMAPI
    if(bits&&Y+ph<(int)AT){memset(bits,0,(size_t)R*4*std::min(R,ph*Q));TextOutW(dc,2*Q,down,s,1);GdiFlush();for(int y=0;y<ph&&(y+1)*Q<=R;y++)for(int x=0;x<pw;x++){unsigned n=0;for(int v=0;v<Q;v++){const uint8_t*r=(const uint8_t*)bits+((size_t)(y*Q+v)*R+x*Q)*4+1;for(int u=0;u<Q;u++)n+=r[u*4];}a[(size_t)(Y+y)*AT+X+x]=(uint8_t)((n+Q*Q/2)/(Q*Q));}}
    DsGlyph&g=glyphs[f*95+c];g={(float)X/AT,(float)Y/ATH,(float)(X+pw)/AT,(float)(Y+ph)/ATH,(float)pw,(float)ph,-2,0,(float)z.cx/Q};X+=pw+2;}X=2;Y+=ph+3;SelectObject(dc,o);DeleteObject(hf);}
  SelectObject(dc,b0);D3D11_TEXTURE2D_DESC d={AT,ATH,1,1,DXGI_FORMAT_R8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};D3D11_SUBRESOURCE_DATA sd={a.data(),AT};ID3D11Texture2D*t;D->CreateTexture2D(&d,&sd,&t);D->CreateShaderResourceView(t,0,&atlasV);SAFE(t);DeleteObject(bm);DeleteDC(dc);lettersAgain();}
+#include "win/font_for.h"
 #else
 static void fonts();
 #endif
