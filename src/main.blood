@@ -768,7 +768,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         if a.save_overdue() { a.save_between() }
         let _ = a.save_quietly(count == 0 && a.drag == .None && !a.down && !a.merge.on && !a.job.on)
         if a.save_due() { a.saving = a.save_begin(false) }
-        a.arrive_step(PLACE_MS)
+        a.arrive_step(if a.arrive.on { OPEN_MS } else { PLACE_MS })
         a.unload_step()
         a.backup_step()
         send_off(mut a, out, slow)

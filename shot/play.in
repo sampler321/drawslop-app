@@ -1,0 +1,9 @@
+export DS_AHEAD=1 DS_GLCHECK=1 DS_SOFT=1
+# zoom, paint, smudge and erase in a full drawing, in a window of 2304x1440x2 (the tablet)
+k() { for c in "$@"; do printf '5 0 0 0 0 0 0 %s\n6 0 0 0 0 0 0 %s\n' $c $c; done; echo "wait 80"; }
+two() { awk -v early="$4" -v z=$1 -v dx=$2 -v dy=$3 'BEGIN{W=2304;H=1440;for(q=1;q<=2;q++)printf "1 2 %d 0 %.1f %.1f .5\n",q,W/2+(q*2-3)*220,H/2;for(i=1;i<=30;i++){s=1+(z-1)*i/30;for(q=1;q<=2;q++)printf "2 2 %d 0 %.2f %.2f .5\n",q,W/2+dx*i/30+(q*2-3)*220*s,H/2+dy*i/30;if(i==20&&early!="")print "wait 8\nsnap " early};for(q=1;q<=2;q++)printf "3 2 %d 0 %.2f %.2f .5\n",q,W/2+dx+(q*2-3)*220*z,H/2+dy}'; echo "wait 1500"; }
+curve() { awk -v x=$1 -v y=$2 -v w=$3 -v h=$4 'BEGIN{printf "1 1 7 0 %.1f %.1f .4\n",x,y;for(i=1;i<=60;i++)printf "2 1 7 0 %.1f %.1f %.2f\n",x+w*i/60,y+h*sin(i/7),.5+.3*sin(i/19);printf "3 1 7 0 %.1f %.1f 0\n",x+w,y+h*sin(60/7)}'; echo "wait 1200"; }
+echo "wait 4000"; echo "stat opened"; snap 00open
+two 2.2 0 0 $T/01early.png; echo "stat zoom-in"; snap 01in
+two 1 -300 -160; echo "stat move"; snap 02move
+two .45 120 80 $T/03early.png; echo "stat zoom-out"; snap 03out
