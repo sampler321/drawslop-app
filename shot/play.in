@@ -1,0 +1,1 @@
+LONGEST=18000 KEEPFILES= /usr/bin/python3 native/linux/long_try.py huge target/linux/drawslop /tmp/shots 60 5000 300 40 8192 100
