@@ -1,0 +1,2 @@
+export DS_SOFT=1
+echo "stat opened"; echo "wait 300"; snap 00
