@@ -11,6 +11,7 @@ static size_t groupEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;const uint32
 /// Where the strokes end that share a mask with q.
 static size_t maskEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;while(e<k&&d[e].kind!=8&&(d[e].more&2))e++;return e;}
 static float costAll(const DsDraw*d,size_t q,size_t e,const float*m,const Set&s){float c=0;for(;q<e;q++)c+=costOf(d[q],m,s);return c;}
+static float wholeFrame=0; // what the frame at hand may paint in all
 static Box roomOf(const Set&s){return meet({0,0,s.w,s.h},only);}
 /// The strip that is next of the group from q on. True when that was the last one.
 static bool strip(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,size_t e,float&left){const Box was=only,r=roomOf(s);const int h=r.y1-r.y0,n=std::max(1,s.bands);const Box b={r.x0,r.y0+h*s.band/n,r.x1,r.y0+h*(s.band+1)/n};
@@ -65,7 +66,7 @@ static bool onwards(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size
    if(d[q].kind==4){const DsDraw*y=q+1<k&&d[q+1].kind==5&&d[q+1].count?&d[q+1]:nullptr;if(costOf(d[q],m,s)>left*.2f&&!aside(d[q],m,s)&&!fill(s,c,m,d[q],y,left))return false;}
    q=a+s.jobAt;
    // Lines that are too much for one frame: strip by strip.
-   if(lines(d[q])){size_t e=groupEnd(d,q,end);float all=costAll(d,q,e,m,s);if(all>left*1.5f){ground();s.bands=std::clamp((int)ceilf(all/std::max(left,1.f)),2,24);s.bandEnd=e-a;s.band=0;if(!s.in){s.heldAt=q-a;hold(s,d,q,e);}if(strip(s,c,m,d,q,e,left)){s.band=0;painted(s,d,a,e);}else continue;if(!s.in||a+s.jobAt<a+s.inEnd)continue;}}
+   if(lines(d[q])){size_t e=groupEnd(d,q,end);float all=costAll(d,q,e,m,s);if(all>left*1.5f){ground();s.bands=std::clamp((int)ceilf(all/std::max({left,wholeFrame*.5f,1.f})),2,24); /* by what a frame can do, not by the little that is left of this one: that made two dozen slivers */ s.bandEnd=e-a;s.band=0;if(!s.in){s.heldAt=q-a;hold(s,d,q,e);}if(strip(s,c,m,d,q,e,left)){s.band=0;painted(s,d,a,e);}else continue;if(!s.in||a+s.jobAt<a+s.inEnd)continue;}}
    if(a+s.jobAt<end){size_t e=portion(s,m,d,q,end,left);if(s.in){ground();plain(s,c,m,d,q,e,s.back,true);}else run(s,c,m,d,q,e,s.back,s.jobAt>0||s.part||s.jobCell);painted(s,d,a,e);}}
   // The last one with this mask is there: now it is cut.
   if(s.in&&s.jobAt>=s.inEnd){size_t to=a+s.inEnd,f=to;while(f>a&&d[f-1].kind!=8)f--;Box r={0,0,0,0},v;for(size_t i=f;i<to;i++)if(d[i].count&&worldBox(m,d[i].x0,d[i].y0,d[i].x1,d[i].y1,0,s,v))r=join(r,meet(grown(v,d[i].kind==4?padOf(d[i].row,zoom(m)):0),roomOf(s)));

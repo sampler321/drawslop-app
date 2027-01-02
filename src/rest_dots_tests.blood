@@ -1,0 +1,32 @@
+namespace drawslop
+
+/// How far a number lies from a whole one.
+fn off_whole(x: f32) -> f32 { std.f32.abs(x - std.f32.round(x)) }
+test "a page that is only moved moves by whole dots, also from where it was fitted in the window, and a zoomed one rests on whole dots" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.zoom_at(pt(300.0, 300.0), 1.0)
+        a.loose = false
+        a.pan = pt(41.25, 99.667)
+        a.come_to_rest()
+        assert a.pan.x == 41.25
+        for by in [pt(0.5, 12.4), pt(-37.3, 3.9), pt(400.0, 199.9)] {
+            let was = a.pan
+            a.pan = was.add(by)
+            a.loose = true
+            a.come_to_rest()
+            let d = a.pan.sub(was)
+            // The picture there was can be used again: only then is the move a number of whole dots.
+            assert off_whole(d.x) < 0.01 && off_whole(d.y) < 0.01 && d.dist(by) < 0.75
+        }
+        // Another zoom has nothing to use again: on whole dots, as ever. Mirrored as well.
+        a.zoom_at(pt(310.0, 217.0), 1.7)
+        a.come_to_rest()
+        assert off_whole(a.pan.x) == 0.0 && off_whole(a.pan.y) == 0.0
+        a.pan = pt(41.25, 99.667)
+        a.come_to_rest()
+        a.mirror_view()
+        a.come_to_rest()
+        assert off_whole(a.pan.x) == 0.0 && off_whole(a.pan.y) == 0.0
+    }
+}

@@ -96,7 +96,7 @@ pub fn App.keys_window(mut a: App) needs { Host, std.sys.Fs } {
     let said = a.keys.find.clone()
     while a.text_w(0, said) > fw - 90.0 * d && said.len() > 1 { said = without_first(said) }
     a.text(0, fx + 38.0 * d, fy + 19.0 * d, if said.is_empty() { "Search a name or a key" } else { said.clone() }, if said.is_empty() { t.dim } else { t.ink })
-    if a.typing { a.box(fx + 38.0 * d + (if said.is_empty() { -2.0 * d } else { a.text_w(0, said) + 1.0 * d }), fy + 10.0 * d, 1.5 * d, 18.0 * d, 0.0, t.on) }
+    if a.typing { a.caret(fx + 38.0 * d + (if said.is_empty() { -2.0 * d } else { a.text_w(0, said) + 1.0 * d }), fy + 10.0 * d, 18.0 * d) }
     if a.tap(600000, fx, fy, fw - 38.0 * d, 38.0 * d) {
         a.write_here()
         a.keys.wait = .None

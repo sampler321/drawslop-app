@@ -47,6 +47,8 @@ jobs:
         run: native/mac/update_try.sh target/mac/Drawslop.app target/mac/smoke-intel
       - name: The window by hand
         run: native/mac/bar_try.sh target/mac/Drawslop.app target/mac/smoke-intel
+      - name: Letters of more than one key
+        run: native/mac/type_try.sh target/mac/Drawslop.app target/mac/smoke-intel
       - name: The eraser shows what it does
         run: native/mac/erase_try.sh target/mac/Drawslop.app target/mac/smoke-intel
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

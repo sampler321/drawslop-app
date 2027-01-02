@@ -3,6 +3,7 @@
 // For tests: DS_DATA=folder keeps the drawings there, DS_SCRIPT=file plays the lines the test host takes, in the window, and "snap FILE" saves what is in it.
 #pragma once
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <Carbon/Carbon.h> // which keyboard it is, for the tests
 extern "C" int blood_main(int,char**,char**);
 static NSWindow*W;static std::atomic<bool>leaving_{false};static std::atomic<float>newDpi{0};
 static void onMain(void(^b)(void)){if(NSThread.isMainThread)b();else dispatch_async(dispatch_get_main_queue(),b);}
@@ -27,8 +28,8 @@ API int64_t ds_key_name(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{uint16_t
 static std::mutex om;static std::vector<NSString*>handed;
 static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed.push_back(p);}say(8);}
 #include "bar.h"
-@interface Canvas:NSView @end
-@implementation Canvas{bool rubs,penNear;uint32_t held,penKey;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
+@interface Canvas:NSView<NSTextInputClient> -(void)keepLetters;-(void)wantsText:(bool)on; @end
+@implementation Canvas{bool called,rubs,penNear;uint32_t held,penKey;NSTrackingArea*area;NSEventModifierFlags was;bool fresh;CGFloat turned;}
 -(instancetype)initWithFrame:(NSRect)f{self=[super initWithFrame:f];self.wantsLayer=YES;self.layerContentsRedrawPolicy=NSViewLayerContentsRedrawNever;[self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];return self;}
 -(CALayer*)makeBackingLayer{return ML=[CAMetalLayer layer];}
 -(BOOL)isFlipped{return YES;}
@@ -47,7 +48,7 @@ static void handOver(NSString*p){{std::lock_guard<std::mutex>g(om);handed.push_b
  if(pen){e.p=k==10?.5f:(float)n.pressure;e.tx=(float)n.tilt.x*64;e.ty=(float)n.tilt.y*-64;e.tw=n.rotation;if(rubs)e.flags|=1;e.key=penKey;}post(e);}
 -(uint32_t)button:(NSEvent*)e{return e.type==NSEventTypeRightMouseDown||e.type==NSEventTypeLeftMouseDown&&(e.modifierFlags&NSEventModifierFlagControl)?2:e.type==NSEventTypeOtherMouseDown?4:1;}
 /// One button at a time: a second one while the first is down is passed over. held: 1 left, 2 right, 4 middle.
--(void)press:(NSEvent*)e{if(held)return;held=[self button:e];[self send:e kind:1 flag:held&6];}
+-(void)press:(NSEvent*)e{if(held)return;[self keepLetters];held=[self button:e];[self send:e kind:1 flag:held&6];}
 -(void)drag:(NSEvent*)e{if(held)[self send:e kind:2 flag:held&6];}
 -(void)lift:(NSEvent*)e of:(uint32_t)b{if(!(held&b))return;uint32_t f=held&6;held=0;[self send:e kind:3 flag:f];}
 -(void)mouseDown:(NSEvent*)e{NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];CGFloat s=self.window.backingScaleFactor;if(!held&&barPressed(e,NSMakePoint(p.x*s,p.y*s)))return;[self press:e];}
@@ -66,7 +67,7 @@ static uint32_t thumb(NSEvent*e){return e.buttonNumber==3?5:e.buttonNumber==4?6:
 /// Which pen it is, so that it gets its own settings: the number of this one pen, or else nothing.
 -(void)tabletProximity:(NSEvent*)e{penNear=e.enteringProximity;if(penNear){uint64_t u=e.uniqueID?:e.pointingDeviceSerialNumber;penKey=(uint32_t)u^(uint32_t)(u>>32)*16777619u;}rubs=penNear&&e.pointingDeviceType==NSPointingDeviceTypeEraser;if(!penNear&&!held)say(14);}
 /// The window lost the keys or the mouse: what is down will never lift.
--(void)letGo{if(held){held=0;DsEv e={};e.kind=11;for(uint32_t pen:{0u,1u}){e.dev=pen;e.id=pen?7:1;e.t=nowms();post(e);}}for(uint32_t k:{16u,17u,18u,0u})say(6,k);was=0;}
+-(void)letGo{[self keepLetters];if(held){held=0;DsEv e={};e.kind=11;for(uint32_t pen:{0u,1u}){e.dev=pen;e.id=pen?7:1;e.t=nowms();post(e);}}for(uint32_t k:{16u,17u,18u,0u})say(6,k);was=0;}
 // A wheel zooms, as on Windows. A trackpad says how far the fingers went, so the page goes along; with Command it zooms.
 -(void)scrollWheel:(NSEvent*)n{if(held)return;NSPoint p=[self convertPoint:n.locationInWindow fromView:nil];float s=(float)self.window.backingScaleFactor;DsEv e={};e.id=1;e.x=(float)p.x*s;e.y=(float)p.y*s;e.flags=mods(n.modifierFlags);e.t=nowms();
  if(!n.hasPreciseScrollingDeltas){float d=(float)(n.scrollingDeltaY?:n.scrollingDeltaX);if(!d)return;e.kind=4;e.p=std::clamp(d,-3.f,3.f);post(e);return;}
@@ -76,16 +77,36 @@ static uint32_t thumb(NSEvent*e){return e.buttonNumber==3?5:e.buttonNumber==4?6:
 -(void)rotateWithEvent:(NSEvent*)e{[self pinch:e zoom:0 turn:-e.rotation*(float)M_PI/180];}
 -(void)smartMagnifyWithEvent:(NSEvent*)e{say(5,2015);say(6,2015);}
 // Keys.
--(void)keyDown:(NSEvent*)e{signAt(e.keyCode);uint32_t f=mods(e.modifierFlags);if(uint32_t k=vk(e)){say(5,k,f|(e.isARepeat?64:0));if(e.modifierFlags&NSEventModifierFlagCommand)say(6,k,f);} // with Command down nobody hears of keys that lift
- if(typing_&&!(e.modifierFlags&NSEventModifierFlagCommand))[self interpretKeyEvents:@[e]];}
+-(void)keyDown:(NSEvent*)e{signAt(e.keyCode);const uint32_t f=mods(e.modifierFlags)|(e.isARepeat?64:0),k=vk(e);
+ if(!typing_||e.modifierFlags&NSEventModifierFlagCommand){if(k){say(5,k,f);if(e.modifierFlags&NSEventModifierFlagCommand)say(6,k,f&~64u);}return;} // with Command down nobody hears of keys that lift
+ // While the app wants text the system looks at the key first. One that it used to put letters together, or to choose from its list, is none for the app: an arrow would move the caret away meanwhile.
+ std::vector<DsEv>v;later_=&v;called=false;const bool was=marked_.length;[self interpretKeyEvents:@[e]];later_=nullptr;
+ if(k&&!was&&!marked_.length&&(called||!choosing(k))){say(5,k,f);if(walks(k))saidGone();}for(const DsEv&x:v)post(x);}
 -(void)keyUp:(NSEvent*)e{if(uint32_t k=vk(e))say(6,k,mods(e.modifierFlags));}
 -(void)flagsChanged:(NSEvent*)e{NSEventModifierFlags now=e.modifierFlags;const struct{NSEventModifierFlags f;uint32_t k;}q[]={{NSEventModifierFlagShift,16},{NSEventModifierFlagControl|NSEventModifierFlagCommand,17},{NSEventModifierFlagOption,18}};for(auto&x:q){bool a=was&x.f,b=now&x.f;if(a!=b)say(b?5:6,x.k,mods(now));}was=now;}
 // What the menu did is done: with NO for an answer the system asks the menu once more, and every one of its keys worked twice.
 -(BOOL)performKeyEquivalent:(NSEvent*)e{if(self.window.firstResponder!=self||!(e.modifierFlags&NSEventModifierFlagCommand))return[super performKeyEquivalent:e];if([NSApp.mainMenu performKeyEquivalent:e])return YES;[self keyDown:e];return YES;}
--(void)insertText:(id)t{NSString*s=[t isKindOfClass:NSAttributedString.class]?[t string]:t;for(NSUInteger i=0;i<s.length;i++){unichar c=[s characterAtIndex:i];if(c>=32&&c!=127&&(c<0xF700||c>0xF8FF))say(13,c);}}
--(void)insertNewline:(id)s{say(13,13);}
--(void)deleteBackward:(id)s{say(13,8);}
--(void)doCommandBySelector:(SEL)s{if(s==@selector(insertNewline:)||s==@selector(deleteBackward:))((void(*)(id,SEL,id))[self methodForSelector:s])(self,s,nil);} // the others would beep
+// The system's side of typing, see ios/compose.h. Only while the app wants text: otherwise there is no input context, and every key is a shortcut.
+-(NSTextInputContext*)inputContext{return typing_?[super inputContext]:nil;}
+/// The mouse or another window comes in between: what was being put together stays as it is.
+-(void)keepLetters{if(marked_.length){cmpKeep();[[super inputContext] discardMarkedText];}saidGone();}
+-(void)wantsText:(bool)on{NSTextInputContext*c=[super inputContext];if(!on){markGone();[c discardMarkedText];[c deactivate];}saidGone();if(on&&self.window.isKeyWindow)[c activate];}
+static NSString*bare(id t){return[t isKindOfClass:NSAttributedString.class]?[t string]:t;}
+-(void)insertText:(id)t{[self insertText:t replacementRange:NSMakeRange(NSNotFound,0)];}
+-(void)insertText:(id)t replacementRange:(NSRange)r{called=true;if(typing_)cmpPut(bare(t),r);}
+-(void)setMarkedText:(id)t selectedRange:(NSRange)q replacementRange:(NSRange)r{called=true;if(typing_)cmpMark(bare(t),q,r);}
+-(void)unmarkText{called=true;cmpKeep();}
+-(BOOL)hasMarkedText{return marked_.length>0;}
+-(NSRange)markedRange{return marked_.length?NSMakeRange(saidNow().length,marked_.length):NSMakeRange(NSNotFound,0);}
+-(NSRange)selectedRange{return cmpSel();}
+-(NSAttributedString*)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)o{NSString*t=cmpText();if(r.location>t.length)return nil;r.length=std::min(r.length,t.length-r.location);if(o)*o=r;return r.length?[[NSAttributedString alloc]initWithString:[t substringWithRange:r]]:nil;}
+-(NSArray<NSAttributedStringKey>*)validAttributesForMarkedText{return @[];}
+-(NSUInteger)characterIndexForPoint:(NSPoint)p{return NSNotFound;}
+/// The window with the choices stands at the caret.
+-(NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)o{if(o)*o=r;const CGFloat s=self.window.backingScaleFactor?:1;return[self.window convertRectToScreen:[self convertRect:NSMakeRect(caretX/s,caretY/s,2,std::max(caretH/s,16.)) toView:nil]];}
+-(void)insertNewline:(id)s{letter(13,13);saidGone();}
+-(void)deleteBackward:(id)s{cmpBack();}
+-(void)doCommandBySelector:(SEL)s{called=true;if(s==@selector(insertNewline:)||s==@selector(deleteBackward:))((void(*)(id,SEL,id))[self methodForSelector:s])(self,s,nil);} // the others would beep
 -(void)cursorUpdate:(NSEvent*)e{[cursor_ set];}
 -(void)resetCursorRects{[self addCursorRect:self.bounds cursor:cursor_?:NSCursor.arrowCursor];}
 // It says which line of the app's own list it is, whatever key that has: also by mouse, and when it has none.
@@ -98,7 +119,7 @@ static uint32_t thumb(NSEvent*e){return e.buttonNumber==3?5:e.buttonNumber==4?6:
 -(BOOL)performDragOperation:(id<NSDraggingInfo>)i{NSArray<NSURL*>*v=[self dropped:i];for(NSURL*u in v)handOver(u.path);return v.count>0;}
 @end
 static Canvas*C;
-API void ds_typing(uint32_t on){typing_=on!=0;}
+API void ds_typing(uint32_t on){typing_=on!=0;onMain(^{[C wantsText:typing_];});}
 /// A line of the menu shows the key it has now.
 API void ds_menu(uint32_t row,uint32_t k,uint32_t f){onMain(^{NSMenuItem*i=nil;for(NSMenuItem*t in NSApp.mainMenu.itemArray)if((i=[t.submenu itemWithTag:2000+row]))break;if(!i)return;
  unichar c=k>='A'&&k<='Z'?k+32:k>='0'&&k<='9'?k:k>=112&&k<=123?NSF1FunctionKey+k-112:k==33?NSPageUpFunctionKey:k==34?NSPageDownFunctionKey:k==35?NSEndFunctionKey:k==36?NSHomeFunctionKey:k==9?9:k==186?';':k==187?'=':k==188?',':k==189?'-':k==190?'.':k==191?'/':k==192?'`':k==219?'[':k==220?'\\':k==221?']':k==222?'\'':0;
@@ -144,6 +165,16 @@ static void play(FILE*f){char b[600],w[400];float ms;usleep(3000000);while(fgets
   {unsigned code,sh;if(sscanf(b,"real %399s %u %u",w,&code,&sh)==3){const int n=heard;NSString*c=@(w);dispatch_sync(dispatch_get_main_queue(),^{[W makeFirstResponder:C];
     [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand|(sh&1?NSEventModifierFlagShift:0)|(sh&2?NSEventModifierFlagControl:0) timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:W.windowNumber context:nil characters:c charactersIgnoringModifiers:c isARepeat:NO keyCode:(unsigned short)code]];});
     usleep(300000);printf("REAL %s%s: heard %d times\n",sh&1?"Shift ":sh&2?"Control ":"",w,heard-n);fflush(stdout);continue;}}
+  // Letters as an input method gives them: "mark TEXT" is still being put together, "put TEXT" is finished, "swap TEXT" takes the place of the last one, as the menu of accents does.
+  {const char*p=!strncmp(b,"mark ",5)?b+5:!strncmp(b,"put ",4)?b+4:!strncmp(b,"swap ",5)?b+5:nullptr;if(p){NSString*t=[@(p) stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];const char how=*b;dispatch_sync(dispatch_get_main_queue(),^{const NSRange no=NSMakeRange(NSNotFound,0);
+    if(how=='m')[C setMarkedText:t selectedRange:NSMakeRange(0,std::min<NSUInteger>(1,t.length)) replacementRange:no];else[C insertText:t replacementRange:how=='s'?NSMakeRange([C selectedRange].location-1,1):no];
+    const NSRect r=[C firstRectForCharacterRange:[C selectedRange] actualRange:nil];printf("LETTERS %c: in the works %d, the choices at %.0f %.0f of the window\n",how,(int)[C markedRange].length,r.origin.x-W.frame.origin.x,NSMaxY(W.frame)-NSMaxY(r));});fflush(stdout);continue;}}
+  // "source ID" switches another keyboard or input method on, "tap CODE SHIFT MS" presses a key of the computer itself so long: both only for a computer nobody sits at.
+  if(sscanf(b,"source %399s",w)==1){NSString*n=@(w);dispatch_sync(dispatch_get_main_queue(),^{NSArray*v=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)@{(__bridge NSString*)kTISPropertyInputSourceID:n},true));OSStatus a=-1,c=-1;for(id q in v){a=TISEnableInputSource((__bridge TISInputSourceRef)q);c=TISSelectInputSource((__bridge TISInputSourceRef)q);}
+    TISInputSourceRef now=TISCopyCurrentKeyboardInputSource();printf("SOURCE %s: found %lu, switched on %d, chosen %d, now %s\n",n.UTF8String,(unsigned long)v.count,(int)a,(int)c,((__bridge NSString*)TISGetInputSourceProperty(now,kTISPropertyInputSourceID)).UTF8String);CFRelease(now);});fflush(stdout);usleep(1500000);continue;}
+  {unsigned code,sh,hold;if(sscanf(b,"tap %u %u %u",&code,&sh,&hold)==3){for(int down=1;down>=0;down--){CGEventRef q=CGEventCreateKeyboardEvent(nullptr,(CGKeyCode)code,down);CGEventSetFlags(q,sh?kCGEventFlagMaskShift:(CGEventFlags)0);CGEventPost(kCGHIDEventTap,q);CFRelease(q);if(!down||hold<400){usleep((down?hold:60)*1000);continue;}
+    // Held, a key says so again and again.
+    usleep(400000);for(unsigned t=400;t<hold;t+=60){CGEventRef r=CGEventCreateKeyboardEvent(nullptr,(CGKeyCode)code,true);CGEventSetIntegerValueField(r,kCGKeyboardEventAutorepeat,1);CGEventPost(kCGHIDEventTap,r);CFRelease(r);usleep(60000);}}usleep(150000);continue;}}
   // The mouse of the computer itself, in points from the top left of the window: "hand x y x2 y2 clicks" goes there, clicks so often (0: none) or drags to the second place. Only for a computer nobody sits at.
   {float x,y,x2,y2;int c;if(sscanf(b,"hand %f %f %f %f %d",&x,&y,&x2,&y2,&c)==5){__block NSRect now;dispatch_sync(dispatch_get_main_queue(),^{now=W.frame;now.origin.y=NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(now);});const NSRect r=now;
     auto at=[&](CGEventType k,float px,float py,int n){CGEventRef e=CGEventCreateMouseEvent(nullptr,k,CGPointMake(r.origin.x+px,r.origin.y+py),kCGMouseButtonLeft);CGEventSetIntegerValueField(e,kCGMouseEventClickState,n);CGEventPost(kCGHIDEventTap,e);CFRelease(e);usleep(30000);};
@@ -186,7 +217,7 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
  // It never naps: an export goes on behind other windows.
  static id busy;busy=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"drawing"];
- [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSQuitAlwaysKeepsWindows":@NO,@"ApplePressAndHoldEnabled":@NO}];NSEvent.mouseCoalescingEnabled=NO;NSWindow.allowsAutomaticWindowTabbing=NO;NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+ [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSQuitAlwaysKeepsWindows":@NO}];NSEvent.mouseCoalescingEnabled=NO;NSWindow.allowsAutomaticWindowTabbing=NO;NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
  boxStart(dataDir());NSRect r=NSScreen.mainScreen.visibleFrame;r=NSInsetRect(r,r.size.width*.06,r.size.height*.05);float w,h;const char*z=getenv("DS_SIZE");
  W=[[(getenv("DS_SCRIPT")&&z?TestWindow.class:NSWindow.class) alloc]initWithContentRect:r styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];W.releasedWhenClosed=NO;W.title=@"Drawslop";W.delegate=self;W.contentMinSize=NSMakeSize(600,572);/* as on Windows: below that the buttons at the sides lie on each other, see room_tests.blood */W.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;W.backgroundColor=[NSColor colorWithWhite:.067 alpha:1];
  C=[[Canvas alloc]initWithFrame:((NSView*)W.contentView).bounds];W.contentView=C;barStart();if(z&&sscanf(z,"%fx%f",&w,&h)==2)[W setContentSize:NSMakeSize(w,h)];else{W.frameAutosaveName=@"Drawslop";NSSize k=((NSView*)W.contentView).frame.size,m=W.contentMinSize;if(k.width<m.width||k.height<m.height)[W setContentSize:NSMakeSize(std::max(k.width,m.width),std::max(k.height,m.height))];/* one kept from when it could be smaller */}
@@ -194,13 +225,13 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  // The colours of a drawing are sRGB; without this a screen that can show more would make them glaring.
  CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);ML.colorspace=cs;CGColorSpaceRelease(cs);[self menus];signAt(0x21);signAt(0x1e);[C sized];ML.drawableSize=CGSizeMake(cw,ch);
  [W makeKeyAndOrderFront:nil];[W makeFirstResponder:C];[NSApp activateIgnoringOtherApps:YES];
- CADisplayLink*l=[C displayLinkWithTarget:self selector:@selector(vsync)];[l addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ CADisplayLink*l=[C displayLinkWithTarget:self selector:@selector(vsync:)];[l addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
  if(tests){snapped=dispatch_semaphore_create(0);FILE*f=fopen(getenv("DS_SCRIPT"),"r");if(!f){printf("no script\n");exit(1);}std::thread([f]{@autoreleasepool{play(f);}}).detach();}
  NSThread*t=[[NSThread alloc]initWithBlock:^{static char nm[]="drawslop";char*v[]={nm,nullptr};blood_main(1,v,*_NSGetEnviron());boxOn(false);dispatch_group_wait(onTheWay(),dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC));exit(0);}];t.stackSize=16<<20;t.qualityOfService=NSQualityOfServiceUserInteractive;[t start];}
--(void)vsync{dispatch_semaphore_signal(tick);}
+-(void)vsync:(CADisplayLink*)l{tickOf((l.targetTimestamp-l.timestamp)*1000);dispatch_semaphore_signal(tick);}
 // The app saves and ends by itself; the window stays until then.
--(BOOL)windowShouldClose:(NSWindow*)w{say(9);return NO;}
--(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a{say(9);return NSTerminateLater;}
+-(BOOL)windowShouldClose:(NSWindow*)w{[C keepLetters];say(9);return NO;}
+-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a{[C keepLetters];say(9);return NSTerminateLater;}
 -(BOOL)applicationSupportsSecureRestorableState:(NSApplication*)a{return YES;}
 -(void)application:(NSApplication*)a openURLs:(NSArray<NSURL*>*)u{for(NSURL*x in u)if(x.isFileURL)handOver(x.path);}
 -(void)applicationDidBecomeActive:(NSNotification*)n{boxOn(true);}

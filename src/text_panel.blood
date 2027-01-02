@@ -519,7 +519,7 @@ fn App.text_field(mut a: App, x: f32, y: f32, w: f32, h: f32) {
         a.text(0, x + 12.0 * d - (if i == line { off } else { 0.0 }), ly, parts[i], t.ink)
     }
     if a.text_.v.len() == 0 { a.text(0, x + 12.0 * d, y + 6.0 * d + lh * 0.5, "Type your text", t.dim) }
-    if on { a.box(x + 12.0 * d + caret_x - off, y + 8.0 * d + (line - first).to_f32() * lh, 1.5 * d, lh - 4.0 * d, 0.0, t.on) }
+    if on { a.caret(x + 12.0 * d + caret_x - off, y + 8.0 * d + (line - first).to_f32() * lh, lh - 4.0 * d) }
     a.clip_off()
     if !hit { return }
     a.write_here()

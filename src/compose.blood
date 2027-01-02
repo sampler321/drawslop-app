@@ -1,0 +1,60 @@
+/// Letters that are still being put together: Japanese, Chinese and Korean take several keys for one, and an accent can wait for its letter. Until they are
+/// finished they belong to nobody's text. They are shown at the caret of the field, and go when the finished ones come in as ordinary letters.
+/// Event kind 17, see native/host.h. Only iPad and Mac send it: on Windows and Linux the system shows them in a small window of its own.
+namespace drawslop
+
+/// part: the ones the choices are for, flag 1 of the event. at, tall: the caret as it was drawn last, which is where the window with the choices goes.
+pub struct Compose { v: Vec<u32> = [], part: Vec<bool> = [], at: P = P {}, tall: f32 = 0.0 }
+const COMPOSE_MOST: u64 = 200
+
+/// True when it was about these letters. Key 0 begins anew, any other is one letter more.
+pub fn App.compose_event(mut a: App, e: Ev) -> bool {
+    if e.kind != 17 { return false }
+    a.frames = 3
+    if e.key == 0 || !a.typing {
+        a.compose.v.clear()
+        a.compose.part.clear()
+        return true
+    }
+    if for_names(e.key) && a.compose.v.len() < COMPOSE_MOST {
+        a.compose.v.push(e.key)
+        a.compose.part.push((e.flags & 1) != 0)
+    }
+    true
+}
+/// The caret of whatever field is typed in.
+pub fn App.caret(mut a: App, x: f32, y: f32, h: f32) {
+    a.box(x, y, 1.5 * a.dpi, h, 0.0, a.theme().on)
+    a.compose.at = pt(x, y)
+    a.compose.tall = h
+}
+/// Over everything else, at the caret: a line under all of them, a thick one under those the choices are for.
+pub fn App.compose_draw(mut a: App) {
+    if !a.typing {
+        a.compose.v.clear()
+        a.compose.part.clear()
+    }
+    if a.compose.v.len() == 0 { return }
+    let d = a.dpi
+    let t = a.theme()
+    let s = spelled(a.compose.v)
+    let w = a.text_w(0, s)
+    let h = fmax(a.compose.tall, 18.0 * d) + 8.0 * d
+    // All of them stay on the screen; of more than fit the last ones are seen.
+    let x = fmin(a.compose.at.x + 4.0 * d, a.w - w - 10.0 * d)
+    let y = a.compose.at.y + a.compose.tall * 0.5 - h * 0.5
+    let left = fmax(x - 4.0 * d, 2.0 * d)
+    a.shadow(left, y, x + w + 4.0 * d - left, h, 5.0 * d)
+    a.box(left, y, x + w + 4.0 * d - left, h, 5.0 * d, t.field)
+    a.ring(left, y, x + w + 4.0 * d - left, h, 5.0 * d, t.on)
+    a.clip_to(left, y, x + w + 4.0 * d - left, h)
+    a.text(0, x, y + h * 0.5 - 1.0 * d, s, t.ink)
+    let q = x
+    for i in 0..a.compose.v.len() {
+        let g = a.text_w(0, spelled([a.compose.v[i]]))
+        let b: f32 = if a.compose.part[i] { 2.5 } else { 1.0 }
+        a.box(q, y + h - 3.0 * d - b * d * 0.5, g, b * d, 0.0, t.on)
+        q += g
+    }
+    a.clip_off()
+}
