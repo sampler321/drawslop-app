@@ -1,0 +1,4 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1
+JOBS=4 python3 native/linux/mixes_try.py target/linux/drawslop /tmp/mt > $T/try.txt.png 2>&1; echo "ended $?" >> $T/try.txt.png
+for a in pc-now pc-one tablet-now tablet-one pen; do cp /tmp/mt/$a/log.txt $T/$a.log.png; cp /tmp/mt/$a/open.png $T/$a.png; done 2>/dev/null
+echo "wait 100"
