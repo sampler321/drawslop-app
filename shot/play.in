@@ -1,0 +1,8 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1; mkdir -p /tmp/ro; cat > /tmp/go.py <<'Y'
+import sys,os,shutil,concurrent.futures as cf;sys.path.insert(0,'native/linux');import random_try as r
+with cf.ThreadPoolExecutor(4) as x:
+    for f in cf.as_completed([x.submit(r.one,'target/linux/drawslop','/tmp/ro',s,12) for s in range(int(sys.argv[1]),int(sys.argv[1])+10)]): print('%d: %s, %.0f s'%(f.result()[0],f.result()[1] or 'the same',f.result()[2]),flush=True)
+Y
+env A=1 SMUDGES=1 LONGEST=300 timeout 900 python3 /tmp/go.py 9731 > $T/rnd.txt.png 2>&1; echo "ended $?" >> $T/rnd.txt.png
+grep -v "the same" $T/rnd.txt.png | grep -o '^[0-9]*' | while read s; do for f in /tmp/ro/$s*; do cp $f $T/$(basename $f).png; done; done; for f in /tmp/ro/9731-screen.png /tmp/ro/9732-screen.png; do cp $f $T/; done; grep -h -o "[0-9]* steps of smudging, [0-9]* waits" /tmp/ro/*-screen.log | awk '{s+=$1;w+=$5}END{print s" steps "w" waits in all"}' >> $T/rnd.txt.png
+echo "wait 10"
