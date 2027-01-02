@@ -1,0 +1,44 @@
+namespace drawslop
+
+test "papers and tips of the app come from the disk the next time, to the last bit, and a damaged file is made again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = "/tmp/drawslop-tiles-${std.perf.now_ns()}/Samples"
+        let all: Vec<Batter> = []
+        for q in [(1u64, 0u64), (1, 4), (5, 2), (10, 0)] { all.push(Batter { how: q.0, w: Want { kind: if q.0 == 5 { 0 } else { 1 }, key: q.1 }, keep: dir.clone() }) }
+        let a = bake_or_read(all)
+        let new: Vec<(str, Baked)> = []
+        for i in 0..all.len() {
+            assert a[i].new && a[i].px.len() > 0
+            new.push((all[i].kept_as(), a[i].clone()))
+        }
+        // No folder yet but the one above it.
+        let _ = try std.sys.Fs.create_dir(dir[0..dir.len() - 8])
+        keep_tiles(new)
+        let b = bake_or_read(all)
+        for i in 0..all.len() { assert !b[i].new && b[i].w == a[i].w && b[i].h == a[i].h && b[i].px == a[i].px }
+        // Cut short, and one bit another.
+        let p = all[0].kept_as()
+        let raw = (try std.sys.Fs.read(p)).ok() ?? []
+        assert raw.len() > 1000
+        for k in 0..2u64 {
+            let bad = raw.clone()
+            if k == 0 { bad.truncate(raw.len() / 2) } else { bad[raw.len() / 2] = bad[raw.len() / 2] ^ 4 }
+            let _ = try std.sys.Fs.write(p, bad)
+            let c = bake_or_read(all)
+            assert c[0].new && c[0].px == a[0].px && !c[1].new
+        }
+        for t in all { let _ = try std.sys.Fs.remove(t.kept_as()) }
+        // What is made from a picture of somebody's own is not kept, and nothing is without a folder.
+        assert Batter { how: 2, keep: dir.clone() }.kept_as().is_empty() && Batter { how: 1 }.kept_as().is_empty()
+    }
+}
+/// When this fails papers, tips or print ink are drawn another way than before: raise TILE_MAKE in kept_tiles.blood, or everybody goes on seeing the old ones, and put the new number here.
+test "the tiles that are kept are those of this version" { provide { std.sys.Host } {
+    let h: u64 = 0
+    for k in 0..USER_GRAIN { h = h.wrapping_mul(31u64) ^ bytes_mark(cook(Batter { how: 1, w: Want { kind: 1, key: k } }).px) }
+    for k in 0..USER_TIP { h = h.wrapping_mul(31u64) ^ bytes_mark(cook(Batter { how: 5, w: Want { key: k } }).px) }
+    h = h.wrapping_mul(31u64) ^ bytes_mark(cook(Batter { how: 10 }).px) ^ bytes_mark(cook(Batter { how: 4, w: Want { key: HARD_KEY + 60 } }).px)
+    if h != TILES_OF_1 { std.sys.Stdio.eprintln("the tiles come to $h now") }
+    assert TILE_MAKE == 1 && h == TILES_OF_1
+} }
+const TILES_OF_1: u64 = 9746272473862260868
