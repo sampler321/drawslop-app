@@ -1,0 +1,2 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1; mkdir -p /tmp/rs; tar xf /tmp/in/open.slop -C /tmp/rs; rm /tmp/in/open.slop $T/d/autosave.slop; sh /tmp/rs/ways.sh $T 1>&2
+echo "wait 10"
