@@ -12,6 +12,14 @@ fn serif_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.open_text()
     a
 }
+/// What the other thread would do, until there is nothing left to do.
+fn lent_settled(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    while a.arrive.jobs.len() > 0 {
+        let j = a.arrive.jobs.remove(0) ?? break
+        a.took(do_job(move j))
+    }
+    a.text_late()
+}
 fn said_now(a: App) -> Said {
     let .Some(q) = a.text_group() else { return Said {} }
     a.doc.layers[q.0].groups[q.1].said[0].clone()
@@ -27,11 +35,14 @@ test "only the letters a font lacks come from another, it is said once, and it i
         if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
         let a = serif_desk()
         type_all(mut a, "Hi ")
+        lent_settled(mut a)
         assert a.toast.is_empty() && said_now(a).other.len() == 0
         type_all(mut a, "ש")
+        lent_settled(mut a)
         assert a.toast == "Letters that DejaVu Serif does not have come from DejaVu Sans"
         a.toast = ""
         type_all(mut a, "לום 12")
+        lent_settled(mut a)
         assert a.toast.is_empty()
         let q = said_now(a)
         assert q.other.len() == 1 && q.other[0].file == SANS && q.other[0].name == "DejaVu Sans Book" && letters(q.other[0].s).len() == 4
@@ -64,6 +75,7 @@ test "Arabic from another font is the same as in that font alone: joined, in ord
         for s in ["السلام", "بَيْت", "שָׁלוֹם"] { for space in [0.0f32, 0.2] {
             let alone = laid_out(f, Said { s: s.clone(), space: space, order: .Some(1) })
             g.more = [f.clone()]
+            g.more_of = [lent_key(SANS, 0)]
             let lent = laid_out(g, Said { s: s.clone(), space: space, order: .Some(1), other: [Lent { file: SANS, s: s.clone() }] })
             assert alone.len() == lent.len() && alone.len() > 0
             for i in 0..alone.len() { assert lent[i].0 == (alone[i].0 | 1u64 << 32) && lent[i].1.dist(alone[i].1) < 0.0001 }
@@ -83,6 +95,7 @@ test "old text with boxes stays as it is until its words change" {
         if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
         let a = serif_desk()
         type_all(mut a, "Hi שלום")
+        lent_settled(mut a)
         let .Some(q) = a.text_group() else { assert false; return }
         // As an older version left it.
         let old = a.doc.layers[q.0].groups[q.1].said[0].clone()
@@ -99,6 +112,7 @@ test "old text with boxes stays as it is until its words change" {
         assert said_now(a).other.len() == 0 && same_outlines(a.pool[a.sel[3]].sh.paths, boxes[3], 0.05)
         // One letter more: now they are there.
         let _ = a.type_in(33)
+        lent_settled(mut a)
         assert said_now(a).other.len() == 1 && !same_outlines(a.pool[a.sel[3]].sh.paths, boxes[3], 0.05)
         // What is there already is where it was.
         assert nodes_of(a.pool[a.sel[0]].sh.paths)[0].dist(nodes_of(boxes[0])[0]) < 0.1
@@ -109,13 +123,17 @@ test "another font that has the letters lends nothing, and a letter that nobody 
         if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
         let a = serif_desk()
         type_all(mut a, "אב")
+        lent_settled(mut a)
         assert said_now(a).other.len() == 1
         a.take_font(a.text_.rows[0].clone())
+        lent_settled(mut a)
         assert said_now(a).other.len() == 0 && a.text_.font.more.len() == 0
         a.toast = ""
         let _ = a.type_in(0x4e2d)
+        lent_settled(mut a)
         assert a.toast == "DejaVu Sans does not have this letter. Choose another font" && a.text_.lacks.contains(0x4e2d)
         a.take_font(a.text_.rows[1].clone())
+        lent_settled(mut a)
         assert said_now(a).other.len() == 1 && a.toast == "DejaVu Serif does not have one of these letters"
         // Undone and done again the panel has what the page has.
         a.do_undo()
@@ -129,6 +147,7 @@ test "a place from a stranger's drawing is not read, also not for letters that a
         if font_from(SERIF, 0).is_none() { return }
         let a = serif_desk()
         type_all(mut a, "Hi שלום")
+        lent_settled(mut a)
         let evil = "/tmp/drawslop-evil-lent.ttf"
         let _ = try std.sys.Fs.write(evil, b)
         let .Some(q) = a.text_group() else { assert false; return }
@@ -139,6 +158,7 @@ test "a place from a stranger's drawing is not read, also not for letters that a
         a.text_.id = 0
         a.text_menu()
         let _ = a.type_in(33)
+        lent_settled(mut a)
         assert said_now(a).other.len() == 1 && said_now(a).other[0].file == SANS
         // Many of them, and words that make no sense, do no harm.
         let many: Vec<Lent> = []
@@ -147,6 +167,7 @@ test "a place from a stranger's drawing is not read, also not for letters that a
         a.text_.id = 0
         a.text_menu()
         let _ = a.type_in(33)
+        lent_settled(mut a)
         assert said_now(a).other.len() <= LENT_MOST
         let _ = try std.sys.Fs.remove(evil)
     }
@@ -161,6 +182,7 @@ test "a word of which the font has some letters comes from one font as a whole" 
         let a = serif_desk()
         a.text_.rows.push(FontRow { file: MONO, family: "DejaVu Sans Mono", style: "Book" })
         a.take_font(a.text_.rows[2].clone())
+        lent_settled(mut a)
         let f = a.text_.font.clone()
         // Two Arabic letters: one it has, one it lacks.
         let (yes, no) = (0u32, 0u32)
@@ -168,8 +190,10 @@ test "a word of which the font has some letters comes from one font as a whole" 
         for c in 0x621u32..0x6d0 { if f.glyph(c) > 0 { had = c } else { if font_from(SANS, 0) is .Some(s) { if s.glyph(c) > 0 && has_not == 0 { has_not = c } } } }
         if had == 0 || has_not == 0 { return }
         let _ = a.type_in(had)
+        lent_settled(mut a)
         assert said_now(a).other.len() == 0
         let _ = a.type_in(has_not)
+        lent_settled(mut a)
         assert said_now(a).other.len() == 1 && letters(said_now(a).other[0].s).len() == 2
     }
 }
@@ -197,6 +221,7 @@ test "text with letters of two fonts goes on a line, and its words can be change
         let id = a.add(thin_line([pt(100.0, 900.0), pt(1900.0, 900.0)]))
         a.sel = []
         type_all(mut a, "Hi שלום سلام")
+        lent_settled(mut a)
         let n = a.sel.len()
         a.pop = .None
         a.typing = false
@@ -213,6 +238,7 @@ test "text with letters of two fonts goes on a line, and its words can be change
         a.text_.q.space = 0.2
         a.text_write(4)
         let _ = a.type_in(33)
+        lent_settled(mut a)
         let (w, u) = way_text(a)
         assert w.way.len() == 1 && w.space == 0.2 && u.len() == n + 1 && w.other.len() == 1 && feet_off(a).1 < w.size * 0.4
     }
@@ -236,4 +262,63 @@ test "the font that lends is as heavy and as slanted as the chosen one" {
         a.text_.rows.truncate(6)
     }
     assert a.most_like([]) is .None
+}
+test "the font that lends is read beside the work of the app, and what comes late lands where it belongs" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        if font_from(SANS, 0).is_none() || font_from(SERIF, 0).is_none() { return }
+        for how in 0..6u64 {
+            let a = serif_desk()
+            type_all(mut a, "Hi שלום")
+            // All typed before the font was there: asked for once, and one step to undo.
+            assert a.arrive.jobs.len() == 1 && a.text_.away && said_now(a).other.len() == 0 && a.sel.len() == 6 && a.undo.len() == 1 && a.toast.is_empty()
+            let id = a.text_.id
+            let box = a.pool[a.sel[2]].sh.paths.clone()
+            let other: u64 = 0
+            if how == 1 || how == 2 {
+                // The panel is shut, and something else is selected by then.
+                a.pop = .None
+                a.typing = false
+                other = a.add(Shape { paths: [poly_path([pt(100.0, 100.0), pt(300.0, 100.0), pt(300.0, 300.0)])], fill: true, stroke: false })
+                a.sel = if how == 1 { [] } else { [other] }
+            }
+            if how == 3 {
+                a.do_undo()
+                assert a.group_at(id).is_none()
+            }
+            if how == 4 {
+                // Another text that needs it too.
+                a.pop = .None
+                a.sel = []
+                a.open_text()
+                type_all(mut a, "שלום")
+                assert a.text_.id != id && a.arrive.jobs.len() == 1
+            }
+            if how == 5 { a.down = true }
+            let (marks, sel) = (a.undo.len(), a.sel.clone())
+            lent_settled(mut a)
+            if how == 5 {
+                // Not under a hand that is at work.
+                assert said_now(a).other.len() == 0
+                a.down = false
+                lent_settled(mut a)
+            }
+            if how == 3 {
+                assert a.doc.layers[0].items.len() == 0
+                continue
+            }
+            let .Some(q) = a.group_at(id) else { assert false; return }
+            let g = a.doc.layers[q.0].groups[q.1].clone()
+            assert g.said[0].other.len() == 1 && g.items.len() == 6 && !same_outlines(a.pool[g.items[2]].sh.paths, box, 0.05)
+            assert a.undo.len() == marks
+            if how == 1 || how == 2 { assert a.sel == sel && a.pop == .None }
+            if how == 4 {
+                a.text_menu()
+                lent_settled(mut a)
+                a.text_menu()
+                lent_settled(mut a)
+                let .Some(z) = a.text_group() else { assert false; return }
+                assert a.doc.layers[z.0].groups[z.1].id != id && a.doc.layers[z.0].groups[z.1].said[0].other.len() == 1
+            }
+        }
+    }
 }

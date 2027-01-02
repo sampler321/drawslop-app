@@ -3,8 +3,8 @@
 namespace drawslop
 
 /// Work for the other thread, and what comes back.
-pub enum Job { KeepTiles { v: Vec<(str, Baked)> }, Write { q: Save }, Keep { q: Save, to: str, dir: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Samples { j: SampleJob }, Library { path: str, data: str }, Fonts { dirs: Vec<str> }, Faces { v: Vec<FaceAsk>, keys: Vec<str>, dir: str }, Version { q: Save, dir: str, at: i64, name: str }, Divide { v: Vec<Shape> }, Offset { q: OffsetAsk }, Backup { t: BackTask }, Pack { q: Packing } }
-pub enum Result_ { Nothing, Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Samples { j: SampleJob }, Opened { c: Crate }, Fonts { v: Vec<FontRow> }, Faces { v: Vec<FaceMade> }, Versioned { ok: bool, dir: str, at: i64, name: str }, Divided { by: Vec<Vec<Shape>> }, Offset { r: OffsetMade }, Backed { t: BackTask }, Packed { r: SetPacked } }
+pub enum Job { Lend { v: Vec<Sought> }, KeepTiles { v: Vec<(str, Baked)> }, Write { q: Save }, Keep { q: Save, to: str, dir: str }, Read { path: str }, Shape_ { f: FileDoc, l: Lists, art: Vec<Art> }, Bake { v: Vec<Batter> }, Samples { j: SampleJob }, Library { path: str, data: str }, Fonts { dirs: Vec<str> }, Faces { v: Vec<FaceAsk>, keys: Vec<str>, dir: str }, Version { q: Save, dir: str, at: i64, name: str }, Divide { v: Vec<Shape> }, Offset { q: OffsetAsk }, Backup { t: BackTask }, Pack { q: Packing } }
+pub enum Result_ { Lent_ { r: LentFound }, Nothing, Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<FileDoc>, n: u64 }, Shaped { f: FileDoc, all: Vec<Shape>, v: Vec<Worked> }, Cooked { v: Vec<Batter>, px: Vec<Baked> }, Samples { j: SampleJob }, Opened { c: Crate }, Fonts { v: Vec<FontRow> }, Faces { v: Vec<FaceMade> }, Versioned { ok: bool, dir: str, at: i64, name: str }, Divided { by: Vec<Vec<Shape>> }, Offset { r: OffsetMade }, Backed { t: BackTask }, Packed { r: SetPacked } }
 /// on: a drawing is on its way. all: its strokes, meshes: as triangles, at: how many of them are in place. oven: tips and papers still being made, trays: made and not put down yet.
 /// long: what may take minutes, for a thread that nothing else waits for. libs: brush libraries still being opened.
 /// packs: brush sets being written to share them, packed: written and not handed on yet.
@@ -60,6 +60,7 @@ pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
         .Library { path, data } => .Opened { c: open_crate(path, data) }
         .Fonts { dirs } => .Fonts { v: all_fonts(dirs) }
         .Faces { v, keys, dir } => .Faces { v: faces_made(v, keys, dir) }
+        .Lend { v } => .Lent_ { r: fonts_sought(v) }
         .Divide { v } => .Divided { by: divided(v) }
         .Offset { q } => .Offset { r: offset_work(move q) }
         // Only the thread for what takes long does those, see long_job.
@@ -130,6 +131,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
         }
         .Fonts { v } => a.fonts_came(v)
         .Faces { v } => a.faces_came(v)
+        .Lent_ { r } => a.lent_came(move r)
         .Divided { by } => a.divide_back(by)
         .Offset { r } => a.offset_back(move r)
         .Backed { t } => a.backed(move t)

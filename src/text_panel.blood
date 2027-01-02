@@ -4,11 +4,11 @@ namespace drawslop
 /// id: the group it is about, 0 before the first letter. q: how it is now. v: its words, letter by letter, with the caret before `caret`. kind: what was changed last, for the
 /// steps to undo. list: 0 the settings, 1 the families, 2 the styles. rows: every font; asked: they were sent for. font: the one in use, file and number in front.
 /// fresh: one that was just brought in, to take when the list is there. waits: words were typed before the fonts were known, and are not on the page yet.
-/// more_of: which fonts are there that lend letters, see lent.blood; lacks: letters for which none was found.
+/// lacks: letters for which none was found; away: one is sought for the text away_for; came: found, and not on the page yet.
 pub struct TextBox {
     id: u64 = 0, q: Said = Said {}, v: Vec<u32> = [], caret: u64 = 0, kind: u64 = 0, list: u64 = 0, rows: Vec<FontRow> = [], asked: bool = false, here: bool = false
     font: Font = Font {}, font_of: str = "", fresh: Option<FontRow> = .None, field: bool = false, look: Option<Shape> = .None, dirs: Vec<str> = [], steps: u64 = 0, sized: bool = false, marks: u64 = 0, waits: bool = false
-    more_of: Vec<str> = [], lacks: Vec<u32> = []
+    lacks: Vec<u32> = [], away: bool = false, away_for: u64 = 0, again: bool = false, came: Vec<LentFound> = []
 }
 const TEXT_SCROLL: u64 = 7
 /// Where a list that was just opened stands, until its rows are known.
@@ -62,6 +62,11 @@ pub fn App.fonts_came(mut a: App, v: Vec<FontRow>) needs { Host, std.sys.Fs, std
 }
 /// Words that were typed before the fonts were there come on the page once they are, also when the panel was closed meanwhile: they were lost.
 pub fn App.text_late(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    a.lent_put()
+    if a.text_.again && !a.text_.away && a.pop == .Words && a.text_.v.len() > 0 && a.text_group().is_some() && a.drag == .None && !a.down {
+        a.text_.again = false
+        a.text_write(1)
+    }
     if !a.text_.waits || a.text_.rows.len() == 0 || a.drag != .None || a.down { return }
     a.text_.waits = false
     if a.text_.id != 0 || a.text_.v.len() == 0 { return }
@@ -122,8 +127,10 @@ fn App.font_ready(mut a: App) -> bool needs { std.sys.Fs } {
     if a.text_.font_of != k {
         a.text_.font_of = move k
         let more = std.mem.replace(mut a.text_.font.more, [])
+        let more_of = a.text_.font.more_of.clone()
         a.text_.font = a.own_font(a.text_.q) ?? Font {}
         a.text_.font.more = move more
+        a.text_.font.more_of = more_of
     }
     a.more_ready()
     a.text_.font.b.len() > 0
@@ -183,7 +190,7 @@ fn App.text_place(a: App, l: u64, g: u64) -> Mat needs { std.sys.Fs } {
     k.items = a.live_firsts(l, g)
     let q = a.font_here(k.said[0])
     let old = q.place()
-    let was: Vec<Vec<Path>> = if a.text_.font_of == "${q.which}|${q.file}" && a.text_.more_of == lent_keys(q) { said_rings(a.text_.font, q) } else { if a.whole_font(q) is .Some(f) { said_rings(f, q) } else { [] } }
+    let was: Vec<Vec<Path>> = if a.text_.font_of == "${q.which}|${q.file}" && a.text_.font.lent_all(q) { said_rings(a.text_.font, q) } else { if a.whole_font(q) is .Some(f) { said_rings(f, q) } else { [] } }
     if was.len() != k.items.len() { return if a.place_by_some(was, k.items) is .Some(m) { old.then(m) } else { old } }
     let from: Vec<P> = []
     let to: Vec<P> = []
@@ -278,6 +285,8 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         a.text_.q.put(m)
         a.text_.look = .Some(a.pool[a.live_firsts(q.0, q.1)[0]].sh.clone())
     }
+    // Those that lend nothing any more were needed for where the text lies.
+    a.more_ready()
     let laid = said_laid(a.text_.font, a.text_.q)
     // Only spaces so far: they wait for the first letter, and are no step to undo.
     if at is .None && laid.0.len() == 0 { return }
@@ -336,6 +345,7 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
         a.within = .None
         a.sel = move made
         a.text_.id = id
+        if a.text_.away && a.text_.away_for == 0 { a.text_.away_for = id }
         let c = a.col
         a.used(c)
         a.soil(l)
@@ -371,7 +381,7 @@ pub fn App.text_type(mut a: App, c: u32) -> bool needs { Host, std.sys.Fs, std.t
             a.text_.caret = k + 1
             a.text_write(1)
             // It shows as a box: better said at once.
-            if a.boxed(q) { a.say("${a.font_row().family} does not have this letter. Choose another font") }
+            if a.boxed(q) && !a.text_.away { a.say("${a.font_row().family} does not have this letter. Choose another font") }
             return true
         }
     }
@@ -428,7 +438,7 @@ fn App.take_font(mut a: App, r: FontRow) needs { Host, std.sys.Fs, std.tasks.Tas
     // Letters nobody has show as boxes: better said than found out later.
     let none: u64 = 0
     for c in a.text_.v { if a.boxed(c) { none += 1 } }
-    if none > 0 { a.say(if none == 1 { "${r.family} does not have one of these letters" } else { "${r.family} does not have $none of these letters" }) }
+    if none > 0 && !a.text_.away { a.say(if none == 1 { "${r.family} does not have one of these letters" } else { "${r.family} does not have $none of these letters" }) }
 }
 fn App.font_row(a: App) -> FontRow {
     for r in a.text_.rows { if r.file == a.text_.q.file && r.which == a.text_.q.which { return r.clone() } }

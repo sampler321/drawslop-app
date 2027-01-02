@@ -24,6 +24,9 @@ test "a letter the font does not have is told when it is typed, one it has is no
         type_all(mut a, "Hi\nyou")
         assert a.toast.is_empty()
         let _ = a.type_in(0x4e2d)
+        // The other fonts are looked through first, beside the work of the app.
+        assert a.toast.is_empty()
+        lent_settled(mut a)
         assert a.toast.contains("DejaVu Sans")
     }
 }
