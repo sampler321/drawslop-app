@@ -1,0 +1,3 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1; mkdir -p /tmp/ro /tmp/rt; tar xf /tmp/in/open.slop -C /tmp/rt; rm /tmp/in/open.slop $T/d/autosave.slop; echo "import sys;sys.path.insert(0,'/tmp/rt');import random_try as r;print(r.one('target/linux/drawslop','/tmp/ro',9768,12))" > /tmp/go.py
+env DS_SOFT=1 DS_SLOW=4 DS_ONEMIX=1 SMUDGES=1 LONGEST=800 python3 /tmp/go.py > $T/rnd.txt.png 2>&1; for f in /tmp/ro/*; do cp $f $T/$(basename $f).png; done
+echo "wait 10"
