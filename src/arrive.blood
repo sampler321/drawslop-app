@@ -10,9 +10,12 @@ pub enum Result_ { Wrote { w: Written }, Kept { ok: bool }, Got { f: Option<File
 /// packs: brush sets being written to share them, packed: written and not handed on yet.
 /// mine: what the brush in hand asked for and is not here yet. small: the same for the lists of brushes.
 /// past: the drawing from the shelf it is; empty for the autosave.
+/// read_at, worked_at: when that was done, for the log.
 /// keeping: the drawing on the canvas is being written to its own file, had: the name it had before.
-pub struct Arrive { on: bool = false, past: str = "", keeping: bool = false, had: str = "", f: FileDoc = FileDoc {}, all: Vec<Shape> = [], meshes: Vec<Worked> = [], shaped: bool = false, at: u64 = 0, oven: u64 = 0, mine: Vec<Want> = [], small: Vec<Want> = [], trays: Vec<(Batter, Baked)> = [], jobs: Vec<Job> = [], long: Vec<Job> = [], libs: u64 = 0, crates: Vec<Crate> = [], packs: u64 = 0, packed: Vec<SetPacked> = [] }
+pub struct Arrive { on: bool = false, past: str = "", read_at: f32 = 0.0, worked_at: f32 = 0.0, keeping: bool = false, had: str = "", f: FileDoc = FileDoc {}, all: Vec<Shape> = [], meshes: Vec<Worked> = [], shaped: bool = false, at: u64 = 0, oven: u64 = 0, mine: Vec<Want> = [], small: Vec<Want> = [], trays: Vec<(Batter, Baked)> = [], jobs: Vec<Job> = [], long: Vec<Job> = [], libs: u64 = 0, crates: Vec<Crate> = [], packs: u64 = 0, packed: Vec<SetPacked> = [] }
 const PLACE_MS: f32 = 3.0
+/// The same while a drawing is on its way: nobody paints yet, and the sooner it is there the better.
+const OPEN_MS: f32 = 8.0
 
 /// The other thread: whatever it is given, one after the other, itself on every core that is free.
 pub fn do_job(move j: Job) -> Result_ needs { std.sys.Fs, std.tasks.Tasks } {
@@ -75,6 +78,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
         .Kept { ok } => a.aside_done(ok)
         .Versioned { ok, dir, at, name } => a.version_kept(ok, dir, at, name)
         .Got { f, n } => {
+            a.arrive.read_at = now_ms()
             let good = false
             // Handed on whole: copying a large drawing takes longer than a frame.
             if move f is .Some(d) { if d.fits_together() {
@@ -102,6 +106,7 @@ pub fn App.took(mut a: App, move r: Result_) needs { Host, std.sys.Fs, std.tasks
             a.arrive.all = move all
             a.arrive.meshes = move v
             a.arrive.shaped = true
+            a.arrive.worked_at = now_ms()
         }
         .Cooked { v, px } => {
             a.arrive.oven -= 1
@@ -150,6 +155,7 @@ pub fn App.arrive_step(mut a: App, ms: f32) needs { Host, std.sys.Fs, std.tasks.
         if i % 4 == 3 { Host.info(mut clock) }
     }
     if a.arrive.at < a.arrive.all.len() { return }
+    Host.note("the drawing came in: ${a.arrive.all.len()} strokes, read after ${a.arrive.read_at.to_i64()} ms, worked out after ${a.arrive.worked_at.to_i64()}, in place after ${now_ms().to_i64()}")
     let f = std.mem.replace(mut a.arrive.f, FileDoc {})
     a.put_doc(f)
     // The next autosave takes the place of this damaged one: what it was stays beside it.
