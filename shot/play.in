@@ -1,0 +1,3 @@
+W=$(mktemp -d); mkdir $W/d; cp /tmp/in/open.slop $W/d/autosave.slop; for n in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do echo "wait 24"; echo "snap $T/$n.png"; done > $W/s
+(sleep 1; for i in $(seq 1 110); do sleep 2; ls -l --time-sort=yes $T/*.png 2>/dev/null | wc -l; done) > $W/n & HOME=$W DS_DATA=$W/d DS_SIZE=1280x800x1 DS_SOFT=1 DS_EARLY=1 DS_SCRIPT=$W/s LIBGL_ALWAYS_SOFTWARE=1 timeout 230 target/linux/drawslop > $T/early.log.png 2>&1; ls -l --time-style=full-iso $T/*.png > $T/times.txt.png
+echo "wait 10"
