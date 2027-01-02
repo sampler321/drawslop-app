@@ -1,0 +1,2 @@
+printf '{"kind":0,"scale":1,"dpi":300,"quality":0.9,"area":0,"one":false,"paper":true,"sheet":false,"how":1,"page":0,"hidden":false,"both":true,"more":false,"strokes":true,"twin":false,"look":1}\t%s\n' $PWD/o/x.png > data/export.txt
+echo "wait 9000"; snap open
