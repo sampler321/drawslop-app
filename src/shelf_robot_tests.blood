@@ -69,3 +69,17 @@ fn robot_all(a: App) -> Vec<str> needs { std.sys.Fs } {
 test "a robot tidies the brushes, 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { let bad = ""; for k in 0..4u64 { bad = "$bad | ${tidy_robot("a$k", 101 + k * 977, 40)}" }; assert bad == " |  |  |  | " } }
 test "a robot tidies the brushes, 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { let bad = ""; for k in 0..4u64 { bad = "$bad | ${tidy_robot("b$k", 7717 + k * 977, 40)}" }; assert bad == " |  |  |  | " } }
 test "a robot tidies the brushes, 3" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { let bad = ""; for k in 0..4u64 { bad = "$bad | ${tidy_robot("c$k", 99991 + k * 977, 40)}" }; assert bad == " |  |  |  | " } }
+test "a large Procreate set comes in whole, and the list stays quick" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_screen("large")
+        let n = a.presets.len()
+        let _ = pro_bring(mut a, "large.brushset", pro_set_file("Large", 1500))
+        assert a.presets.len() == n + 1500 && a.sets.len() == 4
+        a.pop = .Brushes
+        a.build_ui()
+        a.open_manager()
+        for _ in 0..40 { a.build_ui() }
+        // At the next start they are all there.
+        assert on_disk(a).len() == in_hand(a).len()
+    }
+}

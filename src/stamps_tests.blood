@@ -50,3 +50,29 @@ test "a texture moves as a whole and old shapes stay plain" {
     assert way_of(Shape { wipe: true, ..s.clone() }) == .Wipe
     assert !Shape {}.wipe
 }
+test "a texture that was pushed with a held arrow while it was placed takes no older steps with it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for back in [false, true] {
+            let a = touch_desk()
+            a.mark()
+            a.new_layer("Second")
+            a.mark()
+            let _ = a.add(flat_box(200.0, 200.0, 300.0, 300.0))
+            let steps = a.undo.len()
+            a.place_stamp(0)
+            assert a.placing.is_some() && a.undo.len() == steps + 1
+            for k in 0..9u64 { a.nudge_picked(pt(5.0, 0.0), k > 0) }
+            if back {
+                // Undone to before the texture: there is nothing to settle any more.
+                while a.undo.len() > steps { a.do_undo() }
+                a.settle_stamp()
+                assert a.undo.len() == steps && a.doc.layers[1].items.len() == 1
+            } else {
+                a.settle_stamp()
+                assert a.undo.len() == steps + 1 && a.doc.layers[1].items.len() == 2
+            }
+            while a.undo.len() > 0 { a.do_undo() }
+            assert a.doc.layers.len() == 1 && a.doc.layers[0].items.len() == 0
+        }
+    }
+}

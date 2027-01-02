@@ -202,7 +202,7 @@ pub fn App.bring_palette(mut a: App, path: str) -> bool needs { std.sys.Fs } {
     a.pal.edit = false
     a.typing = false
     a.keep_paints()
-    a.say(if a.pal.k.sets.len() - first == 1 { "$n colours, as ${a.pal.k.sets[first].name}" } else { "${a.pal.k.sets.len() - first} palettes, $n colours" })
+    a.say(if a.pal.k.sets.len() - first == 1 { "$n colour${if n == 1 { "" } else { "s" }}, as ${a.pal.k.sets[first].name}" } else { "${a.pal.k.sets.len() - first} palettes, $n colours" })
     true
 }
 fn file_stem(p: str) -> str {

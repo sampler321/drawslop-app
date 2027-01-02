@@ -501,7 +501,8 @@ static id<MTLRenderCommandEncoder>upTo(MTLRenderPassDescriptor*r,id<MTLTexture>t
 /// `b`: with `keep`, where it is painted.
 static id<MTLRenderCommandEncoder>onto(id<MTLTexture>t,bool keep,Box b){auto r=pass(t);r.colorAttachments[0].loadAction=keep?MTLLoadActionLoad:MTLLoadActionClear;r.colorAttachments[0].clearColor=MTLClearColorMake(sheet_,sheet_,sheet_,sheet_);return upTo(r,t,keep?b:Box{0,0,0,0});}
 /// A fill that takes paint away: it is painted by itself, and its shape then cut out of what is there.
-static bool clears(const DsDraw&x){return x.kind<4&&(x.row>>30&1);}
+/// An outline goes with the paint that fills it, which comes after it: torn from that, the paint found no outline, and erasers of artwork took nothing away.
+static bool clears(const DsDraw*d,size_t q,size_t end){while(q<end&&d[q].kind==6)q++;return q<end&&d[q].kind<4&&(d[q].row>>30&1);}
 /// Puts back what was there (s.bef) outside the outline that `x` is kept within, in the box `r`.
 static void outside(Set&s,const Con&c,const DsDraw&x,id<MTLTexture>to,Box r){if(!s.msk){s.msk=tex(s.w,s.h,PF,1,false);s.mskK=0;}uint32_t own[4]={x.start,x.count,x.ver,1};uint64_t k=hash(c.k,48,hash(own,16));
  if(k!=s.mskK){s.mskK=k;id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:passMs(s,s.msk,true)];winding(e,vbS,x.start,x.count,c);[e setDepthStencilState:dIns];[e setStencilReferenceValue:0];quad(e,pOne);[e endEncoding];}
@@ -556,7 +557,7 @@ static void plain(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t
  while(q<b){if(d[q].kind==8||d[q].kind==5){q++;continue;}if(work>slice())breathe();if(d[q].src!=1)work+=costOf(d[q],m,s)-(d[q].kind==7?d[q].count*4000.f:0);if((d[q].more&1)&&!keep){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];keep=true;}
   if(d[q].kind==9){if(keep)burn(s,c,d[q],to);q++;continue;}
   if(d[q].kind==7){if(!keep){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];keep=true;}mixStroke(s,c,m,d,q,to);unload();q++;continue;}
-  if(d[q].kind<4||d[q].kind==6){size_t e=q;bool zap=clears(d[q]);while(e<b&&(d[e].kind<4||d[e].kind==6)&&(d[e].more&1)==(d[q].more&1)&&clears(d[e])==zap)e++;bool any=false;Box r;for(size_t i=q;i<e&&!any;i++)any=d[i].count&&worldBox(m,d[i].x0,d[i].y0,d[i].x1,d[i].y1,0,s,r);
+  if(d[q].kind<4||d[q].kind==6){size_t e=q;bool zap=clears(d,q,b);while(e<b&&(d[e].kind<4||d[e].kind==6)&&(d[e].more&1)==(d[q].more&1)&&clears(d,e,b)==zap)e++;bool any=false;Box r;for(size_t i=q;i<e&&!any;i++)any=d[i].count&&worldBox(m,d[i].x0,d[i].y0,d[i].x1,d[i].y1,0,s,r);
    if(any&&zap&&!keep){id<MTLRenderCommandEncoder>o=onto(to,false);[o endEncoding];keep=true;}if(any){if(keep&&!s.tmp)s.tmp=tex(s.w,s.h,PF,1,false);shapes(s,c,m,d,q,e,keep?s.tmp:to);if(keep){id<MTLRenderCommandEncoder>o=onto(to,true);[o setScissorRect:rect(meet({0,0,s.w,s.h},only))];[o setFragmentTexture:s.tmp atIndex:0];quad(o,zap?pZap:d[q].more&1?pAtop:pOver);[o endEncoding];}keep=true;}q=e;continue;}
   std::vector<Stroke>v;size_t mem=0;while(q<b&&(d[q].kind==4||d[q].kind==5)&&v.size()<64&&mem<(48u<<20)){if(d[q].kind==5||!d[q].count||aside(d[q],m,s)){q++;continue;}if(!v.empty()){if(work>slice())break;if(d[q].src!=1)work+=costOf(d[q],m,s);}const DsDraw*y=q+1<b&&d[q+1].kind==5&&d[q+1].count?&d[q+1]:nullptr;Stroke o;if(prepare(s,c,m,d[q],y,o)){for(const Part*p:{&o.a,&o.b,&o.c,&o.d})if(p->p)mem+=p->p->bytes();v.push_back(std::move(o));}q++;}
   if(v.empty())continue;Box all={0,0,0,0};for(auto&o:v)for(const Box&q:o.cells)all=join(all,q);id<MTLRenderCommandEncoder>e=onto(to,keep,all);for(auto&o:v){

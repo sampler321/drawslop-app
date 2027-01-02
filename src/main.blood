@@ -514,7 +514,7 @@ priv fn brush_sheet(mut a: App) -> bool needs { Host, std.sys.Fs, std.tasks.Task
     true
 }
 const LATE_MS: f32 = 3.0
-priv fn hold(mut a: App) {
+fn held_still(mut a: App) {
     if a.late.on { return }
     // Holding the pen still at the end of a stroke straightens it.
     if a.drag != .Ink || a.ink.snapped || a.brush.stab > 0.01 || a.mypen.gap.on { return }
@@ -700,7 +700,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             }
             a.erase_on(info.tick > 0.0)
             a.lift_rest(info.tick > 1.0)
-            hold(mut a)
+            held_still(mut a)
             a.build_ui()
             let tapped = a.press || a.rel || keyed
             if a.rel { a.hot = 0 }

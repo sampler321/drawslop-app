@@ -2,7 +2,7 @@
 /// exported, and then the app closes. How long each took goes in export.log. Only for testing.
 namespace drawslop
 
-pub struct Errand { v: Vec<(ExportSet, str)> = [], at: u64 = 0, from: i64 = 0, busy: bool = false, to: str = "", notes: str = "", part: str = "" }
+pub struct Errand { v: Vec<(ExportSet, str)> = [], at: u64 = 0, from: i64 = 0, busy: bool = false, to: str = "", notes: str = "", part: str = "", stay: bool = false }
 pub fn App.errand_read(mut a: App) needs { std.sys.Fs } {
     let t = (try std.sys.Fs.read_text("${a.data}/export.txt")).ok() ?? return
     for l in t.lines() {
@@ -15,13 +15,15 @@ pub fn App.errand_step(mut a: App) needs { Host, std.sys.Fs } {
     if a.errand.v.len() == 0 || a.now < 1500.0 || a.opening || a.out_go > 0 || a.job.on { return }
     if a.errand.busy {
         a.errand.busy = false
+        if a.errand.stay { a.robot_exported() }
         a.errand.notes = "${a.errand.notes}${(a.wall - a.errand.from) / 1000000} ms ${a.errand.to} ${a.toast}\n"
         let _ = try std.sys.write_text("${a.data}/export.log", a.errand.notes)
         a.errand.at += 1
         a.part_told("")
     }
     if a.errand.at >= a.errand.v.len() {
-        a.quit = true
+        // The robot goes on.
+        if a.errand.stay { a.errand = Errand {} } else { a.quit = true }
         return
     }
     let q = a.errand.v[a.errand.at].clone()

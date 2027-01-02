@@ -11,6 +11,8 @@ const KIND_SHAPE: u64 = 5
 const KIND_PICTURE: u64 = 6
 const KIND_GRAIN: u64 = 7
 const KIND_TEXT: u64 = 8
+/// A layer with smudges and erasers, and nothing else.
+const KIND_BOTH: u64 = 9
 /// No more of them are drawn in a small picture.
 const WAYS_MOST: u64 = 24
 
@@ -25,7 +27,7 @@ fn kind_of(s: Shape) -> u64 {
 }
 fn kind_sign(k: u64) -> str {
     match k {
-        KIND_SMUDGE => I_SMUDGE
+        KIND_SMUDGE | KIND_BOTH => I_SMUDGE
         KIND_RUB => I_ERASER
         KIND_WATER => I_DROP
         KIND_FILL => I_FILL
@@ -50,11 +52,15 @@ fn App.one_kind(a: App, ids: [u64]) -> Option<u64> {
 }
 /// The same for a group: the letters of a text are a text.
 fn App.group_kind(a: App, g: Group) -> Option<u64> { if g.said.len() > 0 { .Some(KIND_TEXT) } else { a.one_kind(g.items) } }
-/// When a whole layer only smudges or only rubs out: which of the two.
+/// When a whole layer only smudges or only rubs out, or does both and nothing else: which of these.
 fn App.layer_kind(a: App, l: u64) -> Option<u64> {
-    let v: view Vec<u64> = a.doc.layers[l].items
-    if v.len() == 0 || !no_colour(kind_of(a.pool[v[0]].sh)) { return .None }
-    a.one_kind(a.doc.layers[l].items)
+    let out: Option<u64> = .None
+    for i in a.doc.layers[l].items {
+        let k = kind_of(a.pool[i].sh)
+        if !no_colour(k) || is_gap(a.pool[i].sh) { return .None }
+        out = if out is .Some(o) { .Some(if o == k { k } else { KIND_BOTH }) } else { .Some(k) }
+    }
+    out
 }
 /// How many there are of a kind, in words.
 fn kind_many(k: Option<u64>, n: u64) -> str {

@@ -466,8 +466,9 @@ fn App.merge_shows(a: App, ls: Vec<u64>, apart: bool) -> str {
         // A group on its own ground rubs out nothing of what lies under it.
         for i in (if apart && !held && k.groups.len() == 0 { [] } else { k.items.clone() }) {
             let s: view Shape = a.pool[i].sh
-            if !(erases(s) || smears(s) || held && is_wet(s)) { continue }
-            for j in under { if a.boxes_meet(i, j) { return if held && is_wet(s) { "Live water can't be clipped" } else { "${k.name} has rubbed out or smudged places" } } }
+            let rubs = erases(s) || smears(s)
+            if !(rubs || a.mixes_ground(i) || held && is_wet(s)) { continue }
+            for j in under { if a.boxes_meet(i, j) { return if held && is_wet(s) { "Live water can't be clipped" } else { if rubs { "${k.name} has rubbed out or smudged places" } else { "Paint on ${k.name} blends with what is under it" } } } }
         }
         if !apart && under.len() > 0 && k.items.len() > 0 && is_wet(a.pool[under[under.len() - 1]].sh) && is_wet(a.pool[k.items[0]].sh) && a.boxes_meet(under[under.len() - 1], k.items[0]) { return "Wet paint would run together" }
         under.append_copy(k.items)
@@ -607,7 +608,7 @@ pub fn App.merge_down(mut a: App) needs { Host, std.tasks.Tasks } {
         if a.doc.layers[l].locked { return a.say("${a.doc.layers[l].name} is locked. Tap its lock first") }
         if !a.doc.layers[l].visible || a.doc.layers[l].ghost { return a.say("${a.doc.layers[l].name} is hidden. Show it first") }
     }
-    // An empty layer changes nothing when it goes.
+    // Paint that mixes, rubs out or smudges does that with the paint of the layer below from then on. An empty layer changes nothing when it goes.
     let why = if k.items.len() == 0 && !a.has_clipped(c) { "" } else { a.merge_shows([c - 1, c], false) }
     if !why.is_empty() && !a.sure("down", "$why, so merging changes the look. Tap again to merge") { return }
     if !a.merge_layers([c - 1, c], false) { return }

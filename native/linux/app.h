@@ -55,11 +55,14 @@ static int64_t told(const DsEv* o, int64_t k) {
  return k;
 }
 
+static void lostAgain(); // see update.h
 static void lost(const char* why) {
  if (glGone) return;
  glGone = true;
+ const bool ends = closing; // closed by hand already: then it stays closed
  closing = true;
- logf("graphics lost (%s); closing", why);
+ logf("graphics lost (%s), %s", why, ends ? "closing already" : "starting again");
+ if (!ends && (!script || getenv("DS_LOST"))) lostAgain();
  for (DsEv e : downs) { e.kind = 11; e.flags |= 256; e.t = nowms(); post(e); }
  push(9, 0, 0, 0, 0, 0, 0);
  if (script) { fclose(script); script = 0; }
@@ -102,6 +105,17 @@ static void syncResize() {
  }
 }
 
+/// Why the app can not start, in a small window: started from a menu nobody sees what it writes, and it seemed that nothing happened at all.
+static void tellWhy(const char* text) {
+ if (script && !getenv("DS_TELL")) return;
+ std::string no;
+ const std::string t = text;
+ const std::vector<std::vector<std::string>> ways = {
+  {"zenity", "--error", "--no-markup", "--title=Drawslop", "--width=420", "--text=" + t}, {"kdialog", "--title", "Drawslop", "--error", t}, {"notify-send", "Drawslop", t}, {"xmessage", "-center", t} };
+ for (const auto& w : ways) if (linuxRunCapture(w, no) == 0) return;
+}
+static bool deskSeen; // there is a desktop, so it was the graphics
+
 static bool openWindow() {
  {
   uint8_t dir[1024];
@@ -114,6 +128,7 @@ static bool openWindow() {
   if (!script) script = fopen((home + "/" + f).c_str(), "r");
   if (!script) logf("DS_SCRIPT could not be opened: %s", f);
  }
+ if (const char* l = getenv("DS_LOST")) if (const int n = atoi(l); n > 1) usleep((useconds_t)(n - 1) * 2000000); // started again by one that lost its graphics
  if (!script && !firstOne()) _exit(0);
  if (!script || getenv("DS_CRASH")) boxStart(home); // a test leaves no notes, unless it is about them
  if (const char* z = getenv("DS_SIZE")) {
@@ -122,6 +137,7 @@ static bool openWindow() {
 
  const bool x = getenv("DS_X11") && *getenv("DS_X11") == '1', seen = !script || getenv("WAYLAND_DISPLAY") != nullptr || x;
  if (seen && dslx_wl_open(cw, ch)) {
+  deskSeen = true;
   if (!fixed) {
    uint32_t pw = 0, ph = 0; float sc = 0;
    dslx_wl_dims(&pw, &ph, &sc);
@@ -255,7 +271,26 @@ static bool openWindow() {
 static void noGraphics() {
  logf("no graphics");
  boxOff();
+ const char* l = getenv("DS_LOST");
+ const bool again = l && atoi(l) > 0;
+ if (again) lostAgain(); // gone just now: a driver that starts anew can take a moment
  if (!headless) dslx_wl_close();
+ if (!again && deskSeen && (!script || getenv("DS_TELL"))) {
+  // A card that is too old, or a driver that is broken: the processor can do it as well, slower. Once.
+  if (!getenv("DS_SOFT")) {
+   setenv("DS_SOFT", "1", 1);
+   setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+   unsetenv("MESA_GLES_VERSION_OVERRIDE");
+   std::string raw;
+   if (FILE* f = fopen("/proc/self/cmdline", "rb")) { char b[4096]; for (size_t r; (r = fread(b, 1, sizeof b, f)) > 0;) raw.append(b, r); fclose(f); }
+   std::vector<char*> v;
+   for (size_t i = 0; i < raw.size(); i += strlen(&raw[i]) + 1) v.push_back(&raw[i]);
+   v.push_back(nullptr);
+   logf("the graphics card can not do it: once more, with the processor");
+   execv("/proc/self/exe", v.data());
+  }
+  tellWhy("Drawslop can not start: it needs a graphics driver with OpenGL ES 3.2, and there is none here.\n\nUpdate your system or its graphics driver (Mesa), and try again.");
+ }
  _exit(1);
 }
 
@@ -369,7 +404,7 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
   }
   if (sscanf(b, "%u %u %u %u %f %f %f %u %f %f %f",
    &e.kind, &e.dev, &e.id, &e.flags, &e.x, &e.y, &e.p, &e.key, &e.tx, &e.ty, &e.tw) >= 7) {
-   e.t = (uint32_t)clock_;
+   e.t = (uint32_t)clock_ - 6 + 2 * (uint32_t)std::min<int64_t>(got, 3); // four in one go came one after the other: with one time all but the first were passed over, and the line had kinks
    o[got++] = e;
    if (clock_ < jam && (size_t)got < room) { if (e.kind == 2) clock_ += 4; continue; }
    if (e.kind == 2 && got < 4 && (size_t)got < room) continue;
@@ -417,7 +452,21 @@ static void drainWayland() {
  }
 }
 
+/// Told to end from outside, as when somebody logs off: once, it is like closing the window.
+static bool toldToEnd() {
+ static bool said;
+ if (!boxTold || said) return false;
+ said = true;
+ logf("told to end: saving and closing");
+ if (closing) return false;
+ closing = true;
+ push(9, 0, 0, 0, 0, 0, 0);
+ return true;
+}
+
 API int64_t ds_pump(DsEv* o, size_t n, uint32_t wait) {
+ if (script && toldToEnd()) { o[0] = Q.back(); Q.clear(); return 1; }
+ toldToEnd();
  if (script) {
   warm();
   int64_t g = 0;
@@ -449,6 +498,7 @@ API int64_t ds_pump(DsEv* o, size_t n, uint32_t wait) {
 
 API int64_t ds_peek(DsEv* o, size_t n) {
  if (script || headless) return 0;
+ toldToEnd();
  dslx_wl_pump(0);
  syncResize();
  drainWayland();

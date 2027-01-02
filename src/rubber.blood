@@ -17,13 +17,15 @@ pub fn App.tell_eraser(mut a: App) {
         _ => "Eraser: rubs out paint"
     })
 }
+/// What Cut and Rub out do, in one line of the menu each.
+const ERASE_WORDS: [str; 2] = ["Takes lines away for real. What stays is still a line.", "Hides paint, also softly. The lines themselves stay."]
 pub fn App.erase_menu(mut a: App) {
     let d = a.dpi
     // The menu says it all; the message would lie over it.
     if a.toast.starts_with("Eraser: ") { a.toast_t = -9999.0 }
     let t = a.theme()
     let w = 320.0 * d
-    let x = fmax(a.w * 0.5 - 184.0 * d - w * 0.5, 62.0 * d)
+    let x = fmax(fmin(fmax(a.w * 0.5 - 184.0 * d - w * 0.5, 62.0 * d), a.w - 60.0 * d - w), 8.0 * d)
     let cut = a.cuts()
     let y = a.tall_panel(x, a.top() + 8.0 * d, w, if cut { 196.0 * d } else { (if a.erase_how == 3 { 290.0 } else { 246.0 }) * d })
     let ix = x + 18.0 * d
@@ -31,7 +33,8 @@ pub fn App.erase_menu(mut a: App) {
     let bw = (iw - 8.0 * d) * 0.5
     if a.btn(660, ix, y + 14.0 * d, bw, 44.0 * d, "Cut", cut) && !cut { a.erase_how = 1 }
     if a.btn(661, ix + bw + 8.0 * d, y + 14.0 * d, bw, 44.0 * d, "Rub out", !cut) && cut { a.erase_how = 0 }
-    a.text(3, ix, y + 74.0 * d, if cut { "Takes lines away for real. What stays is still a line." } else { "Hides paint, also softly. The lines stay whole underneath." }, t.dim)
+    let say: u64 = if cut { 0 } else { 1 }
+    a.text(3, ix, y + 74.0 * d, ERASE_WORDS[say], t.dim)
     let by = y + 90.0 * d
     if cut {
         if a.btn(663, ix, by, bw, 36.0 * d, "Part of a line", a.erase_how == 1) { a.erase_how = 1 }

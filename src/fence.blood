@@ -298,6 +298,7 @@ pub fn App.find_area(mut a: App, ms: f32) -> bool needs { Host } {
             if a.drag == .Ink {
                 a.drag = .None
                 a.ink.on = false
+                a.take_back()
             }
             return false
         }

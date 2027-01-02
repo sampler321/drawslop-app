@@ -153,6 +153,8 @@ pub fn psd_paper(c: Col, w: u64, h: u64) -> PsdLayer {
     }
     l
 }
+/// As dark as it is in the whole picture: its grain takes a little of the light.
+fn App.psd_ground(a: App, w: u64, h: u64) -> PsdLayer { psd_paper(a.paper_shade(), w, h) }
 fn put_psd_name(mut o: std.bytes.Bytes, s: str) {
     let plain: Vec<u8> = []
     let wide_: Vec<u16> = []
@@ -302,7 +304,7 @@ pub fn App.psd_step(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.psd.all.take(p, true)
     let j = std.mem.replace(mut a.psd, PsdJob {})
     if !see {
-        let v: Vec<PsdLayer> = [psd_paper(a.doc.bg, q.0.to_u64(), q.1.to_u64())]
+        let v: Vec<PsdLayer> = [a.psd_ground(q.0.to_u64(), q.1.to_u64())]
         for l in j.ls { v.push(l.clone()) }
         j.ls = move v
     }

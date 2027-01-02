@@ -161,3 +161,28 @@ test "a host that can only move gets nothing before it is pulled at, and nothing
         assert a.hand.state == 0
     }
 }
+test "the hand does not go on with a layer that is gone, or has another place now" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = crowd()
+        // Strokes that are on two layers, the last one among them.
+        a.hand.most = 3
+        a.sel = a.doc.layers[0].items.clone()
+        a.look_at_hand()
+        assert a.hand.ok && a.hand.layers.len() == 2 && a.hand.layers[1].0 == 2
+        let _ = a.doc.layers.remove(2) ?? Layer {}
+        let ls: Vec<GLayer> = []
+        let ds: Vec<GDraw> = []
+        a.hand_parts(mut ls, mut ds)
+        assert a.hand.layers.len() == 1
+        a.sel = a.doc.layers[1].items.clone()
+        a.look_at_hand()
+        assert a.hand.ok && a.hand.layers[0].0 == 1 && a.hand.layers[0].2
+        let low = a.doc.layers.remove(0) ?? Layer {}
+        a.look_at_hand()
+        assert a.hand.ok && a.hand.layers[0].0 == 0
+        // One more stroke on it, and it is not the whole layer that is picked.
+        a.doc.layers[0].items.push(low.items[0])
+        a.look_at_hand()
+        assert !a.hand.layers[0].2
+    }
+}

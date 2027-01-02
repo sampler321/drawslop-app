@@ -93,7 +93,8 @@ pub fn App.render_row(mut a: App, from: Brush, mut p: Rows) -> Brush {
         a.small_words(mut p, RENDER_WORDS[q.mode - 1])
         return b
     }
-    if !ps && !plain { b.dab.main.build = a.slider(1031, p.x, p.next(ROW), p.w, "Build-up in one stroke", b.dab.main.build, 0.0, 1.0, 1.0, 0) }
+    // Marks that are all of full strength can't add up.
+    if !ps && !plain && !b.solid_dabs() { b.dab.main.build = a.slider(1031, p.x, p.next(ROW), p.w, "Build-up in one stroke", b.dab.main.build, 0.0, 1.0, 1.0, 0) }
     b
 }
 /// What the rim does to the paint under it: a button with the way it has now, which opens all the ways there are. Brushes from Photoshop have no dark rim

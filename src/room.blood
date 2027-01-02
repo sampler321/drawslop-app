@@ -45,6 +45,8 @@ fn App.bar_edge(a: App) -> f32 { a.w - 52.0 * a.dpi - (if a.crowded() { 0.0 } el
 /// The widest a bar at the bottom can be, clear of the corner circle.
 pub fn App.bar_most(a: App) -> f32 { a.bar_end() - a.bar_from() - 8.0 * a.dpi }
 pub fn App.bar_x(a: App, w: f32) -> f32 { clampf((a.bar_end() - w) * 0.5, a.bar_from(), fmax(a.bar_end() - w - 6.0 * a.dpi, a.bar_from())) }
+/// Where a list of width w lies that belongs to a button of those bars, with its middle at mid: over the button, and not under the studio.
+pub fn App.list_x(a: App, mid: f32, w: f32) -> f32 { clampf(mid - w * 0.5, 56.0 * a.dpi, fmax(a.w - 60.0 * a.dpi - a.studio_w() - w, 56.0 * a.dpi)) }
 /// What the studio and the navigator leave free at the bottom for the bars.
 pub fn App.bar_room(a: App) -> f32 { if a.bar_tall > 0.0 && a.crowded() { a.bar_tall + 8.0 * a.dpi } else { 0.0 } }
 /// Notes that a bar reaches up to y.

@@ -1,0 +1,13 @@
+/// A computer without anything to pick a file with: some Linux desktops have neither zenity nor kdialog.
+namespace drawslop
+
+test "without a file window the app says what to install, and a window that was only closed says nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.toast = ""
+        assert a.ask_as(3, "Drawing 1") is .None
+        assert a.toast.is_empty()
+        assert a.ask_as(3, "nothing to pick with") is .None
+        assert a.toast.contains("zenity")
+    }
+}

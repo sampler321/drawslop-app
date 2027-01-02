@@ -213,6 +213,7 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.bar_top(y)
     let bx = x + 6.0 * d
     let row: u64 = 0
+    let to_mid = x + w * 0.5
     for i in 0..words.len() {
         if i == from[row + 1] {
             row += 1
@@ -224,13 +225,20 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let id = words[i].0
         let hit = a.btn(id, bx + 3.0 * d, y + 6.0 * d + rh * row.to_f32(), bw - 6.0 * d, 34.0 * d, words[i].1, id == 943 && a.to_layer || id == R_SHAPE && a.reshape.ask)
         if id == R_SHAPE { a.reshape.mid = bx + bw * 0.5 }
+        if id == 943 { to_mid = bx + bw * 0.5 }
         bx += bw
         if !hit { continue }
         match id {
             940 => a.cut_here()
             941 => a.copy_here()
             942 => a.paste_any()
-            943 => a.to_layer = !a.to_layer
+            943 => {
+                // One of these lists at a time.
+                a.to_layer = !a.to_layer
+                a.same.ask = false
+                a.lined.ask = false
+                a.reshape.ask = false
+            }
             946 => a.swap_open()
             947 => {
                 // Straight to where the texture of this line or fill is.
@@ -251,7 +259,7 @@ pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let rh = 38.0 * d
     let lw = 210.0 * d
     let lh = rh * (show + 1).to_f32() + 12.0 * d
-    let lx = x + w - lw
+    let lx = a.list_x(to_mid, lw)
     let ly = y - lh - 8.0 * d
     a.panel(lx, ly, lw, lh)
     let go: u64 = 9999

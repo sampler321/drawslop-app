@@ -35,7 +35,7 @@ priv fn toolbar(mut a: App) needs { Host, std.sys.Fs } {
     if a.icon_btn(5, I_SHARE, a.w - 72.0 * d, y, b, a.pop == .File, true) { toggle_pop(mut a, .File) }
     if a.icon_btn(1, I_HOME, 30.0 * d, y, b, false, true) { a.go_home() }
     let cu = a.undo.len() > 0 || a.pen_live || a.gone_first()
-    let cr = a.redo.len() > 0
+    let cr = a.can_redo()
     if a.icon_btn(2, I_UNDO, 84.0 * d, y, b, false, cu) { a.do_undo() }
     if a.icon_btn(3, I_REDO, 128.0 * d, y, b, false, cr) { a.do_redo() }
     // On a phone, or in a third of a tablet, the tools move closer together, or the last ones and the colour would lie outside.
@@ -232,7 +232,7 @@ priv fn sidebar(mut a: App) needs { std.sys.Fs } {
     let h = len * 2.0 + 122.0 * d + more
     let y = fmax((a.h - h) * 0.46 + 10.0 * d, a.top() + 118.0 * d)
     let erase = a.sizes_eraser()
-    if !erase && (a.tool == .Brush || a.tool == .Shape) { a.inside_switch(x, y, w) }
+    if !erase && (a.tool == .Brush || a.tool == .Shape || a.tool == .Smudge) { a.inside_switch(x, y, w) }
     a.zone(x, y, w, h)
     a.shadow(x, y, w, h, 12.0 * d)
     a.box(x, y, w, h, 12.0 * d, t.panel)
@@ -350,7 +350,12 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.choose(!wide)
         wide = a.wide()
     }
-    if !wide && a.btn(398, x + w - 138.0 * d, y + 13.0 * d, 82.0 * d, 30.0 * d, "Print it", a.book.printing) { a.book.printing = !a.book.printing }
+    if !wide && a.btn(398, x + w - 138.0 * d, y + 13.0 * d, 82.0 * d, 30.0 * d, "Print it", a.book.printing) {
+        a.book.printing = !a.book.printing
+        a.book.ask = .None
+        // Its list shows beside the layers only, and the others are in its place.
+        if a.pop != .Layers { a.list_was_layers() }
+    }
     if a.icon_btn(400, I_PLUS, x + w - 30.0 * d, y + 28.0 * d, 34.0 * d, false, true) {
         a.add_layer()
     }
@@ -420,7 +425,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         // A layer that only smudges or rubs out looks empty: it says what it is.
         let sx: f32 = 0.0
         if kind is .Some(k) {
-            if !a.doc.layers[l].ghost && !(a.doc.layers[l].clip && l > 0) && a.doc.layers[l].blend == 0 && a.doc.layers[l].opacity > 0.999 { sub = if k == KIND_RUB { "Only eraser" } else { "Only smudges" } }
+            if !a.doc.layers[l].ghost && !(a.doc.layers[l].clip && l > 0) && a.doc.layers[l].blend == 0 && a.doc.layers[l].opacity > 0.999 { sub = if k == KIND_RUB { "Only eraser" } else { if k == KIND_BOTH { "Smudges and eraser" } else { "Only smudges" } } }
             a.icon(kind_sign(k), x + 98.0 * d + ix, ry + rh * 0.5 + 9.0 * d, 12.0 * d, ink.fade(0.75).laid_on(if on && !part { t.on } else { t.panel }))
             sx = 17.0 * d
         }
@@ -485,9 +490,8 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.doc.layers[c].opacity = q
         }
     } }
-    let bl = a.doc.layers[c].blend
     let hw = (w - 42.0 * d) * 0.5
-    if a.btn(402, x + 18.0 * d, by + 50.0 * d, hw, 30.0 * d, if inner { if a.picked_mode() is .Some(m) { "Picked: ${blend_name(m)}" } else { "Picked: Mixed" } } else { blend_name(bl) }, a.pop == .Blend) { a.pop = if a.pop == .Blend { .Layers } else { .Blend } }
+    if a.btn(402, x + 18.0 * d, by + 50.0 * d, hw, 30.0 * d, if inner { if a.picked_mode() is .Some(m) { "Picked: ${blend_name(m)}" } else { "Picked: Mixed" } } else { if a.layers_mode() is .Some(m) { blend_name(m) } else { "Mixed" } }, a.pop == .Blend) { a.pop = if a.pop == .Blend { .Layers } else { .Blend } }
     let gr = a.doc.layers[c].grain
     if a.btn(if wide { 3718 } else { 409 }, x + 24.0 * d + hw, by + 50.0 * d, hw, 30.0 * d, if wide { "Show inside" } else { if gr == 0 { if inner { "Layer: Grain" } else { "Grain" } } else { "Grain: ${INK_NAMES[(gr - 1) % 8]}" } }, gr > 0 && !wide) { if wide { a.ask_held(by + 50.0 * d) } else { a.pop = if a.pop == .Grain { .Layers } else { .Grain } } }
     // A layer others are clipped to can be hidden while its shape still counts.
@@ -858,6 +862,8 @@ priv fn studio(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let c = if sel { if on_fill { a.pool[a.sel[0]].sh.fc } else { a.pool[a.sel[0]].sh.sc } } else { a.col }
     let strip = if on_fill { 0.0 } else { a.own_strip_h(b, iw) }
     let ph = if on_fill { 120.0 * d } else { fmax(clampf(h * 0.36, fmin(130.0 * d, h * 0.25), 330.0 * d) - strip * 0.6, 120.0 * d) }
+    // In a low window a textured brush, with its four rows of pages, leaves room for more than one slider.
+    if b.mode == MODE_DAB && !on_fill && h < 560.0 * d { ph = fmin(ph, 88.0 * d) }
     let paper = if c.r + c.g + c.b < 0.9 || a.light { rgb(0xf4f3f0) } else { rgb(0x18181b) }
     a.box(ix, y + 52.0 * d, iw, ph, 10.0 * d, paper)
     if on_fill { a.preview(Brush { size: 110.0, min_size: 1.0, look: b.look }, ix + 10.0 * d, y + 56.0 * d, iw - 20.0 * d, ph - 8.0 * d, c, false) } else {
@@ -967,7 +973,11 @@ priv fn studio(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             if a.btn(810, ix, q, iw, 36.0 * d, "Save as new brush", true) {
                 let mine: u64 = 1
                 for p in a.presets { if p.group == 5 { mine += 1 } }
+                // It is of the kind of the brush it was made from, and somebody else's brush stays that.
+                let of = if a.hand_listed() && !sel && a.presets[a.preset].b.mode == b.mode { a.as_own(a.preset) } else { Preset {} }
                 a.new_preset("My brush $mine", a.for_list(b))
+                a.presets[a.preset].med = of.med
+                a.presets[a.preset].from = of.from.clone()
                 a.brush.opacity = b.opacity
                 if a.keep_brushes() { a.say("Saved under Made by me") }
                 a.name_it(2, a.preset)
@@ -1115,11 +1125,14 @@ priv fn context(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
                 13 => {
                     a.same.ask = !a.same.ask
                     a.lined.ask = false
+                    a.to_layer = false
+                    a.reshape.ask = false
                 }
                 16 => {
                     a.lined.ask = !a.lined.ask
                     a.same.ask = false
                     a.to_layer = false
+                    a.reshape.ask = false
                 }
                 14 => {
                     let on = !a.bend.on
@@ -1365,6 +1378,8 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.level = 0
     if (a.pop != .Brushes && a.pop != .Manage && a.pop != .Size && a.pop != .Words && a.pop != .Keys && !a.pal.naming && a.form.field < F_HEX || a.zen) && !a.home.on && a.naming.what == 0 { a.typing = false }
     if a.pop != .Keys || a.zen { a.keys_closed() }
+    // Moving the photo ends with its panel: else the next tap after opening it again would move it.
+    if a.pop != .Photo || a.zen { a.photo_move = false }
     if a.pop != .MyPen || a.zen { a.mypen.setting = 0 }
     if a.pop != .Gestures || a.zen { a.gest_for = .None }
     if a.pop != .Simplify || a.zen { a.end_tune(true) }
@@ -1386,14 +1401,19 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let free = if (a.pop == .Layers || a.pop == .Blend || a.pop == .Grain) && !a.zen && !a.home.on { a.book.z.x - 10.0 * d } else { a.w }
         // Nor does it cover the name and the cross of the studio, or the search where brushes are managed.
         if a.studio && !a.zen && !a.home.on { for q in a.lids_new { if q.level == 1 && q.z.y < a.top() + 70.0 * d && q.z.x + q.z.w > a.w * 0.6 { free = fmin(free, q.z.x - 10.0 * d) } } }
+        // Nor the top of any other window that is open.
+        if a.pop != .None && !a.zen && !a.home.on { for q in a.lids_new { if q.level == 5 && q.z.y < a.top() + 70.0 * d { free = fmin(free, q.z.x - 10.0 * d) } } }
         let low = free < a.w && free < 330.0 * d || a.pop == .Manage && !a.zen && !a.home.on
         if low { free = a.w }
-        let ls = a.two_lines(1, s, free - (if free < a.w { 56.0 } else { 150.0 }) * d)
+        let room = free - (if free < a.w { 56.0 } else { 150.0 }) * d
+        let ls: Vec<str> = []
+        // A name of a file can be longer than the screen is wide, without one space to break it at.
+        for q in a.two_lines(1, s, room) { if !q.is_empty() { ls.push(a.fitted(1, q, room)) } }
         let w: f32 = 0.0
         for q in ls { w = fmax(w, a.text_w(1, q) + 36.0 * d) }
-        let more = 20.0 * d * (ls.len() - 1).to_f32()
+        let more = 20.0 * d * (fmax(ls.len().to_f32(), 1.0) - 1.0)
         let k = clampf((stay - (a.now - a.toast_t)) / 250.0, 0.0, 1.0)
-        let y = if low { a.h - 62.0 * d - more } else { a.top() + 14.0 * d }
+        let y = if low { a.h - fmax(62.0 * d, a.bar_new + 46.0 * d) - more } else { a.top() + 14.0 * d }
         let mid = fmin(a.w * 0.5, free - w * 0.5)
         a.box(mid - w * 0.5, y, w, 36.0 * d + more, 18.0 * d, t.panel.mix(t.ink, 0.1).fade(k))
         for i in 0..ls.len() { a.text_mid(1, mid, y + 18.0 * d + 20.0 * d * i.to_f32(), ls[i], t.ink.fade(k)) }
@@ -1432,6 +1452,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.level = 0
     }
     a.tell_end()
+    if a.robot.on { a.robot_looks() }
     a.quick_draw()
     if a.help { a.pad_z = Zone {} }
     if a.home.on { Host.cursor(0) } else { a.pointer() }

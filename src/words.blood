@@ -49,6 +49,9 @@ pub fn explain_on(sys: u64, id: u64, label: str, tool: Tool) -> (str, str) {
 /// The name and the explanation of a control. `label` is what it says on the screen, `tool` the tool in hand.
 pub fn explain(id: u64, label: str, tool: Tool) -> (str, str) {
     if id < 100 { return bar_words(id, tool) }
+    let rest = rest_words(id, label)
+    if !rest.1.is_empty() { return rest }
+    if id >= 3870 && id < 3880 { return panel_words(id, label) }
     if id >= 611500 && id < 611600 { return quick_words(id) }
     if id >= 611000 && id < 612000 { return press_words(id, label) }
     if id >= T_WET && id < T_WET + 1000 { return wet_words(id) }
@@ -343,7 +346,7 @@ fn studio_words(id: u64, label: str) -> (str, str) {
         776 | 1055 => return said("", "Makes each mark a little lighter or stronger.")
         778 => return said("", "Keeps the colours the artwork had, in place of your own colour.")
         779 => return said("", "How much of the drawing is kept for the two ends of the line.")
-        797 => return said("", "Uses a picture of your own as the texture.")
+        797 => return said("", "Uses a picture of your own as the texture. A drawing has one: everything with the material Image shows it.")
         798 => return said("", "For programmers: write the look of the brush yourself. You can skip this.")
         800 => return said("", "Makes the texture bigger or smaller.")
         801 => return said("", "How clearly you see the texture.")

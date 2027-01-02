@@ -80,7 +80,7 @@ static bool scripted(DsEv*o,size_t room,int64_t&got){static double hold,last;got
  if(hold>tick()){left_=tick();return true;}
  for(long at;at=ftell(script),fgets(b,sizeof b,script);){DsEv e={};float t;if(got&&!strchr("0123456789",b[0])){fseek(script,at,SEEK_SET);left_=tick();return true;}if(sscanf(b,"wait %f",&t)==1){hold=tick()+t;left_=tick();return true;}if(!strncmp(b,"take",4)){lostTake();continue;}if(!strncmp(b,"tiles",5)){tiles();continue;}if(sscanf(b,"way %d",&oldWay)==1)continue;if(sscanf(b,"stat %399s",f)==1){stat(f);continue;}if(sscanf(b,"snap %399[^\r\n]",f)==1){const char*q=strrchr(f,'/');if(S&&S->t)savePng(docs+"/bench/"+(q?q+1:f),S->t,cw,ch);if(!script)return true; /* gone meanwhile: lost() closed it */ continue;}
   UINT w,h;if(sscanf(b,"size %u %u %f",&w,&h,&t)==3){rescale(t);cw=w;ch=h;sized=true;e.kind=8;e.x=(float)w;e.y=(float)h;e.t=nowms();o[0]=e;got=1;return true;}
-  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)>=7){e.x*=(float)cw/2224;e.y*=(float)cw/2224;e.t=nowms();o[got++]=e;if(e.kind==2&&got<4&&(size_t)got<room)continue;left_=tick();return true;}}
+  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)>=7){e.x*=(float)cw/2224;e.y*=(float)cw/2224;{static uint32_t was;/* four in one go came one after the other */e.t=std::max(nowms()-6+2*(uint32_t)got,was+1);was=e.t;}o[got++]=e;if(e.kind==2&&got<4&&(size_t)got<room)continue;left_=tick();return true;}}
  if(got)return true;fclose(script);script=0;logf("BENCH done");return true;}
 #include "beat.h"
 /// While nobody does anything the brushes are made ready, one pair of shaders at a time: left to the first stroke with each, that stroke began with a halt.
@@ -88,6 +88,9 @@ static void warm(){static size_t at;if(glGone||pending||ll.empty()||!downs.empty
  while(at<sizeof V/sizeof*V){{std::lock_guard<std::mutex>g(mu);if(!inbox.empty()||winDue||asleep)return;}C->pair(V[at],P[at]);at++;}fetchReady();}
 API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){takeWindow();newScale();if(wait||script)warm();{int64_t g;if(script&&scripted(o,n,g)){told(o,g);lostLook();return g;}}lostLook();if(shown){shown=false;if(!asleep)inStep();}
  std::unique_lock<std::mutex>g(mu);talking=false;auto due=[]{return !inbox.empty()||winDue||asleep;};if(winMissing())wait=std::min(wait,250u);/* see takeWindow */if(inbox.empty()&&wait)cv.wait_for(g,std::chrono::milliseconds(wait),due);
+ // Off the screen with a pen or finger still down: the line ends here as far as it came, and the drawing is saved once more. It was saved when the app went to the background, before the line was in it,
+ // and when Android ended the app after that the line was gone.
+ {static bool last;if(!asleep)last=false;else if(!last&&!script){last=true;for(DsEv e:downs){e.kind=11;e.flags|=256;e.t=nowms();inbox.push_back(e);}DsEv e={};e.kind=12;e.t=nowms();inbox.push_back(e);}}
  while(asleep&&inbox.empty()){if(winDue){g.unlock();takeWindow();g.lock();continue;}if(!rested){g.unlock();letGo();g.lock();rested=asleep;cv.notify_all();continue;}cv.wait(g);} // put away: nothing to draw, nothing to do
  if(glassOff){g.unlock();glassAgain();g.lock();}
  size_t k=std::min(n,inbox.size());memcpy(o,inbox.data(),k*sizeof(DsEv));inbox.erase(inbox.begin(),inbox.begin()+(long)k);g.unlock();takeWindow();QueryPerformanceCounter(&woke);return told(o,(int64_t)k);}

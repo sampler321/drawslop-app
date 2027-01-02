@@ -1,6 +1,8 @@
 /// Keys that are held: one that borrows a tool, and those with which a drag sets the size, zooms or turns the page.
 namespace drawslop
 
+/// The canvas is locked: nothing moves, zooms or turns it but Fit, 100% and the navigator.
+pub fn App.locked_told(mut a: App) { a.say("The canvas is locked. Tap the lock on the right to move it") }
 /// A key went up. 0: all of them, for the window lost the keyboard.
 pub fn App.key_up(mut a: App, k: u32) {
     if k == 32 || k == 0 { a.space = false }
@@ -29,7 +31,7 @@ pub fn App.give_back(mut a: App) {
 
 // ---- Dragging with a key held
 pub fn App.pull_begin(mut a: App, sp: P) {
-    if a.still && a.keys.pull != K_PULL_SIZE { return a.say("The canvas is locked. Tap the lock on the right to move it") }
+    if a.still && a.keys.pull != K_PULL_SIZE { return a.locked_told() }
     a.drag = .Pull
     a.keys.pulls = a.keys.pull
     a.keys.pull_at = sp

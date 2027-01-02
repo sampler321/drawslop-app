@@ -44,12 +44,14 @@ pub fn App.shift_layer(mut a: App, by: P, more: bool) needs { Host, std.tasks.Ta
 pub fn App.solo(mut a: App, l: u64) {
     if l >= a.doc.layers.len() { return }
     a.mark()
-    let alone = a.doc.layers[l].visible
-    for k in 0..a.doc.layers.len() { if k != l && a.doc.layers[k].visible { alone = false } }
-    for k in 0..a.doc.layers.len() { a.doc.layers[k].visible = alone || k == l }
+    // One that is clipped shows nowhere without the layer it is clipped to.
+    let base = if l > 0 && a.doc.layers[l].clip { a.base_of(l) ?? l } else { l }
+    let alone = a.doc.layers[l].visible && a.doc.layers[base].visible
+    for k in 0..a.doc.layers.len() { if k != l && k != base && a.doc.layers[k].visible { alone = false } }
+    for k in 0..a.doc.layers.len() { a.doc.layers[k].visible = alone || k == l || k == base }
     if !alone { a.doc.layers[l].ghost = false }
     a.touch()
-    a.say(if alone { "All layers" } else { "Only ${a.doc.layers[l].name}. Hold the eye again for all" })
+    a.say(if alone { "All layers" } else { "Only ${a.doc.layers[l].name}${if base != l { " and ${a.doc.layers[base].name}" } else { "" }}. Hold the eye again for all" })
 }
 /// True once when a button is held for `ms`, and with `again` over and over from then on.
 pub fn App.held(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, ms: f32, again: f32) -> bool {

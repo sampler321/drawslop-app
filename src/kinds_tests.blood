@@ -30,7 +30,9 @@ test "smudges, erasers, water and fills are told apart in the list" {
         assert a.layer_kind(0) == .Some(KIND_SMUDGE)
         a.doc.layers[0].items = [v[3]]
         assert a.layer_kind(0) == .Some(KIND_RUB)
-        a.doc.layers[0].items = [v[3], v[1]]
+        a.doc.layers[0].items = [v[3], v[1], v[2]]
+        assert a.layer_kind(0) == .Some(KIND_BOTH)
+        a.doc.layers[0].items = [v[3], v[1], v[0]]
         assert a.layer_kind(0).is_none()
         a.doc.layers[0].items = []
         assert a.layer_kind(0).is_none()

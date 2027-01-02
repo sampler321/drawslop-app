@@ -1,0 +1,117 @@
+/// The explanations for what had none: the windows for the size of the canvas, exports, text, palettes, names, keys and your drawings.
+namespace drawslop
+
+/// Empty when this is none of them. The kinds of export share numbers with the buttons of a stamp, so what the button says tells them apart.
+pub fn rest_words(id: u64, label: str) -> (str, str) {
+    if id >= 4900 && id < 4907 {
+        return match label {
+            "PNG" => said("", "A picture that stays sharp, also with a see-through background.")
+            "JPG" => said("", "A smaller picture, for photos and chats. It has no see-through parts.")
+            "SVG" => said("", "Lines and shapes for the web and other drawing programs. They stay sharp at any size.")
+            "PDF" => said("", "For printing, or to send to somebody. It stays sharp at any size.")
+            "Illustrator" => said("", "An .ai file to go on with in Adobe Illustrator.")
+            "Photoshop" => said("", "A .psd file with your layers, to go on with in Photoshop or Procreate.")
+            "Drawslop" => said("", "Your drawing itself, to go on with in Drawslop on another device.")
+            _ => said("", "")
+        }
+    }
+    if id >= 3400 && id < 3600 { return said("Colour of the palette", "Tap it to paint with it. With a line selected, the line gets this colour. While you edit the palette, a tap takes it out.") }
+    if id >= 1910 && id < 1913 { return [said("Width", "How wide the canvas is. Tap it and type a number."), said("Height", "How high the canvas is. Tap it and type a number."), said("Dots per inch", "How many pixels fill an inch on paper. 300 is good for printing; on a screen it makes no difference.")][id - 1910].clone() }
+    if id >= 1914 && id < 1918 { return said("", "Counts the width and height in this.") }
+    if id >= 1920 && id < 1929 { return said("What stays in place", "This part of your drawing stays where it is. The canvas grows or shrinks on the other sides.") }
+    if id >= 1930 && id < 1940 { return said("", "Fills in this size. Nothing changes until you tap Change.") }
+    if id >= 4895 && id < 4898 { return said("", "Which side the lines of your text keep to.") }
+    if id >= 4912 && id < 4915 { return said("", "How closely painted strokes follow what you see. Finer makes a larger file.") }
+    if id >= 4915 && id < 4917 || id >= 4918 && id < 4920 && label != "Exact look" { return said("", "The size of the page. Your drawing is made to fit on it.") }
+    if id == 4917 || id == 4918 { return if label == "Exact look" { said("", "Looks just as here, but rough paint comes as small shapes, not as lines.") } else { if label == "Editable strokes" { said("", "Every stroke is a line you can still reshape in Illustrator.") } else { said("", "The size of the page. Your drawing is made to fit on it.") } } }
+    if id >= 4921 && id < 4924 { return said("", "Which part of the drawing goes into the file: the canvas, all that is drawn, or what you selected.") }
+    if id >= 4925 && id < 4930 { return said("", "How many pixels the longer side gets.") }
+    if id >= 4930 && id < 4935 { return said("", "How many pixels fill an inch on paper. 300 is good for printing.") }
+    if id == 4942 { return said("", "Strokes share their brushes. The file is small, and each brush is easy to change.") }
+    if id == 4943 { return said("", "Many strokes get a brush of their own, so grain and rough edges come out as drawn. It takes longer.") }
+    if id >= 6000 && id < 8 * 875 { return if id % 2 == 0 { said("Drawing", "Tap it to open it.") } else { if label == "Put back" { said("", "Brings this drawing back to your other drawings.") } else { said("Rename, copy or delete", "Opens what you can do with this drawing.") } } }
+    if id >= 600010 && id < 600020 { return said("", "Gives all tools the keys you know from there. Keys you chose yourself stay.") }
+    if id >= 600020 && id < 600030 { return said("", "Folds this part of the list away, or opens it again.") }
+    match id {
+        302 => said("Swap the two colours", "Your second colour becomes the first, and the other way round.")
+        303 => said("", "Closes the colours.")
+        304 => said("Another colour field", "Changes the shape of the field you pick a colour from: a wheel or a square.")
+        350 => said("", "Gives this palette another name.")
+        351 => said("", "Throws the whole palette away. It asks once more first. Your drawing keeps its colours.")
+        352 => said("", "Ends changing the palette.")
+        353 => said("Palette before", "Shows the palette before this one.")
+        354 => said("Next palette", "Shows the next palette.")
+        355 => said("", "Starts an empty palette, or brings one in from a file.")
+        356 => said("", "Lets you take colours out of this palette, or rename or delete it.")
+        357 => said("Name of the palette", "Tap here and type a name.")
+        358 => said("", "Keeps this name.")
+        923 => said("", "Finds this colour only on the layer you are on.")
+        924 => said("", "Finds this colour on every layer you can see and change.")
+        988 => said("", "How wide an opening between lines may be before the colour runs out of it.")
+        989 => said("", "On: a tap takes a fill away. Off: a tap fills.")
+        735 => said("", "Lean the pen to shade with the side of the tip, as with a pencil.")
+        1066 => said("", "On: the paper grain gets larger with the brush. Off: it stays the same size.")
+        1067 => said("", "On: each stroke gets a grain of its own. Off: all strokes lie on the same paper.")
+        1735 => said("Second colour", "The other colour this brush paints with. Tap it to change it.")
+        1825 => said("Close", "Closes this without a new drawing.")
+        1801 => said("Back", "Goes back to where you came from.")
+        1802 => said("", "Starts an empty drawing. You choose its size first.")
+        1803 => said("", "Opens a Drawslop file from somewhere else.")
+        1804 => said("", "Shows the drawings you threw away. You can put them back.")
+        1900 => said("Back", "Goes back to the Canvas panel. Nothing is changed.")
+        1901 => said("", "Gives the canvas this size. Paint outside it is not lost: it is there again when you make the canvas larger.")
+        1918 => said("", "Makes the canvas higher than it is wide.")
+        1919 => said("", "Makes the canvas wider than it is high.")
+        3399 => said("Add a colour", "Puts the colour in hand in this palette.")
+        3719 => said("", "Puts the layers you picked together in a folder. Are they in one already, they come out of it.")
+        4892 => said("Font", "Opens the list of fonts on your device.")
+        4893 => said("Style of the font", "Thin, bold, slanted and so on, if the font has them.")
+        4894 => said("", "How large the letters are.")
+        4898 => said("", "How much room there is from one line of text to the next.")
+        4899 => said("", "How much room there is between the letters.")
+        4910 => said("", "How large the picture gets. At 100% it has as many pixels as your canvas.")
+        4911 => said("See-through background", "Leaves out the colour of the canvas.")
+        4920 => said("More or less", "Shows the other choices for this file, or puts them away.")
+        4924 => said("Only this layer", "Leaves out all layers except the one you are on.")
+        4935 => said("", "Lower makes a smaller file, but the picture gets less clear.")
+        4936 => said("Colour of the canvas", "Puts the colour of the canvas behind your drawing. Off leaves it out.")
+        4937 => said("Paper on top", "Takes the sheet of paper along that lies over your drawing.")
+        4938 => said("Hidden layers", "Takes hidden layers along, but switched off.")
+        4939 => said("For other apps", "Lets other programs show this file as it looks here too. The file gets larger.")
+        4940 => said("", "Makes the file and hands it to another app.")
+        4941 => said("", "Makes the file and asks where to keep it.")
+        7301 => said("Name", "Type the new name here.")
+        7302 => said("", "Closes this. The old name stays.")
+        7303 => said("", "Keeps the new name.")
+        600000 => said("", "Type what you look for, or press a key to see what it does.")
+        600001 => said("Clear", "Empties the search field.")
+        600002 => said("", "Takes over the keys of another program, such as Photoshop.")
+        600003 => said("", "Brings your own keys back as they were.")
+        600004 => said("", "Hold the key of a tool, use the tool, and let go: you have your old tool back.")
+        600030 => said("", "Changes the first key for this.")
+        600031 => said("", "Changes the second key for this. Both work.")
+        600032 => said("", "Gives this the key it came with.")
+        _ => said("", "")
+    }
+}
+/// Why a greyed-out button does nothing now, for who taps it. Empty: that is plain.
+pub fn off_words(id: u64) -> str {
+    match id {
+        45 | 407 => "There is no layer below this one".clone()
+        403 => "It is at the top already".clone()
+        404 => "It is at the bottom already".clone()
+        408 => "One layer has to stay".clone()
+        901 | 902 | 903 | 904 => "Select two or more shapes first".clone()
+        971 => "Tap a place on a stroke first".clone()
+        972 => "Tap a width point first".clone()
+        3701 | 3702 | 3703 | 3704 => "This layer is empty".clone()
+        3840 | 3841 | 3842 | 3843 | 3844 | 3845 => "Select two or more things, or turn on To the page".clone()
+        3846 | 3847 => "Select three or more things for this".clone()
+        _ => "".clone()
+    }
+}
+/// A greyed-out button was tapped.
+pub fn App.tell_off(mut a: App, id: u64) {
+    let s = off_words(id)
+    if !s.is_empty() { a.say(s) }
+}

@@ -680,6 +680,7 @@ pub fn shape_path(kind: u64, u: P, v: P, sides: f32, even: bool) -> Path {
 pub fn App.finish_pen(mut a: App, close: bool) needs { Host } {
     let old = a.pen_on
     a.pen_on = .None
+    a.pen_gone = PenGone {}
     let q = std.mem.replace(mut a.pen, Path {})
     a.pen_live = false
     if q.a.len() < 2 { return }
@@ -716,6 +717,7 @@ pub fn App.save_leaving(mut a: App) needs { Host, std.sys.Fs } {
     if !a.pen_live { return a.autosave() }
     let (pen, on, steps, marks) = (a.pen.clone(), a.pen_on, a.undo.len(), a.marks)
     let (sel, redo) = (a.sel.clone(), a.redo.clone())
+    let gone = a.pen_gone.clone()
     a.finish_pen(false)
     a.changed = true
     a.autosave()
@@ -727,6 +729,7 @@ pub fn App.save_leaving(mut a: App) needs { Host, std.sys.Fs } {
     a.ahead_again(move redo)
     a.sel = move sel
     a.pen = move pen
+    a.pen_gone = move gone
     a.pen_on = on
     a.pen_live = true
 }
@@ -746,6 +749,7 @@ fn App.arrow_key(mut a: App, k: u32, held: bool) needs { Host, std.tasks.Tasks }
 /// Takes back the last point of the path being drawn.
 pub fn App.pen_back(mut a: App) {
     let n = a.pen.a.len()
+    if n > 0 { a.pen_keep() }
     if n > 0 { a.pen.a.truncate(n - 1) }
     if n < 2 {
         a.pen = Path {}
@@ -824,6 +828,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
     // Another tool may select something else: the picked nodes were of what is selected now.
     if a.tool != .Node { a.nodes.clear() }
     if (e.flags & 6) != 0 && !real || a.space {
+        if a.still { return a.locked_told() }
         a.drag = .Pan
         a.last = sp
         return
@@ -855,6 +860,8 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
             a.rule_from(p)
             a.ink.begin(raw_of(a, e), a.brush, real)
             a.drag = .Ink
+            // Its own area, or it would be held in that of the last stroke.
+            a.ask_area(p)
         }
         .Eraser => {
             if a.sel.len() > 0 { a.only.clear() }
@@ -981,6 +988,7 @@ pub fn App.press_canvas(mut a: App, e: Ev, real: bool) needs { Host, std.tasks.T
             if !a.can_draw() { return }
             let q = snapped(mut a, p)
             let n = a.pen.a.len()
+            a.pen_gone = PenGone {}
             if n > 1 && a.pen.a[0].p.dist(p) < grab { return a.finish_pen(true) }
             if n > 0 && a.pen.a[n - 1].p.dist(p) < grab * 0.6 {
                 // A tap on the last point takes its handle away, so the line can leave as a corner.
@@ -1359,7 +1367,7 @@ priv fn gesture(mut a: App) {
     if !a.gest_moved && c0.dist(c1) < 9.0 * a.dpi && std.f32.abs(d1.len() - d0.len()) < 14.0 * a.dpi && std.f32.abs(d0.cross(d1)) / fmax(d0.len(), 1.0) < 20.0 * a.dpi { return }
     if a.still {
         // Said to a hand that means it, not to a palm next to the pen.
-        if !a.gest_moved && a.now - a.pen_t > 4000.0 { a.say("The canvas is locked. Tap the lock on the right to move it") }
+        if !a.gest_moved && a.now - a.pen_t > 4000.0 { a.locked_told() }
         a.gest_moved = true
         return
     }
@@ -1525,6 +1533,8 @@ pub const BY_NUMBER: u32 = 99
 /// Handles one event. Returns true when the interface must run before the next one.
 pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     // A script that tries the app presses a button by its number, wherever that is now: "99 0 0 0 0 0 0 617". No hand or key makes this.
+    let e = e
+    if a.robot.on || e.kind == BY_NUMBER { if a.robot_event(e) is .Some(q) { e = q } else { return true } }
     if e.kind == BY_NUMBER {
         a.tell.poke = e.key.to_u64()
         a.frames = 3
@@ -1741,6 +1751,10 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
             }
             // Not under a line that is being drawn: a hand that brushed a touchpad on Windows bent it.
             if a.drag == .Ink || a.drag == .Erase { return false }
+            if a.still {
+                a.locked_told()
+                return false
+            }
             if a.ctrl || !a.shift { a.zoom_at(p, std.f32.pow(1.18, e.p)) } else {
                 // Steps of the wheel are 5 degrees; with stops they are 15, and land on them.
                 if a.turn_snap == 0 { a.turn_view(p, e.p * 0.0872665) } else {
@@ -1830,7 +1844,7 @@ pub fn App.trackpad(mut a: App, e: Ev) -> bool {
     // Not under a line that is being drawn.
     if a.drag != .None { return false }
     if a.still {
-        if (e.flags & 64) != 0 { a.say("The canvas is locked. Tap the lock on the right to move it") }
+        if (e.flags & 64) != 0 { a.locked_told() }
         return false
     }
     if (e.flags & 64) != 0 { a.rot_free = a.rot }

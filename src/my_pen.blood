@@ -21,6 +21,8 @@ pub struct MyPen {
     p: f32 = -1.0, tilt: P = P {}, turn: f32 = 0.0, turns: bool = false, key: u64 = 0
     setting: u64 = 0, from: f32 = 0.0, force: Vec<f32> = []
     flow: Steadied = Steadied {}, gap: Gap = Gap {}, tape: Tape = Tape {}
+    // How far it leaned when it came down
+    laid: f32 = 0.0
 }
 const PENS_MOST: u64 = 8
 const LEAN_FLAT: f32 = 75.0

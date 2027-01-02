@@ -3,7 +3,7 @@
 // Only for layers that are too much for one frame: the others are painted whole, as ever.
 #pragma once
 /// What is on the picture of a layer, told apart by everything that says how it looks and where it lies.
-struct Item{uint64_t id;float b[4];bool all=false;/* a smudge: it takes paint along, so it changes as a whole */bool mix=false;int pool=-1;uint32_t gen=0;uint64_t dry=0;float at[3]={};/* wet paint: its pool, how often that had changed, what it is besides, and where its cells lie */};static std::vector<Item>items[MAXL];
+struct Item{uint64_t id;float b[4];bool all=false;/* a smudge: it takes paint along, so it changes as a whole */bool mix=false;int pool=-1;uint32_t gen=0;uint64_t dry=0;float at[3]={};/* wet paint: its pool, how often that had changed, what it is besides, and where its cells lie. dry of a smudge: what it is itself, whatever lies under it */};static std::vector<Item>items[MAXL];
 static void itemsGone(){for(auto&v:items)v.clear();}
 /// While something is rubbed out the app says where: all that changed lies in that box of the drawing. A line that is cut is another line then, and its whole box was painted
 /// again for every picture, with all that lies in it: in a full layer that was the page, and the eraser lagged. now: said for this frame; any, b: since the layer was last up to
@@ -18,7 +18,9 @@ static bool roughAt(int t){if(t>=0)return spots[t].rough||spots[t].wet;for(auto&
 /// Whether the water of layer t has come to rest, and what it changed is to be painted as a whole. Until then the app is kept awake for it.
 static bool stillNow(int t){Spot&s=spots[t];if(!s.wet)return false;if(nowms()-s.wetAt>250)return true;pending=true;return false;}
 static void spotDone(int t){spots[t].any=spots[t].bad=false;}static void spotGone(int t){spots[t]=Spot{};}
+static uint64_t rubOf(const DsDraw*d,size_t q){return hash(&d[q],sizeof d[q],idAt(d,q));}
 static Item itemOf(const DsDraw*d,size_t q){const DsDraw&x=d[q];Item o={hash(&x,sizeof x,x.kind==7?keyOf(d,q):idAt(d,q)),{x.x0,x.y0,x.x1,x.y1},x.kind==7||x.kind==9||x.kind==GROUND,x.kind==7};
+ if(o.mix)o.dry=rubOf(d,q);
  if(x.kind==2||x.kind==6){const DsShape&s=shp[x.row&RM];if(s.mat>15.5f&&s.mat<16.5f){uint32_t k[sizeof(DsShape)*6/4];memcpy(k,&s,sizeof k);k[offsetof(DsShape,seed)/4]=0;/* only says that the water moved */const uint32_t w[4]={x.kind,x.ver,x.count,x.ver?0:x.start};o.pool=(int)(s.follow+.5f);o.gen=poolGen(s);o.dry=hash(k,sizeof k,hash(w,16,hash(&x.x0,16,x.more|(uint64_t)(x.row&~RM)<<8)));o.at[0]=s.c0[0];o.at[1]=s.c0[1];o.at[2]=s.c0[2];}}
  return o;}
 /// Where a pool changed between two times, in the drawing. Water runs on for a while after a stroke: with something painted over it all of the layer was painted again each time.
@@ -71,8 +73,9 @@ static bool tailIn(const DsFrame*f,const DsDraw*d,UINT a,UINT c,UINT b,int t){au
 /// a slow chip never done before the water stood still; a coarse picture of what had just got another colour stayed that long. late: such a layer has water in it from before its last step.
 static std::vector<Item>jobWas;static bool late[MAXL];
 static void jobNotes(const DsDraw*d,UINT a,UINT c){jobWas.clear();bool wet=false;for(UINT q=a;q<c&&!wet;q++)wet=isWet(d[q]);if(wet)for(UINT q=a;q<c;q++)jobWas.push_back(itemOf(d,q));}
-/// Whether nothing but water moved since it was begun: then it goes on, and where that water is will be painted again afterwards.
-static bool jobGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t){if(job.t!=t||jobWas.empty()||jobWas.size()!=c-a||memcmp(job.m,f->m,24)||(ls[t].ok&&!memcmp(ls[t].m,f->m,24)))return false;for(UINT q=a;q<c;q++){const Item i=itemOf(d,q);const Item&w=jobWas[q-a];if(i.id!=w.id&&(i.pool<0||w.pool<0||i.dry!=w.dry))return false;}return true;}
+/// Whether nothing but water moved since it was begun: then it goes on, and where that water is will be painted again afterwards. A smudge over that water has other paint under it then, and
+/// is the same smudge: counted as another one the layer was begun anew for as long as the water ran.
+static bool jobGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t){if(job.t!=t||jobWas.empty()||jobWas.size()!=c-a||memcmp(job.m,f->m,24)||(ls[t].ok&&!memcmp(ls[t].m,f->m,24)))return false;for(UINT q=a;q<c;q++){const Item i=itemOf(d,q);const Item&w=jobWas[q-a];if(i.id!=w.id&&(!((i.pool>=0&&w.pool>=0)||(i.mix&&w.mix))||i.dry!=w.dry))return false;}return true;}
 /// Every frame, before anything else is done to layer `t`. True: its picture has to be looked at again, as when the app says that it changed.
 static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dirty,bool all,float&left,bool&changed){Mini&w=mini;if(w.t!=t)return false;LState&z=ls[t];
  if(w.owed&&(all||dirty||!z.ok||w.on!=lyT[t]||c-a!=w.n||memcmp(w.m,f->m,24))){w.t=-1;return dirty;} // the strip is begun anew, where it lies then

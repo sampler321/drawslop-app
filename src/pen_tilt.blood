@@ -284,9 +284,12 @@ pub fn App.bridged(mut a: App, e: Ev) -> (Option<Ev>, bool) needs { Host, std.sy
 }
 /// A pen that was laid down further and further until it was gone: that is where this one loses touch. Lifted off the glass it was not getting flatter.
 fn App.hear_lost(mut a: App, e: Ev) -> bool {
+    if e.kind == 1 && e.dev == 1 { a.mypen.laid = lean_deg(pt(e.tx, e.ty)).len() }
     if e.kind != 3 || e.dev != 1 { return false }
     let l = a.mypen.flow.at.len()
-    if l < GAP_LEAN || l - a.mypen.flow.slow <= 2.0 { return false }
+    // On the picture of the lean it is laid down to find this out: there a pen that gives up early is believed too, when it came from much straighter up.
+    let early = a.pop == .MyPen && a.mypen.page == 1 && l > 32.0 && l - a.mypen.laid > 12.0
+    if l < GAP_LEAN && !early || l - a.mypen.flow.slow <= 2.0 { return false }
     a.lost_at(a.mypen.flow.at)
     true
 }
@@ -312,7 +315,7 @@ pub fn flat_for(lost: [f32]) -> Option<f32> {
     let v: Vec<f32> = []
     for q in lost { v.push(q) }
     v.sort_by { x, y => if x < y { Ordering.Less } else { if x > y { Ordering.Greater } else { Ordering.Equal } } }
-    .Some(clampf(std.f32.round(v[(v.len() - 1) / 2] - 8.0), 38.0, LEAN_FLAT))
+    .Some(clampf(std.f32.round(v[(v.len() - 1) / 2] - 8.0), 30.0, LEAN_FLAT))
 }
 /// Under the picture of the lean: fit flat to where touch is lost, and the recording.
 pub fn App.tilt_rows(mut a: App, x: f32, y: f32, w: f32) {

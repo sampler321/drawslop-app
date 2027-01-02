@@ -172,7 +172,7 @@ static void names() {
   fake("0 " + at + "/foo\n"); IS(dialog(1, "") == at + "/foo"); // opening asks nothing
   fake("0 " + at + "\n"); IS(dialog(14, "") == at && count(heard(), "--directory") == 1 && count(heard(), "--file-filter") == 0); fake("1\n"); IS(dialog(14, "").empty()); // a folder
   fake("0 " + at + "/a\n"); IS(dialog(9, "x") == at + "/a.jpg"); fake("0 " + at + "/a.jpeg\n"); IS(dialog(9, "x") == at + "/a.jpeg");
-  for (const char *x : {"*.png", "*.jpg", "*.bmp", "*.gif", "*.webp", "*.tif", "*.tiff", "*.heic", "*.avif"}) { fake("1\n"); dialog(5, ""); IS(count(heard(), x) > 0); } // all that can be read is offered
+  for (const char *x : {"*.png", "*.jpg", "*.bmp", "*.gif", "*.webp", "*.tif", "*.tiff", "*.heic", "*.avif"}) { fake("1\n"); dialog(5, ""); IS(count(heard(), linuxAnyCase((std::string("|") + x).c_str()).substr(1)) > 0); } // all that can be read is offered
 }
 
 /// Mac and iPad make their shaders out of the shared ones when they start. A new one they do not know stays as it is, and then nothing is drawn at all.
@@ -241,5 +241,8 @@ int main(int n, char **v) {
   metal(); pictures(); colours(); names(); one(); copies(); reaches();
   printf(bad ? "%d failed, see %s\n" : "all good\n", bad, d);
   if (!bad) { const std::string rm = std::string("rm -r ") + d; if (system(rm.c_str())) return 2; }
+  // Photos of a camera have names in capitals, and zenity takes those for other letters. The name of the filter stays as it is read.
+  IS(linuxAnyCase("Images | *.png *.jpg") == "Images | *.[pP][nN][gG] *.[jJ][pP][gG]");
+  IS(linuxAnyCase("All files | *") == "All files | *");
   return bad != 0;
 }

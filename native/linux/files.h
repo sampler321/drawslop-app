@@ -198,9 +198,23 @@ static bool linuxReplace(const std::string &path, bool kde) {
   return linuxRunCapture({"zenity", "--question", "--no-markup", "--default-cancel", "--title=Drawslop", "--ok-label=Replace", "--cancel-label=Back", "--text=" + text}, no) == 0;
 }
 
+/// A filter for zenity that also finds IMG_0001.JPG: it takes capitals for other letters, and the files of most cameras have them. Written as *.[jJ][pP][gG], which people do not see.
+static std::string linuxAnyCase(const char *f) {
+  std::string o;
+  const char *bar = strchr(f, '|');
+  for (const char *c = f; *c; c++) {
+    if (bar && c > bar && isalpha((unsigned char)*c)) { o += '['; o += (char)tolower((unsigned char)*c); o += (char)toupper((unsigned char)*c); o += ']'; }
+    else o += *c;
+  }
+  return o;
+}
+/// What ds_dialog answers when this computer has nothing to pick a file with: the app says so, see App.ask_as.
+static const int64_t NO_FILE_WINDOW = -2;
+
 API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
   if (script) { // a test says beforehand what is picked
     const char *env = getenv("DS_DIALOG");
+    if (env && !strcmp(env, "none")) return NO_FILE_WINDOW;
     return env && *env ? out(std::string(env), o, n) : 0;
   }
 
@@ -208,7 +222,7 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
     std::string dir;
     int rc = linuxRunCapture({"zenity", "--file-selection", "--directory", "--title=Choose a folder"}, dir);
     if (rc == 127) rc = linuxRunCapture({"kdialog", "--getexistingdirectory", ".", "--title", "Choose a folder"}, dir);
-    if (rc == 127) logf("no file window: install zenity or kdialog");
+    if (rc == 127) { logf("no file window: install zenity or kdialog"); return NO_FILE_WINDOW; }
     return rc == 0 && !dir.empty() ? out(dir, o, n) : 0;
   }
 
@@ -268,7 +282,7 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
       zargs.push_back("--confirm-overwrite");
       zargs.push_back(std::string("--filename=") + proposed);
     }
-    zargs.push_back(std::string("--file-filter=") + zFilters[k]);
+    zargs.push_back("--file-filter=" + linuxAnyCase(zFilters[k]));
     zargs.push_back("--file-filter=All files | *");
 
     std::string picked;
@@ -279,7 +293,7 @@ API int64_t ds_dialog(uint32_t k, uint8_t *o, size_t n) {
       std::string kStart = ".";
       if (save) kStart = (!proposed.empty() && proposed[0] == '-') ? ("./" + proposed) : proposed;
       rc = linuxRunCapture({"kdialog", save ? "--getsavefilename" : "--getopenfilename", kStart, kFilters[k], "--title", titles[k]}, picked);
-      if (rc == 127) logf("no file window: install zenity or kdialog");
+      if (rc == 127) { logf("no file window: install zenity or kdialog"); return NO_FILE_WINDOW; }
     }
     if (rc != 0 || picked.empty()) return 0;
     if (!save) return out(picked, o, n);

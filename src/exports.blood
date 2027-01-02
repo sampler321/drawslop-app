@@ -141,13 +141,13 @@ pub fn App.export_run(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             let mb = (t.len() + 99999) / 100000
             let ok = (try std.sys.Fs.write_atomic(p, t)).is_ok()
             a.job = SvgJob { path: move p, share: share, set: s }
-            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "${mb / 10}.${mb % 10} MB, with its brushes${a.strokes_lost(true)}" } else { "The file could not be written" })
+            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "${mb / 10}.${mb % 10} MB, with its brushes" } else { "The file could not be written" })
         }
         if s.kind == OUT_SVG && s.how == 3 {
             let t = a.svg_flat(s)
             let ok = (try std.sys.Fs.write_atomic(p, t)).is_ok()
             a.job = SvgJob { path: move p, share: share, set: s }
-            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "Flat: without texture${a.blends_lost()}${a.strokes_lost(false)}" } else { "The file could not be written" })
+            return a.svg_told(if ok { "Exported" } else { "Export failed" }, if ok { "Flat: without texture${a.turns_told(s)}${a.blends_lost()}${a.strokes_lost(false)}" } else { "The file could not be written" })
         }
         if s.kind == OUT_AI && s.strokes {
             a.pens = a.pens_begin(s)
@@ -317,7 +317,7 @@ fn App.export_write(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     }
     a.part_told("saving")
     let mb = (o.len() + 99999) / 100000
-    if (try std.sys.Fs.write_atomic(a.job.path, std.bytes.Bytes.into_vec(move o))).is_ok() { a.svg_told("Exported", "${mb / 10}.${mb % 10} MB${if told.is_empty() { "" } else { ", $told" }}${a.blends_told(a.job.set)}${a.tinges_lost()}") } else { a.svg_told("Export failed", "The file could not be written") }
+    if (try std.sys.Fs.write_atomic(a.job.path, std.bytes.Bytes.into_vec(move o))).is_ok() { a.svg_told("Exported", "${mb / 10}.${mb % 10} MB${if told.is_empty() { "" } else { ", $told" }}${a.blends_told(a.job.set)}${if a.job.set.kind == OUT_AI && a.job.set.strokes { "${a.turns_told(a.job.set)}${a.strokes_lost(true)}" } else { "" }}${a.tinges_lost()}") } else { a.svg_told("Export failed", "The file could not be written") }
 }
 /// What was hidden and so did not come along.
 fn without(layers: u64, groups: u64) -> str {
@@ -584,7 +584,8 @@ fn App.clip_base(a: App, l: u64) -> Option<u64> {
     let k = l
     while k > 0 {
         k -= 1
-        if !a.doc.layers[k].clip { return if a.doc.layers[k].visible && !a.doc.layers[k].ghost { .Some(k) } else { .None } }
+        // Also when its own paint is hidden: its shape goes on clipping.
+        if !a.doc.layers[k].clip { return .Some(k) }
     }
     .None
 }
@@ -618,8 +619,11 @@ pub fn App.svg_flat(a: App, set: ExportSet) -> str needs { std.tasks.Tasks } {
         put_hex(mut o, Col { r: c.r * 255.0, g: c.g * 255.0, b: c.b * 255.0 })
         o.push_str("\"/>\n</g>\n")
     }
+    let under = a.doc.layers.len()
     for l in 0..a.doc.layers.len() {
-        if a.doc.layers[l].ghost || !(if set.one { l == a.cur } else { a.doc.layers[l].visible }) { continue }
+        // What is clipped to a hidden layer is not seen either.
+        if !a.doc.layers[l].clip { under = l }
+        if !(if set.one { l == a.cur && !a.doc.layers[l].ghost } else { a.leaves(l, under) }) { continue }
         let base: Option<u64> = if set.one { .None } else { a.clip_base(l) }
         if !set.one { a.svg_folder(mut o, mut folder, l) }
         if base is .Some(b) {
@@ -699,7 +703,7 @@ fn App.chips(mut a: App, id: u64, x: f32, y: f32, w: f32, names: [str], on: u64)
 fn App.tall_switch(mut a: App, id: u64, x: f32, y: f32, w: f32, s: str, on: bool) -> bool {
     let t = a.theme()
     let d = a.dpi
-    a.text(0, x, y + 22.0 * d, s, t.ink)
+    a.text(0, x, y + 22.0 * d, a.fitted(0, s, w - 54.0 * d), t.ink)
     let bx = x + w - 42.0 * d
     a.box(bx, y + 10.5 * d, 42.0 * d, 23.0 * d, 12.0 * d, if on { t.on } else { t.field.mix(t.ink, 0.1) })
     a.dot(pt(bx + (if on { 30.0 } else { 12.0 }) * d, y + 22.0 * d), 9.0 * d, rgb(0xffffff))

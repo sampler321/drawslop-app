@@ -45,14 +45,16 @@ static bool linuxFontMatch(int weight, std::string &outPath, int &outIndex, uint
   return ok;
 }
 
-static void fonts() {
-  SAFE(atlasV);
+/// All plain letters have to fit in the upper half of their picture. At 400 %, or with a font with tall lines, they do not: then they are made a little smaller, where the last ones were missing.
+static float letterFit = 1;
+static bool fontsAt() {
   std::vector<uint8_t> atlas((size_t)AT * ATH, 0);
   memset(glyphs, 0, sizeof(glyphs));
 
   const float *px = LETTER_PX;
   const int *wt = LETTER_WT;
-  const float scale = dpi > 0.f ? dpi : 1.f;
+  const float scale = (dpi > 0.f ? dpi : 1.f) * letterFit;
+  bool all = true;
 
   FT_Library ft = nullptr;
   const bool hasFt = (FT_Init_FreeType(&ft) == 0 && ft != nullptr);
@@ -140,6 +142,7 @@ static void fonts() {
             adv,
         };
       } else {
+        all = false;
         DsGlyph &g = glyphs[f * 95 + c];
         g = {0.f, 0.f, 0.f, 0.f, (float)pw, (float)ph, -2.f, 0.f, adv};
       }
@@ -152,7 +155,9 @@ static void fonts() {
   }
 
   if (ft) FT_Done_FreeType(ft);
+  if (!all && letterFit > .4f) return false;
 
+  SAFE(atlasV);
   if (D) {
     D3D11_TEXTURE2D_DESC d = {AT, ATH, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     D3D11_SUBRESOURCE_DATA sd = {atlas.data(), AT};
@@ -163,6 +168,12 @@ static void fonts() {
     }
   }
   lettersAgain();
+  return true;
+}
+static void fonts() {
+  letterFit = 1;
+  while (!fontsAt()) letterFit *= .94f;
+  if (letterFit < 1) logf("letters at %.0f %%, to fit", letterFit * 100);
 }
 
 /// A letter beyond the plain ones, from whatever font of the system has it. The fonts stay open: names in one script take them all from one or two.
@@ -170,7 +181,7 @@ static bool letterOf(uint32_t c, int f, std::vector<uint8_t> &px, int &w, int &h
   static FT_Library ft;
   static std::vector<std::pair<std::string, FT_Face>> open;
   if (!ft && FT_Init_FreeType(&ft) != 0) { ft = nullptr; return false; }
-  const float z = LETTER_PX[f] * (dpi > 0.f ? dpi : 1.f);
+  const float z = LETTER_PX[f] * (dpi > 0.f ? dpi : 1.f) * letterFit;
   FT_Face main = nullptr, face = nullptr;
   for (int k = 0; k < 2 && !face; k++) {
     std::string path;

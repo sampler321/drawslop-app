@@ -9,6 +9,8 @@ pub struct TextBox {
     font: Font = Font {}, font_of: str = "", fresh: Option<FontRow> = .None, field: bool = false, look: Option<Shape> = .None, dirs: Vec<str> = [], steps: u64 = 0, sized: bool = false, marks: u64 = 0
 }
 const TEXT_SCROLL: u64 = 7
+/// Where a list that was just opened stands, until its rows are known.
+const LIST_OPENS: f32 = -1.0e9
 pub const I_TEXT: str = "M5 7V4.5H19V7M12 4.5V19.5M9 19.5H15"
 
 pub fn App.ask_fonts(mut a: App) {
@@ -416,8 +418,8 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.text_field(ix, y + 64.0 * d, iw, 104.0 * d)
     let q = y + 180.0 * d
     let r = a.font_row()
-    if a.pick_btn(4892, ix, q, iw * 0.62 - 4.0 * d, r.family, a.text_.list == 1) { a.text_.list = if a.text_.list == 1 { 0 } else { 1 }; a.scroll[TEXT_SCROLL] = 0.0 }
-    if a.pick_btn(4893, ix + iw * 0.62 + 4.0 * d, q, iw * 0.38 - 4.0 * d, r.style, a.text_.list == 2) { a.text_.list = if a.text_.list == 2 { 0 } else { 2 }; a.scroll[TEXT_SCROLL] = 0.0 }
+    if a.pick_btn(4892, ix, q, iw * 0.62 - 4.0 * d, r.family, a.text_.list == 1) { a.text_.list = if a.text_.list == 1 { 0 } else { 1 }; a.scroll[TEXT_SCROLL] = LIST_OPENS }
+    if a.pick_btn(4893, ix + iw * 0.62 + 4.0 * d, q, iw * 0.38 - 4.0 * d, r.style, a.text_.list == 2) { a.text_.list = if a.text_.list == 2 { 0 } else { 2 }; a.scroll[TEXT_SCROLL] = LIST_OPENS }
     q += 54.0 * d
     if a.text_.list > 0 { return a.font_list(ix, q, iw, y + 556.0 * d - 12.0 * d - q, r) }
     let s = a.text_.q.clone()
@@ -532,6 +534,16 @@ fn App.font_list(mut a: App, x: f32, y: f32, w: f32, h: f32, now: FontRow) needs
     }
     let foot = if a.text_.list == 1 { 52.0 * d } else { 0.0 }
     a.clip_to(x, y, w, h - foot)
+    // It opens at the one in use: a tablet with Android has a hundred fonts for other scripts ahead of Roboto.
+    if a.scroll[TEXT_SCROLL] < 0.0 {
+        let on = 0u64
+        for k in 0..at.len() {
+            let r: view FontRow = a.text_.rows[at[k]]
+            if if a.text_.list == 2 { r.style == now.style } else { r.family == now.family } { on = k }
+        }
+        let room = a.clip.h
+        a.scroll[TEXT_SCROLL] = clampf(std.f32.round((on.to_f32() + 0.5) * rh - room * 0.5), 0.0, fmax(at.len().to_f32() * rh - room, 0.0))
+    }
     let off = std.f32.round(a.scroller(TEXT_SCROLL, at.len().to_f32() * rh))
     let pick: Option<u64> = .None
     let asks: Vec<FaceAsk> = []

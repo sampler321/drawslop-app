@@ -7,7 +7,7 @@
 #pragma once
 static bool lines(const DsDraw&x){return x.kind<4||x.kind==6;}
 /// Where the group ends that begins at q; the same that plain() takes together.
-static size_t groupEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;const uint32_t how=d[q].more&3;const bool zap=clears(d[q]);while(e<k&&lines(d[e])&&(d[e].more&3)==how&&clears(d[e])==zap)e++;return e;}
+static size_t groupEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;const uint32_t how=d[q].more&3;const bool zap=clears(d,q,k);while(e<k&&lines(d[e])&&(d[e].more&3)==how&&clears(d,e,k)==zap)e++;return e;}
 /// Where the strokes end that share a mask with q.
 static size_t maskEnd(const DsDraw*d,size_t q,size_t k){size_t e=q;while(e<k&&d[e].kind!=8&&(d[e].more&2))e++;return e;}
 static float costAll(const DsDraw*d,size_t q,size_t e,const float*m,const Set&s){float c=0;for(;q<e;q++)c+=costOf(d[q],m,s);return c;}

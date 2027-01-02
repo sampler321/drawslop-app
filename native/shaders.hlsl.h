@@ -225,7 +225,7 @@ float4 psui(U i):SV_Target{int kind=(int)(i.k/1000);float r=i.k-kind*1000.;float
  else if(kind==8){float2 q=abs(i.uv)*i.h; float d=length(i.uv*i.h)-i.h.x; c.a*=saturate(.5-abs(d+r)+r*.5);}
  return float4(c.rgb*c.a,c.a);}
 float4 psthumb(U i):SV_Target{float ck=fmod(floor(i.sv.x/6)+floor(i.sv.y/6),2);float4 s=src.SampleBias(clampS,i.uv,-.5);
- if(any(i.uv<0)||any(i.uv>1))s=0;if(i.k>.5)return s*i.h.x;return float4(lerp(.86,1,ck)*(1-s.a)+s.rgb,1);}
+ if(any(i.uv<0)||any(i.uv>1))s=0;if(i.k>.5)return s*i.h.x;s*=2-s.a;/* a layer of thin lines looked empty this small */return float4(lerp(.86,1,ck)*(1-s.a)+s.rgb,1);}
 )X";
 
 // Textured dabs. A stroke is painted into its own buffer (colour + build-up, and the strongest single dab), then laid on the layer once.

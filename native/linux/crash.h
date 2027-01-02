@@ -71,8 +71,18 @@ static void crashed(int s, siginfo_t *i, void *u) {
   signal(s, SIG_DFL);
   if (!i || i->si_code <= 0) syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), s);
 }
-/// The desktop is closed, or somebody ends the app from outside.
-static void boxAsked(int s) { if (boxMine()) box->on = 0; signal(s, SIG_DFL); raise(s); }
+/// The desktop is closed, or somebody ends the app from outside. It closes as when its window is closed, which saves: the line drawn last was lost when this ended it at once. See ds_pump().
+/// Asked the same a second time, or when it has not come to that in twenty seconds, it ends where it is.
+static volatile sig_atomic_t boxTold;
+static void boxAsked(int s) {
+  signal(s, SIG_DFL);
+  if (!boxMine()) { raise(s); return; } // split off to start something else
+  box->on = 0;
+  if (boxTold) return; // another word for the same: logging off can say it in two ways
+  boxTold = 1;
+  signal(SIGALRM, SIG_DFL);
+  alarm(20);
+}
 /// A check of the app itself that fails ends it with _exit: no signal. So that is written down here; 0 is the end of the app as it should be.
 extern "C" __attribute__((noreturn)) void _exit(int c) {
   if (c && boxMine() && box->on && !box->sig) { box->sig = B_CHECK; boxWhere(); boxWalk(0); }

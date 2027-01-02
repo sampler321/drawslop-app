@@ -9,6 +9,7 @@ pub fn App.ask_as(mut a: App, kind: u32, name: str) -> Option<str> needs { Host,
     let b: Vec<u8> = Vec.filled(1024, 0)
     if name.len() < 200 { for i in 0..name.len() { b[i] = name.byte(i) } }
     let n = Host.dialog(kind, mut b)
+    if n == -2 { a.say("To choose files, install zenity or kdialog first") }
     if n <= 0 { return .None }
     b.truncate(n.to_u64())
     (try std.text.from_utf8(b)).ok()
@@ -128,7 +129,7 @@ pub fn App.place_svg(mut a: App) needs { Host, std.sys.Fs } {
 }
 /// Puts the shapes of an SVG into the drawing, and picks them.
 pub fn App.place_svg_file(mut a: App, p: str) needs { Host, std.sys.Fs } {
-    let .Some(t) = read(p) else { return a.say("Could not read that file") }
+    let .Some(t) = read_svg(p) else { return a.say("Could not read that file") }
     if !a.can_draw() { return }
     let v = import_svg(t)
     // The app's own files may hold more for other programs, but everything in them comes back.
@@ -149,9 +150,19 @@ pub fn App.lay_down(a: App, t: str, mut v: Vec<Shape>) {
     let (from, wide, high) = svg_page(t)
     let same = std.f32.abs(wide - w) < 1.0 && std.f32.abs(high - h) < 1.0
     if t.contains("$SVG_NAMES viewBox=") || (same && from.dist(z) < 0.5) { return }
+    // A page that says how large it is on paper, as Inkscape's do in millimetres, comes in at that size; its own numbers only count parts of it.
+    let real = svg_real(t, a.doc.dpi)
+    let whole = std.f32.abs(wide * real - w) < 1.0 && std.f32.abs(high * real - h) < 1.0
+    if real != 1.0 && !same {
+        for s in mut v {
+            s.map(Mat { a: real, d: real })
+            s.brush.size *= real
+        }
+        from = from.mul(real)
+    }
     let m = Mat.shift(z.x - from.x, z.y - from.y)
     let k: f32 = 1.0
-    if !same {
+    if !same && !whole {
         let lo = pt(1.0e9, 1.0e9)
         let hi = pt(-1.0e9, -1.0e9)
         for s in v {
@@ -163,6 +174,7 @@ pub fn App.lay_down(a: App, t: str, mut v: Vec<Shape>) {
         // How much of the page it takes, the way it is fullest.
         let part = fmax((hi.x - lo.x) / fmax(w, 1.0), (hi.y - lo.y) / fmax(h, 1.0))
         if !(part > 0.0 && part < 1.0e6) { return }
+        // Another app may count in parts of a unit it does not name: what is hardly to be seen is made larger.
         if part > 1.0 { k = 1.0 / part } else { if part < 0.1 { k = fmin(0.5 / part, 10000.0) } }
         let c = lo.mix(hi, 0.5)
         m = Mat { a: k, d: k, e: z.x + w * 0.5 - c.x * k, f: z.y + h * 0.5 - c.y * k }
@@ -194,7 +206,7 @@ pub fn App.load_brush_file(mut a: App, p: str, mode: u64) needs { Host, std.sys.
         a.toast_t += 5000.0
         return
     }
-    let .Some(t) = read(p) else { return a.say("Could not read that file") }
+    let .Some(t) = read_svg(p) else { return a.say("Could not read that file") }
     let base = p.replace("\\", "/")
     let parts = base.split("/")
     let name = parts[parts.len() - 1].replace(".svg", "")
@@ -268,8 +280,19 @@ pub fn App.sync_photo(mut a: App) needs { Host } {
     a.photo_ok = Host.photo(if a.photo_in.is_empty() { "" } else { "${a.data}/Photos/${a.photo_in}" }, mut size) != 0
     if !a.photo_ok && !a.photo_in.is_empty() { a.say("The reference photo is missing") }
 }
-/// Asks for a picture for the Image material. Whether there is one now.
+/// How many shapes show the picture of the Image material, but for those that are chosen: they ask for a new one themselves.
+pub fn App.skinned(a: App) -> u64 {
+    let n: u64 = 0
+    for l in a.doc.layers { for i in l.items {
+        let s: view Shape = a.pool[i].sh
+        if (s.stroke && s.brush.look.mat == 14 || s.fill && s.flook.mat == 14) && !a.sel.contains(i) { n += 1 }
+    } }
+    n
+}
+/// Asks for a picture for the Image material. Whether there is one now. A drawing has one such picture: what shows it already changes along, so that is said first.
 pub fn App.load_texture(mut a: App) -> bool needs { Host, std.sys.Fs } {
+    let n = a.skinned()
+    if n > 0 && !a.sure("skin", "${if n == 1 { "1 shape" } else { "$n shapes" }} in this drawing will change to the new picture too. Tap again to choose one") { return false }
     let .Some(p) = a.ask(5) else { return false }
     if Host.texture(p) != 0 {
         a.say("Texture loaded into the Image material")

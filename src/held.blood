@@ -113,6 +113,14 @@ fn App.ask_held(mut a: App, y: f32) {
     a.book.ask_all = a.many_layers().len() > 0 || !a.wide() && !a.picked_inside()
     if !a.book.ask_all && a.sel.len() == 0 { return a.say("Tap the layers you want first") }
     a.book.ask = .Some(y)
+    // One list beside the layers at a time.
+    if a.pop == .Blend || a.pop == .Grain { a.list_was_layers() }
+    a.book.printing = false
+}
+/// Back to the layers themselves, and what was asked just now stays asked: another panel would put that away.
+fn App.list_was_layers(mut a: App) {
+    a.pop = .Layers
+    a.pop_was = .Layers
 }
 /// The layers the list is about, when it is about whole ones.
 fn App.asked_layers(a: App) -> Vec<u64> { if a.wide() { a.many_layers() } else { [a.cur] } }

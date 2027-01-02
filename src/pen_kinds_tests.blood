@@ -1,0 +1,61 @@
+/// Fit to my pen, with made-up pens of several kinds: on which system, where each loses the glass, how finely it says its lean, and how much it trembles.
+namespace drawslop
+
+struct FakePen { data: str = "", lost: f32 = 62.0, step: f32 = 1.0, shake: f32 = 0.0, way: f32 = 40.0 }
+/// Lays this pen down on the picture three times until the glass loses it, and taps Fit. Where flat begins then, or -1 when it asked to lay it down first.
+fn fitted_pen(q: FakePen) -> f32 needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = tilt_desk(q.data)
+    a.pop = .MyPen
+    a.mypen.page = 1
+    a.build_ui()
+    a.build_ui()
+    let z = a.lids[a.lids.len() - 1].z
+    for turn in 0..3u64 {
+        let n: u64 = 90
+        for i in 0..=n {
+            let k = i.to_f32() / n.to_f32()
+            let deg = 12.0 + (q.lost - 12.0) * k + (rand01(turn * 1000 + i) * 2.0 - 1.0) * q.shake
+            let t = s_pen(fmin(deg, q.lost), q.way + turn.to_f32() * 7.0)
+            if q.step > 1.0 { t = pt(std.f32.round(t.x / q.step) * q.step, std.f32.round(t.y / q.step) * q.step) }
+            a.now += 10.0
+            let _ = a.event(tilt_ev(if i == 0 { 1 } else { if i == n { 3 } else { 2 } }, 9, a.now, pt(z.x + z.w - 60.0, z.y + 250.0 + k * 10.0), 0.4, t))
+            a.build_ui()
+            a.press = false
+            a.rel = false
+        }
+        for _ in 0..40u64 {
+            a.now += 8.0
+            a.pen_round()
+        }
+    }
+    a.mypen.box.pens[0].lean_hi = 89.0
+    let _ = a.event(Ev { kind: BY_NUMBER, key: 634000 })
+    a.build_ui()
+    a.build_ui()
+    if a.mypen.box.pens[0].lean_hi == 89.0 { return -1.0 }
+    // A hand that writes is left alone, and laid down as far as it goes the pen counts as flat.
+    let p = a.mypen.box.pens[0].clone()
+    assert std.f32.abs(p.leaned(pt(20.0, 0.0)).x - 20.0) < (if q.lost < 46.0 { 2.0 } else { 0.0001 })
+    assert p.leaned(pt(q.lost - 1.0, 0.0)).x > 70.0
+    p.lean_hi
+}
+const DROID: str = "/data/user/0/app/files"
+test "Fit to my pen puts flat a little before the glass loses it, whatever the pen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let bad = ""
+        for lost in [42.0f32, 48.0, 55.0, 62.0, 70.0, 80.0] { for data in [DROID, "C:/Users/a/Drawslop", "/home/a/drawslop"] {
+            for kind in 0..4u64 {
+                let q = match kind {
+                    0 => FakePen { data: data.clone(), lost: lost }
+                    1 => FakePen { data: data.clone(), lost: lost, shake: 2.0 }
+                    2 => FakePen { data: data.clone(), lost: lost, step: 5.0 }
+                    _ => FakePen { data: data.clone(), lost: lost, way: 200.0 }
+                }
+                let f = fitted_pen(q)
+                let want = clampf(lost - 8.0, 30.0, 75.0)
+                if std.f32.abs(f - want) > 5.0 { bad = "$bad | $lost ${cut_text(data, 0, 6)} kind $kind: $f" }
+            }
+        } }
+        assert bad == ""
+    }
+}

@@ -70,7 +70,8 @@ pub fn steered_rows(k: Dab) -> Vec<u64> {
     v.push(S_FLOW)
     if k.main.grain > 0 { v.push(S_GRAIN) }
     if p.a.scat > 0.0 { v.push(S_SCATTER) }
-    v.push(S_COUNT)
+    // One mark can't be fewer, whatever steers it.
+    if k.main.count > 1.0 { v.push(S_COUNT) }
     if k.tool == 0 { v.push(S_SECOND) }
     if k.tool == 2 { v.append_copy([S_WET, S_MIX]) }
     v

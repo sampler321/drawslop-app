@@ -52,3 +52,122 @@ test "the button of the canvas stays lit while its guides are open, and closes t
         assert a.pop == .None
     }
 }
+test "only one list at a time lies beside the layers, and Print it opens over each of them" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = narrow(1200.0, 900.0)
+        a.pop = .Grain
+        a.build_ui()
+        let _ = a.event(Ev { kind: BY_NUMBER, key: 3718 })
+        a.build_ui()
+        a.build_ui()
+        assert a.pop == .Layers && a.book.ask.is_some()
+        let _ = a.event(Ev { kind: BY_NUMBER, key: 398 })
+        a.build_ui()
+        a.build_ui()
+        assert a.book.printing && a.book.ask.is_none()
+        let _ = a.event(Ev { kind: BY_NUMBER, key: 409 })
+        a.build_ui()
+        a.build_ui()
+        assert a.pop == .Grain && !a.book.printing
+        let _ = a.event(Ev { kind: BY_NUMBER, key: 398 })
+        a.build_ui()
+        a.build_ui()
+        assert a.pop == .Layers && a.book.printing
+    }
+}
+test "the windows for sizes, exports, text, palettes and your drawings have words for every button" {
+    let miss = ""
+    for id in [1801u64, 1802, 1803, 1804, 1900, 1901, 1910, 1911, 1912, 1914, 1917, 1918, 1919, 1920, 1928, 1930, 1934, 302, 303, 304, 350, 351, 352, 353, 354, 355, 356, 357, 358, 988, 989, 3399, 3400, 3423, 3719, 3870, 3874, 3878, 4892, 4893, 4894, 4895, 4897, 4898, 4899, 4910, 4911, 4912, 4920, 4921, 4924, 4925, 4930, 4935, 4936, 4937, 4938, 4939, 4940, 4941, 4942, 4943, 6000, 6001, 7301, 7302, 7303, 600000, 600001, 600002, 600010, 600020] { if explain(id, "x", .Brush).1.is_empty() { miss = "$miss $id" } }
+    assert miss == ""
+    // A button for a kind of file is not the one of a stamp with the same number.
+    assert explain(4900, "PNG", .Brush).1.contains("picture") && explain(4900, "Fill", .Brush).1.contains("texture")
+    assert explain(1900, "", .Brush).0 == "Back" && explain(1801, "", .Brush).0 == "Back"
+}
+test "a greyed-out button says why it does nothing, and still does nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = narrow(1200.0, 900.0)
+        a.pop = .Layers
+        a.build_ui()
+        for q in [(45u32, "There is no layer below this one"), (407, "There is no layer below this one"), (408, "One layer has to stay"), (3701, "This layer is empty")] {
+            a.toast = ""
+            let _ = a.event(Ev { kind: BY_NUMBER, key: q.0 })
+            a.build_ui()
+            assert a.toast == q.1 && a.doc.layers.len() == 1 && a.undo.len() == 0
+        }
+        // Nothing to undo needs no words.
+        a.toast = ""
+        let _ = a.event(Ev { kind: BY_NUMBER, key: 2 })
+        a.build_ui()
+        assert a.toast.is_empty()
+    }
+}
+test "over the bar of a selection one list opens at a time, whatever is tapped after what" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = narrow(1280.0, 900.0)
+        for k in 0..2u64 { let _ = a.add(Shape { fill: true, paths: [Path { a: [Anchor { p: pt(100.0 + k.to_f32() * 90.0, 100.0) }, Anchor { p: pt(160.0, 100.0) }, Anchor { p: pt(160.0, 200.0) }], closed: true }] }) }
+        a.tool = .Select
+        a.sel = a.doc.layers[0].items.clone()
+        a.build_ui()
+        for first in [913u32, 916, 943, 620000] { for then in [913u32, 916, 943, 620000] {
+            if first == then { continue }
+            a.same.ask = false
+            a.lined.ask = false
+            a.to_layer = false
+            a.reshape.ask = false
+            for id in [first, then] {
+                let _ = a.event(Ev { kind: BY_NUMBER, key: id })
+                a.build_ui()
+            }
+            let n: u64 = 0
+            for on in [a.same.ask, a.lined.ask, a.to_layer, a.reshape.ask] { if on { n += 1 } }
+            assert n == 1
+        } }
+    }
+}
+test "a scroll bar does not run through a panel that lies over its own" {
+    let a = App { w: 420.0, h: 900.0 }
+    a.lids_new = [Lid { z: Zone { x: 0.0, y: 300.0, w: 300.0, h: 200.0 }, level: 5 }]
+    assert a.bar_seen(1, 100.0, 50.0, 250.0) == (50.0, 250.0)
+    assert a.bar_seen(1, 100.0, 200.0, 400.0) == (200.0, 300.0)
+    assert a.bar_seen(1, 100.0, 450.0, 700.0) == (500.0, 700.0)
+    let gone = a.bar_seen(1, 100.0, 320.0, 420.0)
+    assert gone.1 - gone.0 <= 0.0
+    // Its own panel, and what is beside it, are not in the way.
+    assert a.bar_seen(5, 100.0, 200.0, 400.0) == (200.0, 400.0) && a.bar_seen(1, 350.0, 200.0, 400.0) == (200.0, 400.0)
+}
+test "the options of Fill and Eraser keep off the buttons on the right in a very narrow window" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = narrow(420.0, 900.0)
+        for p in [Pop.Fill, Pop.Erase] {
+            a.pop = p
+            a.build_ui()
+            let z = newest(a)
+            assert z.x >= 0.0 && z.x + z.w <= a.w - 52.0
+        }
+    }
+}
+test "in an upright window the lists of Same colour and To layer lie clear of the bars and of the studio" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for studio in [false, true] { for w in [800.0f32, 1280.0] { for id in [913u32, 943] {
+            let a = narrow(w, 1280.0)
+            let _ = a.add(Shape { fill: true, paths: [Path { a: [Anchor { p: pt(100.0, 100.0) }, Anchor { p: pt(160.0, 100.0) }, Anchor { p: pt(160.0, 200.0) }], closed: true }] })
+            a.tool = .Select
+            a.sel = a.doc.layers[0].items.clone()
+            a.studio = studio
+            a.build_ui()
+            let _ = a.event(Ev { kind: BY_NUMBER, key: id })
+            a.build_ui()
+            a.build_ui()
+            a.build_ui()
+            let found = false
+            for q in a.lids_new {
+                let want: f32 = if id == 913 { 344.0 } else { 210.0 }
+                if q.level > 0 || q.z.w != want { continue }
+                found = true
+                assert q.z.y + q.z.h <= a.h - a.bar_tall && q.z.x >= 52.0
+                assert q.z.x + q.z.w <= a.w - 52.0 - a.studio_w()
+            }
+            assert found
+        } } }
+    }
+}

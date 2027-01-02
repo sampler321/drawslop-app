@@ -440,7 +440,7 @@ fn field_of(mut a: App, x: f32, y: f32, w: f32, h: f32) {
     let tx = x + 42.0 * d
     let room = w - 90.0 * d
     if a.query.is_empty() {
-        a.text(0, tx, y + h * 0.5, a.fitted(0, "Search ${a.presets.len()} brushes", room), t.dim)
+        a.text(0, tx, y + h * 0.5, if a.text_w(0, "Search ${a.presets.len()} brushes") > room { "Search" } else { "Search ${a.presets.len()} brushes" }, t.dim)
         if typing { a.box(tx - 1.0 * d, y + 12.0 * d, 1.5 * d, h - 24.0 * d, 0.0, t.on) }
     } else {
         let s = a.query.clone()
@@ -561,7 +561,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let lh = h - 74.0 * d
     // The way to everything one can do with sets is always in sight, also when the list above it is long.
     branches(mut a, x + 10.0 * d, ly, side, lh - 50.0 * d)
-    if a.btn(T_MANAGE, x + 10.0 * d, y + h - 50.0 * d, side - 8.0 * d, 40.0 * d, a.fitted(1, "Manage brushes", side - 20.0 * d), false) { return a.open_manager() }
+    if a.btn(T_MANAGE, x + 10.0 * d, y + h - 50.0 * d, side - 8.0 * d, 40.0 * d, if a.text_w(1, "Manage brushes") > side - 20.0 * d { "Manage" } else { "Manage brushes" }, false) { return a.open_manager() }
     a.list_brushes()
     let lx = std.f32.round(x + side + 18.0 * d)
     let lw = w - side - 28.0 * d
@@ -604,7 +604,9 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let ink = if on { rgb(0xffffff) } else { t.ink }
         // The trash can was tapped: the right side of the row asks.
         let asks = on && a.sure == 900000 + i && a.presets[i].group >= 5
-        let marks: f32 = if asks { 220.0 } else { if !on { 66.0 } else { if a.presets[i].group >= 5 { 230.0 } else { 190.0 } } }
+        // Where they would lie over the name, copy, share and delete are left to Manage brushes.
+        let few = lw < 230.0 * d
+        let marks: f32 = if asks { 220.0 } else { if on && few { 106.0 } else { if !on { 66.0 } else { if a.presets[i].group >= 5 { 230.0 } else { 190.0 } } } }
         let name = a.fitted_row(1, shown_name(a.presets[i]), lw - marks * d)
         let nw = a.text_w(1, name)
         a.text(1, lx + 12.0 * d, ry + 16.0 * d, name, ink)
@@ -641,6 +643,7 @@ pub fn App.library(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.icon(I_NAME, sx - 40.0 * d, ry + 17.0 * d, 17.0 * d, ink)
             if a.tap(30000 + i, sx - 66.0 * d, ry, b, b) { a.name_it(2, i) }
             a.bare(30000 + i)
+            if few { continue }
             // A copy to change goes for all of them.
             let px = sx - (if a.presets[i].group >= 5 { 120.0 } else { 80.0 }) * d
             a.icon(I_COPY, px, ry + 17.0 * d, 17.0 * d, ink)
@@ -724,7 +727,9 @@ priv fn own_brushes(mut a: App, x: f32, y: f32, w: f32) needs { Host, std.sys.Fs
         a.page = 0
         a.pop = .None
     }
-    a.text(3, x + 4.0 * d, y + 62.0 * d, "Procreate, Photoshop .abr, Illustrator .ai or brush files", t.dim)
+    // In a narrow window it takes two lines.
+    let from = a.two_lines(3, "Procreate, Photoshop .abr, Illustrator .ai or brush files", w - 4.0 * d)
+    for k in 0..from.len() { a.text(3, x + 4.0 * d, y + (if from.len() > 1 { 54.0 } else { 62.0 }) * d + k.to_f32() * 15.0 * d, from[k], t.dim) }
     let bw = (w - 16.0 * d) / 3.0
     if a.btn(101, x, y + 76.0 * d, bw, 44.0 * d, "Import", false) { a.load_brush(MODE_ART) }
     if a.btn(102, x + bw + 8.0 * d, y + 76.0 * d, bw, 44.0 * d, "SVG tip", false) { a.load_brush(MODE_STAMP) }

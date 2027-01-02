@@ -225,6 +225,7 @@ pub fn App.icon_btn(mut a: App, id: u64, d: str, cx: f32, cy: f32, size: f32, on
     if on { a.box(cx - h, cy - h, size, size, r, t.on) } else { if o { a.box(cx - h, cy - h, size, size, r, t.ink.fade(if a.down { 0.16 } else { 0.08 })) } }
     let c = if on { rgb(0xffffff) } else { if enabled { t.ink } else { t.ink.fade(0.28).laid_on(t.panel) } }
     a.icon(d, cx, cy, size * 0.56, c)
+    if hit && !enabled { a.tell_off(id) }
     hit && enabled
 }
 pub fn App.btn(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, s: str, on: bool) -> bool {
@@ -316,6 +317,17 @@ pub fn App.clip_off(mut a: App) {
     a.cmds.push(GUi { kind: 3 })
     a.clipped = false
 }
+/// The longest piece of an upright line at x, from y0 to y1, that no panel of a higher level lies over.
+pub fn App.bar_seen(a: App, level: u64, x: f32, y0: f32, y1: f32) -> (f32, f32) {
+    let from = y0
+    let to = y1
+    for q in a.lids_new {
+        let z = q.z
+        if q.level <= level || x < z.x || x >= z.x + z.w || z.y >= to || z.y + z.h <= from { continue }
+        if z.y - from > to - z.y - z.h { to = fmax(z.y, from) } else { from = fmin(z.y + z.h, to) }
+    }
+    (from, to)
+}
 /// The scroll bars of this frame: always there when a list is longer than its window, thicker while one is held.
 pub fn App.draw_bars(mut a: App) {
     let c = a.theme().ink
@@ -323,7 +335,9 @@ pub fn App.draw_bars(mut a: App) {
         let b = a.bars[i]
         let held = a.bar_on == b.k
         let w = (if held { 8.0 } else { 5.0 }) * a.dpi
-        a.box(b.x - w, b.y + 1.0 * a.dpi, w, b.len - 2.0 * a.dpi, w * 0.5, c.fade(if held { 0.75 } else { 0.38 }))
+        // What a panel above its own covers of it stays out of sight: the bar of the studio ran through the windows over it.
+        let (from, to) = a.bar_seen(b.level, b.x - w * 0.5, b.y + 1.0 * a.dpi, b.y + b.len - 1.0 * a.dpi)
+        if to - from > w { a.box(b.x - w, from, w, to - from, w * 0.5, c.fade(if held { 0.75 } else { 0.38 })) }
     }
 }
 /// Where the next list may also be scrolled from, besides itself: usually its whole part of the panel.
@@ -352,7 +366,7 @@ pub fn App.scroller(mut a: App, k: u64, content: f32) -> f32 {
                 a.scroll[k] = clampf((a.mouse.y - a.bar_at - z.y) / fmax(z.h - len, 1.0) * room, 0.0, room)
             } else { a.bar_on = 99 }
         }
-        a.bars.push(Bar { k: k, x: right, y: z.y + (z.h - len) * clampf(a.scroll[k] / room, 0.0, 1.0), len: len })
+        a.bars.push(Bar { level: a.level, k: k, x: right, y: z.y + (z.h - len) * clampf(a.scroll[k] / room, 0.0, 1.0), len: len })
         if a.bar_on == k { return a.scroll[k] }
     }
     let dt = clampf(a.now - a.fling_t, 0.0, 50.0)
@@ -607,10 +621,18 @@ pub fn App.pic_on(mut a: App, slot: u32, v: [P; 4], op: f32) {
     flush(mut a, 20, slot)
 }
 pub fn App.thumb(mut a: App, l: u64, x: f32, y: f32, w: f32, h: f32) {
+    // An empty layer has no picture with the host: a blank sheet, not a hole.
+    if a.doc.layers[l].items.len() == 0 { return a.box(x, y, w, h, 0.0, rgb(0xededed)) }
     flush(mut a, 0, 0)
-    let p = a.screen(a.doc.corner())
-    let q = a.screen(a.doc.far())
-    quad4(mut a, x, y, w, h, p.x / a.w, p.y / a.h, q.x / a.w, q.y / a.h, 0.0, 0.0, 0.25, 0)
+    // Every corner of the page where it is on the screen now: with the view turned they make no upright box.
+    let (lo, hi) = (a.doc.corner(), a.doc.far())
+    let from = a.ui.len()
+    quad4(mut a, x, y, w, h, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.25, 0)
+    for i in from..a.ui.len() {
+        let p = a.screen(pt(if a.ui[i].u > 0.5 { hi.x } else { lo.x }, if a.ui[i].v > 0.5 { hi.y } else { lo.y }))
+        a.ui[i].u = p.x / a.w
+        a.ui[i].v = p.y / a.h
+    }
     flush(mut a, 2, a.doc.layers[l].tex.to_u32())
 }
 pub fn App.end_ui(mut a: App) { flush(mut a, 0, 0) }

@@ -241,9 +241,11 @@ fn App.go_steps(mut a: App, n: u64) {
     let gd = a.doc.guide
     let cur = a.cur
     for _ in 0..gone {
+        let over = back && a.marks > 0 && a.marks == a.over_mark
         let d = (if back { (try a.undo.pop()).ok() } else { (try a.redo.pop()).ok() }) ?? Doc {}
         if back { if a.marks > 0 { a.marks -= 1 } } else { a.marks += 1 }
         cur = layer_after(a.doc, d, cur)
+        if over { cur = layer_with(d, a.over_tex) ?? cur }
         d.as_open(a.doc)
         let was = std.mem.replace(mut a.doc, move d)
         if back { a.redo.push(move was) } else { a.undo.push(move was) }

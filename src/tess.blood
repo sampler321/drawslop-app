@@ -189,7 +189,7 @@ pub fn spine(q: [S], b: Brush, closed: bool) -> Vec<R> {
 /// In how many straight pieces a round end is drawn, so that none lies more than .06 from the true round, or a five thousandth of its size where that is more.
 /// They were 26 at the most, whatever the size: the end of a very wide line had corners.
 pub fn round_steps(r: f32, span: f32) -> u64 { std.f32.ceil(span / (2.0 * std.f32.sqrt(2.0 * fmax(0.06 / fmax(r, 0.01), 0.0002)))).to_u64() }
-fn cap(mut m: Mesh, r: R, dir: P, len: f32, id: u32, full: bool, back: f32, fine: bool) {
+fn cap(mut m: Mesh, r: R, dir: P, len: f32, id: u32, full: bool, back: f32, fine: bool, print: bool) {
     let span: f32 = if full { 6.2831853 } else { 3.1415927 }
     let n: u64 = if fine { 26 } else { if r.h < 2.0 { 8 } else { if r.h < 12.0 { 14 } else { 26 } } }
     let need = round_steps(fmax(r.h, r.far(r.d)), span)
@@ -205,7 +205,14 @@ fn cap(mut m: Mesh, r: R, dir: P, len: f32, id: u32, full: bool, back: f32, fine
         let s = std.f32.sin(g)
         let e = side.mul(c).add(dir.mul(s * r.far(r.d)))
         let q = Vtx { x: r.p.x + e.x, y: r.p.y + e.y, u: r.s + s * r.far(r.d) * back, v: if c < 0.0 { 0.0 - back } else { back }, a: r.a * (1.0 - c * back * r.fade(r.d)), w: r.h, t: t, s: id }
-        if k > 0 { m.tri(mid, prev, q) }
+        if k > 0 {
+            // The slice that goes from the left half to the right one lies in one of them: from edge to edge across its rim it was all middle, and through every
+            // dot and every end of soft print ran a hard line.
+            if print && prev.v * q.v < 0.0 {
+                let v = if std.f32.cos((k.to_f32() - 0.5) / n.to_f32() * span) < 0.0 { 0.0 - back } else { back }
+                m.tri(mid, Vtx { v: v, ..prev }, Vtx { v: v, ..q })
+            } else { m.tri(mid, prev, q) }
+        }
         prev = q
     }
 }
@@ -219,7 +226,7 @@ fn ribbon_side(mut m: Mesh, a: R, c: R, us: f32, len: f32, b: Brush, id: u32) {
     let dc = if sc { run } else { c.d }
     let na = a.side(da)
     let nc = c.side(dc)
-    if sc && b.round >= 0.6 { cap(mut m, c, c.d, len, id, true, 1.0, b.at > 0.0) }
+    if sc && b.round >= 0.6 { cap(mut m, c, c.d, len, id, true, 1.0, b.at > 0.0, b.look.prints()) }
     let ta = if len > 0.0 { a.s / len } else { 0.0 }
     let tc = if len > 0.0 { c.s / len } else { 0.0 }
     let v0 = Vtx { x: a.p.x + na.x, y: a.p.y + na.y, u: a.s, v: 1.0, a: a.a * (1.0 - a.fade(da)), w: a.h, t: ta, s: id }
@@ -266,14 +273,14 @@ fn ribbon(mut m: Mesh, q: [S], b: Brush, closed: bool, id: u32) {
     if n == 0 { return }
     let fine = b.at > 0.0
     if n == 1 {
-        cap(mut m, R { d: pt(1.0, 0.0), ..r[0] }, pt(1.0, 0.0), 0.0, id, true, 1.0, fine)
+        cap(mut m, R { d: pt(1.0, 0.0), ..r[0] }, pt(1.0, 0.0), 0.0, id, true, 1.0, fine, b.look.prints())
         m.close(K_RIBBON, from)
         return
     }
     let flat = b.round < 0.6
     if !closed && !flat {
-        cap(mut m, r[0], r[0].d.mul(-1.0), len, id, false, -1.0, fine)
-        cap(mut m, r[n - 1], r[n - 1].d, len, id, false, 1.0, fine)
+        cap(mut m, r[0], r[0].d.mul(-1.0), len, id, false, -1.0, fine, b.look.prints())
+        cap(mut m, r[n - 1], r[n - 1].d, len, id, false, 1.0, fine, b.look.prints())
     }
     let last = if closed { n } else { n - 1 }
     for k in 0..last {

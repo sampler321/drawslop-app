@@ -181,9 +181,10 @@ pub fn App.dab_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32, 
             m.side = a.fed_slider(FEEL_SCATTER, b, 1051, x, z + r, w, "Scatter sideways", m.side, 0.0, 3.0, 2.0, 0)
             m.run = a.slider(1052, x, z + r * 2.0, w, "Scatter along", m.run, 0.0, 3.0, 2.0, 0)
             m.count = a.count_slider(1053, x, z + r * 3.0, w, "Marks per step", m.count, 16.0, 1.5)
-            m.count_jit = a.slider(1054, x, z + r * 4.0, w, "Random count", m.count_jit, 0.0, 1.0, 1.0, 0)
-            m.flow_jit = a.slider(1055, x, z + r * 5.0, w, "Random flow", m.flow_jit, 0.0, 1.0, 1.0, 0)
-            let p = rows_from(x, z + r * 6.0, w, d)
+            let p = rows_from(x, z + r * 4.0, w, d)
+            // Of one mark there can't be fewer.
+            if m.count > 1.0 { m.count_jit = a.slider(1054, x, p.next(ROW), w, "Random count", m.count_jit, 0.0, 1.0, 1.0, 0) }
+            m.flow_jit = a.slider(1055, x, p.next(ROW), w, "Random flow", m.flow_jit, 0.0, 1.0, 1.0, 0)
             if k.tool != 1 { b = a.small_gaps(b, mut p) }
             used = p.y - q
         }
@@ -211,7 +212,8 @@ pub fn App.dab_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32, 
             a.text(3, x, q + 8.0 * d, "What pressing, leaning and speed change", t.dim)
             let z = q + 22.0 * d
             let p = rows_from(x, z, w, d)
-            k.p_size = a.slider(1070, x, p.next(ROW), w, "Press: size", k.p_size, 0.0, 1.0, 1.0, 0)
+            // With the smallest width at all of it pressing makes nothing wider; that one is on the page Pressure.
+            if b.min_size < 1.0 || b.taper_in + b.taper_out > 0.0 { k.p_size = a.slider(1070, x, p.next(ROW), w, "Press: size", k.p_size, 0.0, 1.0, 1.0, 0) }
             k.p_flow = a.slider(1071, x, p.next(ROW), w, "Press: flow", k.p_flow, 0.0, 1.0, 1.0, 0)
             if m.grain > 0 { k.p_grain = a.slider(1072, x, p.next(ROW), w, "Press: fills the grain", k.p_grain, 0.0, 1.0, 1.0, 0) }
             if k.tool == 0 { k.p_dark = a.slider(1073, x, p.next(ROW), w, "Press: darker", k.p_dark, 0.0, 1.0, 1.0, 0) }
@@ -263,7 +265,10 @@ pub fn App.dab_page(mut a: App, page: u64, from: Brush, x: f32, q: f32, w: f32, 
         8 => {
             a.text(3, x, q + 8.0 * d, "A second tip breaks up the first", t.dim)
             let z = q + 22.0 * d
-            for i in 0..7u64 { if a.btn(1300 + i, x + (i % 4).to_f32() * w / 4.0, z + (i / 4).to_f32() * 36.0 * d, w / 4.0 - 6.0 * d, 30.0 * d, DUALS[i], k.dual == i) { k.dual = i } }
+            // As wide as the words need: where each begins and how much of the row it has.
+            let from: [f32; 7] = [0.0, 0.19, 0.45, 0.78, 0.0, 0.25, 0.58]
+            let part: [f32; 7] = [0.19, 0.26, 0.33, 0.22, 0.25, 0.33, 0.22]
+            for i in 0..7u64 { if a.btn(1300 + i, x + from[i] * w, z + (i / 4).to_f32() * 36.0 * d, w * part[i] - 6.0 * d, 30.0 * d, DUALS[i], k.dual == i) { k.dual = i } }
             used = 110.0 * d
             if k.dual > 0 {
                 let e = tip_grid(mut a, 1400, x, z + 82.0 * d, w, g.tip, c)

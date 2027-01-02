@@ -25,6 +25,7 @@ const STAY: f32 = 1500.0
 
 /// Notes which control lies here. The last one drawn is on top, so it wins.
 pub fn App.mean(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, label: str) {
+    if a.robot.on { a.robot_note(id, x, y, w, h) }
     let m = a.mouse
     if a.clipped && (m.x < a.clip.x || m.y < a.clip.y || m.x > a.clip.x + a.clip.w || m.y > a.clip.y + a.clip.h) { return }
     if m.x < x || m.y < y || m.x >= x + w || m.y >= y + h { return }
@@ -53,6 +54,7 @@ pub fn App.tell_begin(mut a: App) {
     a.tell.id = 0
     a.tell.bare = false
     a.tell.label = ""
+    a.robot.seen.clear()
     if a.help { a.zones.push(Zone { w: a.w, h: a.h }) }
 }
 /// After everything is drawn: the name, or the help card.

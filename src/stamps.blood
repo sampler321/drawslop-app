@@ -424,6 +424,7 @@ pub fn App.place_ink(mut a: App, ink: str, aspect: f32, kind: u64) needs { Host 
     a.mark()
     let id = a.add(Shape { fill: true, fc: a.col, fc2: a.col2, stroke: false, seed: a.next_seed, tex: ink.clone(), t0: c.sub(pt(w, h)), t1: c.add(pt(w, 0.0 - h)), t2: c.add(pt(0.0 - w, h)) })
     a.placing = .Some(a.marks)
+    a.placing_step = a.undo.len()
     let ink = a.col
     a.used(ink)
     a.stamp_kind = kind
@@ -446,25 +447,23 @@ pub fn App.lifted(a: App) -> Option<u64> {
 pub fn App.settle_stamp(mut a: App) {
     if a.placing is .Some(n) {
         a.placing = .None
-        if a.marks < n {
+        if a.marks < n || a.undo.len() < a.placing_step {
             a.before = Doc {}
             return
         }
-        a.undo_placing(n)
+        a.undo_placing()
         a.undo.push(std.mem.replace(mut a.before, Doc {}))
         a.marks = n
         if a.stamp_kind < STAMP_NAMES.len() { a.reseed(a.stamp_kind) }
     }
 }
-/// Forgets the steps since placing began, that one included.
-fn App.undo_placing(mut a: App, n: u64) {
-    let steps = a.marks - n + 1
-    a.undo.truncate(if a.undo.len() > steps { a.undo.len() - steps } else { 0 })
-}
+/// Forgets the steps since placing began, that one included. Not by how many were counted since: a held arrow counts every push and is one step, and older
+/// steps were lost with it.
+fn App.undo_placing(mut a: App) { a.undo.truncate(if a.placing_step > 0 { a.placing_step - 1 } else { 0 }) }
 /// The words under a texture that is being placed. True while there is one: the usual bars then stay away.
 pub fn App.stamp_bar(mut a: App) -> bool needs { Host, std.tasks.Tasks } {
     let .Some(from) = a.placing else { return false }
-    if a.tool != .Select || a.sel.len() != 1 || a.marks < from || a.pool[a.sel[0]].sh.tex.is_empty() {
+    if a.tool != .Select || a.sel.len() != 1 || a.marks < from || a.undo.len() < a.placing_step || a.pool[a.sel[0]].sh.tex.is_empty() {
         a.settle_stamp()
         return false
     }
@@ -504,7 +503,7 @@ pub fn App.stamp_bar(mut a: App) -> bool needs { Host, std.tasks.Tasks } {
                 }
                 _ => {
                     a.placing = .None
-                    a.undo_placing(from)
+                    a.undo_placing()
                     a.marks = from - 1
                     a.doc = std.mem.replace(mut a.before, Doc {})
                     a.wake()

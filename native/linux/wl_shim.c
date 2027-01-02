@@ -16,6 +16,7 @@
 #include <wayland-cursor.h>
 #include <wayland-egl.h>
 #include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-compose.h>
 
 #include "xdg-shell-client-protocol.h"
 #include "tablet-v2-client-protocol.h"
@@ -23,6 +24,7 @@
 #include "text-input-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "xdg-decoration-client-protocol.h"
 
 #define SCREENS 12
 #define EV_CAP 2048
@@ -36,7 +38,10 @@ struct pen_tool {
     int32_t has_pressure;
     int32_t has_turn;
     uint32_t key; /* which pen this is, 0 when nobody tells */
+    uint32_t near_serial; /* of when it last came near: with that the pointer under it may be changed */
 };
+/* The picture of a pointer. The mouse and the pen need one each. */
+struct pointer_pic { struct wl_surface *surface; struct wp_viewport *viewport; };
 
 struct touch_pt {
     int32_t active;
@@ -62,6 +67,11 @@ static struct {
     struct wp_viewport *viewport;
     struct wp_fractional_scale_manager_v1 *frac_mgr;
     struct wp_fractional_scale_v1 *frac_scale;
+    int frac_told; /* it has said how large things are */
+    struct zxdg_decoration_manager_v1 *frame_mgr;
+    struct zxdg_toplevel_decoration_v1 *frame;
+    float room_w, room_h; /* how large a window may be here, as the desktop says; 0: it does not */
+    int32_t least_w, least_h; /* the smallest it was told */
     struct zwp_tablet_manager_v2 *tablet_mgr;
     struct zwp_text_input_manager_v3 *words_mgr;
     struct zwp_text_input_v3 *words;
@@ -75,9 +85,10 @@ static struct {
     int pinch_new;
     struct zwp_tablet_seat_v2 *tablet_seat;
     struct pen_tool tools[MAX_TABLET_TOOLS];
+    struct pen_tool *pen_near; /* the one that is over the window */
 
     struct wl_cursor_theme *cursor_theme;
-    struct wl_surface *cursor_surface;
+    struct pointer_pic mouse_pic, pen_pic;
     uint32_t pointer_serial, serial; /* serial: of the last key or button, which is what lets a program put something on the clipboard */
     uint32_t cursor_kind;
     uint32_t cursor_applied_serial;
@@ -87,13 +98,17 @@ static struct {
     struct xkb_context *xkb_ctx;
     struct xkb_keymap *xkb_keymap;
     struct xkb_state *xkb_state;
+    struct xkb_compose_table *parts_of; /* what an accent and a letter make together */
+    struct xkb_compose_state *parts;
+    int parts_asked;
     uint32_t mods;
     uint32_t held[KEYS]; /* what each key that is down was said to be */
     uint32_t rep_key, rep_vk, rep_ch; /* the key that is held, and what it says again */
     uint64_t rep_at; /* when it says it next, 0: nothing is held */
     int32_t rep_rate, rep_wait; /* as the desktop has it: times a second, and how long before the first; the first is 0 until it was told */
     struct wl_callback *frame_cb;
-    struct screen { struct wl_output *out; uint32_t name; int32_t mhz; int on; } screens[SCREENS]; /* mhz: thousandths of a picture a second; on: the window is on it */
+    struct screen { struct wl_output *out; uint32_t name; int32_t mhz; int on; int32_t scale, w, h, turned; } screens[SCREENS]; /* mhz: thousandths of a picture a second; on: the window is on it */
+    float dims_w, dims_h, dims_scale; /* what phys_w and phys_h were worked out from */
 
     float logical_w, logical_h;
     float scale;
@@ -114,7 +129,7 @@ static struct {
     uint32_t last_ev_t;
 
     /* Tablet stylus state */
-    int32_t pen_in_prox;
+    int32_t pen_in_prox; int32_t pen_left; /* out of reach, to be said when its line has ended */
     int32_t pen_down;
     uint32_t pen_barrel;
     uint32_t (*sign_of)(uint32_t); /* X11 asks in its own way */
@@ -272,7 +287,9 @@ static void update_phys_dims(void) {
     if (fph < 64.0f) fph = 64.0f;
     uint32_t pw = (uint32_t)fpw;
     uint32_t ph = (uint32_t)fph;
-    if (pw != g_wl.phys_w || ph != g_wl.phys_h) {
+    /* On another screen as many dots can be half as many points twice as large. */
+    if (pw != g_wl.phys_w || ph != g_wl.phys_h || g_wl.logical_w != g_wl.dims_w || g_wl.logical_h != g_wl.dims_h || sc != g_wl.dims_scale) {
+        g_wl.dims_w = g_wl.logical_w; g_wl.dims_h = g_wl.logical_h; g_wl.dims_scale = sc;
         g_wl.phys_w = pw;
         g_wl.phys_h = ph;
         g_wl.resized = 1;
@@ -298,6 +315,50 @@ static void update_phys_dims(void) {
 
 int32_t dslx_x_on(void);
 static void x_cursor(void);
+/* Paints the pointer of this moment; x and y: the point of it that points. */
+static int pointer_paint(struct pointer_pic *c, int32_t *x, int32_t *y) {
+    int32_t isc = (int32_t)floorf((g_wl.scale > 0.25f ? g_wl.scale : 1.0f) + 0.5f);
+    if (isc < 1) isc = 1;
+    if (g_wl.cursor_theme && g_wl.cursor_theme_scale != isc) {
+        wl_cursor_theme_destroy(g_wl.cursor_theme);
+        g_wl.cursor_theme = NULL;
+    }
+    if (!g_wl.cursor_theme && g_wl.shm) {
+        /* As large as the desktop has them: somebody may need large ones. */
+        const char *z = getenv("XCURSOR_SIZE");
+        const int want = z ? atoi(z) : 0;
+        g_wl.cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), (want >= 8 && want <= 256 ? want : 24) * isc, g_wl.shm);
+        g_wl.cursor_theme_scale = isc;
+    }
+    if (!c->surface && g_wl.compositor) {
+        c->surface = wl_compositor_create_surface(g_wl.compositor);
+        if (c->surface && g_wl.viewporter) c->viewport = wp_viewporter_get_viewport(g_wl.viewporter, c->surface);
+    }
+    if (!g_wl.cursor_theme || !c->surface) return 0;
+
+    const char *names[3] = {"left_ptr", "default", NULL};
+    if (g_wl.cursor_kind == 2) { names[0] = "fleur"; names[1] = "move"; names[2] = "grabbing"; }
+    else if (g_wl.cursor_kind == 3) { names[0] = "hand2"; names[1] = "pointer"; names[2] = "left_ptr"; }
+    else if (g_wl.cursor_kind == 4) { names[0] = "crosshair"; names[1] = "cross"; names[2] = "left_ptr"; }
+
+    struct wl_cursor *cur = NULL;
+    for (int i = 0; i < 3 && names[i] && !cur; i++) {
+        cur = wl_cursor_theme_get_cursor(g_wl.cursor_theme, names[i]);
+    }
+    if (!cur || cur->image_count == 0) return 0;
+    struct wl_cursor_image *img = cur->images[0];
+    struct wl_buffer *buf = wl_cursor_image_get_buffer(img);
+    if (!buf) return 0;
+    const int32_t w = (int32_t)img->width, h = (int32_t)img->height;
+    /* A theme has a few sizes only, and gives the nearest: 64 where 72 was asked for at 300 %. That is no multiple of 3, and then the desktop cuts the app off. */
+    if (c->viewport) wp_viewport_set_destination(c->viewport, w / isc > 0 ? w / isc : 1, h / isc > 0 ? h / isc : 1);
+    else { while (isc > 1 && (w % isc || h % isc)) isc--; wl_surface_set_buffer_scale(c->surface, isc); }
+    wl_surface_attach(c->surface, buf, 0, 0);
+    wl_surface_damage(c->surface, 0, 0, w, h);
+    wl_surface_commit(c->surface);
+    *x = (int32_t)img->hotspot_x / isc; *y = (int32_t)img->hotspot_y / isc;
+    return 1;
+}
 static void apply_cursor(void) {
     if (dslx_x_on()) { x_cursor(); return; }
     if (!g_wl.pointer || !g_wl.pointer_serial) return;
@@ -312,40 +373,39 @@ static void apply_cursor(void) {
         wl_pointer_set_cursor(g_wl.pointer, g_wl.pointer_serial, NULL, 0, 0);
         return;
     }
-    int32_t isc = (int32_t)floorf((g_wl.scale > 0.25f ? g_wl.scale : 1.0f) + 0.5f);
-    if (isc < 1) isc = 1;
-    if (g_wl.cursor_theme && g_wl.cursor_theme_scale != isc) {
-        wl_cursor_theme_destroy(g_wl.cursor_theme);
-        g_wl.cursor_theme = NULL;
-    }
-    if (!g_wl.cursor_theme && g_wl.shm) {
-        g_wl.cursor_theme = wl_cursor_theme_load(NULL, 24 * isc, g_wl.shm);
-        g_wl.cursor_theme_scale = isc;
-    }
-    if (!g_wl.cursor_surface && g_wl.compositor) {
-        g_wl.cursor_surface = wl_compositor_create_surface(g_wl.compositor);
-    }
-    if (!g_wl.cursor_theme || !g_wl.cursor_surface) return;
+    int32_t x, y;
+    if (pointer_paint(&g_wl.mouse_pic, &x, &y)) wl_pointer_set_cursor(g_wl.pointer, g_wl.pointer_serial, g_wl.mouse_pic.surface, x, y);
+}
+/* The same under a pen. Without it the desktop shows an arrow there, on top of the ring of the brush. */
+static void pen_cursor(void) {
+    struct pen_tool *p = g_wl.pen_near;
+    if (!p || !p->tool) return;
+    int32_t x = 0, y = 0;
+    if (g_wl.cursor_kind == 1) zwp_tablet_tool_v2_set_cursor(p->tool, p->near_serial, NULL, 0, 0);
+    else if (pointer_paint(&g_wl.pen_pic, &x, &y)) zwp_tablet_tool_v2_set_cursor(p->tool, p->near_serial, g_wl.pen_pic.surface, x, y);
+}
 
-    const char *names[3] = {"left_ptr", "default", NULL};
-    if (g_wl.cursor_kind == 2) { names[0] = "fleur"; names[1] = "move"; names[2] = "grabbing"; }
-    else if (g_wl.cursor_kind == 3) { names[0] = "hand2"; names[1] = "pointer"; names[2] = "left_ptr"; }
-    else if (g_wl.cursor_kind == 4) { names[0] = "crosshair"; names[1] = "cross"; names[2] = "left_ptr"; }
-
-    struct wl_cursor *cur = NULL;
-    for (int i = 0; i < 3 && names[i] && !cur; i++) {
-        cur = wl_cursor_theme_get_cursor(g_wl.cursor_theme, names[i]);
-    }
-    if (!cur || cur->image_count == 0) return;
-    struct wl_cursor_image *img = cur->images[0];
-    struct wl_buffer *buf = wl_cursor_image_get_buffer(img);
-    if (!buf) return;
-    wl_surface_set_buffer_scale(g_wl.cursor_surface, isc);
-    wl_surface_attach(g_wl.cursor_surface, buf, 0, 0);
-    wl_surface_damage(g_wl.cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
-    wl_surface_commit(g_wl.cursor_surface);
-    wl_pointer_set_cursor(g_wl.pointer, g_wl.pointer_serial, g_wl.cursor_surface,
-                          (int32_t)img->hotspot_x / isc, (int32_t)img->hotspot_y / isc);
+/* How much room there is for a window: what the desktop says, or else the screen. At 200 % a laptop is only 960 by 540 points. */
+static int room(float *w, float *h) {
+    *w = g_wl.room_w; *h = g_wl.room_h;
+    for (int here = 1; here >= 0 && (*w < 1 || *h < 1); here--)
+        for (int i = 0; i < SCREENS; i++) {
+            const struct screen *s = &g_wl.screens[i];
+            if (!s->out || (here && !s->on) || s->w < 1 || s->h < 1) continue;
+            const float k = s->scale > 1 ? (float)s->scale : 1;
+            *w = fmaxf(*w, (float)(s->turned ? s->h : s->w) / k); *h = fmaxf(*h, (float)(s->turned ? s->w : s->h) / k);
+        }
+    return *w >= 1 && *h >= 1;
+}
+/* No window smaller than the buttons need, but never more than there is room for. */
+static void least_size(void) {
+    float w, h;
+    if (!g_wl.xdg_toplevel) return;
+    if (!room(&w, &h)) w = h = 600;
+    const int32_t a = (int32_t)fminf(600, w), b = (int32_t)fminf(600, h);
+    if (a == g_wl.least_w && b == g_wl.least_h) return;
+    g_wl.least_w = a; g_wl.least_h = b;
+    xdg_toplevel_set_min_size(g_wl.xdg_toplevel, a, b);
 }
 
 /* ---- xdg-shell listeners ---- */
@@ -366,10 +426,15 @@ static const struct xdg_surface_listener xdg_surface_l = { .configure = xdg_surf
 
 static void xdg_toplevel_configure(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h, struct wl_array *states) {
     (void)data; (void)tl;
+    float rw, rh;
     if (w > 0 && h > 0) {
         g_wl.logical_w = (float)w;
         g_wl.logical_h = (float)h;
+    } else if (room(&rw, &rh)) { /* as large as the app likes, and that is never more than fits */
+        g_wl.logical_w = fminf(g_wl.logical_w, rw);
+        g_wl.logical_h = fminf(g_wl.logical_h, rh);
     }
+    least_size();
     if (states) {
         int32_t fs = 0;
         uint32_t *st;
@@ -388,7 +453,9 @@ static void xdg_toplevel_close(void *data, struct xdg_toplevel *tl) {
 }
 #ifdef XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION
 static void xdg_toplevel_configure_bounds(void *data, struct xdg_toplevel *tl, int32_t w, int32_t h) {
-    (void)data; (void)tl; (void)w; (void)h;
+    (void)data; (void)tl;
+    g_wl.room_w = w > 0 && h > 0 ? (float)w : 0;
+    g_wl.room_h = w > 0 && h > 0 ? (float)h : 0;
 }
 #endif
 #ifdef XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION
@@ -412,6 +479,7 @@ static void frac_preferred_scale(void *data, struct wp_fractional_scale_v1 *fs, 
     (void)data; (void)fs;
     if (scale > 0) {
         g_wl.scale = (float)scale / 120.0f;
+        g_wl.frac_told = 1;
         update_phys_dims();
     }
 }
@@ -420,8 +488,22 @@ static const struct wp_fractional_scale_v1_listener frac_scale_l = {
 };
 
 /* ---- wl_pointer listener ---- */
+/* The mouse is unplugged, or its battery is empty, with a button down: nobody says any more that it comes up, and the next mouse would go on with the line. The line ends where it was. */
+static void pointer_gone(void) {
+    if (!g_wl.ptr_buttons) return;
+    DsEv ev = {0};
+    ev.kind = 3; ev.id = 1; ev.flags = g_wl.ptr_down_flags | g_wl.mods; ev.p = 0.5f;
+    ev.t = (uint32_t)(mono_ns() / 1000000ull);
+    ev.x = g_wl.ptr_x; ev.y = g_wl.ptr_y;
+    g_wl.ptr_buttons = 0;
+    g_wl.ptr_down_flags = 0;
+    q_push(ev);
+}
 static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)p; (void)s;
+    /* It comes in with a button down as far as is known here: the desktop took it away in the middle of a line, as when the scale of the screen changes, and did not say when it came up.
+       The next line then went on with that one, and was lost. */
+    pointer_gone();
     g_wl.pointer_serial = serial;
     g_wl.ptr_x = (float)wl_fixed_to_double(sx) * g_wl.scale;
     g_wl.ptr_y = (float)wl_fixed_to_double(sy) * g_wl.scale;
@@ -683,6 +765,46 @@ static void kb_leave(void *data, struct wl_keyboard *kb, uint32_t serial, struct
         q_push(ev);
     }
 }
+static void words_letter(uint32_t c) {
+    DsEv ev = {0};
+    ev.kind = 13;
+    ev.key = c;
+    q_push(ev);
+}
+static void words_put(const char *s) {
+    for (const unsigned char *q = (const unsigned char *)s; *q;) {
+        uint32_t c = *q++;
+        int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (more) c &= 0x3Fu >> more;
+        while (more-- && (*q & 0xC0) == 0x80) c = c << 6 | (*q++ & 0x3F);
+        if (c == 10) c = 13;
+        if (c == 13 || (c >= 32 && c != 127)) words_letter(c);
+    }
+}
+/* An accent and then a letter are one letter; on an American international keyboard ' and " are such accents too. Wayland leaves that to the program where no input method does it.
+   Only in a field for words. True: this key is a part of one, or ended one, and is not to be typed by itself. */
+static int parts_take(xkb_keysym_t sym) {
+    if (!g_wl.words_want) { if (g_wl.parts) xkb_compose_state_reset(g_wl.parts); return 0; }
+    if (!g_wl.parts_asked && g_wl.xkb_ctx) {
+        g_wl.parts_asked = 1;
+        const char *at = getenv("LC_ALL");
+        if (!at || !*at) at = getenv("LC_CTYPE");
+        if (!at || !*at) at = getenv("LANG");
+        const char *ask[2] = { at && *at && strcmp(at, "C") && strcmp(at, "POSIX") ? at : "en_US.UTF-8", "en_US.UTF-8" };
+        for (int i = 0; i < 2 && !g_wl.parts_of; i++) g_wl.parts_of = xkb_compose_table_new_from_locale(g_wl.xkb_ctx, ask[i], XKB_COMPOSE_COMPILE_NO_FLAGS);
+        if (g_wl.parts_of) g_wl.parts = xkb_compose_state_new(g_wl.parts_of, XKB_COMPOSE_STATE_NO_FLAGS);
+    }
+    if (!g_wl.parts || xkb_compose_state_feed(g_wl.parts, sym) == XKB_COMPOSE_FEED_IGNORED) return 0;
+    const enum xkb_compose_status now = xkb_compose_state_get_status(g_wl.parts);
+    if (now == XKB_COMPOSE_NOTHING) return 0;
+    if (now == XKB_COMPOSE_COMPOSED) {
+        char b[64];
+        const int n = xkb_compose_state_get_utf8(g_wl.parts, b, sizeof b);
+        if (n > 0 && n < (int)sizeof b) words_put(b);
+    }
+    if (now != XKB_COMPOSE_COMPOSING) xkb_compose_state_reset(g_wl.parts);
+    return 1;
+}
 static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
     (void)data; (void)kb; g_wl.serial = serial;
     if (!g_wl.xkb_state) return;
@@ -702,7 +824,7 @@ static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t
         q_push(ev);
     }
 
-    if (state == WL_KEYBOARD_KEY_STATE_PRESSED && !(g_wl.mods & 8)) {
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED && !(g_wl.mods & 8) && !parts_take(xkb_state_key_get_one_sym(g_wl.xkb_state, xkb_code))) {
         uint32_t ch = xkb_state_key_get_utf32(g_wl.xkb_state, xkb_code);
         if ((ch >= 32 && ch != 127) || ch == 8 || ch == 13 || ch == 27) {
             DsEv cev = {0};
@@ -777,24 +899,11 @@ static void words_commit(void *d, struct zwp_text_input_v3 *w, const char *t) {
     g_wl.words_new[n] = 0;
 }
 static void words_delete(void *d, struct zwp_text_input_v3 *w, uint32_t before, uint32_t after) { (void)d; (void)w; (void)after; g_wl.words_back = before < 256 ? before : 256; }
-static void words_letter(uint32_t c) {
-    DsEv ev = {0};
-    ev.kind = 13;
-    ev.key = c;
-    q_push(ev);
-}
 static void words_done(void *d, struct zwp_text_input_v3 *w, uint32_t serial) {
     (void)d; (void)w; (void)serial;
     if (g_wl.words_want) {
         for (uint32_t i = 0; i < g_wl.words_back; i++) words_letter(8);
-        for (const unsigned char *q = (const unsigned char *)g_wl.words_new; *q;) {
-            uint32_t c = *q++;
-            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-            if (more) c &= 0x3Fu >> more;
-            while (more-- && (*q & 0xC0) == 0x80) c = c << 6 | (*q++ & 0x3F);
-            if (c == 10) c = 13;
-            if (c == 13 || (c >= 32 && c != 127)) words_letter(c);
-        }
+        words_put(g_wl.words_new);
     }
     g_wl.words_back = 0;
     g_wl.words_new[0] = 0;
@@ -934,23 +1043,34 @@ static void tool_removed(void *d, struct zwp_tablet_tool_v2 *t) {
     struct pen_tool *pt = (struct pen_tool *)d;
     if (pt && pt->tool == t) {
         pt->tool = NULL;
+        if (g_wl.pen_near == pt) g_wl.pen_near = NULL;
         pt->is_eraser = 0;
     }
     if (t) zwp_tablet_tool_v2_destroy(t);
 }
 static void tool_prox_in(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, struct zwp_tablet_v2 *tab, struct wl_surface *s) {
-    (void)d; (void)t; (void)serial; (void)tab; (void)s;
+    (void)tab; (void)s;
+    struct pen_tool *pt = (struct pen_tool *)d;
+    if (pt && t) { pt->near_serial = serial; g_wl.pen_near = pt; pen_cursor(); }
     g_wl.pen_in_prox = 1;
     g_wl.pen_p = 0.0f;
 }
-static void tool_prox_out(void *d, struct zwp_tablet_tool_v2 *t) {
-    (void)d; (void)t;
-    g_wl.pen_in_prox = 0;
-    g_wl.pen_down = 0;
+static void pen_gone(void) {
+    g_wl.pen_left = 0;
     g_wl.pen_barrel = 0;
     DsEv ev = {0};
     ev.kind = 14; ev.dev = 1; ev.id = 1;
     q_push(ev);
+}
+static void tool_prox_out(void *d, struct zwp_tablet_tool_v2 *t) {
+    (void)d; (void)t;
+    g_wl.pen_in_prox = 0;
+    g_wl.pen_near = NULL;
+    /* Taken away while it draws, or lifted in the same moment: first the line ends, in the frame that follows. Said the other way round the ring of the brush stayed on the page. */
+    if (g_wl.pen_down) { g_wl.pen_pending_kind = 3; g_wl.pen_dirty = 1; }
+    g_wl.pen_down = 0;
+    if (g_wl.pen_pending_kind) { g_wl.pen_left = 1; return; }
+    pen_gone();
 }
 static void tool_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial) {
     (void)d; (void)t; g_wl.serial = serial;
@@ -1019,6 +1139,7 @@ static void tool_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {
     g_wl.pen_pending_kind = 0;
     g_wl.pen_dirty = 0;
     q_push(ev);
+    if (g_wl.pen_left) pen_gone();
 }
 
 static const struct zwp_tablet_tool_v2_listener tool_l = {
@@ -1085,6 +1206,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
         g_wl.pinch = NULL;
         wl_pointer_destroy(g_wl.pointer);
         g_wl.pointer = NULL;
+        pointer_gone();
     }
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !g_wl.keyboard) {
         g_wl.keyboard = wl_seat_get_keyboard(seat);
@@ -1092,6 +1214,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
     } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && g_wl.keyboard) {
         wl_keyboard_destroy(g_wl.keyboard);
         g_wl.keyboard = NULL;
+        kb_leave(NULL, NULL, 0, NULL);
     }
     if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !g_wl.touch) {
         g_wl.touch = wl_seat_get_touch(seat);
@@ -1099,6 +1222,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
     } else if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && g_wl.touch) {
         wl_touch_destroy(g_wl.touch);
         g_wl.touch = NULL;
+        touch_cancel(NULL, NULL);
     }
 }
 static void seat_name(void *data, struct wl_seat *seat, const char *name) { (void)data; (void)seat; (void)name; }
@@ -1109,15 +1233,35 @@ static const struct wl_seat_listener seat_l = {
 
 /* ---- the screens: how many pictures a second each one shows */
 static void out_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sub, const char *make, const char *model, int32_t turn) {
-    (void)data; (void)o; (void)x; (void)y; (void)w; (void)h; (void)sub; (void)make; (void)model; (void)turn;
+    (void)data; (void)o; (void)x; (void)y; (void)w; (void)h; (void)sub; (void)make; (void)model;
+    ((struct screen *)data)->turned = turn & 1;
 }
 static void out_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t mhz) {
-    (void)o; (void)w; (void)h;
-    if (flags & WL_OUTPUT_MODE_CURRENT) ((struct screen *)data)->mhz = mhz;
+    (void)o;
+    struct screen *s = (struct screen *)data;
+    if (flags & WL_OUTPUT_MODE_CURRENT) { s->mhz = mhz; s->w = w; s->h = h; }
 }
-static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode };
+/* How large things are, on a desktop that only knows whole steps (GNOME before 44, older sway): those of the screen the window is on, the finest of several. Without it everything was painted
+   for 100 % there, and blown up by the desktop: blurred. Before the window is on any, the finest there is:
+   a newer desktop says it finer (see above), but only once the window is there, and it opened at 100 % and then jumped. */
+static void scale_of_screens(void) {
+    if (g_wl.frac_told || !g_wl.compositor || (!g_wl.viewport && wl_compositor_get_version(g_wl.compositor) < WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)) return;
+    int32_t here = 0, any = 1;
+    for (int i = 0; i < SCREENS; i++) if (g_wl.screens[i].out) {
+        const int32_t k = g_wl.screens[i].scale;
+        if (k > any) any = k;
+        if (g_wl.screens[i].on && k > here) here = k;
+    }
+    g_wl.scale = (float)(here ? here : any);
+    if (g_wl.surface) update_phys_dims();
+}
+static void out_scale(void *data, struct wl_output *o, int32_t k) { (void)o; ((struct screen *)data)->scale = k < 1 ? 1 : k; if (g_wl.open) scale_of_screens(); }
+static void out_done(void *data, struct wl_output *o) { (void)data; (void)o; }
+static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode, .done = out_done, .scale = out_scale };
 static void surface_on(struct wl_output *o, int on) {
-    for (int i = 0; i < SCREENS; i++) if (o && g_wl.screens[i].out == o) g_wl.screens[i].on = on;
+    int any = 0;
+    for (int i = 0; i < SCREENS; i++) { if (o && g_wl.screens[i].out == o) g_wl.screens[i].on = on; any |= g_wl.screens[i].on; }
+    if (any) scale_of_screens(); /* off the last one (put away) it stays as it is */
 }
 static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 1); }
 static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; surface_on(o, 0); }
@@ -1143,7 +1287,7 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
     } else if (strcmp(iface, wl_shm_interface.name) == 0) {
         g_wl.shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
-        uint32_t v = version < 2 ? version : 2;
+        uint32_t v = version < 4 ? version : 4; /* 4: says how much room there is */
         g_wl.xdg_wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, v);
         xdg_wm_base_add_listener(g_wl.xdg_wm_base, &xdg_wm_base_l, NULL);
     } else if (strcmp(iface, wl_seat_interface.name) == 0) {
@@ -1154,6 +1298,8 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         g_wl.viewporter = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
     } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
         g_wl.frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        g_wl.frame_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, zwp_tablet_manager_v2_interface.name) == 0) {
         g_wl.tablet_mgr = wl_registry_bind(reg, name, &zwp_tablet_manager_v2_interface, 1);
     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0) {
@@ -1167,7 +1313,7 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         for (int i = 0; i < SCREENS; i++) {
             struct screen *s = &g_wl.screens[i];
             if (s->out) continue;
-            *s = (struct screen){ .out = wl_registry_bind(reg, name, &wl_output_interface, 1), .name = name };
+            *s = (struct screen){ .out = wl_registry_bind(reg, name, &wl_output_interface, version < 2 ? version : 2), .name = name, .scale = 1 };
             wl_output_add_listener(s->out, &out_l, s);
             break;
         }
@@ -1248,10 +1394,16 @@ static int32_t wl_open_(uint32_t init_w, uint32_t init_h) {
     xdg_toplevel_add_listener(g_wl.xdg_toplevel, &xdg_toplevel_l, NULL);
     xdg_toplevel_set_title(g_wl.xdg_toplevel, "Drawslop");
     xdg_toplevel_set_app_id(g_wl.xdg_toplevel, "drawslop");
-    xdg_toplevel_set_min_size(g_wl.xdg_toplevel, 600, 600);
+    least_size();
+    /* The bar with the name and the cross above the window: KDE and most others put one there, but only when asked. */
+    if (g_wl.frame_mgr) {
+        g_wl.frame = zxdg_decoration_manager_v1_get_toplevel_decoration(g_wl.frame_mgr, g_wl.xdg_toplevel);
+        zxdg_toplevel_decoration_v1_set_mode(g_wl.frame, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
     wl_surface_commit(g_wl.surface);
 
     wl_display_roundtrip(g_wl.display);
+    scale_of_screens();
     update_phys_dims();
 
     g_wl.egl_window = wl_egl_window_create(g_wl.surface, (int)g_wl.phys_w, (int)g_wl.phys_h);
@@ -1288,7 +1440,13 @@ void dslx_wl_close(void) {
     if (g_wl.xkb_keymap) xkb_keymap_unref(g_wl.xkb_keymap);
     if (g_wl.xkb_ctx) xkb_context_unref(g_wl.xkb_ctx);
     if (g_wl.cursor_theme) wl_cursor_theme_destroy(g_wl.cursor_theme);
-    if (g_wl.cursor_surface) wl_surface_destroy(g_wl.cursor_surface);
+    for (int i = 0; i < 2; i++) {
+        struct pointer_pic *c = i ? &g_wl.pen_pic : &g_wl.mouse_pic;
+        if (c->viewport) wp_viewport_destroy(c->viewport);
+        if (c->surface) wl_surface_destroy(c->surface);
+    }
+    if (g_wl.parts) xkb_compose_state_unref(g_wl.parts);
+    if (g_wl.parts_of) xkb_compose_table_unref(g_wl.parts_of);
     for (int i = 0; i < MAX_TABLET_TOOLS; i++) {
         if (g_wl.tools[i].tool) zwp_tablet_tool_v2_destroy(g_wl.tools[i].tool);
     }
@@ -1302,6 +1460,8 @@ void dslx_wl_close(void) {
     if (g_wl.keyboard) wl_keyboard_destroy(g_wl.keyboard);
     if (g_wl.touch) wl_touch_destroy(g_wl.touch);
     if (g_wl.seat) wl_seat_destroy(g_wl.seat);
+    if (g_wl.frame) zxdg_toplevel_decoration_v1_destroy(g_wl.frame);
+    if (g_wl.frame_mgr) zxdg_decoration_manager_v1_destroy(g_wl.frame_mgr);
     if (g_wl.xdg_toplevel) xdg_toplevel_destroy(g_wl.xdg_toplevel);
     if (g_wl.xdg_surface) xdg_surface_destroy(g_wl.xdg_surface);
     if (g_wl.xdg_wm_base) xdg_wm_base_destroy(g_wl.xdg_wm_base);
@@ -1386,6 +1546,7 @@ void dslx_wl_set_cursor(uint32_t kind) {
     if (g_wl.cursor_kind == kind) return;
     g_wl.cursor_kind = kind;
     if (g_x.on >= 0) apply_cursor();
+    if (!g_x.on) pen_cursor();
     if (g_x.on > 0) g_x.f.XFlush(g_x.d);
     if (g_wl.display) wl_display_flush(g_wl.display);
 }

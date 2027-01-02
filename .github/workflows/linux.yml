@@ -54,10 +54,19 @@ jobs:
         run: sh native/linux/smoke.sh target/linux/pack/drawslop/drawslop target/linux/smoke
       - name: It works on X11
         run: sh native/linux/x11_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: Screens of other sizes
+        run: useradd -m tester2; timeout -k 9 240 runuser -u tester2 -- sh native/linux/screens_smoke.sh target/linux/pack/drawslop/drawslop
       - name: Copy and paste with other programs
         run: useradd -m tester; for m in x11 wayland; do timeout -k 9 240 runuser -u tester -- sh native/linux/clip_smoke.sh target/linux/pack/drawslop/drawslop $m || { echo "$m ended with $?"; ps -eo pid,ppid,etimes,stat,wchan:20,args | tail -40; tail -n 40 /tmp/tmp.*/log.txt /tmp/tmp.*/x.txt; exit 1; }; done # a Wayland desktop does not start for root
       - name: It notes down when it crashes
         run: sh native/linux/crash_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: The graphics go away
+        run: sh native/linux/lost_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: On sway, KDE and GNOME
+        run: |
+          apt-get install -y --no-install-recommends kwin-wayland mutter dbus libcap2-bin adwaita-icon-theme > /dev/null
+          setcap -r /usr/bin/kwin_wayland || true # it may not have that here, and then does not start
+          useradd -m tester3; timeout -k 9 300 runuser -u tester3 -- sh native/linux/desks_smoke.sh target/linux/pack/drawslop/drawslop
       - name: The AppImage updates itself
         run: |
           apt-get install -y --no-install-recommends python3 > /dev/null
@@ -88,6 +97,17 @@ jobs:
       - run: |
           mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try; cp $(find in -name 'Drawslop-x86_64.AppImage') try/; chmod 755 try/*.AppImage
           docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -c '${{ matrix.get }} > /tmp/get.log 2>&1 || { tail -20 /tmp/get.log; exit 1; }; sh native/linux/smoke.sh try/drawslop/drawslop smoke && APPIMAGE_EXTRACT_AND_RUN=1 sh native/linux/smoke.sh try/Drawslop-x86_64.AppImage smoke2'
+  # The same desktops as new as they come: they are stricter with what a window does than those of Debian. A release does not wait for it either.
+  desktops:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: Drawslop-linux-x86_64, path: in }
+      - run: |
+          mkdir try; tar xzf $(find in -name 'Drawslop-x86_64.tar.gz') -C try
+          docker run --rm -v "$PWD:/w" -w /w fedora:latest sh -c 'dnf install -y sway kwin-wayland mutter dbus-daemon xorg-x11-server-Xvfb python3 procps-ng libcap util-linux mesa-libEGL mesa-libGLES mesa-dri-drivers freetype fontconfig libxkbcommon libX11 libXi libwayland-client libwayland-egl libwayland-cursor dejavu-sans-fonts adwaita-cursor-theme gawk > /tmp/get.log 2>&1 || { tail -20 /tmp/get.log; exit 1; }; for p in kwin_wayland sway mutter; do setcap -r $(command -v $p) 2> /dev/null || true; done; useradd -m tester; runuser -u tester -- timeout -k 9 400 sh native/linux/desks_smoke.sh try/drawslop/drawslop'
   # A heavy drawing in this version and in the last one that is out, by turns. A release does not wait for it: look here before it is published.
   speed:
     needs: build

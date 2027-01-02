@@ -45,6 +45,31 @@ int main(void) {
         IS(next() && e.kind == 14 && !next());
     }
 
+    /* A pen that is taken away while it draws, or that lifts and leaves in one moment: the line ends first. */
+    for (int i = 0; i < 2; i++) {
+        tool_prox_in(&pen, 0, 1, 0, 0); tool_motion(&pen, 0, F(5), F(6)); tool_down(&pen, 0, 1); tool_frame(&pen, 0, 2);
+        IS(next() && e.kind == 1);
+        if (i) tool_up(&pen, 0);
+        tool_prox_out(&pen, 0); tool_frame(&pen, 0, 3);
+        IS(next() && e.kind == 3 && e.x == 10); IS(next() && e.kind == 14 && e.dev == 1 && !next());
+    }
+    /* A mouse that is unplugged with its button down lets go; one that hangs still does nothing. */
+    ptr_motion(0, 0, 1, F(20), F(30)); IS(next() && e.kind == 10);
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 1); IS(next() && e.kind == 1);
+    pointer_gone(); IS(next() && e.kind == 3 && e.x == 40 && e.y == 60 && !next());
+    ptr_motion(0, 0, 3, F(25), F(30)); IS(next() && e.kind == 10 && !next());
+    pointer_gone(); IS(!next());
+    /* The desktop took the mouse away with its button down, and it comes back with none. */
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 1); IS(next() && e.kind == 1);
+    ptr_enter(0, 0, 2, 0, F(100), F(30)); IS(next() && e.kind == 3 && e.x == 50 && !next());
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 1); IS(next() && e.kind == 1 && e.x == 200);
+    ptr_button(0, 0, 1, 2, BTN_LEFT, 0); IS(next() && e.kind == 3 && !next());
+    /* As many dots on another screen, but half as many points twice as large: that is another size too. */
+    g_wl.logical_w = 2000; g_wl.logical_h = 1400; g_wl.scale = 1; update_phys_dims(); g_wl.resized = 0; while (next()) {}
+    g_wl.logical_w = 1000; g_wl.logical_h = 700; g_wl.scale = 2; update_phys_dims();
+    IS(g_wl.resized && g_wl.phys_w == 2000 && g_wl.phys_h == 1400 && next() && e.kind == 8 && !next());
+    g_wl.resized = 0; update_phys_dims(); IS(!g_wl.resized && !next());
+
     /* Space is held while the window loses the keyboard: it goes up. Shift let go before the key: the key goes up as what it went down as. */
     g_wl.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     g_wl.xkb_keymap = xkb_keymap_new_from_names(g_wl.xkb_ctx, 0, XKB_KEYMAP_COMPILE_NO_FLAGS);
@@ -159,6 +184,36 @@ int main(void) {
         g_wl.xkb_keymap = xkb_keymap_new_from_names(g_wl.xkb_ctx, &us, XKB_KEYMAP_COMPILE_NO_FLAGS); g_wl.xkb_state = xkb_state_new(g_wl.xkb_keymap);
         kb_key(0, 0, 1, 1, KEY_SEMICOLON, 1); IS(next() && e.kind == 5 && e.key == 186); IS(next() && e.kind == 13 && e.key == ';' && !next());
         kb_key(0, 0, 1, 1, KEY_SEMICOLON, 0); IS(next() && e.kind == 6 && e.key == 186 && !next());
+    }
+    /* An accent and a letter: one letter, in a field for words only. On an American international keyboard ' is one of those, and with a space it is itself. */
+    {
+        const struct xkb_rule_names intl = { .layout = "us", .variant = "intl" };
+        setenv("LC_ALL", "en_US.UTF-8", 1);
+        g_wl.xkb_keymap = xkb_keymap_new_from_names(g_wl.xkb_ctx, &intl, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        IS(g_wl.xkb_keymap != 0); g_wl.xkb_state = xkb_state_new(g_wl.xkb_keymap);
+        const struct { uint32_t a, b, makes; } two[] = { {KEY_APOSTROPHE, KEY_E, 0xE9}, {KEY_GRAVE, KEY_A, 0xE0}, {KEY_APOSTROPHE, KEY_SPACE, '\''} };
+        dslx_wl_typing(1);
+        for (unsigned i = 0; i < 3; i++) {
+            uint32_t typed[8]; int n = 0;
+            kb_key(0, 0, 1, 1, two[i].a, 1); kb_key(0, 0, 1, 1, two[i].a, 0); kb_key(0, 0, 1, 1, two[i].b, 1); kb_key(0, 0, 1, 1, two[i].b, 0);
+            while (next()) if (e.kind == 13 && n < 8) typed[n++] = e.key;
+            if (n != 1 || typed[0] != two[i].makes) { printf("FAILED accent %u: %d letters, the first %x\n", i, n, n ? typed[0] : 0); bad++; }
+        }
+        kb_key(0, 0, 1, 1, KEY_E, 1); IS(next() && e.kind == 5); IS(next() && e.kind == 13 && e.key == 'e' && !next()); kb_key(0, 0, 1, 1, KEY_E, 0); next();
+        dslx_wl_typing(0);
+        kb_key(0, 0, 1, 1, KEY_APOSTROPHE, 1); kb_key(0, 0, 1, 1, KEY_APOSTROPHE, 0); while (next()) {}
+        kb_key(0, 0, 1, 1, KEY_E, 1); IS(next() && e.kind == 5 && e.key == 'E'); IS(next() && e.kind == 13 && e.key == 'e'); kb_key(0, 0, 1, 1, KEY_E, 0); while (next()) {}
+    }
+    /* A laptop of 1920 by 1080 dots at 200 %: no window larger than that, and none that has to be. */
+    {
+        float w = 0, h = 0;
+        g_wl.screens[0] = (struct screen){ .out = (struct wl_output *)1, .w = 1920, .h = 1080, .scale = 2, .on = 1 };
+        IS(room(&w, &h) && w == 960 && h == 540);
+        g_wl.screens[0].turned = 1; IS(room(&w, &h) && w == 540 && h == 960);
+        xdg_toplevel_configure_bounds(0, 0, 960, 500); IS(room(&w, &h) && w == 960 && h == 500);
+        g_wl.logical_w = 1280; g_wl.logical_h = 800; xdg_toplevel_configure(0, 0, 0, 0, 0); IS(g_wl.logical_w == 960 && g_wl.logical_h == 500);
+        xdg_toplevel_configure(0, 0, 700, 900, 0); IS(g_wl.logical_w == 700 && g_wl.logical_h == 900);
+        g_wl.screens[0] = (struct screen){ 0 }; g_wl.room_w = g_wl.room_h = 0; IS(!room(&w, &h));
     }
     /* The buttons at the thumb are keys. */
     ptr_button(0, 0, 1, 1, BTN_SIDE, 1); IS(next() && e.kind == 5 && e.key == 5); ptr_button(0, 0, 1, 1, BTN_SIDE, 0); IS(next() && e.kind == 6 && e.key == 5 && !next());

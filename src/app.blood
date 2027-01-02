@@ -43,7 +43,7 @@ pub struct Slot { key: u64 = 0, used: u64 = 0, pin: bool = false }
 @derive(Copy)
 pub struct Want { kind: u64 = 0, slot: u64 = 0, key: u64 = 0, hand: bool = false }
 @derive(Copy)
-pub struct Bar { k: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, len: f32 = 0.0 }
+pub struct Bar { level: u64 = 0, k: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, len: f32 = 0.0 }
 @derive(Copy)
 pub struct Zone { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
 /// A node: `of` is the place of its shape in the selection.
@@ -110,7 +110,7 @@ pub struct App {
     lift: Lift = Lift {}, hand: InHand = InHand {}, rooms: Rooms = Rooms {}, spent: u64 = 0, bares: bool = false, raw: Vec<u64> = [], erased: u64 = 0, cut_at: f32 = 0.0, cut_took: f32 = 0.0
     // Where tips and grains live on the graphics card, and those still to be sent there.
     want: Vec<Want> = [], tip_at: Vec<Slot> = [], grain_at: Vec<Slot> = [], stamp: u64 = 2, made: u32 = 0, sets: Vec<str> = [], next_seed: f32 = 0.37
-    ink: Ink = Ink {}, drag: Drag = .None, tmp_erase: bool = false, from: P = P {}, last: P = P {}, trail: Vec<P> = [], trail_on: bool = false, moved: bool = false, pen: Path = Path {}, pen_live: bool = false, pen_on: Option<u64> = .None
+    ink: Ink = Ink {}, drag: Drag = .None, tmp_erase: bool = false, from: P = P {}, last: P = P {}, trail: Vec<P> = [], trail_on: bool = false, moved: bool = false, pen: Path = Path {}, pen_live: bool = false, pen_on: Option<u64> = .None, pen_gone: PenGone = PenGone {}
     base: Vec<Shape> = [], held_from: Vec<u64> = [], box_lo: P = P {}, box_hi: P = P {}, grab: P = P {}, live: Vec<Vtx> = [], live_segs: Vec<Seg> = [], runs: LiveRuns = LiveRuns {}, oil_line: Vec<LiveRun> = [], wet_line: Vec<LiveRun> = [], wet_fed: u64 = 0, oil_fed: u64 = 0, oil_new: bool = false, late: Late = Late {}, live_runs: Vec<GDraw> = [], in_hand: bool = false, readying: bool = false, ready: [u64; 4] = [0; 4]
     sel: Vec<u64> = [], within: Option<u64> = .None, nodes: Vec<NodeId> = [], node: NodeId = NodeId {}, nw: NodeWork = NodeWork {}, tap_t: f32 = 0.0, tap_p: P = P {}
     // Width tool and Simplify, see widthtool.blood
@@ -136,8 +136,8 @@ pub struct App {
     mine: Vec<Keepsake> = [], scan: Take = Take {}, mine_read: bool = false, sure: u64 = 0, sure_at: f32 = 0.0
     // Undo steps made so far, and the drawing as it was before the texture that is being placed
     marks: u64 = 0, before: Doc = Doc {}
-    // Texture shapes, see stamps.blood: the undo step that began placing one, which kind, the number each kind is drawn with, and the open tab
-    placing: Option<u64> = .None, stamp_kind: u64 = 0, stamp_group: u64 = 0, batch: Batch = Batch {}, shape_tab: u64 = 0
+    // Texture shapes, see stamps.blood: the undo step that began placing one (and its place in the list, counted from one), which kind, the number each kind is drawn with, and the open tab
+    placing: Option<u64> = .None, placing_step: u64 = 0, stamp_kind: u64 = 0, stamp_group: u64 = 0, batch: Batch = Batch {}, shape_tab: u64 = 0
     // What a hovering pen or mouse shows, see outline.blood; and the colour the picker is over
     // The colour circle dragged onto the drawing, see colour_drop.blood
     drop: InkDrop = InkDrop {}
@@ -184,6 +184,8 @@ pub struct App {
     // Corner circle: `circle` is what tools read; it is held by its own pointer, or locked on by a tap. With `circ_trim`, after a double tap, the brush slices.
     inp: InPrefs = InPrefs {}, fence: Fence = Fence {}, pour: Pour = Pour {}, masks: Vec<Mask> = [], mask_at: Map<u64, u64> = Map.new(), circle: bool = false, circ_on: bool = false, circ_lock: bool = false, circ_trim: bool = false, circ_twice: f32 = -9999.0, circ_off: f32 = -9999.0, circ_used: bool = false, circ_t: f32 = 0.0, circ_dev: u32 = 0, circ_id: u32 = 0, circ_tool: Tool = .Brush
     own_dev: u32 = 0, own_id: u32 = 0
+    // The step that last made a new layer over others that are clipped, and the layer in use before it
+    over_mark: u64 = 0, over_tex: u64 = 0
     // Where the page was when the first finger landed
     was_pan: P = P {}, was_zoom: f32 = 1.0, was_rot: f32 = 0.0
     // What fingers and the buttons of the pen do, see gestures.blood; the tool in the hand and the one before it
@@ -194,7 +196,7 @@ pub struct App {
     keys: Keys = Keys {}, newer: Newer = Newer {}, gone: GoneBrush = GoneBrush {}, mishap: Mishap = Mishap {}, loader: Loader = Loader {}, toast: str = "", toast_t: f32 = -9999.0, quit: bool = false, frames: u64 = 3, shader_m: u64 = 0, shader_ck: f32 = 0.0, zen: bool = false, clip: Zone = Zone {}, clipped: bool = false, styling: bool = false
     pad: Vec<Vec<S>> = [], pad_ink: Ink = Ink {}, pad_on: bool = false, pad_real: bool = false, pad_p: f32 = 0.0, pad_b: Brush = Brush {}, pad_z: Zone = Zone {}
     // What was chosen in the export sheet, whether it was asked for (1 to save, 2 to share), and the one being made
-    out: ExportSet = ExportSet {}, out_go: u64 = 0, job: SvgJob = SvgJob {}, errand: Errand = Errand {}, outing: Outing = Outing {}, pens: StrokeJob = StrokeJob {}, writing: Writing = Writing {}, portion: Handful = Handful { n: 1 }, while_busy: Vec<Ev> = [], panel_at: [u64; 4] = [0, 0, 0, 0]
+    out: ExportSet = ExportSet {}, out_go: u64 = 0, job: SvgJob = SvgJob {}, errand: Errand = Errand {}, robot: Robot = Robot {}, outing: Outing = Outing {}, pens: StrokeJob = StrokeJob {}, writing: Writing = Writing {}, portion: Handful = Handful { n: 1 }, while_busy: Vec<Ev> = [], panel_at: [u64; 4] = [0, 0, 0, 0]
     // The brush library, see shelf.blood
     little: bool = false, lacks: bool = false, shelf: Shelf = Shelf {}, held: str = "", shelf_new: bool = false, shelf_rev: u64 = 0, query: str = "", typing: bool = false, typed: bool = false, warm: u64 = 0, calm: f32 = 0.0
     looks: Vec<str> = [], rows: Vec<u64> = [], rows_for: str = "", tree: Vec<Twig> = [], tree_for: str = "", part_open: str = "", tree_show: bool = false, fling: u64 = 99, bars: Vec<Bar> = [], bar_on: u64 = 99, bar_at: f32 = 0.0, reach: Zone = Zone {}, fling_v: f32 = 0.0, fling_t: f32 = 0.0, fling_y: f32 = 0.0
@@ -637,7 +639,10 @@ pub fn App.mark(mut a: App) {
     let from = a.undo.len()
     a.undo.push(a.doc.clone())
     let full = a.undo.len() > MOST_STEPS
-    if full { let _ = a.undo.remove(0) ?? Doc {} }
+    if full {
+        let _ = a.undo.remove(0) ?? Doc {}
+        if a.placing_step > 0 { a.placing_step -= 1 }
+    }
     a.keep_left(from, full)
     a.redo.clear()
     a.step_made(full)
@@ -718,6 +723,9 @@ pub fn App.do_undo(mut a: App) {
     if a.undo.len() > 0 { a.go_steps(a.undo.len() - 1) }
 }
 pub fn App.do_redo(mut a: App) {
+    // While a path is being drawn, redo puts its points back.
+    if a.pen_can() { return a.pen_forth() }
+    if a.pen_live { return }
     if a.lift.on { return }
     if a.redo.len() > 0 { a.go_steps(a.undo.len() + 1) }
 }
@@ -862,11 +870,21 @@ pub fn App.add_layer(mut a: App) {
     if a.doc.layers.len() < MOST_LAYERS {
         a.mark()
         a.over_clipped()
+        // The new one is what is painted on now: with others still picked those would stay blue, and the buttons about them.
+        if a.wide() {
+            a.sel.clear()
+            a.chosen_done(a.cur)
+        }
     }
     a.new_layer(a.free_layer_name())
 }
 /// The next new layer goes over all that is clipped to this one: in between, that would be clipped to an empty layer and be gone.
-fn App.over_clipped(mut a: App) { while a.cur + 1 < a.doc.layers.len() && a.doc.layers[a.cur + 1].clip { a.cur += 1 } }
+/// Called once the step is marked; taking that back leads to the layer it was called on.
+fn App.over_clipped(mut a: App) {
+    a.over_mark = a.marks
+    a.over_tex = a.doc.layers[a.cur].tex
+    while a.cur + 1 < a.doc.layers.len() && a.doc.layers[a.cur + 1].clip { a.cur += 1 }
+}
 fn App.free_layer_name(a: App) -> str {
     let n = a.doc.layers.len() + 1
     while true {
@@ -961,6 +979,7 @@ pub fn App.reset(mut a: App) {
     a.lift = Lift {}
     a.merge = Merge {}
     a.pen = Path {}
+    a.pen_gone = PenGone {}
     a.pen_live = false
     a.pen_on = .None
     a.cur = 0

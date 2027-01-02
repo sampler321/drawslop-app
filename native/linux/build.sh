@@ -94,6 +94,7 @@ gen_wl "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml" "pointer-ges
 gen_wl "unstable/text-input/text-input-unstable-v3.xml" "text-input"
 gen_wl "stable/viewporter/viewporter.xml" "viewporter"
 gen_wl "staging/fractional-scale/fractional-scale-v1.xml" "fractional-scale-v1"
+gen_wl "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml" "xdg-decoration"
 
 # 3. Query system libraries via pkg-config
 PKGS="wayland-client wayland-egl wayland-cursor egl glesv2 xkbcommon freetype2 fontconfig libpng libjpeg"

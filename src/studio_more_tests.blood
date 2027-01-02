@@ -193,3 +193,46 @@ test "with the set of the brush in hand deleted, More is not about another brush
         assert a.hand_listed() && a.held == a.key_of(a.preset) && a.preset == 3
     }
 }
+test "a brush that is saved as new, or copied, is of the kind it was made from" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for copy in [false, true] { for name in ["Studio Ink", "Charcoal Stick"] {
+            let a = studio_desk(Brush {})
+            let at: u64 = 9999
+            for i in 0..a.presets.len() { if a.presets[i].name == name { at = i } }
+            a.pick_brush(at)
+            let kind = medium_of(a.presets[at], "")
+            a.studio = true
+            a.page = if a.brush.mode == MODE_DAB { 11 } else { 7 }
+            a.build_ui()
+            if copy { a.twin_brush(at) } else { press_it(mut a, 810) }
+            let p = a.presets[a.presets.len() - 1].clone()
+            assert p.group == 5 && medium_of(p, "") == (if name == "Studio Ink" { 4 } else { kind })
+        } }
+    }
+}
+test "a new picture for the Image material says first what else will change" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = hands_desk(Brush { size: 30.0, look: Look { mat: 14 } })
+        // Only the chosen stroke shows it: nothing to warn of.
+        assert a.skinned() == 0
+        let _ = a.load_texture()
+        assert !a.toast.contains("Tap again")
+        a.sel.clear()
+        let f = a.add(Shape { paths: [poly_path([pt(10.0, 10.0), pt(300.0, 40.0), pt(80.0, 200.0)])], fill: true, flook: Look { mat: 14 } })
+        assert f > 0 && a.skinned() == 2
+        assert !a.load_texture() && a.toast.contains("2 shapes") && a.toast.contains("Tap again")
+        assert !a.load_texture() && a.warned < 0.0
+    }
+}
+test "marks of full strength have no slider for how they add up" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for name in ["Poster Spatter", "Pastel Stick"] {
+            let a = studio_desk(Brush {})
+            for p in a.presets { if p.name == name { a.brush = homed(p.b) } }
+            a.page = 1
+            a.build_ui()
+            a.build_ui()
+            assert more_place(mut a, 1031).is_some() == (name == "Pastel Stick")
+        }
+    }
+}

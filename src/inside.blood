@@ -26,7 +26,9 @@ pub fn App.inside_switch(mut a: App, x: f32, bottom: f32, w: f32) needs { std.sy
     a.ring(x, y, w, h, 12.0 * d, t.line)
     a.text_mid(3, x + w * 0.5, y + 11.0 * d, "Inside", t.dim)
     let shape = a.tool == .Shape
-    let can: [bool; 3] = [true, shape || can_inside(a.brush), shape || can_area(a.brush)]
+    // A smudge lays no paint, so only Area holds it, whatever its brush is made of.
+    let smudge = a.tool == .Smudge
+    let can: [bool; 3] = [true, shape || !smudge && can_inside(a.brush), shape || smudge || can_area(a.brush)]
     let words: [str; 3] = ["Off", "Layer", "Area"]
     let now: u64 = if a.inp.layer && can[1] { 1 } else { if a.inp.area && can[2] { 2 } else { 0 } }
     for i in 0..3u64 {
@@ -34,13 +36,13 @@ pub fn App.inside_switch(mut a: App, x: f32, bottom: f32, w: f32) needs { std.sy
         if i == now { a.box(x + 3.0 * d, by, w - 6.0 * d, rh - 2.0 * d, 7.0 * d, t.on) }
         a.text_mid(3, x + w * 0.5, by + rh * 0.5 - 1.0 * d, words[i], if i == now { rgb(0xffffff) } else { if can[i] { t.ink } else { t.ink.fade(0.3) } })
         if a.tap(7100 + i, x, by, w, rh) {
-            if !can[i] { return a.say(if i == 1 { "Layer does not work with live water and blending brushes" } else { "Area does not work with live water" }) }
+            if !can[i] { return a.say(if i == 1 && smudge { "Smudge only moves paint of this layer. To keep it in one space, choose Area" } else { if i == 1 { "Layer does not work with live water and blending brushes" } else { "Area does not work with live water" } }) }
             a.inp.layer = i == 1
             a.inp.area = i == 2
             a.say(match i {
-                0 => "Paints everywhere"
+                0 => if smudge { "Smudges everywhere" } else { "Paints everywhere" }
                 1 => "Paints only where this layer has paint"
-                _ => "Paints only in the closed space, or on the shape, where the stroke begins"
+                _ => if smudge { "Smudges only in the closed space, or on the shape, where the stroke begins" } else { "Paints only in the closed space, or on the shape, where the stroke begins" }
             })
             a.frames = 3
             a.keep_inside()
@@ -61,7 +63,8 @@ pub fn App.toggle_ghost(mut a: App, l: u64) {
 pub fn App.fill_menu(mut a: App) needs { std.sys.Fs } {
     let d = a.dpi
     let w = 290.0 * d
-    let x = a.w * 0.5 + 46.0 * d - w * 0.5
+    // In a narrow window it keeps off the buttons on the right.
+    let x = fmax(fmin(a.w * 0.5 + 46.0 * d - w * 0.5, a.w - 60.0 * d - w), 8.0 * d)
     let y = a.top() + 8.0 * d
     a.panel(x, y, w, 324.0 * d)
     let bw = (w - 42.0 * d) * 0.5

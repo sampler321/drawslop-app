@@ -1,0 +1,103 @@
+/// Every slider and switch in Brush Studio for every brush that comes with the app: pulled down and pulled up, does the stroke look different each time? A few brushes
+/// in each test, so that none takes long.
+namespace drawslop
+
+/// The sliders and switches of the page that is open, from top to bottom: they are as wide as the page, so looking down one line finds them all.
+fn kit_rows(mut a: App) -> Vec<(u64, Zone)> needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let v: Vec<(u64, Zone)> = []
+    a.hover = true
+    let w = a.studio_w() - 8.0
+    let x = a.w - 60.0 - w + 40.0
+    let y = a.top() + 430.0
+    while y < a.h - 24.0 {
+        a.mouse = pt(x, y)
+        a.build_ui()
+        let z = a.tell.box
+        if a.tell.id == 0 || z.y + z.h <= y {
+            y += 12.0
+            continue
+        }
+        if z.w > w * 0.8 && z.h < 46.0 && z.h > 26.0 { v.push((a.tell.id, z)) }
+        y = z.y + z.h + 1.0
+    }
+    v
+}
+/// What is looked at elsewhere, or works only with what this stroke does not have: other wet paint, water that dries, a pen that turns.
+fn kit_elsewhere(b: Brush, id: u64) -> bool {
+    studio_no_setting(id) || studio_by_hand(id) || studio_by_pool(b, id) || id == 615021 || id == 615022 || id == 615011
+}
+/// The sliders of this brush that change a number and nothing else, each with the way that did nothing.
+fn kit_idle(b: Brush) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let bad = ""
+    let a = studio_desk(b)
+    a.h = 1700.0
+    let home = a.brush
+    let was = studio_paints(mut a, home)
+    let n: u64 = 0
+    for page in studio_pages(home, false) {
+        let name = page_name(home, page)
+        if name == "Make" || name == "More" || name == "Material" { continue }
+        for open in 0..(if page == 5 && home.mode == MODE_DAB && home.dab.ps.is_some() { 12u64 } else { 1 }) {
+            a.page = page
+            a.steer_open = open
+            a.brush = home
+            a.scroll[2] = 0.0
+            a.build_ui()
+            a.build_ui()
+            for e in kit_rows(mut a) {
+                if kit_elsewhere(home, e.0) { continue }
+                for up in [false, true] {
+                    a.page = page
+                    a.steer_open = open
+                    a.brush = home
+                    a.pop = .None
+                    a.build_ui()
+                    studio_press(mut a, pt(if up { e.1.x + e.1.w - 7.0 } else { e.1.x + 7.0 }, e.1.y + fmin(e.1.h * 0.7, 29.0)))
+                    if std.json.encode(a.brush) == std.json.encode(home) { continue }
+                    n += 1
+                    // Oil that lasts long already is not used up by a stroke this short.
+                    if studio_paints(mut a, a.brush) == was && !(e.0 == 727 && up && home.load > 0.7) { bad = "$bad $name/${e.0}${if up { "+" } else { "-" }}" }
+                }
+            }
+        }
+    }
+    if n < 8 { bad = "$bad only $n found" }
+    bad
+}
+fn kit_part(from: u64) -> str needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let bad = ""
+    let v = presets()
+    for i in from..from + 4 { if i < v.len() {
+        let s = kit_idle(v[i].b)
+        if !s.is_empty() { bad = "$bad [${v[i].name}:$s]" }
+    } }
+    bad
+}
+test "the tests of the sliders reach every brush there is" { assert presets().len() <= 108 }
+test "sliders of the built-in brushes do what they say, from 00" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(0) == "" } }
+test "sliders of the built-in brushes do what they say, from 04" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(4) == "" } }
+test "sliders of the built-in brushes do what they say, from 08" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(8) == "" } }
+test "sliders of the built-in brushes do what they say, from 12" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(12) == "" } }
+test "sliders of the built-in brushes do what they say, from 16" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(16) == "" } }
+test "sliders of the built-in brushes do what they say, from 20" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(20) == "" } }
+test "sliders of the built-in brushes do what they say, from 24" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(24) == "" } }
+test "sliders of the built-in brushes do what they say, from 28" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(28) == "" } }
+test "sliders of the built-in brushes do what they say, from 32" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(32) == "" } }
+test "sliders of the built-in brushes do what they say, from 36" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(36) == "" } }
+test "sliders of the built-in brushes do what they say, from 40" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(40) == "" } }
+test "sliders of the built-in brushes do what they say, from 44" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(44) == "" } }
+test "sliders of the built-in brushes do what they say, from 48" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(48) == "" } }
+test "sliders of the built-in brushes do what they say, from 52" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(52) == "" } }
+test "sliders of the built-in brushes do what they say, from 56" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(56) == "" } }
+test "sliders of the built-in brushes do what they say, from 60" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(60) == "" } }
+test "sliders of the built-in brushes do what they say, from 64" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(64) == "" } }
+test "sliders of the built-in brushes do what they say, from 68" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(68) == "" } }
+test "sliders of the built-in brushes do what they say, from 72" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(72) == "" } }
+test "sliders of the built-in brushes do what they say, from 76" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(76) == "" } }
+test "sliders of the built-in brushes do what they say, from 80" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(80) == "" } }
+test "sliders of the built-in brushes do what they say, from 84" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(84) == "" } }
+test "sliders of the built-in brushes do what they say, from 88" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(88) == "" } }
+test "sliders of the built-in brushes do what they say, from 92" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(92) == "" } }
+test "sliders of the built-in brushes do what they say, from 96" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(96) == "" } }
+test "sliders of the built-in brushes do what they say, from 100" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(100) == "" } }
+test "sliders of the built-in brushes do what they say, from 104" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { assert kit_part(104) == "" } }

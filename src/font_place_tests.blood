@@ -1,0 +1,39 @@
+/// The list of fonts opens where the font in use is, not at the top: a tablet with Android has a hundred fonts for other scripts ahead of Roboto.
+namespace drawslop
+
+priv fn fonts_desk(n: u64, on: u64) -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = text_desk()
+    a.text_.rows = []
+    for i in 0..n { for s in ["Bold", "Regular"] { a.text_.rows.push(FontRow { file: "/none/$i-$s.ttf", family: "Font ${1000 + i}", style: s.clone() }) } }
+    a.text_.q.file = a.text_.rows[on * 2 + 1].file.clone()
+    a.open_text()
+    a.build_ui()
+    a
+}
+test "the list of fonts opens at the one in use, at the first, in the middle, at the last and when all fit" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for c in [(120u64, 0u64), (120, 60), (120, 119), (3, 2)] {
+            let a = fonts_desk(c.0, c.1)
+            assert a.event(Ev { kind: BY_NUMBER, key: 4892 })
+            a.build_ui()
+            a.build_ui()
+            assert a.text_.list == 1
+            let at = a.scroll[TEXT_SCROLL]
+            let row = c.1.to_f32() * 40.0 * a.dpi
+            // It lies whole within what is seen, and nothing empty is shown below the last one.
+            assert at >= 0.0 && row >= at && row + 40.0 * a.dpi <= at + 260.0 * a.dpi
+            assert c.0 > 3 || at == 0.0
+            assert c.1 != 0 || at == 0.0
+            // Scrolled by hand it stays there.
+            if c.0 > 3 {
+                a.scroll[TEXT_SCROLL] = 300.0
+                a.build_ui()
+                assert a.scroll[TEXT_SCROLL] == 300.0
+            }
+            assert a.event(Ev { kind: BY_NUMBER, key: 4893 })
+            a.build_ui()
+            a.build_ui()
+            assert a.text_.list == 2 && a.scroll[TEXT_SCROLL] == 0.0
+        }
+    }
+}

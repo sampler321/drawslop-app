@@ -92,6 +92,8 @@ fn App.key_pop(mut a: App, p: Pop) {
 /// Does what line `i` of the list says. held: the key was down already, and says itself again.
 pub fn App.act(mut a: App, i: u64, held: bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if i >= KEY_LIST.len() || held && !key_of(i).1.again { return }
+    // Whole page and 100% are what one asks for on purpose, as in the navigator.
+    if a.still && (i == 63 || i == 64 || i >= 66 && i <= 69) { return a.locked_told() }
     match i {
         0 => a.tool = .Brush
         1 => {

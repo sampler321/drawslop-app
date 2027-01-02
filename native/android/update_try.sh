@@ -22,10 +22,10 @@ adb uninstall $N > /dev/null 2>&1
 
 # One that a shop brought leaves this to the shop, and asks the website nothing: it would do so after twenty seconds.
 adb push "$OLD" /data/local/tmp/old.apk > /dev/null; fresh; adb shell pm install --package-source 2 /data/local/tmp/old.apk > /dev/null; open; sees 'the shop or the website renews it' 30 && say "one from a shop does not renew itself" ok || say "one from a shop would renew itself" no
-sleep 24; adb logcat -d -s drawslop | grep -q 'the list was read' && say "one from a shop asked the website" no; adb uninstall $N > /dev/null
+sleep 24; adb logcat -d -s drawslop | grep -q 'the list was read' && say "one from a shop asked the website" no; timeout 60 adb uninstall $N > /dev/null
 
 # By itself it asks the website, over the real internet.
-fresh; adb install "$OLD" > /dev/null || exit 1; WAS=$(code); open; sees 'it can renew itself' 30 || say "it does not see that it can renew itself" no
+fresh; timeout 120 adb install "$OLD" > /dev/null || { echo "Android does not put it in"; exit 1; }; WAS=$(code); open; sees 'it can renew itself' 30 || say "it does not see that it can renew itself" no
 sees 'the list was read' 50 && say "it asks the website" ok || say "no word from the website" no
 # Something drawn, to be there again afterwards.
 for y in 500 800 1100; do adb shell input stylus swipe 700 $y 1700 $((y + 200)) 900; sleep 1; done; sleep 3; adb shell input keyevent KEYCODE_HOME; sleep 4

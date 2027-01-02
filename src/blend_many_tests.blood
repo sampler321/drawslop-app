@@ -1,0 +1,147 @@
+namespace drawslop
+
+/// What was wrong when many layers, erasers and blend modes meet.
+test "a mode that one of the picked layers has already still goes to the others, and to no layer that is not picked" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = pile()
+        a.doc.layers[1].blend = 1
+        pick_all(mut a, [0, 1])
+        a.cur = 1
+        assert a.layers_mode().is_none()
+        a.blend_layers(1)
+        assert a.doc.layers[0].blend == 1 && a.doc.layers[1].blend == 1 && a.doc.layers[2].blend == 0 && a.undo.len() == 1
+        assert a.layers_mode() == .Some(1)
+        // Nothing to change is no step.
+        a.blend_layers(1)
+        assert a.undo.len() == 1
+        // The layer in use is not one of them.
+        a.cur = 2
+        a.blend_layers(14)
+        assert a.doc.layers[0].blend == 14 && a.doc.layers[1].blend == 14 && a.doc.layers[2].blend == 0
+        // The soft light of before stays.
+        pick_all(mut a, [2])
+        a.doc.layers[2].blend = 8
+        a.blend_layers(29)
+        assert a.doc.layers[2].blend == 8 && a.undo.len() == 2
+    }
+}
+/// Merging a layer down whose paint does something to what lies under it: that is then the paint of the layer below.
+test "merging down asks first when the paint blends, smudges or rubs out, and when the layer below is see-through" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for way in 0..7u64 {
+            let a = pile()
+            a.cur = 1
+            // Across the line of the layer below, which runs at 100 or so.
+            let s = Shape { paths: [Path { a: [corner_at(pt(60.0, 0.0)), corner_at(pt(60.0, 300.0))] }], brush: Brush { size: 20.0, min_size: 1.0 } }
+            a.doc.layers[0].items = [a.alloc(beam(100.0))]
+            match way {
+                1 => s.brush.blend = .Some(1)
+                2 => s.brush = Brush { mode: MODE_DAB, blend: .None, dab: Dab { blend: 14 }, ..s.brush }
+                3 => s.brush = rubber(20.0)
+                4 => s.brush = Brush { mode: MODE_DAB, dab: Dab { tool: 1 }, ..s.brush }
+                5 => {
+                    s.brush = Brush { mode: MODE_DAB, ..s.brush }
+                    s.brush.dab.set_lays(Lays { light: true })
+                }
+                6 => a.doc.layers[0].opacity = 0.5
+                _ => {}
+            }
+            a.doc.layers[1].items = [a.alloc(s)]
+            a.merge_down()
+            if way > 0 {
+                assert a.doc.layers.len() == 3 && a.undo.len() == 0 && a.toast.contains("Tap again")
+                a.merge_down()
+            }
+            assert a.doc.layers.len() == 2 && a.undo.len() == 1
+        }
+        // Beside the other paint nothing changes, so nothing is asked.
+        let a = pile()
+        a.cur = 1
+        let far = beam(600.0)
+        far.brush.blend = .Some(1)
+        a.doc.layers[1].items = [a.alloc(far)]
+        a.merge_down()
+        assert a.doc.layers.len() == 2
+    }
+}
+test "the words about Rub out are no wider than those about Cut, which just fit in the menu" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        assert a.text_w(3, ERASE_WORDS[0]) > 0.0 && a.text_w(3, ERASE_WORDS[1]) <= a.text_w(3, ERASE_WORDS[0])
+        assert a.text_w(3, "Hides paint, also softly. The lines stay whole underneath.") > a.text_w(3, ERASE_WORDS[0])
+    }
+}
+test "with Inside on Area a smudge stays in the space where it began, not in that of the stroke before it" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = page()
+        for x in [500.0f32, 1500.0] { let _ = a.add(Shape { paths: [poly_path([pt(x, 400.0), pt(x + 400.0, 400.0), pt(x + 400.0, 800.0), pt(x, 800.0)])], fill: true, stroke: false }) }
+        a.inp.area = true
+        pull_line(mut a, pt(600.0, 600.0), pt(700.0, 600.0))
+        a.tool = .Smudge
+        a.sync_trio()
+        let was = std.json.encode(a.brush)
+        pull_line(mut a, pt(1600.0, 600.0), pt(1800.0, 600.0))
+        let v = a.doc.layers[0].items.clone()
+        assert v.len() == 4
+        let s = a.pool[v[3]].sh.clone()
+        assert smears(s) && s.area.len() == 1 && inside(s.area[0], pt(1700.0, 500.0)) && !inside(s.area[0], pt(700.0, 600.0))
+        // Where nothing closes it in there is none, and the brush in hand is the one that was chosen.
+        pull_line(mut a, pt(100.0, 100.0), pt(600.0, 100.0))
+        assert a.doc.layers[0].items.len() == 4 && a.toast.contains("Nothing closes") && !a.trio.smears && std.json.encode(a.brush) == was
+        a.inp.area = false
+        pull_line(mut a, pt(1600.0, 700.0), pt(1800.0, 700.0))
+        assert a.pool[a.doc.layers[0].items[4]].sh.area.len() == 0
+    }
+}
+test "a pen that slides from one mode to another gives the one where it lifts, and nothing beside the list" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(2)
+        a.cur = 1
+        a.pop = .Blend
+        a.build_ui()
+        let spot: Vec<P> = Vec.filled(30, P {})
+        for y in 0..90u64 { for x in 0..40u64 {
+            let p = pt(20.0 + x.to_f32() * 30.0, 10.0 + y.to_f32() * 10.0)
+            let _ = a.event(Ev { kind: 10, dev: 0, id: 0, x: p.x, y: p.y })
+            a.build_ui()
+            if a.blend_try is .Some(m) { spot[m] = p }
+        } }
+        let n = a.undo.len()
+        drag_at(mut a, 1, 0, spot[1].x, spot[1].y)
+        drag_at(mut a, 2, 0, spot[9].x, spot[9].y)
+        assert a.blend_shown(1) == 9 && a.doc.layers[1].blend == 0
+        drag_at(mut a, 3, 0, spot[9].x, spot[9].y)
+        assert a.doc.layers[1].blend == 9 && a.undo.len() == n + 1 && a.pop == .Layers
+        // Out of the list: it was only looked at.
+        a.pop = .Blend
+        a.build_ui()
+        drag_at(mut a, 1, 0, spot[1].x, spot[1].y)
+        drag_at(mut a, 2, 0, 500.0, 870.0)
+        drag_at(mut a, 3, 0, 500.0, 870.0)
+        assert a.doc.layers[1].blend == 9 && a.undo.len() == n + 1
+    }
+}
+test "strokes that blend are moved themselves, also textured ones: as a picture they would cover" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for way in 0..5u64 {
+            let a = pile()
+            a.hand.most = 3
+            let b = Brush { mode: MODE_DAB, size: 20.0, min_size: 1.0 }
+            match way {
+                1 => b.dab.blend = 14
+                2 => b.dab.set_lays(Lays { light: true })
+                3 => {
+                    b.dab.burnt = 0.5
+                    b.dab.set_lays(Lays { rim: 2 })
+                }
+                4 => b = Brush { size: 20.0, min_size: 1.0, blend: .Some(1) }
+                _ => {}
+            }
+            let id = a.alloc(Shape { brush: b, ..beam(120.0) })
+            a.doc.layers[0].items.push(id)
+            a.sel = [id]
+            a.look_at_hand()
+            assert a.hand.ok == (way == 0)
+        }
+    }
+}

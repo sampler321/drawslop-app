@@ -135,7 +135,7 @@ test "a new layer goes over what is clipped, and never in between" {
         a.add_layer()
         assert stack_of(a) == "ABCLayer 5D" && a.cur == 3 && !a.doc.layers[3].clip
         a.do_undo()
-        assert stack_of(a) == "ABCD"
+        assert stack_of(a) == "ABCD" && a.doc.layers[a.cur].name == "B"
     }
 }
 test "the list shows the layer in use when it opens, after the plus and after a step back" {
@@ -180,5 +180,46 @@ test "the eye brings back a layer that only clips, and a locked layer can't be t
         a.lock_tap(0)
         a.bin_layer()
         assert a.doc.layers.len() == 2
+    }
+}
+test "the plus ends the picking of several layers: the new one is in use" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(3)
+        a.cur = 0
+        a.choose(true)
+        a.toggle_layer(1)
+        a.add_layer()
+        assert !a.wide() && a.doc.layers.len() == 4 && a.doc.layers[a.cur].name == "Layer 4" && a.cur == 2
+    }
+}
+test "the small picture of a layer shows the whole page upright, however the view is turned" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(1)
+        a.doc.layers[0].items.push(a.alloc(beam(100.0)))
+        for turn in [0.0f32, 0.7, 1.5707964] {
+            a.turn_view(a.middle(), turn - a.rot)
+            a.ui.clear()
+            a.thumb(0, 10.0, 20.0, 64.0, 44.0)
+            let v = a.ui.slice(a.ui.len() - 6, a.ui.len())
+            for e in v {
+                let p = a.world(pt(e.u * a.w, e.v * a.h))
+                let want = pt(if e.x > 40.0 { a.doc.far().x } else { a.doc.corner().x }, if e.y > 40.0 { a.doc.far().y } else { a.doc.corner().y })
+                assert p.dist(want) < 0.5
+            }
+        }
+    }
+}
+test "a clipped layer by itself still has the layer it is clipped to" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = stacked(4)
+        clips(mut a, [2])
+        a.solo(2)
+        let seen = ""
+        for l in a.doc.layers { seen = "$seen${if l.visible { "1" } else { "0" }}" }
+        assert seen == "0110"
+        a.solo(2)
+        for l in a.doc.layers { assert l.visible }
+        a.solo(0)
+        assert a.doc.layers[0].visible && !a.doc.layers[1].visible
     }
 }

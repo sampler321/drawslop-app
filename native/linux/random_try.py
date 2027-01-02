@@ -127,11 +127,50 @@ def script(seed, steps):
         if R.random() < .5: key(85); tap(755, 26, 500); tap(810, 92, 600); say('x!'); p('wait 300')
         let_go(); key(66)
     if os.environ.get('WORDS'): does.append((words, 25))
+    def any_button(): # whatever there is on the screen just now: pressed, held, or dragged like a slider. See src/robot.blood
+        for _ in range(R.randint(1, 8)):
+            p(f'99 0 0 0 0 0 0 {ROBOT + (RARE if R.random() < .75 else 1000) + R.randrange(100000)}'); dev = R.choice([0, 1, 2]); c = R.random(); dx, dy = (0, 0) if c < .8 else (R.uniform(-60, 60), 0) if c < .9 else (R.uniform(-9, 9), R.uniform(-150, 150))
+            if dev < 2: p(f'10 {dev} 7 0 {AIM} 0 0')
+            p(f'1 {dev} 7 0 {AIM} 0 .5' + ('\nwait 700' if R.random() < .04 else ''))
+            for i in range(1, 7 if dx or dy else 1): p(f'2 {dev} 7 0 {AIM + dx * i / 6:.1f} {dy * i / 6:.1f} .5')
+            p(f'3 {dev} 7 0 {AIM + dx:.1f} {dy:.1f} 0\nwait {R.choice([30, 150, 400])}')
+    def selected(): # most of what the bars at the bottom can do is only there with something selected
+        key(86)
+        if R.random() < .6: key(65, 8)
+        else: drag((150, 90), at(), 6, pen=False)
+        any_button()
+        if R.random() < .5: any_button()
+        if R.random() < .5: drag(at(), at(), R.randint(2, 9), pen=False)
+    press = lambda n, w=300: p(f'99 0 0 0 0 0 0 {n}\nwait {w}') # a button by its number, when it is there
+    def alive(): # repeats, outlines and steps between shapes that go on following their first, and their settings
+        for _ in range(R.randint(1, 2)): shape()
+        key(86); key(65, 8); press(620000, 200); press(R.choice([623050, 623051, 623052]), 400)
+        for _ in range(R.randint(2, 6)):
+            if R.random() < .5: press(R.choice([623020, 623021, 623022, 623035, 623036, 623039, 623033, 623040]), 200)
+            else: any_button()
+        if R.random() < .5: drag(at(), at(), R.randint(2, 9), pen=False)
+    def sentence(): # words, and then along a line
+        paint(); key(86); press(4890, 300); press(4888, 1500)
+        for c in R.choice(['Hello', 'Wave & fox', 'ab\rcd ef']): p(f'13 0 0 0 0 0 0 {ord(c)}\nwait 8')
+        any_button(); let_go(); key(86); key(65, 8); press(620000, 200); press(624000, 400); tap(*at(), 300); any_button(); press(R.choice([624001, 624002]), 200)
+    def photo(): press(606, 500); key(27); press(7110, 900); any_button(); any_button(); let_go() # what was exported a moment ago, as the picture to draw after
+    def corners(): key(65); tap(*at(), 200); drag(at(), at(), 4, pen=False); any_button(); press(R.choice([931, 932, 933, 971, 972, 960]), 200) # the points of a line
+    def any_key(): key(R.choice([27, 46, 13, 9, 32, 37, 38, 39, 40, 8]) if R.random() < .3 else R.randint(65, 90), R.choice([0, 0, 8, 8, 24, 16]))
+    def shut(): p(f'99 0 0 0 0 0 0 {ROBOT + 7}\nwait 100') # all panels away
+    if os.environ.get('ALL'): does = [(any_button, 35), (selected, 30), (alive, 8), (sentence, 5), (photo, 2), (corners, 6), (any_key, 6), (paint, 30), (fill, 3), (erase, 4), (select, 4), (travel, 3), (undo, 3), (shape, 4), (shut, 14), (lambda: drag(at(), at(), R.randint(3, 12), pen=False), 4)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
     paint(); paint()
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
+    if os.environ.get('ALL'): shut(); paint(); shut(); paint()
     return '\n'.join(o) + '\n'
+
+# What src/robot.blood does for a script: event 99 with one of these numbers. A place at AIM is the middle of the button it chose.
+ROBOT, AIM, RARE = 3000000000, -20000, 500000
+def checks(O):
+    """After a while of pressing everything (ALL=1): at rest, on the screen as painted from nothing, all undone and done again, every export, opened again. Wrong things are in the log as "robot: WRONG"."""
+    c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}\n'; W, H, K = (SIZE + 'x1').split('x')[:3]; anew = 'away 500\n' if os.environ.get('HOST', sys.platform) in ('mac', 'darwin') else f'size {int(W) - 64} {int(H) - 48} {K}\nwait 1500\nsize {W} {H} {K}\nwait 500\n' + c(1)
+    return c(1, 6000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + (''.join(c(k, 20) for k in range(10, 17)) + 'wait 150000\n' if int(O.split('/')[-1]) % 4 == 0 else '') + c(4, 300) + c(1, 7000) + f'snap {O}-again.png\n' + c(6)
 
 def show(picture): # the whole page, with nothing over it
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'
@@ -161,7 +200,7 @@ def fit(script): # every place in a script, for a screen that is so much finer
     o = []
     for l in script.split('\n'):
         w = l.split()
-        if len(w) >= 7 and w[0].isdigit(): w[4], w[5] = f'{float(w[4]) * SCALE:.1f}', f'{float(w[5]) * SCALE:.1f}'; l = ' '.join(w)
+        if len(w) >= 7 and w[0].isdigit() and float(w[4]) > -10000: w[4], w[5] = f'{float(w[4]) * SCALE:.1f}', f'{float(w[5]) * SCALE:.1f}'; l = ' '.join(w)
         o.append(l)
     return '\n'.join(o)
 
@@ -302,7 +341,43 @@ def mixes(program, folder, shown=None):
                 lines += sum(far(x[a, b], byte(B[p])) > 2 for b in range(int(t + (r * 90 + p * 760 + 8) * k), int(t + (r * 90 + p * 760 + 26) * k)) for a in range(int(l + i * 82 * g) + 3, int(l + (i * 82 + 60) * g) - 3))
     print('\n'.join(bad[:20] + [f'blend modes: {len(bad)} of {len(MODES) * 12} wrong, {lines} dots beside them changed' if bad or lines else 'blend modes: right']), flush=True); return bool(bad or lines)
 
+def many(seeds, steps):
+    """Sessions one after the other in the same app, for the tools that play one script (mp.sh, gb.sh): each begins with a new drawing. As a shell script: what is played, and `snap NAME` between."""
+    o = []
+    for s in seeds:
+        v = f'99 0 0 0 0 0 0 {ROBOT + 5}\nwait 300\n99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\nstat session-{s}\n' + script(s, steps).replace('wait 1500', 'wait 300', 1) + checks(str(s))
+        for l in fit(v).split('\n'): o.append(l)
+    out, run = [], []
+    def flush():
+        if run: out.append("cat <<'ROBOT'\n" + '\n'.join(run) + '\nROBOT'); run.clear()
+    for l in o:
+        if l.startswith('snap '): flush(); out.append('snap ' + l[5:].removesuffix('.png'))
+        elif l: run.append(l)
+    flush(); return '\n'.join(out) + '\n'
+def unlike(p, q):
+    """How much two pictures of the whole screen differ: nothing when one can't see it."""
+    a, b = Image.open(p).convert('RGB'), Image.open(q).convert('RGB')
+    d = ImageChops.difference(a, b).convert('L'); h = d.histogram(); much, some = sum(h[41:]), sum(h[9:]); e = d.filter(ImageFilter.BoxBlur(1)).histogram()
+    if much <= 12 and some <= 600 or some <= 5000 and sum(e[9:]) < some * .9 and sum(e[25:]) <= max(40, some * .08): return None
+    return f'{some} dots, {much} of them clearly, at {d.point(lambda v: 255 if v > 8 else 0).getbbox()}'
+def judged(folder, seeds):
+    """What is wrong with the sessions of many(), from their pictures and the log."""
+    bad = 0; log = open(f'{folder}/log.txt', errors='replace').read() if os.path.exists(f'{folder}/log.txt') else ''; at = 'before'; told = {}
+    for l in log.split('\n'):
+        if 'session-' in l: at = l.split('session-')[1].split(':')[0].split()[0]
+        elif 'WRONG' in l: told.setdefault(at, []).append('WRONG' + l.split('WRONG', 1)[1][:600])
+    for s in map(str, seeds):
+        v = [l for l in told.get(s, [])]; P = lambda n: f'{folder}/{s}-{n}.png'
+        for n, what in (('anew', 'is not what it is painted from nothing'), ('redone', 'is not what it is undone and done again'), ('again', 'is not what it is opened again')):
+            if not os.path.exists(P('screen')) or not os.path.exists(P(n)): v.append(f'no picture ({n})'); continue
+            w = unlike(P('screen'), P(n))
+            if w: v.append(f'the screen {what}: {w}')
+        print(f'{s}: ' + ('\n    '.join(v) if v else 'right'), flush=True); bad += bool(v)
+    return bad
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'many': print(many(map(int, sys.argv[2:]), int(os.environ.get('STEPS', 30))), end=''); sys.exit()
+    if sys.argv[1] == 'judge': sys.exit(judged(sys.argv[2], sys.argv[3:]) > 0)
     program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedirs(folder, exist_ok=True); bad = 1 if fills(program, folder) else 0
     if holes(program, folder): bad = 1
     if held(program, folder): bad = 1

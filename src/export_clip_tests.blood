@@ -1,0 +1,89 @@
+/// What is clipped in the flat SVG and on the plain page of an Illustrator file, also by a layer that is not seen itself.
+namespace drawslop
+
+priv fn tile_at(x: f32, y: f32, s: f32, c: u32) -> Shape { Shape { paths: [poly_path([pt(x, y), pt(x + s, y), pt(x + s, y + s), pt(x, y + s)])], fill: true, stroke: false, fc: rgb(c) } }
+/// A small one below, and a larger one clipped to it.
+priv fn clipped_pair() -> App needs { Host } {
+    let a = App {}
+    a.presets = presets()
+    a.sync_dirty()
+    a.reset()
+    let _ = a.add(tile_at(100.0, 100.0, 50.0, 0x112233))
+    a.new_layer("Shade")
+    a.doc.layers[1].clip = true
+    let _ = a.add(tile_at(90.0, 90.0, 400.0, 0xcc0000))
+    a
+}
+test "a layer whose paint is hidden goes on clipping in the flat SVG" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = clipped_pair()
+        assert a.svg_flat(ExportSet {}).split("<clipPath").len() == 2
+        a.toggle_ghost(0)
+        let t = a.svg_flat(ExportSet {})
+        assert t.split("<clipPath").len() == 2 && t.contains("clip-path=\"url(#clip-2)\"") && t.contains("rgb(204,0,0)") && !t.contains("rgb(17,34,51)")
+    }
+}
+test "what is clipped to a hidden layer is in no flat SVG, as on the screen" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = clipped_pair()
+        a.doc.layers[0].visible = false
+        assert !a.svg_flat(ExportSet {}).contains("rgb(204,0,0)")
+        // But by itself it can be exported.
+        a.cur = 1
+        assert a.svg_flat(ExportSet { one: true }).contains("rgb(204,0,0)")
+    }
+}
+test "the plain page of an Illustrator file is clipped by a layer whose paint is hidden" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = clipped_pair()
+        a.toggle_ghost(0)
+        let set = ExportSet { kind: OUT_AI, paper: false }
+        let j = a.pens_begin(set)
+        while a.pens_step(mut j) {}
+        let t = std.text.from_utf8_lossy(a.plain_page(j, set, a.export_area(set)))
+        // It ends where the hidden one does.
+        assert t.contains("rgb(204,0,0)") && t.contains("150") && !t.contains("490")
+    }
+}
+test "the paper in a Photoshop file is as dark as the paper in the picture" {
+    let a = App {}
+    a.doc.paper = 0.35
+    let l = a.psd_ground(4, 2)
+    // One run of four alike: how many, and which.
+    assert l.ch[1].rows.len() == 2 && l.ch[1].d[1] == 253 && l.ch[0].d[1] == 255
+}
+priv fn pdf_body(svg: str) -> str {
+    // Every stream of the file, unpacked, one after the other.
+    let b = pdf_of(std.bytes.of_str(svg), [], ["A", "B"], 200.0, 200.0)
+    let o = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while finds(b, i, b.len(), "stream\n") is .Some(q) {
+        let e = finds(b, q + 7, b.len(), "endstream") ?? break
+        o.push_bytes((try std.compress.deflate.inflate_zlib(b[q + 7..e - 1], std.compress.deflate.Options { max_out: 1000000 })).ok() ?? b[q + 7..e - 1].to_vec())
+        i = e + 9
+    }
+    std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move o))
+}
+test "a see-through clean shape is see-through in a PDF, also beside rough paint" {
+    for w in ["Base", "Clip"] { for q in ["<path fill=\"#3060a0\" fill-opacity=\"0.6\" d=\"M0 0L9 0L9 9Z\"/>", "<path d=\"M0 0L9 0\" fill=\"none\" stroke=\"#3060a0\" stroke-width=\"3\" stroke-opacity=\"0.6\"/>"] {
+        let t = pdf_body("<svg><g id=\"Layer-1\" opacity=\"1\" style=\"isolation:isolate\"><g id=\"$w\">\n$q\n</g></g></svg>")
+        assert t.contains("/G1 gs")
+    } }
+}
+test "strokes that mix do so on the plain page of an Illustrator file, and only that export says what they became" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = clipped_pair()
+        a.doc.layers[1].clip = false
+        for m in [1u64, 14] {
+            let s = Shape { paths: [poly_path([pt(10.0, 10.0), pt(200.0, 90.0)])], brush: Brush { size: 9.0 } }
+            s.set_mode(m)
+            let _ = a.add(s)
+        }
+        let set = ExportSet { kind: OUT_AI, paper: false }
+        let j = a.pens_begin(set)
+        while a.pens_step(mut j) {}
+        let t = std.text.from_utf8_lossy(a.plain_page(j, set, a.export_area(set)))
+        assert t.contains("<g style=\"mix-blend-mode:multiply\">") && t.contains("<g style=\"mix-blend-mode:screen\">")
+        assert a.strokes_lost(true) == ". Strokes in Add became Screen"
+    }
+}

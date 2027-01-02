@@ -623,6 +623,7 @@ pub fn App.word_btn(mut a: App, id: u64, x: f32, y: f32, w: f32, h: f32, d: str,
     let from = x + (w - tw - k - 6.0 * a.dpi) * 0.5
     a.icon(d, from + k * 0.5, y + h * 0.5, k, c)
     a.text(0, from + k + 6.0 * a.dpi, y + h * 0.5, s, c)
+    if hit && !enabled { a.tell_off(id) }
     hit && enabled
 }
 pub fn App.simplify_window(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {

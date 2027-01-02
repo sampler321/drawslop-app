@@ -97,10 +97,13 @@ pub fn App.change_same(mut a: App, c: Col, was: Col) needs { Host, std.tasks.Tas
     a.nav_new = true
 }
 /// The two choices above the selection bar.
-pub fn App.same_menu(mut a: App, mid: f32, y: f32) needs { Host } {
+pub fn App.same_menu(mut a: App, mid: f32, y0: f32) needs { Host } {
     let d = a.dpi
     let w = 344.0 * d
-    let x = mid - w * 0.5
+    let y = y0
+    let x = a.list_x(mid, w)
+    // Above the bar of words as well, which has two rows or more in a narrow window: the list lay behind it.
+    y = fmin(y, a.h - a.bar_tall + 56.0 * d)
     a.panel(x, y - 120.0 * d, w, 52.0 * d)
     a.text(0, x + 14.0 * d, y - 94.0 * d, "Same colour in", a.theme().dim)
     for i in 0..2u64 {

@@ -1901,7 +1901,17 @@ fn App.paper_shade(a: App) -> Col {
 /// So many strokes times erasers are worked out for the plain page.
 const PAGE_CUTS: u64 = 40000
 /// One thing on it: a shape, or a stroke along `r`; f: what it is cut by. done: its words, when they are there already.
-struct PagePart { s: Shape = Shape {}, r: Vec<R> = [], closed: bool = false, f: Option<Flat> = .None, done: Vec<u8> = [] }
+struct PagePart { s: Shape = Shape {}, r: Vec<R> = [], closed: bool = false, f: Option<Flat> = .None, done: Vec<u8> = [], mix: u64 = 0 }
+/// In a group that says how it mixes with what is under it, when it does.
+fn PagePart.mixed(e: PagePart, holes: Vec<Vec<Path>>) -> Vec<u8> {
+    let v = e.words(holes)
+    if e.mix == 0 || v.len() == 0 { return v }
+    let o = std.bytes.Bytes.new()
+    o.push_str("<g style=\"mix-blend-mode:${css_blend(e.mix)}\">\n")
+    o.push_bytes(v)
+    o.push_str("</g>\n")
+    std.bytes.Bytes.into_vec(move o)
+}
 fn PagePart.words(e: PagePart, holes: Vec<Vec<Path>>) -> Vec<u8> {
     if e.done.len() > 0 { return e.done.clone() }
     let s = e.s.clone()
@@ -1942,6 +1952,7 @@ pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> 
         for k in 0..items.len() {
             let s = a.pool[items[k]].sh.clone()
             if is_gap(s) || s.burn.len() > 0 || rubs_out(s) { continue }
+            let m = near_blend(s.mode())
             let f = Flat { s: Shape { area: s.area.clone(), grow: s.grow }, on: if ons.lookup(k) is .Some(q) { .Some(q.clone()) } else { .None } }
             if base is .Some(b) { f.on = .Some(if f.on is .Some(q) { combine_paths(q, b, .Intersect, true) } else { b.clone() }) }
             let w = hull(s.paths)
@@ -1951,24 +1962,24 @@ pub fn App.plain_page(a: App, j: StrokeJob, set: ExportSet, z: Zone) -> Vec<u8> 
                 if q.0 > k && q.1.x < w.1.x + r && q.2.x > w.0.x - r && q.1.y < w.1.y + r && q.2.y > w.0.y - r { f.by.push(h) }
             } }
             let whole = !s.tex.is_empty() || f.by.len() == 0 && f.s.area.len() == 0 && f.on.is_none()
-            if s.fill || !s.tex.is_empty() { v.push(PagePart { s: Shape { stroke: false, ..s.clone() }, f: if whole { .None } else { .Some(f.clone()) } }) }
+            if s.fill || !s.tex.is_empty() { v.push(PagePart { mix: m, s: Shape { stroke: false, ..s.clone() }, f: if whole { .None } else { .Some(f.clone()) } }) }
             if !s.stroke || !s.tex.is_empty() { continue }
             if s.brush.lined().is_some() {
                 let c = a.one_colour(j, items[k])
                 let one = Shape { paths: s.paths.clone(), sc: c, brush: s.brush }
-                v.push(PagePart { s: if whole { one } else { Shape { paths: solid_paths(one), fill: true, stroke: false, fc: c.fade(s.brush.opacity) } }, f: if whole { .None } else { .Some(f.clone()) } })
+                v.push(PagePart { mix: m, s: if whole { one } else { Shape { paths: solid_paths(one), fill: true, stroke: false, fc: c.fade(s.brush.opacity) } }, f: if whole { .None } else { .Some(f.clone()) } })
                 continue
             }
             for n in 0..s.paths.len() {
                 if whole { if j.plain.lookup(way_key(items[k], n)) is .Some(q) {
-                    v.push(PagePart { done: q.clone() })
+                    v.push(PagePart { mix: m, done: q.clone() })
                     continue
                 } }
                 let r = paint_run(s.paths[n], s.brush)
-                if r.len() > 1 { v.push(PagePart { r: r.clone(), closed: s.paths[n].closed, s: Shape { fill: true, stroke: false, fc: a.one_colour(j, items[k]).fade(s.brush.opacity) }, f: if whole { .None } else { .Some(f.clone()) } }) }
+                if r.len() > 1 { v.push(PagePart { mix: m, r: r.clone(), closed: s.paths[n].closed, s: Shape { fill: true, stroke: false, fc: a.one_colour(j, items[k]).fade(s.brush.opacity) }, f: if whole { .None } else { .Some(f.clone()) } }) }
             }
         }
-        for q in std.tasks.par_map_dynamic(v, 1, { e => e.words(holes) }) { o.push_bytes(q) }
+        for q in std.tasks.par_map_dynamic(v, 1, { e => e.mixed(holes) }) { o.push_bytes(q) }
         o.push_str("</g>\n")
     }
     o.push_str("</svg>\n")
