@@ -1,0 +1,287 @@
+/// Letters that the chosen font does not have come from another font of this device: only those, all others stay as they are. Which one that is, the system says, or a list of fonts that are
+/// good for a script. It is kept with the text, so that it opens the same.
+namespace drawslop
+
+/// A font that lends letters to a text, and which. file, which, name: as in Said.
+@derive(std.Json)
+pub struct Lent { file: str = "", which: u64 = 0, name: str = "", s: str = "" }
+/// The most fonts that one text borrows from.
+const LENT_MOST: u64 = 12
+const ARABIC: u64 = 1
+const HEBREW: u64 = 2
+const GREEK: u64 = 3
+const CYRILLIC: u64 = 4
+const EAST: u64 = 5
+const HANGUL: u64 = 6
+
+/// Which letters belong together. 0: signs, and letters like those of English.
+fn script_of(c: u32) -> u64 {
+    if is_arabic(c) { return ARABIC }
+    if c >= 0x590 && c < 0x600 || c >= 0xfb1d && c < 0xfb50 { return HEBREW }
+    if c >= 0x370 && c < 0x400 || c >= 0x1f00 && c < 0x2000 { return GREEK }
+    if c >= 0x400 && c < 0x530 || c >= 0xa640 && c < 0xa6a0 { return CYRILLIC }
+    if c >= 0x1100 && c < 0x1200 || c >= 0x3130 && c < 0x3190 || c >= 0xa960 && c < 0xa980 || c >= 0xac00 && c < 0xd800 || c >= 0xffa0 && c < 0xffe0 { return HANGUL }
+    if c >= 0x2e80 && c < 0xa000 || c >= 0xf900 && c < 0xfb00 || c >= 0xfe30 && c < 0xfe50 || c >= 0xff00 && c < 0xfff0 || c >= 0x20000 && c < 0x32000 { return EAST }
+    if c >= 0x530 && c < 0x1e00 { return 16 + (c >> 7).to_u64() }
+    0
+}
+fn is_kana(c: u32) -> bool { c >= 0x3041 && c < 0x3100 || c >= 0x31f0 && c < 0x3200 || c >= 0xff66 && c < 0xffa0 }
+fn with_kana(v: [u32]) -> bool {
+    for c in v { if is_kana(c) { return true } }
+    false
+}
+/// Fonts that are good for a script, the best first. Those that are not on this device are passed over.
+fn good_for(script: u64, kana: bool, korean: bool) -> Vec<str> {
+    if script == ARABIC { return ["SF Arabic", "Segoe UI", "Noto Sans Arabic", "Noto Naskh Arabic", "Noto Naskh Arabic UI", "Arial", "Tahoma", "Times New Roman", "Geeza Pro", "DejaVu Sans"] }
+    if script == HANGUL || script == EAST && korean && !kana { return ["Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic", "AppleGothic", "Arial Unicode MS", "Noto Sans CJK JP"] }
+    if script == EAST && kana { return ["Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "MS Gothic", "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic", "Arial Unicode MS"] }
+    if script == EAST { return ["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Heiti SC", "STHeiti", "WenQuanYi Micro Hei", "SimSun", "Microsoft JhengHei", "Noto Sans CJK JP", "Hiragino Sans", "Arial Unicode MS"] }
+    ["Arial", "Segoe UI", "Helvetica Neue", "Roboto", "Noto Sans", if script == HEBREW { "Noto Sans Hebrew" } else { "Noto Sans Symbols" }, "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", "Liberation Sans", "Arial Unicode MS"]
+}
+/// Whether a font has a letter.
+fn Font.has(f: Font, c: u32) -> bool { f.b.len() > 0 && f.glyph(c) > 0 }
+/// The same, and it can be drawn: fonts with coloured pictures have letters without lines.
+fn Font.draws(f: Font, c: u32) -> bool { f.has(c) && (c == 0x3000 || c >= 0x2000 && c < 0x200b || f.rings(f.glyph(c)).len() > 0) }
+/// Whether a font knows how the letters of a script join, and where their marks belong.
+fn Font.knows(f: Font, script: u64) -> bool {
+    if script != ARABIC && script != HEBREW { return true }
+    let s = if script == ARABIC { "arab" } else { "hebr" }
+    if lists_for(f.b, f.gposes, s, ["mark"]).len() == 0 { return false }
+    script == HEBREW || f.gsub > 0 && lists_for(f.b, f.gsub, s, ["fina", "init", "medi"]).len() > 0
+}
+
+// ---- On the page. The number of a picture from a font that lends has in its upper half which one that is, counted from 1.
+fn Font.step_of(f: Font, g: u64) -> f32 { if g >> 32 == 0 { f.step(g) } else { f.more[(g >> 32) - 1].step(g & 0xffffffff) } }
+fn Font.rings_of(f: Font, g: u64) -> Vec<Path> { if g >> 32 == 0 { f.rings(g) } else { f.more[(g >> 32) - 1].rings(g & 0xffffffff) } }
+/// Which letters are lent, and by which font.
+fn Said.lenders(q: Said, f: Font) -> Map<u32, u64> {
+    let o: Map<u32, u64> = Map.new()
+    for i in 0..std.num.min(q.other.len(), f.more.len()) { if f.more[i].b.len() > 0 { for c in letters(q.other[i].s) { if o.lookup(c).is_none() { o.insert(c, i + 1) } } } }
+    o
+}
+/// For every sign of a line the font it comes from, 0 for the chosen one. A mark comes from the font of its letter when that has it.
+fn Font.sources(f: Font, v: [u32], by: Map<u32, u64>) -> Vec<u64> {
+    let o: Vec<u64> = []
+    let was: u64 = 0
+    for c in v {
+        if was > 0 && (unseen(c) || sits_on(c) && f.more[was - 1].has(c)) {
+            o.push(was)
+            continue
+        }
+        was = by.lookup(c) ?? 0
+        o.push(was)
+    }
+    o
+}
+
+// ---- Which font lends
+fn lent_key(file: str, which: u64) -> str { "$which|$file" }
+fn lent_keys(q: Said) -> Vec<str> {
+    let o: Vec<str> = []
+    for e in q.other { if o.len() < LENT_MOST { o.push(lent_key(e.file, e.which)) } }
+    o
+}
+/// The font of a text with those that lend to it. One that is not here leaves its place empty.
+fn App.whole_font(a: App, q: Said) -> Option<Font> needs { std.sys.Fs } {
+    let .Some(f) = a.own_font(q) else { return .None }
+    for e in q.other { if f.more.len() < LENT_MOST { f.more.push(a.own_font(Said { file: e.file.clone(), which: e.which }) ?? Font {}) } }
+    .Some(move f)
+}
+/// Has the fonts ready that lend to the text at hand. What was read already is not read again.
+fn App.more_ready(mut a: App) needs { std.sys.Fs } {
+    if a.text_.q.other.len() == 0 && a.text_.more_of.len() == 0 { return }
+    let here = a.font_here(a.text_.q)
+    a.text_.q.other = here.other.clone()
+    let want = lent_keys(here)
+    if want == a.text_.more_of { return }
+    let old = std.mem.replace(mut a.text_.font.more, [])
+    let more: Vec<Font> = []
+    for i in 0..want.len() {
+        let f = Font {}
+        let at: Option<u64> = .None
+        for k in 0..std.num.min(old.len(), a.text_.more_of.len()) { if a.text_.more_of[k] == want[i] && old[k].b.len() > 0 { at = .Some(k) } }
+        if at is .Some(k) { f = std.mem.replace(mut old[k], Font {}) } else { f = a.own_font(Said { file: here.other[i].file.clone(), which: here.other[i].which }) ?? Font {} }
+        more.push(move f)
+    }
+    a.text_.font.more = move more
+    a.text_.more_of = want
+}
+fn plain_path(s: str) -> str { s.replace("\\", "/").replace("//", "/").lower() }
+/// Of these rows the one that looks most like the chosen font: as heavy, and as slanted.
+fn App.most_like(a: App, v: Vec<u64>) -> Option<u64> {
+    let want = style_rank(a.font_row().style)
+    let best: Option<u64> = .None
+    let least: u64 = 1000
+    for i in v {
+        let k = style_rank(a.text_.rows[i].style)
+        // A slant counts for more than the weight.
+        let far = (if k > want { k / 2 - want / 2 } else { want / 2 - k / 2 }) + (if k & 1 != want & 1 { 20 } else { 0 })
+        if far < least {
+            least = far
+            best = .Some(i)
+        }
+    }
+    best
+}
+/// The font that the system itself would take for these letters, when it is one of those in the list: only these are ever read.
+fn App.asked_for(a: App, v: [u32]) -> Option<u64> needs { Host, std.sys.Fs } {
+    let f: view Font = a.text_.font
+    let t = font_part(f.b, font_start(f.b, a.text_.q.which), "OS/2")
+    let weight = if t > 0 { n16(f.b, t + 4) } else { 400 }
+    let slant = if t > 0 { n16(f.b, t + 62) & 1 } else { 0 }
+    let out: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Host.font_for(a.text_.q.file, a.text_.q.which.to_u32(), weight.to_u32(), slant.to_u32(), spelled(v.to_vec()), mut out)
+    if n <= 0 || n.to_u64() > out.len() { return .None }
+    out.truncate(n.to_u64())
+    let s = (try std.text.from_utf8(out)).ok() ?? ""
+    let p = s.split("\n")
+    if p.len() != 2 { return .None }
+    let path = plain_path(p[1])
+    let same: Vec<u64> = []
+    for i in 0..a.text_.rows.len() { if plain_path(a.text_.rows[i].file) == path {
+        if "${a.text_.rows[i].which}" == p[0] { return .Some(i) }
+        same.push(i)
+    } }
+    if p[0] == "-" { return a.most_like(same) }
+    // The same font lies in two places, and the list has the other one.
+    let told = font_rows_in(p[1])
+    for r in told { if "${r.which}" == p[0] { for i in 0..a.text_.rows.len() { if a.text_.rows[i].family == r.family && a.text_.rows[i].style == r.style { return .Some(i) } } } }
+    .None
+}
+/// The fonts to try for these letters of one script, the best first.
+fn App.to_try(a: App, script: u64, v: [u32], kana: bool, korean: bool) -> Vec<u64> needs { Host, std.sys.Fs } {
+    let o: Vec<u64> = []
+    let all: Vec<Option<u64>> = []
+    // Chinese signs are written a little otherwise in Japan and Korea: there the font of the other letters is asked for.
+    let first: Option<u32> = .None
+    if script == EAST { for c in a.text_.v { if first is .None && (kana && is_kana(c) || !kana && script_of(c) == HANGUL) { first = .Some(c) } } }
+    if first is .Some(c) { all.push(a.asked_for([c])) } else { all.push(a.asked_for(v)) }
+    for name in good_for(script, kana, korean) {
+        let same: Vec<u64> = []
+        for i in 0..a.text_.rows.len() { if a.text_.rows[i].family == name { same.push(i) } }
+        all.push(a.most_like(same))
+    }
+    if first.is_some() { all.push(a.asked_for(v)) }
+    for e in all { if e is .Some(i) { if !o.contains(i) && !(a.text_.rows[i].file == a.text_.q.file && a.text_.rows[i].which == a.text_.q.which) { o.push(i) } } }
+    o
+}
+/// Finds a font for every letter of the text at hand that the chosen one lacks. Arabic, Hebrew, Greek and the like come from one font as a whole, or letters of one word would not fit together.
+fn App.lend(mut a: App) needs { Host, std.sys.Fs } {
+    // The letters, each once, by script.
+    let seen: Map<u32, bool> = Map.new()
+    let groups: Vec<(u64, Vec<u32>, bool)> = []
+    for c in a.text_.v {
+        if c <= 32 || c == 160 || unseen(c) || seen.lookup(c).is_some() { continue }
+        seen.insert(c, true)
+        let none = a.text_.font.glyph(c) == 0
+        let k = script_of(c)
+        // Of signs and of Chinese only those that are not there.
+        if !none && (k == 0 || k == EAST) { continue }
+        let at: Option<u64> = .None
+        for i in 0..groups.len() { if groups[i].0 == k { at = .Some(i) } }
+        if at is .Some(i) {
+            groups[i].1.push(c)
+            groups[i].2 = groups[i].2 || none
+        } else { groups.push((k, [c], none)) }
+    }
+    let had = a.text_.q.other.clone()
+    let pool = std.mem.replace(mut a.text_.font.more, [])
+    a.text_.more_of = []
+    let rows: Vec<Lent> = []
+    for i in 0..pool.len() { rows.push(Lent { file: had[i].file.clone(), which: had[i].which, name: had[i].name.clone() }) }
+    let korean = false
+    for c in a.text_.v { if script_of(c) == HANGUL { korean = true } }
+    // For each font in the pool what it lends now.
+    let lends: Vec<Vec<u32>> = Vec.filled(pool.len(), [])
+    for g in groups {
+        if !g.2 { continue }
+        let kana = g.0 == EAST && with_kana(a.text_.v)
+        let left = g.1.filter { c => !a.text_.lacks.contains(c) }
+        if left.len() == 0 { continue }
+        // Those that lent to this script before go on with it, as long as they have all.
+        let gives: Vec<(u64, Vec<u32>)> = []
+        let rest = left.clone()
+        for i in 0..std.num.min(had.len(), pool.len()) {
+            let s = letters(had[i].s)
+            let mine = false
+            for c in s { if script_of(c) == g.0 { mine = true } }
+            if !mine || g.0 == EAST && kana && !with_kana(s) && !a.same_east(pool[i], had[i]) { continue }
+            let take = rest.filter { c => pool[i].has(c) }
+            if take.len() == 0 { continue }
+            rest = rest.filter { c => !take.contains(c) }
+            gives.push((i, take))
+        }
+        if rest.len() > 0 {
+            gives = []
+            rest = left.clone()
+            for _ in 0..6u64 {
+                if rest.len() == 0 { break }
+                let best: Font = Font {}
+                let row: u64 = 0
+                let most: u64 = 0
+                for i in a.to_try(g.0, rest, kana, korean) {
+                    let r = a.text_.rows[i].clone()
+                    let f = a.own_font(Said { file: r.file.clone(), which: r.which }) ?? continue
+                    let n: u64 = 0
+                    for c in rest { if f.draws(c) { n += 1 } }
+                    if n == 0 { continue }
+                    let good = n * 2 + (if f.knows(g.0) { 1 } else { 0 })
+                    if good > most {
+                        most = good
+                        row = i
+                        best = move f
+                    }
+                    if most == rest.len() * 2 + 1 { break }
+                }
+                if most == 0 { break }
+                let take = rest.filter { c => best.draws(c) }
+                rest = rest.filter { c => !take.contains(c) }
+                let r = a.text_.rows[row].clone()
+                let at: Option<u64> = .None
+                for k in 0..rows.len() { if rows[k].file == r.file && rows[k].which == r.which { at = .Some(k) } }
+                let k = at ?? pool.len()
+                if at is .None {
+                    rows.push(Lent { file: r.file.clone(), which: r.which, name: "${r.family} ${r.style}" })
+                    lends.push([])
+                    pool.push(move best)
+                } else { if pool[k].b.len() == 0 { pool[k] = move best } }
+                gives.push((k, take))
+            }
+            // Looked for once: not again with every letter that is typed.
+            a.text_.lacks.append_copy(rest)
+        }
+        for e in gives { lends[e.0].append_copy(e.1) }
+    }
+    let other: Vec<Lent> = []
+    let more: Vec<Font> = []
+    let fresh: Vec<str> = []
+    for i in 0..pool.len() {
+        if lends[i].len() == 0 || other.len() >= LENT_MOST { continue }
+        let r = rows[i].clone()
+        let old = false
+        for e in had { if e.file == r.file && e.which == r.which { old = true } }
+        if !old { for q in a.text_.rows { if q.file == r.file && q.which == r.which && !fresh.contains(q.family) { fresh.push(q.family.clone()) } } }
+        r.s = spelled(lends[i])
+        other.push(move r)
+        more.push(std.mem.replace(mut pool[i], Font {}))
+    }
+    a.text_.q.other = move other
+    a.text_.font.more = move more
+    a.text_.more_of = lent_keys(a.text_.q)
+    if fresh.len() == 0 { return }
+    let names = fresh[0].clone()
+    for i in 1..fresh.len() { names = "$names${if i + 1 == fresh.len() { " and " } else { ", " }}${fresh[i]}" }
+    a.say("Letters that ${a.font_row().family} does not have come from $names")
+}
+/// Chinese signs were there first, and now Japanese letters came: their font goes on when it is a Japanese one.
+fn App.same_east(a: App, f: Font, e: Lent) -> bool {
+    if !f.has(0x3042) { return false }
+    for r in a.text_.rows { if r.file == e.file && r.which == e.which { return r.family != "Arial Unicode MS" && good_for(EAST, true, false).contains(r.family) } }
+    false
+}
+/// Whether a letter of the text at hand shows as a box: nobody has it.
+fn App.boxed(a: App, c: u32) -> bool {
+    if c <= 32 || unseen(c) || a.text_.font.b.len() == 0 || a.text_.font.glyph(if c == 160 { 32 } else { c }) > 0 { return false }
+    for e in a.text_.q.other { if letters(e.s).contains(c) { return false } }
+    true
+}

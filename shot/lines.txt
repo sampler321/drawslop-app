@@ -1,0 +1,4 @@
+wait 2500
+wait 500
+snap @T@/x.png
+wait 600
