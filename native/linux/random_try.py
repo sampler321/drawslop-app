@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """random_try.py PROGRAM FOLDER SEED… : a robot works at random with the tools, colours, layers and panels; then the drawing is opened again. The app may not end by itself, and what was on
 the screen has to be what is there when it is opened again: paint that was not brought up to date, or that was saved in another way, shows up like this. On Linux without a window; on a Mac in one. The same
-seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part; KIND=wet, erase, rub, pick or layers: mostly live watercolour and oil, erasers of every kind with every brush (rub: on a page that stays full), what is selected and then moved, resized or recoloured, or clipping, masks, folders and one layer alone. BRUSHES=FILE.abr brings those in first and
+seed does the same again. STEPS: how many things it does in each, 30. SMUDGES=1: smudges for the most part; KIND=wet, erase, rub, pick, change or layers: mostly live watercolour and oil, erasers of every kind with every brush (rub: on a page that stays full), what is selected and then moved, resized or recoloured (change: by its grips, on blended layers, zoomed meanwhile), or clipping, masks, folders and one layer alone. BRUSHES=FILE.abr brings those in first and
 paints with them for the most part. What differs is kept in FOLDER, with the drawing and the script."""
 import concurrent.futures as cf, math, os, random, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageFilter
@@ -193,18 +193,37 @@ def script(seed, steps):
             elif c < .85: any_button()
             else: key(*R.choice([(68, 8), (71, 8), (71, 24), (46, 0), (67, 8), (86, 8), (37, 0), (39, 16)]))
         let_go(); key(66)
+    def grip(): # by a corner, a side or the turning dot, with the wheel or two fingers in between; wider in one place; then another colour, another blend mode of its layer, undone
+        g = lambda k: press_(GRIP + 8 * R.randrange(40000) + k, 60); g(R.choice([6, 7, 7, 7]))
+        for _ in range(R.randint(1, 4)):
+            c = R.random()
+            if c < .68:
+                g(R.choice([0, 1, 2, 3, 3, 4, 4, 5, 5])); dev, f = R.choice([(0, 0), (1, 7)]); x, y, n, m = R.uniform(-320, 320), R.uniform(-240, 240), R.randint(3, 22), R.choice([0, 0, 0, 16, 32, 8]); z = R.randint(1, n) if R.random() < .35 else 0
+                p(f'10 {dev} 1 0 {AIM} {AIM} 0\n1 {dev} {f} {m} {AIM} {AIM} .5')
+                for i in range(1, n + 1):
+                    p(f'2 {dev} {f} {m} {AIM + x * i / n:.1f} {AIM + y * i / n + 20 * math.sin(i / 3):.1f} .5')
+                    if i == z: p(f'4 0 1 {R.choice([0, 8])} {R.uniform(300, 900):.0f} {R.uniform(200, 600):.0f} {R.choice([-2, -1, 1, 2])}\nwait {R.choice([0, 30, 200])}')
+                    if R.random() < .1: p(f'wait {R.choice([16, 120, 500])}')
+                p(f'3 {dev} {f} {m} {AIM + x:.1f} {AIM + y:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
+            elif c < .78: tap(900, 26, 400); tap(726 + 44 * R.randrange(8), 610 + 44 * R.randrange(3), 200); key(27)
+            elif c < .84: x = R.choice([309, 430]); drag((30, x), (30, x + R.choice([-90, -40, 40, 90])), R.randint(3, 12), pen=False)
+            elif c < .9: stack([9, 10, 13, 11])
+            elif c < .95: undo()
+            else: key(*R.choice([(68, 8), (71, 8), (71, 24), (37, 0), (39, 16), (67, 8), (86, 8), (88, 8)]))
+        if R.random() < .6: let_go(); key(66)
     def pile(): [stack([0, 1, 5, 7, 7, 8, 9, 11, 11, 11, 12, 13, 14, 14, 15, 16, 23]) if R.random() < .6 else hand(R.choice([3, 3, 4, 5, 5, 6, 7, 7])) for _ in range(R.randint(1, 4))]
     def near(): [stack([17, 18, 19, 19, 20, 21, 21, 22]) for _ in range(R.randint(1, 3))] # closer, turned, undone and done again
     K = os.environ.get('KIND'); more = [(any_paint, 12), (near, 12), (undo, 6), (travel, 5)]
     if K == 'wet': does = [(wet, 45), (rub, 7), (smudge, 7), (pick, 5), (pile, 7), (fill, 2)] + more
     if K == 'erase': does = [(rub, 45), (wet, 7), (smudge, 4), (pile, 6), (fill, 4), (shape, 5), (pick, 3)] + more
     if K == 'rub': does = [(lambda: (hand(2), strokes(2), R.random() < .3 and undo(), key(66)), 38), (any_paint, 38), (wet, 7), (smudge, 4), (near, 6), (undo, 3), (travel, 4)] # a page that stays full, or there is nothing left to compare
+    if K == 'change': does = [(grip, 50), (lambda: (stack([0, 1]), stack([9]), any_paint()), 12), (wet, 4), (rub, 3), (smudge, 4), (shape, 5), (pile, 4), (near, 6), (undo, 4), (travel, 4), (fill, 2)] # many strokes of every kind on blended layers, changed by their grips
     if K == 'pick': does = [(pick, 45), (shape, 7), (wet, 5), (rub, 5), (groups, 5), (smudge, 4), (pile, 4)] + more
     if K == 'layers': does = [(pile, 45), (groups, 8), (inside, 6), (shape, 6), (wet, 7), (rub, 7), (pick, 7), (smudge, 5)] + more
     if os.environ.get('SMUDGES'): does = [(smudge, 45), (paint, 18), (cut, 9), (select, 9), (travel, 8), (undo, 8), (layers, 6), (fill, 3), (shape, 3)]
     if os.environ.get('BRUSHES'):
         does = [d for d in does if d[0] is not place]; tap(387, 26, 500); tap(617, 93, 500); tap(398, 228, 9000); let_go()
-    paint(); paint(); [any_paint() for _ in range(6 if K == 'rub' else 0)]
+    paint(); paint(); [any_paint() for _ in range(6 if K == 'rub' else 0)]; [(stack([0]), stack([9]), any_paint(), R.random() < .4 and shape()) for _ in range(4 if K == 'change' else 0)]
     for i in range(steps): p(f'stat {i}'); R.choices([d[0] for d in does], [d[1] for d in does])[0]()
     if os.environ.get('ALL'): # whatever was hidden, locked or only inside something: paint to look at, on a layer of its own
         shut(); press(43); tap(30, 90, 200)
@@ -213,7 +232,7 @@ def script(seed, steps):
     return '\n'.join(o) + '\n'
 
 # What src/robot.blood does for a script: event 99 with one of these numbers. A place at AIM is the middle of the button it chose.
-ROBOT, AIM, RARE = 3000000000, -20000, 500000
+ROBOT, AIM, RARE = 3000000000, -20000, 500000; GRIP = 60000000
 HOST = os.environ.get('HOST', sys.platform); SLOW = HOST in ('android', 'darwin', 'win', 'win32') # short waits: on Windows everything is painted without a graphics card; (the app with a window on a Mac as well); there the clock of a script is the real one, and the tablet GitHub's computer plays ends by itself in full drawings
 SCENE, LAYER, HAND, KEEP = 700000, 800000, 50000000, 100000000
 def checks(O):
