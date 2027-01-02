@@ -1,0 +1,4 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1; mkdir -p /tmp/ro
+env A=1 SMUDGES=1 STEPS=12 JOBS=4 LONGEST=400 timeout 1100 python3 native/linux/random_try.py target/linux/drawslop /tmp/ro 9611 9612 9613 9614 9615 9616 9617 9618  > $T/rnd.txt.png 2>&1; echo "ended $?" >> $T/rnd.txt.png
+cd /tmp/ro; for f in *; do case $f in *.txt|*.log|*.slop|*.png) cp $f $T/$f.png;; esac; done; cd - > /dev/null
+echo "wait 10"
