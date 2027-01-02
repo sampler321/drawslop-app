@@ -646,7 +646,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
     let built = false
     while !a.quit {
         a.fetch_letters()
-        let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.mix_told() || a.rub.note.is_some() || a.opening
+        let live_now = a.merge.on || a.drag == .Ink || a.pad_on || (a.nav && a.nav_new) || a.frames > 0 || info.tick > 0.0 || a.now - a.toast_t < 6000.0 || a.mix_told() || a.opening
         let rested = !live_now
         let got = Host.pump(mut evs, if live_now || a.saving.on { 0 } else { if a.hold_waits() { 30 } else { 200 } })
         if got < 0 { break }
@@ -768,7 +768,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
         if a.save_overdue() { a.save_between() }
         let _ = a.save_quietly(count == 0 && a.drag == .None && !a.down && !a.merge.on && !a.job.on)
         if a.save_due() { a.saving = a.save_begin(false) }
-        a.arrive_step(PLACE_MS)
+        a.arrive_step(if a.arrive.on { OPEN_MS } else { PLACE_MS })
         a.unload_step()
         a.backup_step()
         send_off(mut a, out, slow)
