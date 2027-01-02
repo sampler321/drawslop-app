@@ -20,7 +20,7 @@ static bool carryPlan(const DsDraw*d,size_t q,uint64_t key,Mixing&w,Sim&sim,bool
  if(beside_){simulate(sim,*w.c,{},w.row,w.sg,w.on,b->x,b->y,true);w.begun=true;SAFE(w.on);}return true;}
 static void carryKeep(Mixing&w);
 /// The next `n` steps; true when those were the last, and what is carried is kept.
-static bool carrySteps(Mixing&w,Sim&sim,size_t n){size_t e=std::min(w.st.size(),w.at+std::min(n,w.st.size()));if(e>w.at)simulate(sim,*w.c,std::vector<Step>(w.st.begin()+w.at,w.st.begin()+e),w.row,w.sg,w.on,w.b->x,w.b->y,!w.at,w.begun);w.at=e;if(e<w.st.size())return false;carryKeep(w);return true;}
+static bool carrySteps(Mixing&w,Sim&sim,size_t n){size_t e=std::min(w.st.size(),w.at+std::min(n,w.st.size()));if(e>w.at)simulate(sim,*w.c,std::vector<Step>(w.st.begin()+w.at,w.st.begin()+e),w.row,w.sg,w.on,w.b->x,w.b->y,!w.at,w.begun);/* one that comes beside it later is not to begin it anew: what it had done was lost, and its paint stayed as a blot */w.at=e;if(e<w.st.size())return false;carryKeep(w);return true;}
 /// It is worked out: kept, and what was not asked for the longest goes when that is too much.
 static void carryKeep(Mixing&w){size_t sum=w.c->bytes();for(auto&p:carries)sum+=p.second->bytes();while(sum>CARRY_MAX&&!carries.empty()){auto k=carries.begin();for(auto i=carries.begin();i!=carries.end();++i)if(i->second->used<k->second->used)k=i;if(k->second->used==stamp&&sum<CARRY_MAX*2)break;sum-=k->second->bytes();carries.erase(k);}
  w.c->used=stamp;carries[w.key]=w.c;}
@@ -42,7 +42,7 @@ static std::shared_ptr<Base>groundNear(const DsDraw*d,size_t q,float sg,const in
 /// How far around its box a smudge looks for paint.
 static float mixReach(const DsDraw&x){const DsShape&X=shp[(x.row&RM)+4];return 8+(X.c1[3]>0?X.c1[2]*.5f/X.c1[3]:0);}
 /// Looks for one more that can be worked out beside draw `q`, whose ground is there. False: there is none, or no room.
-static bool beside(const DsDraw*d,size_t q,float&left){static const bool off=getenv("DS_ONEMIX")!=0;if(off||aside_||besides.size()>=7)return false;const Aside_ one_;
+static bool beside(const DsDraw*d,size_t q,float&left){static const bool off=getenv("DS_ONEMIX")!=0,late_=getenv("DS_LATEMIX")!=0;if(off||aside_||besides.size()>=7||(late_&&besides.empty()&&!mixNow.at)/* for tests: a companion comes when it is under way already */)return false;const Aside_ one_;
 #ifndef _WIN32
  if(roomStep)return false;
 #endif
