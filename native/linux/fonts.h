@@ -223,3 +223,46 @@ static bool letterOf(uint32_t c, int f, std::vector<uint8_t> &px, int &w, int &h
   }
   return true;
 }
+
+/// Which font has letters that another one lacks. Fontconfig puts all of them in order, for the language of this computer and the looks asked for; the first that has every letter is taken, or else the one with most.
+API int64_t ds_font_for(const uint8_t *, size_t, uint32_t, uint32_t weight, uint32_t slant, const uint8_t *s, size_t k, uint8_t *o, size_t m) {
+  if (!FcInit()) return 0;
+  FcPattern *pat = FcNameParse((const FcChar8 *)"sans-serif");
+  FcCharSet *want = FcCharSetCreate();
+  if (!pat || !want) { if (pat) FcPatternDestroy(pat); if (want) FcCharSetDestroy(want); return 0; }
+  for (size_t i = 0; i < k;) {
+    FcChar32 c = 0;
+    const int n = FcUtf8ToUcs4(s + i, &c, (int)(k - i));
+    if (n <= 0) break;
+    FcCharSetAddChar(want, c);
+    i += (size_t)n;
+  }
+  const FcChar32 all = FcCharSetCount(want);
+  FcPatternAddInteger(pat, FC_WEIGHT, FcWeightFromOpenType((int)std::clamp(weight, 1u, 999u)));
+  FcPatternAddInteger(pat, FC_SLANT, slant ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
+  FcPatternAddBool(pat, FC_OUTLINE, FcTrue);
+  FcPatternAddCharSet(pat, FC_CHARSET, want);
+  FcConfigSubstitute(nullptr, pat, FcMatchPattern);
+  FcDefaultSubstitute(pat);
+  FcResult res = FcResultNoMatch;
+  FcFontSet *set = FcFontSort(nullptr, pat, FcFalse, nullptr, &res);
+  std::string best;
+  FcChar32 most = 0;
+  for (int i = 0; set && i < set->nfont && most < all; i++) {
+    FcCharSet *has = nullptr;
+    FcChar8 *file = nullptr;
+    FcBool lines = FcTrue;
+    int at = 0;
+    if (FcPatternGetCharSet(set->fonts[i], FC_CHARSET, 0, &has) != FcResultMatch || FcPatternGetString(set->fonts[i], FC_FILE, 0, &file) != FcResultMatch || !has || !file) continue;
+    if (FcPatternGetBool(set->fonts[i], FC_OUTLINE, 0, &lines) == FcResultMatch && !lines) continue; // pictures of emoji
+    const FcChar32 n = FcCharSetIntersectCount(want, has);
+    if (n <= most) continue;
+    most = n;
+    FcPatternGetInteger(set->fonts[i], FC_INDEX, 0, &at);
+    best = std::to_string(at & 0xffff) + "\n" + (const char *)file; // above that is which shape of a font with many
+  }
+  if (set) FcFontSetDestroy(set);
+  FcCharSetDestroy(want);
+  FcPatternDestroy(pat);
+  return most ? out(best, o, m) : 0;
+}
