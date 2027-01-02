@@ -9,6 +9,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "card.h"
+#include "power.h"
 #include "wl_shim.h"
 #include "fonts.h"
 #include "crash.h"
@@ -135,6 +137,7 @@ static bool openWindow() {
   if (sscanf(z, "%ux%ux%f", &cw, &ch, &dpi) == 3) fixed = true;
  }
 
+ if (!script) cardAsk();
  const bool x = getenv("DS_X11") && *getenv("DS_X11") == '1', seen = !script || getenv("WAYLAND_DISPLAY") != nullptr || x;
  if (seen && dslx_wl_open(cw, ch)) {
   deskSeen = true;
@@ -256,6 +259,9 @@ static bool openWindow() {
   dualSrc ? "blend" : fetchKind ? "fetch" : "in two halves",
   headless ? " (headless)" : "");
 
+ // Asked for the fast card, and got none at all: then the desktop's own is far better.
+ if (const char* w = getenv("DRAWSLOP_GPU"); w && !strcmp(w, "asked")) if (const char* g = (const char*)glGetString(GL_RENDERER); g && (strstr(g, "llvmpipe") || strstr(g, "softpipe"))) { logf("that is no graphics card"); return false; }
+
  D = new ID3D11Device;
  C = new ID3D11DeviceContext;
  if (!headless) {
@@ -278,16 +284,16 @@ static void noGraphics() {
  if (!headless) dslx_wl_close();
  if (!again && deskSeen && (!script || getenv("DS_TELL"))) {
   // A card that is too old, or a driver that is broken: the processor can do it as well, slower. Once.
-  if (!getenv("DS_SOFT")) {
-   setenv("DS_SOFT", "1", 1);
-   setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+  const bool other = cardBack();
+  if (other || !getenv("DS_SOFT")) {
+   if (!other) { setenv("DS_SOFT", "1", 1); setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1); }
    unsetenv("MESA_GLES_VERSION_OVERRIDE");
    std::string raw;
    if (FILE* f = fopen("/proc/self/cmdline", "rb")) { char b[4096]; for (size_t r; (r = fread(b, 1, sizeof b, f)) > 0;) raw.append(b, r); fclose(f); }
    std::vector<char*> v;
    for (size_t i = 0; i < raw.size(); i += strlen(&raw[i]) + 1) v.push_back(&raw[i]);
    v.push_back(nullptr);
-   logf("the graphics card can not do it: once more, with the processor");
+   logf(other ? "the fast graphics card can not do it: once more, on the desktop's own" : "the graphics card can not do it: once more, with the processor");
    execv("/proc/self/exe", v.data());
   }
   tellWhy("Drawslop can not start: it needs a graphics driver with OpenGL ES 3.2, and there is none here.\n\nUpdate your system or its graphics driver (Mesa), and try again.");
@@ -419,6 +425,20 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
  logf("SCRIPT done");
  got = -1;
  return true;
+}
+
+/// Looked up four times a minute. DS_POWER: another folder than /sys, for tests.
+static bool powerLow() {
+ static double at = -1e9;
+ static bool low = false;
+ if (tick() - at > 15000) {
+  at = tick();
+  const char* d = getenv("DS_POWER");
+  const bool was = low;
+  low = powerShort(d ? d : "/sys");
+  if (low != was) logf(low ? "power is short: nothing is painted ahead" : "power enough to paint ahead");
+ }
+ return low;
 }
 
 /// Pre-link brush shader pairs while idle so the first stroke does not hitch.
