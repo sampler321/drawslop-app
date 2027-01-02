@@ -4,8 +4,8 @@
 namespace drawslop
 
 /// loose: strokes that stay inside paint that isn't picked: in the hand they show whole.
-/// ready: this selection was looked at. ok: it can move this way. layers: whose, with how it lies on the rest. state: 1 in the hand, 2 just put down.
-pub struct InHand { sel: Vec<u64> = [], ready: bool = false, ok: bool = false, layers: Vec<(u64, u32, bool)> = [], has: Vec<bool> = [], loose: Vec<bool> = [], state: u32 = 0, m: Mat = Mat {}, exact: bool = false, live: GLayer = GLayer {}, base: f32 = 1.0, fades: bool = false, owed: Vec<u64> = [], redo_t: f32 = 0.0, took: f32 = 0.0, shown: bool = false, most: i32 = -1 }
+/// under: other paint lies over it, and it is light enough to move the strokes themselves, see under_paint. ready: this selection was looked at. ok: it can move this way. layers: whose, with how it lies on the rest. state: 1 in the hand, 2 just put down. over: what lies over it in layer over_of, see paint_over.
+pub struct InHand { sel: Vec<u64> = [], ready: bool = false, ok: bool = false, layers: Vec<(u64, u32, bool)> = [], has: Vec<bool> = [], loose: Vec<bool> = [], state: u32 = 0, m: Mat = Mat {}, exact: bool = false, live: GLayer = GLayer {}, base: f32 = 1.0, fades: bool = false, owed: Vec<u64> = [], redo_t: f32 = 0.0, took: f32 = 0.0, shown: bool = false, most: i32 = -1, under: bool = false, over: Vec<u64> = [], over_of: u64 = 0 }
 
 /// The draws of these strokes, in this order. `top`: the one that is drawn apart from its layer; `pour`: the stroke under the pen joins the last pool.
 fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut ds: Vec<GDraw>) {
@@ -28,8 +28,8 @@ fn App.item_draws(a: App, k: u64, ids: [u64], pour: bool, top: Option<u64>, mut 
             if open > 0 { ds.push(GDraw { kind: K_GROUND }) }
         } }
         if is_wet(a.pool[id].sh) {
-            // Another way to mix is another pool.
-            if wet.len() > 0 && !a.one_pool(wet[0], id) {
+            // Another way to mix is another pool, and so is what lay beyond a plain stroke that is not painted here, as it is in the hand or stays where it was.
+            if wet.len() > 0 && !a.same_water(wet[0], id) {
                 a.pool_draws(wet, false, false, mut ds)
                 wet.clear()
             }
@@ -141,13 +141,46 @@ fn App.look_at_hand(mut a: App) needs { Host } {
         out.push((l, if whole { 0 } else { if smudge { 4 } else { if rubs { 3 } else { if atop == n { 1 } else { if wipe > 0 { 2 } else { 0 } } } } }, whole))
     }
     if out.len() == 0 || out.len() > most.to_u64() { return }
+    a.hand.under = a.under_paint(has)
     a.hand.layers = move out
     a.hand.has = move has
     a.hand.loose = move loose
     a.hand.ok = true
 }
+/// How much work what is seen of a layer may be, as weight() counts it, for its strokes to be moved as they are when other paint lies over them: on iPad and Mac, and on the others.
+const UNDER_MOST: f32 = 4.0e7
+const UNDER_PLAIN: f32 = 1.5e7
+/// Whether other paint lies over what is picked, and all of it is light enough to move the strokes themselves. In the hand they lie on top of everything, and went under that
+/// again where they were let go. Live water and oil stay a picture: those are worked out anew wherever they come. So do smudges
+/// by themselves, which show the paint as they left it.
+fn App.under_paint(a: App, has: Vec<bool>) -> bool {
+    if a.points_of(a.sel) >= LIFT_FROM { return false }
+    let most = if a.plain_hand() { UNDER_PLAIN } else { UNDER_MOST }
+    let over = false
+    let paint = false
+    let (lo, hi) = a.in_sight()
+    for l in a.doc.layers {
+        let some = false
+        for i in l.items { if has[i] {
+            some = true
+            let s: view Shape = a.pool[i].sh
+            if is_wet(s) || s.stroke && s.brush.mode == MODE_OIL { return false }
+            if !smears(s) { paint = true }
+        } else { if some && a.pool[i].hi.x >= a.pool[i].lo.x { over = true } } }
+        if some { for i in l.items {
+            // Only what is on the screen is painted.
+            let (p, q) = (a.pool[i].lo, a.pool[i].hi)
+            let (w, h) = (fmin(q.x, hi.x) - fmax(p.x, lo.x), fmin(q.y, hi.y) - fmax(p.y, lo.y))
+            if w <= 0.0 || h <= 0.0 { continue }
+            most -= a.weight(i) * w * h / fmax((q.x - p.x) * (q.y - p.y), 0.0001)
+            if most < 0.0 { return false }
+        } }
+    }
+    over && paint
+}
 /// Whether moving these strokes as they are would hold up the hand: they, or what lies around them, take a while to paint.
 fn App.heavy_hand(a: App) -> bool {
+    if a.hand.under { return false }
     if a.points_of(a.sel) > 3000 { return true }
     let w: f32 = 0.0
     for q in a.hand.layers { for i in a.doc.layers[q.0].items {
@@ -233,6 +266,11 @@ pub fn App.refresh_soon(mut a: App) {
     a.hand.owed = a.sel.clone()
     a.frames = 3
 }
+/// The same for some of what is picked, as for a width that is dragged: the rest stays as it is.
+pub fn App.refresh_some_soon(mut a: App, ids: [u64]) {
+    for i in ids { if !a.hand.owed.contains(i) { a.hand.owed.push(i) } }
+    a.frames = 3
+}
 fn App.redo_step(mut a: App) needs { Host, std.tasks.Tasks } {
     if a.hand.owed.len() == 0 || (a.down && a.now - a.hand.redo_t < a.hand.took * 2.0) { return }
     let ids = std.mem.replace(mut a.hand.owed, [])
@@ -244,7 +282,10 @@ fn App.redo_step(mut a: App) needs { Host, std.tasks.Tasks } {
     Host.info(mut info)
     a.hand.took = info.ms - from
     a.hand.redo_t = a.now
-    if ids == a.sel { a.hand_redo() }
+    let mine = a.ticked(a.sel)
+    let all = true
+    for i in ids { if !mine[i] { all = false } }
+    if all { a.hand_redo() }
 }
 /// Its picture is seen from an angle while the hand pulls at a corner. False when that can't be shown: then the strokes themselves have to follow.
 pub fn App.hand_bent(mut a: App, from: View, to: View) -> bool {
@@ -306,6 +347,45 @@ fn App.one_ink(a: App, i: u64) -> bool {
     if b.mode == MODE_DAB { return !b.dab.tinged() && b.dab.hue == 0.0 && b.dab.sat == 0.0 && b.dab.light == 0.0 && b.dab.mix == 0.0 && b.dab.s_hue == 0.0 && b.dab.s_light == 0.0 && b.small_print().small.is_none() && b.dab.relief == 0.0 && b.dab.burnt == 0.0 && b.dab.tool != 2 }
     b.mode == MODE_RIBBON && b.look.mat == 0
 }
+/// What lies over all that is picked in this layer, as far as it can be shown by itself. Left out is what needs the paint under it to be itself (an eraser, a smudge, a blend mode, paint
+/// that stays inside other paint), water that runs in one pool with water in the hand, and what an eraser or a smudge further up touches: that would come back as it was before.
+fn App.paint_over(a: App, l: u64) -> Vec<u64> {
+    let v: Vec<u64> = []
+    let hard: Vec<(u64, u64)> = []
+    let some = false
+    // In one run of wet paint with what is in the hand.
+    let wet = false
+    for i in a.doc.layers[l].items {
+        let s: view Shape = a.pool[i].sh
+        if i < a.hand.has.len() && a.hand.has[i] {
+            v.clear()
+            hard.clear()
+            some = true
+            wet = is_wet(s)
+            continue
+        }
+        if !some { continue }
+        if !is_wet(s) { wet = false }
+        if erases(s) || smears(s) {
+            hard.push((i, v.len()))
+            continue
+        }
+        if wet || s.atop || s.mode() > 0 || s.stroke && s.brush.mode == MODE_DAB && (s.brush.minds_under() || s.brush.dab.tool > 0 || s.brush.dab.stroke_blend() > 0) { continue }
+        v.push(i)
+    }
+    if hard.len() == 0 { return v }
+    if hard.len() * v.len() > 400000 { return [] }
+    let out: Vec<u64> = []
+    for k in 0..v.len() {
+        let free = true
+        for h in hard { if h.1 > k && a.boxes_meet(h.0, v[k]) {
+            free = false
+            break
+        } }
+        if free { out.push(v[k]) }
+    }
+    out
+}
 /// The two parts of every layer the selection is on, after the layers themselves.
 fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { Host } {
     let was = a.hand.shown
@@ -356,6 +436,17 @@ fn App.hand_parts(mut a: App, mut ls: Vec<GLayer>, mut ds: Vec<GDraw>) needs { H
             a.item_draws(q.0, rest, false, .None, mut ds)
             for k in at..ds.len() { ds[k].src = 0 }
             ls.push(GLayer { first: at.to_u32(), count: (ds.len() - at).to_u32(), dirty: other, tex: tex, part: 1 })
+            if q.1 == 0 && (a.hand.most & 512) > 0 {
+                if other == 1 || a.hand.over.len() == 0 || a.hand.over_of != q.0 {
+                    a.hand.over = a.paint_over(q.0)
+                    a.hand.over_of = q.0
+                }
+                let over = a.hand.over.clone()
+                let up = ds.len()
+                a.item_draws(q.0, over, false, .None, mut ds)
+                for k in up..ds.len() { ds[k].src = 0 }
+                if ds.len() > up { ls.push(GLayer { first: up.to_u32(), count: (ds.len() - up).to_u32(), dirty: other, tex: tex, part: 3 }) }
+            }
         }
         a.hand.shown = true
     }

@@ -1,0 +1,78 @@
+/// Brush files with numbers no brush has: each is brought in, drawn with and looked at, and nothing hangs or ends the app.
+namespace drawslop
+
+/// The text with its number k made into another one; empty when there is no such number.
+fn odd_number(t: str, k: u64, to: str) -> str {
+    let b = std.bytes.of_str(t)
+    let n: u64 = 0
+    let i: u64 = 0
+    let quoted = false
+    while i < b.len() {
+        let c = b[i]
+        if c == 34 { quoted = !quoted }
+        if !quoted && (c == 45 || c >= 48 && c <= 57) {
+            let j = i
+            while j < b.len() && (b[j] == 45 || b[j] == 43 || b[j] == 46 || b[j] == 101 || b[j] == 69 || b[j] >= 48 && b[j] <= 57) { j += 1 }
+            if n == k { return "${cut_text(t, 0, i)}$to${cut_text(t, j, t.len())}" }
+            n += 1
+            i = j
+            continue
+        }
+        i += 1
+    }
+    ""
+}
+/// One stroke and its rows, as for the screen.
+fn odd_drawn(mut a: App, b: Brush) {
+    let q: Vec<S> = []
+    for k in 0..30u64 {
+        let f = 0.5 + 0.45 * std.f32.sin(k.to_f32() * 0.2)
+        q.push(S { p: pt(300.0 + k.to_f32() * 9.0, 300.0), w: b.width_at(f), f: f, t: pt(0.3, 0.6), v: 0.3 })
+    }
+    let m = Mesh {}
+    stroke_mesh(mut m, q, b, false, SLOTS.to_u32() + 1, 77, a.art)
+    a.brush_rows(SLOTS + 1, rgb(0x336699), rgb(0xcc2211), b, 0.3, new_lie(b, pt(300.0, 300.0), 0.3))
+}
+fn odd_brushes(b: Brush, part: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let t = std.json.encode(BrushFile { presets: [Preset { name: "Odd", group: 5, b: b }] })
+    let a = studio_desk(Brush {})
+    let n: u64 = 0
+    let read: u64 = 0
+    for k in part..400 {
+        if k % 3 != part { continue }
+        for to in ["-7", "0", "1e9", "-1e30", "3e38"] {
+            let s = odd_number(t, k, to)
+            if s.is_empty() { assert n > 5 && read > 5; return }
+            n += 1
+            let .Some(f) = read_set(s) else { continue }
+            read += 1
+            let at = a.presets.len()
+            let _ = a.add_pack(f, 5)
+            a.pick_brush(at)
+            a.studio = true
+            a.page = k % 14
+            a.build_ui()
+            odd_drawn(mut a, a.brush)
+            a.presets.truncate(at)
+        }
+    }
+}
+fn odd_start() -> Brush { Brush { size: 40.0, min_size: 0.3, curve: 1.5, round: 0.4, press_op: 0.4, count: 3.0, scatter: 0.3, taper_in: 1.0, small: .Some(Quirks { gap: 0.3, fall: 0.2, fade_in: 1.0, spin: 0.3, slim: 0.2 }), look: Look { mat: 2, rough: 0.2 } } }
+test "odd numbers in a line 0" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(odd_start(), 0) } }
+test "odd numbers in a line 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(odd_start(), 1) } }
+test "odd numbers in a line 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(odd_start(), 2) } }
+test "odd numbers in stamps 0" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(Brush { mode: MODE_STAMP, tip: 2, ..odd_start() }, 0) } }
+test "odd numbers in stamps 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(Brush { mode: MODE_STAMP, tip: 2, ..odd_start() }, 1) } }
+test "odd numbers in stamps 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(Brush { mode: MODE_STAMP, tip: 2, ..odd_start() }, 2) } }
+test "odd numbers in a texture 0" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(busy_dab(0), 0) } }
+test "odd numbers in a texture 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(busy_dab(0), 1) } }
+test "odd numbers in a texture 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(busy_dab(2), 2) } }
+test "odd numbers from Photoshop 0" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(busy_ps(), 0) } }
+test "odd numbers from Photoshop 1" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(busy_ps(), 1) } }
+test "odd numbers from Photoshop 2" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { odd_brushes(busy_ps(), 2) } }
+test "odd numbers in live paint" { provide { Host, std.sys.Host, std.tasks.PoolTasks } { for m in [MODE_WATER, MODE_OIL] { odd_brushes(Brush { mode: m, ..odd_start() }, 0) } } }
+test "every real brush goes through the bounds as it is, to the bit" {
+    let v: Vec<Brush> = [busy_ps(), busy_dab(0), busy_dab(2), odd_start(), Brush {}]
+    for p in presets() { v.push(p.b) }
+    for b in v { assert std.json.encode(b.bounded()) == std.json.encode(b) }
+}

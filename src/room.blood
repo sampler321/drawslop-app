@@ -98,7 +98,7 @@ pub fn App.resized(mut a: App, w: f32, h: f32) needs { Host, std.tasks.Tasks } {
     if !k.on || k.zoom1 != a.zoom || k.rot1 != a.rot || k.pan1.dist(a.pan) > 0.01 {
         // The hand moved the page since: this is the view to keep from now on.
         let z = a.zoom_whole(a.rot)
-        let c = a.screen(pt(a.doc.w * 0.5, a.doc.h * 0.5))
+        let c = a.screen(a.doc.middle())
         k = KeptView { on: true, w: a.w, h: a.h, zoom: a.zoom, rot: a.rot, mid: a.world(a.middle()), whole: a.zoom <= z * 1.001 && c.dist(a.middle()) < fmin(a.w, a.h) * 0.25 }
         k.fits = k.whole && a.zoom > z * 0.999 && c.dist(a.middle()) < 2.0 * a.dpi
     }
@@ -108,7 +108,7 @@ pub fn App.resized(mut a: App, w: f32, h: f32) needs { Host, std.tasks.Tasks } {
     a.zoom = if k.fits { z } else { if k.whole { fmin(k.zoom, z) } else { k.zoom } }
     a.rot = k.rot
     let m = Mat { e: 0.0, f: 0.0, ..a.view() }
-    a.pan = a.middle().sub(m.apply(if k.fits { pt(a.doc.w * 0.5, a.doc.h * 0.5) } else { k.mid }))
+    a.pan = a.middle().sub(m.apply(if k.fits { a.doc.middle() } else { k.mid }))
     k.zoom1 = a.zoom
     k.rot1 = a.rot
     k.pan1 = a.pan
@@ -142,6 +142,8 @@ pub fn App.rescaled(mut a: App, scale: f32, w: f32, h: f32) needs { Host, std.ta
 pub fn App.full_screen(mut a: App) needs { Host } {
     if a.zen {
         a.zen = false
+        // It is back: how to get it back need not be said any more.
+        a.toast_t = -9999.0
         return
     }
     if Host.fullscreen() > 0 { return }

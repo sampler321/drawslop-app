@@ -228,3 +228,19 @@ test "the two ends of a rope are in Illustrator once, and only what lies between
         assert std.f32.abs(f.ends - f.long * 0.3) < 0.01
     }
 }
+test "a tap with a brush that stretches or repeats a drawing leaves one of it, in one step" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        for name in ["Ink Swash", "Dry Sweep", "Ribbon Fold", "Chalk Sweep", "Blade Stroke", "Feather", "Rope", "Lace"] {
+            let a = stretch_desk()
+            for i in 0..a.presets.len() { if a.presets[i].name == name { a.pick_brush(i) } }
+            let _ = a.event(Ev { kind: 1, dev: 1, id: 7, x: 640.0, y: 450.0, p: 0.6, t: 10000 })
+            let _ = a.event(Ev { kind: 3, dev: 1, id: 7, x: 640.0, y: 450.0, p: 0.6, t: 10040 })
+            assert a.pool.len() == 1
+            let s = a.pool[0].sh.clone()
+            assert shape_mesh(s, 2, a.art).v.len() > 0
+let v = s.paths[0].a.clone()
+            assert v.len() == 2 && a.screen(v[0].p.mix(v[1].p, 0.5)).dist(pt(640.0, 450.0)) < 2.0
+            assert v[1].p.x - v[0].p.x > s.brush.size * 0.1 && std.f32.abs(v[1].p.y - v[0].p.y) < 1.0
+        }
+    }
+}

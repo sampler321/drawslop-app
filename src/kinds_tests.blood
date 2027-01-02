@@ -1,0 +1,39 @@
+namespace drawslop
+
+/// A line, two smudges by other brushes and in other colours, an eraser line, water and a fill, on one open layer.
+fn kinds_desk() -> App needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let a = pile()
+    let smear = Brush { mode: MODE_DAB, size: 20.0, dab: Dab { tool: 1 } }
+    let rub = Brush { mode: MODE_DAB, size: 20.0, dab: Dab { tool: 3 } }
+    a.doc.layers[0].items = []
+    for s in [beam(20.0), Shape { brush: smear.clone(), sc: rgb(0xff0000), ..beam(40.0) }, Shape { brush: Brush { size: 31.0, ..smear.clone() }, sc: rgb(0x00ff00), ..beam(60.0) }, Shape { brush: rub.clone(), ..beam(80.0) }, Shape { brush: Brush { mode: MODE_WATER, size: 20.0 }, ..beam(100.0) }, plate_at(0.0, 0.0, 100.0, 100.0)] {
+        a.doc.layers[0].items.push(a.alloc(s.clone()))
+    }
+    a.cur = 0
+    a.book_open(0)
+    a.build_ui()
+    a
+}
+test "smudges, erasers, water and fills are told apart in the list" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = kinds_desk()
+        let v = a.doc.layers[0].items.clone()
+        let said: Vec<u64> = []
+        for i in v { said.push(kind_of(a.pool[i].sh)) }
+        assert said == [KIND_PAINT, KIND_SMUDGE, KIND_SMUDGE, KIND_RUB, KIND_WATER, KIND_FILL]
+        // The two smudges are one row, whatever their colour, and have their own word.
+        let words = ""
+        for r in a.book.rows { if r.l == 0 && r.kind > 0 { words = "$words${a.book.words[r.name]}:${r.to - r.from} " } }
+        assert words.contains("Smudge:2 ") && words.contains("Rubbed out:1 ") && words.contains("Fill:1 ")
+        assert a.layer_kind(0).is_none()
+        a.doc.layers[0].items = [v[1], v[2]]
+        assert a.layer_kind(0) == .Some(KIND_SMUDGE)
+        a.doc.layers[0].items = [v[3]]
+        assert a.layer_kind(0) == .Some(KIND_RUB)
+        a.doc.layers[0].items = [v[3], v[1]]
+        assert a.layer_kind(0).is_none()
+        a.doc.layers[0].items = []
+        assert a.layer_kind(0).is_none()
+        assert kind_many(.Some(KIND_SMUDGE), 3) == "3 smudges" && kind_many(.None, 1) == "1 line"
+    }
+}

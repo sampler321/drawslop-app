@@ -143,9 +143,18 @@ pub struct PickLines { sig: u64 = 0, m: Mat = Mat {}, w: f32 = 0.0, h: f32 = 0.0
     for i in a.sel { h = ((h ^ i) * 1099511628211 ^ a.pool[i].ver.to_u64()) * 1099511628211 }
     (h ^ a.sel.len()) * 1099511628211 + 1
 }
+/// While only widths change their lines stay where they are, however often the strokes are worked out. This one goes by the last step instead.
+@overflow(wrap) fn App.still_sig(a: App) -> u64 {
+    let h: u64 = 1099511628211 ^ a.marks
+    for i in a.sel { h = (h ^ i) * 1099511628211 }
+    h * 2 + 1
+}
 /// Draws the path of everything that is selected. Pieces that are off the screen are left out.
 fn App.trace_picked(mut a: App, wide: f32, c: Col) {
-    let sig = a.traced_sig()
+    a.trace_as(a.traced_sig(), wide, c)
+}
+/// The same by a mark of its own: as long as that and the view stay, nothing is worked out anew.
+fn App.trace_as(mut a: App, sig: u64, wide: f32, c: Col) {
     let m = a.view()
     let k = a.traced.m
     if a.traced.sig != sig || a.traced.wide != wide || a.traced.ink != c.pack() || a.traced.w != a.w || a.traced.h != a.h || k.a != m.a || k.b != m.b || k.c != m.c || k.d != m.d || k.e != m.e || k.f != m.f {

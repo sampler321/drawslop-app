@@ -176,6 +176,19 @@ fn App.held_brush(a: App) -> Brush {
     let erase = (a.tool == .Eraser || a.tmp_erase || (a.circle && a.tool == .Brush)) && !a.own_eraser()
     if erase { Brush { size: a.eraser } } else { a.brush }
 }
+/// A plain cross where the pen or mouse is. A tablet has no pointer of its own for a pen that hovers, so there it is drawn.
+fn App.cross(mut a: App) needs { Host } {
+    Host.cursor(4)
+    if a.drag != .None || on_desk(system_of(a.data)) { return }
+    let d = a.dpi
+    let p = a.mouse
+    for pass in 0..2u64 {
+        let c = if pass == 0 { Col { a: 0.5 } } else { Col { r: 1.0, g: 1.0, b: 1.0, a: 0.92 } }
+        let w = (if pass == 0 { 2.6 } else { 1.1 }) * d * 0.75
+        a.line(p.sub(pt(6.0 * d, 0.0)), p.add(pt(6.0 * d, 0.0)), w, c)
+        a.line(p.sub(pt(0.0, 6.0 * d)), p.add(pt(0.0, 6.0 * d)), w, c)
+    }
+}
 /// The pointer over the canvas: the tip of the brush, or the picker.
 pub fn App.pointer(mut a: App) needs { Host, std.sys.Fs } {
     let z = a.pad_z
@@ -192,14 +205,14 @@ pub fn App.pointer(mut a: App) needs { Host, std.sys.Fs } {
         Host.cursor(1)
         return a.picker()
     }
-    if a.tool != .Brush && a.tool != .Smudge && a.tool != .Eraser { return Host.cursor(if a.tool == .Select || a.tool == .Node { 0 } else { 4 }) }
-    if a.trimming() { return Host.cursor(4) }
+    if a.tool != .Brush && a.tool != .Smudge && a.tool != .Eraser { return if a.tool == .Select || a.tool == .Node { Host.cursor(0) } else { a.cross() } }
+    if a.trimming() { return a.cross() }
     // While painting the paint itself shows where the brush is. An eraser and a smudge keep their outline: what they do is less easy to see.
     if a.drag == .Ink && !a.lent && !a.trio.smears { return Host.cursor(1) }
     let b = a.held_brush()
     let r = b.size * a.zoom * 0.5
     // Too small to see, or wider than the screen: a plain cross.
-    if r * b.side(a.hold.lean).long < 2.0 * a.dpi || r > a.w + a.h { return Host.cursor(4) }
+    if r * b.side(a.hold.lean).long < 2.0 * a.dpi || r > a.w + a.h { return a.cross() }
     Host.cursor(1)
     a.tip_lines(b, a.mouse, a.hold)
 }

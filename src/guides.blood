@@ -148,15 +148,22 @@ pub fn App.vanish_move(mut a: App, p: P) {
     a.changed = true
     a.frames = 3
 }
+/// How far apart the lines are shown. Closer than a few dots they would only be a haze over the page: then every second one is left out, or more. What follows or snaps keeps all.
+pub fn App.step_seen(a: App) -> f32 {
+    let s = fmax(a.doc.guide.step, 1.0)
+    // Isometric ones go three ways, so they need more room.
+    let least = (if a.doc.guide.kind == G_ISO { 12.0 } else { 8.0 }) * a.dpi
+    for _ in 0..12u64 { if s * a.zoom < least { s *= 2.0 } }
+    s
+}
 pub fn App.guide_draw(mut a: App) {
     let g = a.doc.guide
     if g.kind < G_ISO || g.kind > G_TWO { return }
     let m = a.view()
     let d = a.dpi
     let c = a.theme().on
-    // Lines closer than a few dots would only be a grey haze.
-    if g.kind == G_ISO && g.step * a.zoom < 5.0 * d { return }
-    for l in g.lines(a.doc.corner(), a.doc.far()) { a.line(m.apply(l.0), m.apply(l.1), (if l.2 { 1.6 } else { 1.0 }) * d, c.fade(if l.2 { 0.7 } else { 0.26 })) }
+    let seen = Guide { step: a.step_seen(), ..g }
+    for l in seen.lines(a.doc.corner(), a.doc.far()) { a.line(m.apply(l.0), m.apply(l.1), (if l.2 { 1.6 } else { 1.0 }) * d, c.fade(if l.2 { 0.7 } else { 0.26 })) }
     if a.pop != .Guide || g.kind < G_ONE { return }
     for k in 0..(if g.kind == G_ONE { 1u64 } else { 2u64 }) {
         let p = a.vanish_at(k)

@@ -189,9 +189,10 @@ fn App.back_looked(mut a: App, t: BackTask) needs { std.sys.Fs } {
     a.back_picks()
 }
 /// What is chosen at first: the drawings that are not here. In an app where nothing was done yet everything is.
+/// From another device also those with a name that is in use here: "Drawing 1" of the old tablet is another drawing than that of the new one, and who left it behind had lost it.
 fn App.back_picks(mut a: App) needs { std.sys.Fs } {
     let new = a.names_in(false).len() == 0 && a.is_empty()
-    for i in 0..a.backup.found.len() { a.backup.pick[i] = a.backup.found[i].dev == a.backup.dev && a.backup.found[i].kind == "Drawings" && a.backup.found[i].newest && a.backup.found[i].here == 0 }
+    for i in 0..a.backup.found.len() { a.backup.pick[i] = a.backup.found[i].dev == a.backup.dev && a.backup.found[i].kind == "Drawings" && a.backup.found[i].newest && (a.backup.found[i].here == 0 || a.backup.found[i].here == 1 && a.backup.dev != a.backup.note.mine) }
     a.backup.brushes = new && a.back_has(false)
     a.backup.settings = new && a.back_has(true)
 }
@@ -557,7 +558,7 @@ fn App.backup_found(mut a: App) needs { Host, std.sys.Fs } {
             let q = a.backup.found[r - 4].clone()
             a.text(1, tx, my - 9.0 * d, a.fitted(1, q.name, iw - 36.0 * d), t.ink)
             let when = if q.at > 0 { when_words(q.at, a.wall, a.zone) } else { month_words(q.month) }
-            a.text(3, tx, my + 10.0 * d, if q.here == 2 { "$when, here already" } else { if q.here == 1 { "$when, yours is another version and stays" } else { when } }, t.dim)
+            a.text(3, tx, my + 10.0 * d, if q.here == 2 { "$when, here already" } else { if q.here == 1 { "$when, comes beside the one you have" } else { when } }, t.dim)
         }
         if a.tap(604100 + r % 850, x, ry, w, rh) { hit = .Some(r) }
     }

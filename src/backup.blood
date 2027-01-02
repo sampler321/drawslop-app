@@ -216,6 +216,7 @@ pub fn completed(t: str, data: str) -> Option<str> needs { std.sys.Fs, std.tasks
     if f.photo.is_empty() && !f.doc.photo.file.is_empty() { f.photo = packed_photo(data, f.doc.photo.file) }
     if f.skin.is_empty() && !f.doc.skin.is_empty() { f.skin = packed_photo(data, f.doc.skin) }
     f.here = Here {}
+    f.hurt.clear()
     .Some(std.json.encode(f))
 }
 fn pics_of(f: BrushFile) -> Vec<u64> {
@@ -430,6 +431,15 @@ fn back_stem(p: str) -> str {
 }
 
 // ---- What is in one
+/// Up to this size a copy is fetched to see whether it is the very one that is here.
+const LOOK_INTO: u64 = 30000000
+/// Whether what is at this place in the backups is what is in this file.
+fn back_same_as(t: BackTask, rel: str, file: str) -> bool needs { Depot, std.sys.Fs } {
+    let other = "${t.data}/Previews/backup.same"
+    let same = back_get(t.folder, in_there(t.called, rel), other) && ((try std.sys.Fs.read(other)).ok() ?? []) == ((try std.sys.Fs.read(file)).ok() ?? [])
+    let _ = try std.sys.Fs.remove(other)
+    same
+}
 /// Every device that has a backup there, and everything in them.
 fn back_look(mut t: BackTask) needs { Depot, std.sys.Fs } {
     if !back_reach(t.folder) {
@@ -438,7 +448,11 @@ fn back_look(mut t: BackTask) needs { Depot, std.sys.Fs } {
     }
     let all = back_all(mut t) ?? std.Map.new<str, u64>()
     let here: std.Map<str, u64> = std.Map.new()
-    for e in (try std.sys.Fs.list("${t.data}/Drawings")).ok() ?? [] { if (try std.sys.Fs.stat("${t.data}/Drawings/${e.name}")).ok() is .Some(s) { here.insert(e.name.lower(), s.len) } }
+    let when: std.Map<str, i64> = std.Map.new()
+    for e in (try std.sys.Fs.list("${t.data}/Drawings")).ok() ?? [] { if (try std.sys.Fs.stat("${t.data}/Drawings/${e.name}")).ok() is .Some(s) {
+        here.insert(e.name.lower(), s.len)
+        when.insert(e.name.lower(), s.modified.ns)
+    } }
     let dates: std.Map<str, u64> = std.Map.new()
     let known: Vec<BackDate> = []
     for k in all.keys_view() {
@@ -473,6 +487,8 @@ fn back_look(mut t: BackTask) needs { Depot, std.sys.Fs } {
         let len = all.lookup(k) ?? 0
         let same: u64 = if here.lookup(file.lower()) is .Some(n) { if n == len { 2 } else { 1 } } else { 0 }
         let d = if dates.lookup(k) is .Some(i) { known[i].clone() } else { BackDate {} }
+        // As long as the one here but of another moment: a changed digit is enough for that. It was called "here already", and somebody who counted on it lost that one.
+        if same == 2 && v[p] == "Drawings" && d.at != (when.lookup(file.lower()) ?? 0) && !(len <= LOOK_INTO && back_same_as(t, k, "${t.data}/Drawings/$file")) { same = 1 }
         t.found.push(Found { of: d.of.clone(), ver: d.ver.clone(), dev: if p == 1 { v[0].clone() } else { "" }, kind: kind, rel: "${v[p]}/${v[p + 1]}/$file", name: back_stem(file), month: v[p + 1].clone(), at: d.at, len: len, here: if v[p] == "Drawings" { same } else { 0 } })
     }
     // The newest on top; within a month by their dates.

@@ -267,3 +267,19 @@ test "the buttons for lining up show with two nodes, and the bar stays in a smal
         }
     }
 }
+test "a handle does not jump to the pen that takes it a little beside, and a tap on it moves nothing" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = node_desk(true)
+        let id = a.doc.layers[0].items[0]
+        a.sel = [id]
+        a.nodes = [NodeId { of: 0, path: 0, at: 1 }]
+        let was = a.node_at(a.nodes[0])
+        let beside = a.screen(was.o).add(pt(3.0, 6.0))
+        node_tap(mut a, a.world(beside))
+        assert a.undo.len() == 0 && a.node_at(a.nodes[0]).o.dist(was.o) < 0.001
+        a.now += 2000.0
+        node_pull(mut a, a.world(beside), a.world(beside.add(pt(0.0, 30.0))))
+        let now = a.node_at(a.nodes[0])
+        assert a.undo.len() == 1 && a.screen(now.o).dist(a.screen(was.o).add(pt(0.0, 30.0))) < 0.1
+    }
+}

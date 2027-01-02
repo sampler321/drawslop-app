@@ -109,8 +109,8 @@ fn App.share_as(a: App, name: str, end: str) -> str needs { Host, std.sys.Fs } {
 }
 /// Starts what was asked for in the sheet, and works on it bit by bit between the frames.
 pub fn App.export_run(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
-    // Water that is still being worked out belongs in it.
-    if a.out_go > 0 && a.wet_busy {
+    // Water that is still being worked out belongs in it, and as it is at rest: a file is made in many parts, and while those were painted it ran on.
+    if a.out_go > 0 && (a.wet_busy || a.water_moves()) {
         a.frames = 3
         return
     }
@@ -781,7 +781,7 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     }
     let w = fmin(400.0 * d, a.w - 16.0 * d)
     let x = fmax(a.w - 62.0 * d - w, 8.0 * d)
-    let y = 62.0 * d
+    let y = a.top() + 10.0 * d
     y = a.tall_panel(x, y, w, tall * d)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d

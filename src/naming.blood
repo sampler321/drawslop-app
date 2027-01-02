@@ -201,6 +201,12 @@ priv fn App.name_set(mut a: App, g: u64, s: str) needs { std.sys.Fs } {
     }
     a.move_keys(was, to)
     for i in 0..a.shelf.order.len() { if a.shelf.order[i] == was { a.shelf.order[i] = to.clone() } }
+    // Undo of an order from before this knows the set by its new name.
+    if a.gone.way.order is .Some(v) {
+        let o = v.clone()
+        for i in 0..o.len() { if o[i] == was { o[i] = to.clone() } }
+        a.gone.way.order = .Some(move o)
+    }
     for i in 0..a.tidy.empties.len() { if a.tidy.empties[i] == was { a.tidy.empties[i] = to.clone() } }
     a.shelf_new = true
     a.keep_shelf()

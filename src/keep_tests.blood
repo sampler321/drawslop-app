@@ -1,0 +1,141 @@
+/// Nobody may ever lose a drawing: what testers found on the home page, in the bin and in backups.
+namespace drawslop
+
+test "what was wiped off a drawing with no name is in Recently deleted, as it was last kept" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("keep-wiped")
+        let dir = a.early_dir("", false)
+        daub(mut a, 20.0)
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        assert keep_file("$dir/500.slop", a.encode(false))
+        daub(mut a, 40.0)
+        assert keep_file("$dir/900.slop", a.encode(false)) && keep_file("$dir/900.png", "a picture")
+        a.doc.layers[0].items.clear()
+        a.start_new()
+        assert !there(dir) && a.names_in(false).len() == 0 && a.names_in(true).len() == 1
+        assert a.toast.contains("Recently deleted") && a.days_left(a.ties(), "Drawing 1") == 30
+        assert there(a.preview_of("Drawing 1", true))
+        assert a.unbin_past("Drawing 1") == "Drawing 1"
+        a.open_past("Drawing 1")
+        assert strokes(a) == 2 && of_name(a, "Drawing 1").len() == 1
+        // A canvas on which nothing was ever drawn leaves nothing.
+        a.start_new()
+        a.start_new()
+        assert a.names_in(true).len() == 0 && a.names_in(false).len() == 1
+    }
+}
+test "a drawing that was deleted while the clock was wrong still has its 30 days" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("keep-clock")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        // The tablet had been empty: it is 1970 again.
+        a.wall = 3 * DAY_NS
+        assert a.bin_past("Drawing 1")
+        a.wall = FIRST_NS + 700 * DAY_NS
+        a.empty_bin()
+        assert a.names_in(true).len() == 1 && a.days_left(a.ties(), "Drawing 1") == 30
+        a.wall += 31 * DAY_NS
+        a.empty_bin()
+        assert a.names_in(true).len() == 0
+    }
+}
+test "new drawings are numbered on from the last one, whatever its copies are called" {
+    assert number_of("Drawing 1 copy 2") == 1 && number_of("Drawing 12") == 12 && number_of("Drawing") == 0
+}
+test "no drawing gets a name that Windows keeps for itself" {
+    for n in ["Con", "nul", "AUX.old", "com1", "LPT9", "prn "] { assert safe_name(n).starts_with("_") }
+    for n in ["Concert", "Nullpunkt", "com", "com12", "Auxerre", "comx"] { assert safe_name(n) == n }
+}
+test "a folder made after Move to was shut with Escape stays empty" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("keep-escape", ["A", "B"])
+        a.home.picked = ["A"]
+        a.ask_about(ASK_MOVE)
+        let _ = a.home_event(Ev { kind: 5, key: 27 })
+        assert a.home.asks == 0
+        a.home.more = true
+        a.home.more_at = pt(900.0, 68.0)
+        a.build_ui()
+        assert tap_id(mut a, G_ROWS + 6) && a.home.asks == ASK_FOLDER
+        a.home.done = true
+        a.build_ui()
+        assert a.gallery().piles.len() == 1 && a.gallery().pile_of("A") == 0
+    }
+}
+test "a drawing that was wiped before the app closed opens again when it is tapped" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("keep-tapped", ["A"])
+        a.open_past("A")
+        assert strokes(a) == 1
+        a.doc.layers[0].items.clear()
+        a.undo.clear()
+        a.go_home()
+        a.build_ui()
+        assert tap_id(mut a, 6000) && !a.home.on && a.kept_as == "A" && strokes(a) == 1
+    }
+}
+test "on a very large screen every drawing gets its picture" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = desk_of("keep-large")
+        for turn in 0..40u64 {
+            a.home.turn += 1
+            let room: u64 = 4
+            for i in 0..90u64 { let _ = a.held_at(Card { name: "$i", at: 1, seen: 1 }, mut room) }
+        }
+        assert a.home.held.len() == 90
+        // Scrolled on: the places of those out of sight are used again.
+        for turn in 0..40u64 {
+            a.home.turn += 1
+            let room: u64 = 4
+            for i in 100..130u64 { let _ = a.held_at(Card { name: "$i", at: 1, seen: 1 }, mut room) }
+        }
+        assert a.home.held.len() < 110
+    }
+}
+test "a copy as long as the drawing here but not the same is not called here already" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("keep-same")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        back_go(mut a)
+        let file = a.file_of("Drawing 1", false)
+        let b = back_bytes(file)
+        // The very same with another date: here already.
+        back_date(file, IN_JAN)
+        a.back_seek("${a.data}-stick", "stick")
+        back_all_done(mut a)
+        assert a.backup.found[back_first(a)].here == 2
+        b[b.len() - 2] = 32
+        assert (try std.sys.Fs.write_atomic(file, b)).is_ok()
+        a.back_seek("${a.data}-stick", "stick")
+        back_all_done(mut a)
+        assert a.backup.found[back_first(a)].here == 1 && a.back_chosen().len() == 0
+    }
+}
+test "the drawings of another device are chosen too when their names are in use here" {
+    provide { Host, Depot, std.sys.Host, std.tasks.PoolTasks } {
+        let a = back_desk("keep-other")
+        daub(mut a, 20.0)
+        let _ = a.set_aside()
+        back_go(mut a)
+        let b = desk_of("keep-other-new")
+        daub(mut b, 30.0)
+        daub(mut b, 60.0)
+        let _ = b.set_aside()
+        back_fetch(mut b, a, false)
+        assert there(b.file_of("Drawing 1 (from backup)", false)) && drawn_in(b.file_of("Drawing 1", false)) == 2 && drawn_in(b.file_of("Drawing 1 (from backup)", false)) == 1
+    }
+}
+test "who can not open a damaged drawing is told where its earlier versions are" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = shelf_with("keep-damaged", ["A", "B"])
+        let _ = try std.sys.Fs.make_dir_all(a.early_dir("A", false))
+        assert keep_file("${a.early_dir("A", false)}/500.slop", back_bytes(a.file_of("A", false)))
+        for n in ["A", "B"] { assert keep_file(a.file_of(n, false), "{\"v\":1,\"doc\":{\"w\":24") }
+        a.open_past("A")
+        assert a.toast.contains("Earlier versions")
+        a.open_past("B")
+        assert a.toast == "Could not read that drawing"
+    }
+}

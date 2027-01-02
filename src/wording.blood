@@ -20,6 +20,8 @@ pub fn Said.put(mut q: Said, m: Mat) {
     q.b = m.apply(pt(q.size, 0.0))
     q.c = m.apply(pt(0.0, q.size))
 }
+/// Signs that only say how the letters beside them are written, and are not seen themselves: an emoji brings them along.
+fn unseen(c: u32) -> bool { c == 0xad || c >= 0x200b && c <= 0x200f || c >= 0x202a && c <= 0x202e || c >= 0x2060 && c <= 0x2064 || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff }
 /// Which letter stands where: its picture in the font, and the place of its left end on the line, in sizes. The first line stands on y = 0.
 fn laid_out(f: Font, q: Said) -> Vec<(u64, P)> {
     let o: Vec<(u64, P)> = []
@@ -34,6 +36,8 @@ fn laid_out(f: Font, q: Said) -> Vec<(u64, P)> {
             n += 1
             // A tab is four spaces wide.
             let g = f.glyph(if c == 9 || c == 160 { 32 } else { c })
+            // Not a box for what nobody can see.
+            if g == 0 && unseen(c) { continue }
             if was is .Some(w) { x += f.pair(w, g) + q.space }
             row.push((g, pt(x, y)))
             x += f.step(g) * (if c == 9 { 4.0 } else { 1.0 })

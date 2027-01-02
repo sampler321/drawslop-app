@@ -79,7 +79,7 @@ fn App.page_shift(a: App, v: Vec<Shape>, far: f32) -> P {
 }
 /// Moves the selection on top of another layer, everything exactly where it is.
 pub fn App.sel_to(mut a: App, l: u64) needs { Host } {
-    if l >= a.doc.layers.len() || a.sel.len() == 0 { return }
+    if l >= a.doc.layers.len() || a.sel.len() == 0 || a.sel_shut() { return }
     if a.doc.layers[l].locked || !a.doc.layers[l].visible || a.doc.layers[l].ghost { return a.say("${a.doc.layers[l].name} is locked or hidden") }
     let (sel, cur) = (a.sel.clone(), a.cur)
     a.mark()
@@ -98,12 +98,13 @@ pub fn App.sel_to(mut a: App, l: u64) needs { Host } {
     a.say("Moved to ${a.doc.layers[l].name}")
 }
 pub fn App.sel_to_new(mut a: App) needs { Host } {
-    if a.sel.len() == 0 { return }
+    if a.sel.len() == 0 || a.sel_shut() { return }
     if a.doc.layers.len() >= MOST_LAYERS { return a.say("$MOST_LAYERS layers is the most there can be") }
     let keep = a.sel.clone()
     a.mark()
     let undo = a.undo.len()
-    a.new_layer("Layer ${a.doc.layers.len() + 1}")
+    a.over_clipped()
+    a.new_layer(a.free_layer_name())
     a.sel = move keep
     a.sel_to(a.cur)
     // One step back undoes both.
@@ -139,6 +140,11 @@ fn App.put_by_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
 /// The row of words above the selection bar; with nothing selected only Paste.
 pub fn App.carry_bar(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.put_by_bar()
+    // Let go of with Esc, or a tap beside it, nothing waits for a tap any more: else the next thing that was picked got masked by the tap after that.
+    if a.sel.len() == 0 {
+        a.tying = false
+        a.book.space = 0
+    }
     let any = a.sel.len() > 0 && a.drag != .Move && a.drag != .Scale
     if !any { a.to_layer = false }
     if a.placing.is_some() { return }

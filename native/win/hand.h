@@ -5,7 +5,7 @@
 // down. When it changes under the hand (squeezed one way, a corner or a point that is pulled, a slider) only what is picked is painted again, as sharp as one frame allows, and
 // the layer waits with its own picture until the hand lets go: painted along with every step a heavy layer was never done, and showed nothing until then.
 #pragma once
-struct Hand{int of=-1,took=-1,rest=-1;UINT state=0,how=0;float mv[6]={1,0,0,0,1,0},gone[6]={1,0,0,0,1,0};bool show=false,coarse=false;const DsLayer*t=0,*r=0;/* the two parts of this frame */
+struct Hand{int of=-1,took=-1,rest=-1,over=-1;uint64_t overK=0;/* over: the paint that lies over what is in the hand, when it has a picture of its own; overK: what is in that */UINT state=0,how=0;float mv[6]={1,0,0,0,1,0},gone[6]={1,0,0,0,1,0};bool show=false,coarse=false;const DsLayer*t=0,*r=0,*o=0;/* the parts of this frame */
  ID3D11Texture2D*sumT=0;ID3D11ShaderResourceView*sumV=0;ID3D11RenderTargetView*sumR=0;float sumM[6],whereM[6]={};bool swapped=false;LState kept;float seen[6]={};bool live=false,due=false,owes=false,odd=false,where=false;/* live: it changes under the hand; due: its picture is older than the strokes; owes: the layer has yet to hear that it changed; odd: the picture of the layer can't stand in for what stays, for the strokes are other ones now; where: painted where it lies in the hand, not where it was picked up */uint64_t laidK=0;D3D11_RECT laidR={};/* how it was laid last, and where the part in the hand lay then: 0 when that no longer counts */uint64_t dry=0;bool old=false;/* what is in it but for how its water lies; old: that water has moved since */void drop(){SAFE(sumR);SAFE(sumV);SAFE(sumT);show=false;}};
 static std::vector<Hand>heldV;static bool handShown=false;static D3D11_RECT handNew;static bool handOnly=false;/* in this frame nothing on the page is new but what is in there *//* handSheet, in host_win.cpp: the part with erasers is painted on a full sheet, and what is left of that is what they leave */
 static struct{ID3D11Texture2D*t=0;float m[6];}handGood[MAXL]; // the last whole picture of a layer: it stays that while the next one is painted behind it
@@ -37,18 +37,20 @@ struct HandIn{const DsLayer*&l;size_t&nl;const DsLayer*l0;size_t n0;std::vector<
   handSheet=0;again(f);LState&z=ls[h.took];z.n=b-a;memcpy(z.m,g.m,24);z.ok=true;z.due=true;h.coarse=small_;h.old=false;}
  /// Takes the parts out of the list and puts them back as layers: what is in the hand before all others, what stays after them.
  HandIn(const DsFrame*f,const DsLayer*&l_,size_t&nl_,const DsDraw*d,size_t nd,bool plain_):l(l_),nl(nl_),l0(l_),n0(nl_){bool any=false;for(size_t i=0;i<nl;i++)any|=l[i].part!=0;if(!any&&(plain_||heldV.empty()))return;for(size_t i=0;i<nl;i++)if(!l[i].part)real.push_back(l[i]);l=real.data();nl=real.size();if(plain_)return;
-  auto tell=[&](int t){for(auto&q:real)if((int)(q.tex%MAXL)==t)q.dirty=1;};static UINT w,hh;if(w!=tw||hh!=th){w=tw;hh=th;for(auto&h:heldV){if(h.owes)tell(h.of);for(int t:{h.took,h.rest})if(t>=0)handFree(t);h.drop();}heldV.clear();for(auto&g:handGood)g.t=0;SAFE(handR);SAFE(handV);SAFE(handT);}
+  auto tell=[&](int t){for(auto&q:real)if((int)(q.tex%MAXL)==t)q.dirty=1;};static UINT w,hh;if(w!=tw||hh!=th){w=tw;hh=th;for(auto&h:heldV){if(h.owes)tell(h.of);for(int t:{h.took,h.rest,h.over})if(t>=0)handFree(t);h.drop();}heldV.clear();for(auto&g:handGood)g.t=0;SAFE(handR);SAFE(handV);SAFE(handT);}
   std::vector<Hand>was;was.swap(heldV);std::vector<const DsLayer*>parts;for(size_t i=0;i<n0;i++)if(l0[i].part)parts.push_back(&l0[i]);
-  for(auto*p:parts){const int t=(int)(p->tex%MAXL);if(p->state>5&&p->part==2)continue;Hand*h=0;for(auto&q:heldV)if(q.of==t)h=&q;if(!h){if(p->part!=2)continue;heldV.push_back({});h=&heldV.back();for(auto&q:was)if(q.of==t){*h=q;q.of=-1;}h->of=t;h->t=h->r=0;}
-   if(p->part==2){h->t=p;h->live=p->state>3;h->state=h->live?1:p->state;h->how=p->how&255;if(h->live)handOne(h->mv);else memcpy(h->mv,p->mv,24);if(p->state==4){h->due=h->odd=true;handAt=nowms();}}else h->r=p;}
+  for(auto*p:parts){const int t=(int)(p->tex%MAXL);if(p->state>5&&p->part==2)continue;Hand*h=0;for(auto&q:heldV)if(q.of==t)h=&q;if(!h){if(p->part!=2)continue;heldV.push_back({});h=&heldV.back();for(auto&q:was)if(q.of==t){*h=q;q.of=-1;}h->of=t;h->t=h->r=h->o=0;}
+   if(p->part==2){h->t=p;h->live=p->state>3;h->state=h->live?1:p->state;h->how=p->how&255;if(h->live)handOne(h->mv);else memcpy(h->mv,p->mv,24);if(p->state==4){h->due=h->odd=true;handAt=nowms();}}else if(p->part==3)h->o=p;else h->r=p;}
   // Another thing is picked, or nothing, while the last one is only right in the picture of the two: the layer gets that, or it would be seen at its old place again.
   auto pass=[&](Hand&h){if(!h.show||!h.sumT||!lyT[h.of]||(ls[h.of].ok&&!h.owes&&!h.odd))return;C->OMSetRenderTargets(0,0,0);C->CopyResource(lyT[h.of],h.sumT);memcpy(ls[h.of].m,h.sumM,24);ls[h.of].due=true;if(h.owes||h.odd)ls[h.of].ok=false;items[h.of].clear();handGood[h.of].t=lyT[h.of];memcpy(handGood[h.of].m,h.sumM,24);handOne(h.gone);h.show=false;};
-  for(auto&q:was)if(q.of>=0){pass(q);if(q.owes)tell(q.of);for(int t:{q.took,q.rest})if(t>=0)handFree(t);q.drop();}
+  for(auto&q:was)if(q.of>=0){pass(q);if(q.owes)tell(q.of);for(int t:{q.took,q.rest,q.over})if(t>=0)handFree(t);q.drop();}
   if(heldV.empty()){SAFE(handR);SAFE(handV);SAFE(handT);return;}on=true;
-  bool used[MAXL]={};for(auto&x:real)used[x.tex%MAXL]=true;for(auto&h:heldV)for(int*t:{&h.took,&h.rest})if(*t>=0){if(used[*t]){handClean(*t);handHas[*t]=false;*t=-1;}else used[*t]=true;}
+  bool used[MAXL]={};for(auto&x:real)used[x.tex%MAXL]=true;for(auto&h:heldV)for(int*t:{&h.took,&h.rest,&h.over})if(*t>=0){if(used[*t]){handClean(*t);handHas[*t]=false;*t=-1;}else used[*t]=true;}
   // No place free (a drawing full of layers): that layer is painted as before, without the hand.
   for(size_t i=0;i<heldV.size();){Hand&h=heldV[i];bool room=true;for(int*t:{&h.took,&h.rest})if(*t<0){int k=MAXL-1;while(k>=0&&used[k])k--;if(k<0){room=false;break;}used[k]=true;*t=k;handClean(k);handHas[k]=true;}if(room){i++;continue;}
-   for(int t:{h.took,h.rest})if(t>=0){handFree(t);used[t]=false;}if(h.owes)tell(h.of);h.drop();heldV.erase(heldV.begin()+(long)i);}
+   for(int t:{h.took,h.rest,h.over})if(t>=0){handFree(t);used[t]=false;}if(h.owes)tell(h.of);h.drop();heldV.erase(heldV.begin()+(long)i);}
+  // What lies over it gets a picture of its own too, if there is a place for one: laid down last, or what is dragged covered it until the hand let go.
+  for(auto&h:heldV)if(h.o&&h.over<0){int k=MAXL-1;while(k>=0&&used[k])k--;if(k>=0){used[k]=true;h.over=k;h.overK=0;handClean(k);handHas[k]=true;}}
   // The layer hears of what changes in the hand when that lets go.
   for(auto&h:heldV)for(auto&q:real)if((int)(q.tex%MAXL)==h.of){if(h.live){if(q.dirty)h.owes=true;q.dirty=0;}else if(h.owes){h.owes=false;q.dirty=1;}}
   // All of a layer is in the hand: then the picture it has is the one that is needed. To paint that once more took seconds, at the very moment it was picked up.
@@ -78,6 +80,8 @@ struct HandIn{const DsLayer*&l;size_t&nl;const DsLayer*l0;size_t n0;std::vector<
      if(go){DsFrame g=*f;memcpy(g.m,v,24);memcpy(h.whereM,v,24);const bool was=h.coarse;const LState old=z;coarse(h,&g,x,d,nd);again(f);if(memcmp(&old,&z,sizeof old)){h.where=true;items[h.took].clear();}else h.coarse=was;}}}
    if(h.state!=1)h.where=false;
    if(h.r){DsLayer y=part(*h.r,h.rest);if(h.state==1){stays(h,y);v.push_back(y);}else last.push_back(y);}
+   // It does not change when something under it is moved, so it is painted once.
+   if(h.o&&h.over>=0){DsLayer y=part(*h.o,h.over);if(y.dirty||!h.overK){const uint64_t k=dryOf(d,y.first,y.first+handCount(y,nd));y.dirty=k!=h.overK;h.overK=k;}if(h.state==1)v.push_back(y);else last.push_back(y);}
    // Once it is put down the layer itself comes first, or it took twice as long until all was sharp. A whole layer needs no other picture than its own.
    if(h.where||(!h.r&&!h.live&&((z.ok&&!h.coarse)||h.state!=1)))continue;if(h.state==1)v.push_back(x);else last.insert(last.begin(),x);}
   v.insert(v.end(),real.begin(),real.end());v.insert(v.end(),last.begin(),last.end());l=v.data();nl=v.size();}
@@ -91,18 +95,21 @@ struct HandIn{const DsLayer*&l;size_t&nl;const DsLayer*l0;size_t n0;std::vector<
     h.show=x&&x->visible&&part&&(rest||whole||(face&&!h.odd))&&(h.state==1||!right)&&(h.how<4||face)&&handRoom(h.sumT,h.sumV,h.sumR);if(right&&h.state!=1&&(h.old||h.coarse)){ls[h.took].ok=h.old=false;items[h.took].clear();}/* it has done its work, and is not to come back for the layer */if(!h.show){h.laidK=0;part_=false;continue;}any=true;
     float now[6];if(h.state==1)handMul(f->m,h.mv,now);else memcpy(now,f->m,24);auto box=[&](const float*m){float a=1e9f,b=1e9f,c=-1e9f,e=-1e9f;for(UINT q=h.t->first;q<h.t->first+h.t->count&&q<nd;q++){a=std::min(a,d[q].x0);b=std::min(b,d[q].y0);c=std::max(c,d[q].x1);e=std::max(e,d[q].y1);}D3D11_RECT r={0,0,0,0};if(c>a&&screenBox(m,a,b,c,e,r)){const LONG k=h.coarse?24:8;r={std::max<LONG>(r.left-k,0),std::max<LONG>(r.top-k,0),std::min<LONG>(r.right+k,(LONG)tw),std::min<LONG>(r.bottom+k,(LONG)th)};}return r;};
     const D3D11_RECT to=box(now);D3D11_RECT all={0,0,(LONG)tw,(LONG)th};float none[4]={};ID3D11ShaderResourceView*nul[8]={};C->PSSetShaderResources(0,8,nul);
+    const bool over=h.how==0&&h.o&&h.over>=0&&ls[h.over].ok&&lyV[h.over]&&handRoom(handT,handV,handR);
     // Dragged on: only where it was and where it is now has to be laid again.
-    {const void*pic[4]={lyT[h.took],lyT[h.of],rest?lyT[h.rest]:0,h.sumT};const int32_t how[8]={h.of,h.took,h.rest,(int32_t)h.state,(int32_t)h.how,h.coarse,rest,whole};uint64_t k=hash(pic,sizeof pic,hash(how,sizeof how,hash(f->m,24,hash(h.gone,24,hash(z.m,24,hash(y.m,24))))))|1;const bool go=h.laidK==k;
+    {const void*pic[4]={lyT[h.took],lyT[h.of],rest?lyT[h.rest]:0,h.sumT};const int32_t how[8]={h.of,h.took,h.rest,(int32_t)h.state,(int32_t)h.how,h.coarse|(over?2:0),rest,whole};uint64_t k=hash(pic,sizeof pic,hash(how,sizeof how,hash(f->m,24,hash(h.gone,24,hash(z.m,24,hash(y.m,24))))))|1;const bool go=h.laidK==k;
      if(go){all={std::min(to.left,h.laidR.left),std::min(to.top,h.laidR.top),std::max(to.right,h.laidR.right),std::max(to.bottom,h.laidR.bottom)};if(to.right<=to.left||to.bottom<=to.top)all=h.laidR;else if(h.laidR.right<=h.laidR.left||h.laidR.bottom<=h.laidR.top)all=to;handNew={std::min(handNew.left,all.left),std::min(handNew.top,all.top),std::max(handNew.right,all.right),std::max(handNew.bottom,all.bottom)};}else part_=false;h.laidK=k;h.laidR=to;
      if(go){if(whole&&all.right>all.left&&all.bottom>all.top)C->ClearView(h.sumR,none,&all,1);}else C->ClearRenderTargetView(h.sumR,none);}
     auto in=[&](D3D11_RECT q){return D3D11_RECT{std::max(q.left,all.left),std::max(q.top,all.top),std::min(q.right,all.right),std::min(q.bottom,all.bottom)};};
     sharp(h.took);
-    if(rest)handLay(lyV[h.rest],ls[h.rest].m,f->m,h.sumR,bNone,all);else if(!whole){sharp(h.of);handLay(lyV[h.of],y.m,f->m,h.sumR,bNone,all);if(h.how==0){float old[6];handMul(f->m,h.gone,old);const D3D11_RECT q=in(box(old));for(int i=h.coarse?4:1;i--;)handLay(lyV[h.took],z.m,old,h.sumR,bZap,q);}} // a coarse picture is paler than the strokes are
+    if(rest)handLay(lyV[h.rest],ls[h.rest].m,f->m,h.sumR,bNone,all);else if(!whole){sharp(h.of);handLay(lyV[h.of],y.m,f->m,h.sumR,bNone,all);if(h.how==0){float old[6];handMul(f->m,h.gone,old);const D3D11_RECT q=in(box(old));for(int i=h.coarse?4:1;i--;)handLay(lyV[h.took],z.m,old,h.sumR,bZap,q);if(over){/* what lies over it was taken out there with it */sharp(h.over);C->ClearRenderTargetView(handR,none);handLay(lyV[h.over],ls[h.over].m,f->m,handR,bNone,q);handLay(lyV[h.took],z.m,old,handR,bKeep,q);handLay(handV,f->m,f->m,h.sumR,bOver,q);}}} // a coarse picture is paler than the strokes are
     if(h.how==4){ // a smudge: the paint of the layer from where it was, as far as its brush went
      if(handRoom(handT,handV,handR)){float at[6];handMul(y.m,h.gone,at);C->ClearRenderTargetView(handR,none);handLay(lyV[h.of],at,now,handR,bNone,to);handLay(lyV[h.took],z.m,now,handR,bKeep,to);handLay(handV,f->m,f->m,h.sumR,bOver,to);}}
+    // Paint lies over it: that goes on what is in the hand, as far as that reaches, and both on the layer. What the layer shows there has that paint already, so this is just what it will look like.
+    else if(over){sharp(h.over);C->ClearRenderTargetView(handR,none);handLay(lyV[h.took],z.m,now,handR,bNone,to);handLay(lyV[h.over],ls[h.over].m,f->m,handR,bAtop,to);handLay(handV,f->m,f->m,h.sumR,bOver,to);}
     else handLay(lyV[h.took],z.m,now,h.sumR,h.how==1?bAtop:h.how==2?bZap:h.how==3?bKeep:bOver,to);
     memcpy(h.sumM,f->m,24);std::swap(lyV[h.of],h.sumV);h.kept=ls[h.of];h.swapped=true;memcpy(ls[h.of].m,f->m,24);ls[h.of].due=false;}}
   if(inNav)return;handOnly=any&&part_&&handNew.right>handNew.left&&handNew.bottom>handNew.top;if(any||handShown)changed=true;handShown=any;}
  /// How much of its usual time a frame has for painting: while something is dragged that can be seen, next to nothing until the hand is still for a moment. A stroke in an outline alone takes longer than a frame may.
- bool dragged=false,goes=false;float most(float all){if(!on||!dragged)return all;for(auto&h:heldV)if(h.state==1&&(!ls[h.took].ok||(h.live&&h.r&&(!ls[h.rest].ok||mending(h.rest)))))return all;all=std::min(all,share);goes=nowms()-handAt<120;return !goes?all:job.t>=0?0:all*.3f;}
+ bool dragged=false,goes=false;float most(float all){if(!on||!dragged)return all;for(auto&h:heldV)if(h.state==1&&(!ls[h.took].ok||(h.o&&h.over>=0&&!ls[h.over].ok)||(h.live&&h.r&&(!ls[h.rest].ok||mending(h.rest)))))return all;all=std::min(all,share);goes=nowms()-handAt<120;return !goes?all:job.t>=0?0:all*.3f;}
  ~HandIn(){handSheet=0;for(auto&h:heldV)if(h.swapped){std::swap(lyV[h.of],h.sumV);ls[h.of]=h.kept;h.swapped=false;}}};

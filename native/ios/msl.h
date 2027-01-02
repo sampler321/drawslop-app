@@ -163,7 +163,7 @@ float reuse(float2 px,float a,Shape D,float zm,float d){int M=(int)(fmod(D.c1.x,
 static const char*MSL_DAB_POST=R"X(};
 #define NIL Src{e_,e_,float4(0),float4(0),false}
 vertex DP vdab(uint vid[[vertex_id]],uint n[[instance_id]],constant VX*v[[buffer(0)]],constant Frame&F[[buffer(1)]],constant Shape*sh[[buffer(2)]],texture2d<float> air[[texture(5)]]){texture2d<float> e_;
- DAB d{F.m0,F.m1,F.vp,F.misc,float4(0),sh,Tex{e_},Tex{e_},Tex{e_},Fb{0},NIL,NIL,NIL,NIL};d.air=air;constant VX&q=v[n];return d.vsdab(DI{q.pos,q.uv,q.a,q.w,q.t,0,vid}); /* the rows are bound from this stroke on */}
+ DAB d{F.m0,F.m1,F.vp,F.misc,float4(0),sh,Tex{e_},Tex{e_},Tex{e_},Fb{0},NIL,NIL,NIL,NIL};d.air=air;constant VX&q=v[n];return d.vsdab(DI{q.pos,q.uv,q.a,q.w,q.t,q.s&0xfff00000u,vid}); /* the rows are bound from this stroke on; the number of the dab goes along, or its colour went by where it lies */}
 vertex DP vmix(uint vid[[vertex_id]],uint n[[instance_id]],constant VX*v[[buffer(0)]],constant Frame&F[[buffer(1)]],constant Shape*sh[[buffer(2)]],texture2d<float> air[[texture(5)]]){texture2d<float> e_;
  DAB d{F.m0,F.m1,F.vp,F.misc,float4(0),sh,Tex{e_},Tex{e_},Tex{e_},Fb{0},NIL,NIL,NIL,NIL};d.air=air;constant VX&q=v[n];return d.vsmix(DI{q.pos,q.uv,q.a,q.w,q.t,q.s,vid});}
 fragment MO fmix(DP i[[stage_in]],constant Frame&F[[buffer(1)]],constant Shape*sh[[buffer(2)]],constant float4&k[[buffer(3)]],texture2d<float> tip[[texture(5)]],texture2d<float> gr[[texture(6)]],texture2d<float> at[[texture(7)]]){texture2d<float> e_;

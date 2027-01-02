@@ -39,6 +39,8 @@ pub struct Book {
     choose: bool = false, many: Vec<u64> = [], fades: Vec<(u64, f32)> = [], warn: str = ""
     // Paint kept inside soft paint was given an outline: it may show wider than it did, see keeps_in.blood
     wider: bool = false
+    // The layer in use that the list was last scrolled to, by its picture number
+    seen: Option<u64> = .None
     // The list that says how something is held is open, at this height; when a row was picked last
     ask: Option<f32> = .None, flash: f32 = -9999.0, high: f32 = 0.0
     // That list is about whole layers; a tap is awaited that says which space is meant (1), or that space is being looked for (2, or 3 with the closed lines among what is picked), and where the tap was
@@ -103,14 +105,14 @@ fn App.book_sig(a: App) -> u64 {
 fn App.word_of(mut a: App, id: u64) -> u64 {
     let s: view Shape = a.pool[id].sh
     let own = ""
-    if s.burn.len() > 0 { own = "Grain" } else { if !s.tex.is_empty() { own = "Stamp" } else { if !s.stroke { own = if s.fill { "Fill" } else { "Shape" } } } }
+    if s.burn.len() > 0 { own = "Grain" } else { if s.tex.is_empty() && erases(s) { own = "Rubbed out" } else { if s.tex.is_empty() && smears(s) { own = "Smudge" } else { if !s.tex.is_empty() { own = "Stamp" } else { if !s.stroke { own = if s.fill { "Fill" } else { "Shape" } } } } } }
     let b = s.brush
     let k: u64 = 1469598103934665603
     if own.is_empty() {
         for v in [b.mode, b.tip, b.look.mat, b.look.kind, b.dab.tool, b.dab.main.tip, b.dab.main.grain, b.dab.second.tip, b.dab.dual, if b.dab.ps is .Some(_) { 1 } else { 0 }, if s.wipe { 1 } else { 0 }] { k = mixed(k, v + 3) }
         for v in [b.min_size, b.round, b.spacing, b.scatter, b.press_op, b.taper_in, b.look.amount, b.look.scale, b.look.rough, b.dab.main.spacing, b.dab.main.flow, b.dab.main.round, b.dab.main.contrast] { k = mixed(k, clampf(v * 4096.0 + 1000000.0, 0.0, 9000000.0).to_u64()) }
         if a.book.tags.lookup(k) is .Some(n) { return n }
-        own = if s.wipe || erases(s) { "Rubbed out" } else { a.book.known.of(s) }
+        own = a.book.known.of(s)
     }
     let at = a.book.words.len()
     for i in 0..a.book.words.len() { if a.book.words[i] == own { at = i } }
@@ -121,6 +123,8 @@ fn App.word_of(mut a: App, id: u64) -> u64 {
 /// Whether two shapes go in one bundle: the same name and the same colour.
 fn App.alike(mut a: App, i: u64, j: u64) -> bool {
     if a.word_of(i) != a.word_of(j) || hold_of(a.pool[i].sh) != hold_of(a.pool[j].sh) || a.pool[i].sh.tied != a.pool[j].sh.tied { return false }
+    // What smudges or rubs out shows no colour.
+    if no_colour(kind_of(a.pool[i].sh)) { return kind_of(a.pool[i].sh) == kind_of(a.pool[j].sh) }
     let p = a.pool[i].sh.stroke
     if p != a.pool[j].sh.stroke { return false }
     if p { a.pool[i].sh.sc.pack() == a.pool[j].sh.sc.pack() && a.pool[i].sh.fill == a.pool[j].sh.fill } else { a.pool[i].sh.fc.pack() == a.pool[j].sh.fc.pack() }
@@ -265,6 +269,7 @@ pub fn App.book_begin(mut a: App, h: f32) {
     // The bars for a selection make the list shorter: what was just picked stays in view.
     if h < a.book.high - 1.0 && a.sel.len() > 0 { a.book.find = true }
     a.book.high = h
+    a.book_cur(h)
     if !a.book.find { return }
     a.book.find = false
     for r in a.book.rows {
@@ -274,6 +279,23 @@ pub fn App.book_begin(mut a: App, h: f32) {
         if r.kind == 1 && a.within.is_some() { continue }
         if r.y < a.scroll[1] || r.y + TALL_ROW * a.dpi > a.scroll[1] + h { a.scroll[1] = fmax(r.y - (h - TALL_ROW * a.dpi) * 0.5, 0.0) }
         break
+    }
+}
+/// The list goes to the layer in use when it opens, and when another one came in use by the plus, a key or a step back.
+fn App.book_cur(mut a: App, h: f32) {
+    if a.cur >= a.doc.layers.len() { return }
+    let t = a.doc.layers[a.cur].tex
+    if a.book.seen == .Some(t) { return }
+    a.book.seen = .Some(t)
+    let f = a.doc.layers[a.cur].folder
+    for r in a.book.rows {
+        let here = r.kind == 0 && r.l == a.cur
+        // In a closed folder it is the folder that shows where it is.
+        if r.kind == FOLDER && r.g == f { if a.folder_at(f) is .Some(q) { here = a.doc.folders[q].shut } }
+        if !here { continue }
+        let tall = (if r.kind == 0 { TALL_LAYER } else { TALL_FOLDER }) * a.dpi
+        if r.y < a.scroll[1] || r.y + tall > a.scroll[1] + h { a.scroll[1] = clampf(r.y - (h - tall) * 0.5, 0.0, fmax(a.book.tall - h, 0.0)) }
+        return
     }
 }
 /// Opens or closes a layer.
@@ -391,19 +413,30 @@ pub fn App.book_row(mut a: App, i: u64, x: f32, y: f32, w: f32) needs { Host, st
         name = q.name.clone()
         tx = px + 46.0 * d
         a.group_pic(q, px, y + 6.0 * d, 40.0 * d, h - 12.0 * d)
+        let kind = a.group_kind(q)
+        if no_colour(kind ?? KIND_PAINT) { a.small_ways(q.items, .None, px + 5.0 * d, y + 11.0 * d, 30.0 * d, h - 22.0 * d, rgb(0x8a8a90)) }
         let room = end - tx - 4.0 * d
         a.text(1, tx, mid - 8.0 * d, a.fitted(1, name, room), ink)
-        let much = if n > 0 && !all { "$n of ${q.items.len()}" } else { how_many(q.items.len(), "") }
+        let much = if n > 0 && !all { "$n of ${q.items.len()}" } else { kind_many(kind, q.items.len()) }
         if r.held > 0 { much = "$much, ${a.held_word(r)}" }
-        a.text(3, tx, mid + 9.0 * d, a.fitted(3, much, room), ink.fade(0.7))
+        // All of one kind: its sign stands before the words.
+        let sx: f32 = 0.0
+        if kind is .Some(k) {
+            a.icon(kind_sign(k), tx + 6.0 * d, mid + 9.0 * d, 12.0 * d, ink.fade(0.7).laid_on(if all { t.on } else { t.panel }))
+            sx = 17.0 * d
+        }
+        a.text(3, tx + sx, mid + 9.0 * d, a.fitted(3, much, room - sx), ink.fade(0.7))
         if r.under == 3 { a.line(pt(tx, mid - 0.5 * d), pt(tx + a.text_w(1, a.fitted(1, name, room)), mid - 0.5 * d), 1.2 * d, ink) }
     } else {
         let e: view Shape = a.pool[items[r.from]].sh
         let c = Col { a: 1.0, ..(if e.stroke { e.sc } else { e.fc }) }
-        let rub = e.wipe || e.stroke && erases(e)
+        let kind = kind_of(e)
         let square = !e.stroke
-        let o = pt(px + 9.0 * d, mid)
-        if rub { a.ring(o.x - 7.0 * d, o.y - 7.0 * d, 14.0 * d, 14.0 * d, 7.0 * d, ink.fade(0.7)) } else {
+        // First the sign of its tool, then the colour, where it has one.
+        a.icon(kind_sign(kind), px + 7.0 * d, mid, 16.0 * d, ink.fade(0.8).laid_on(if all { t.on } else { t.panel }))
+        let o = pt(px + 30.0 * d, mid)
+        if no_colour(kind) || kind == KIND_PICTURE || kind == KIND_GRAIN { tx = px + 21.0 * d } else {
+            tx = px + 44.0 * d
             // A light rim, or black is lost on a dark panel.
             a.box(o.x - 8.0 * d, o.y - 8.0 * d, 16.0 * d, 16.0 * d, if square { 4.0 * d } else { 8.0 * d }, ink.fade(0.35))
             a.box(o.x - 7.0 * d, o.y - 7.0 * d, 14.0 * d, 14.0 * d, if square { 3.0 * d } else { 7.0 * d }, c)

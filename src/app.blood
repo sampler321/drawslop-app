@@ -18,7 +18,7 @@ pub struct Photo { file: str = "", how: u64 = 0, w: f32 = 1.0, h: f32 = 1.0, op:
 @derive(std.Json)
 pub struct Doc { photo: Photo = Photo {}, skin: str = "", sheet: Sheet = Sheet {}, guide: Guide = Guide {}, layers: Vec<Layer> = [], @std.Json(omit_empty) folders: Vec<Folder> = [], w: f32 = 2400.0, h: f32 = 1600.0, x: f32 = 0.0, y: f32 = 0.0, side: f32 = 0.0, dpi: f32 = 0.0, bg: Col = Col { r: 1.0, g: 1.0, b: 1.0 }, paper: f32 = 0.35, clear: bool = false }
 @derive(std.Json)
-pub struct FileDoc { v: u64 = 1, doc: Doc = Doc {}, shapes: Vec<Shape> = [], areas: Vec<Vec<Vec<P>>> = [], art: Vec<Art> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], photo: str = "", skin: str = "", here: Here = Here {} }
+pub struct FileDoc { v: u64 = 1, doc: Doc = Doc {}, shapes: Vec<Shape> = [], areas: Vec<Vec<Vec<P>>> = [], art: Vec<Art> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], photo: str = "", skin: str = "", here: Here = Here {}, @std.Json(omit_empty) hurt: Vec<u64> = [] }
 @derive(std.Json)
 /// set: the name of the set when a whole one is shared; a download may give the file another name.
 pub struct BrushFile { v: u64 = 1, presets: Vec<Preset> = [], art: Vec<Art> = [], tips: Vec<Pic> = [], grains: Vec<Pic> = [], @std.Json(omit_empty) set: Option<str> = .None }
@@ -111,7 +111,7 @@ pub struct App {
     // Where tips and grains live on the graphics card, and those still to be sent there.
     want: Vec<Want> = [], tip_at: Vec<Slot> = [], grain_at: Vec<Slot> = [], stamp: u64 = 2, made: u32 = 0, sets: Vec<str> = [], next_seed: f32 = 0.37
     ink: Ink = Ink {}, drag: Drag = .None, tmp_erase: bool = false, from: P = P {}, last: P = P {}, trail: Vec<P> = [], trail_on: bool = false, moved: bool = false, pen: Path = Path {}, pen_live: bool = false, pen_on: Option<u64> = .None
-    base: Vec<Shape> = [], box_lo: P = P {}, box_hi: P = P {}, grab: P = P {}, live: Vec<Vtx> = [], live_segs: Vec<Seg> = [], runs: LiveRuns = LiveRuns {}, oil_line: Vec<LiveRun> = [], wet_line: Vec<LiveRun> = [], wet_fed: u64 = 0, oil_fed: u64 = 0, oil_new: bool = false, late: Late = Late {}, live_runs: Vec<GDraw> = [], in_hand: bool = false, readying: bool = false, ready: [u64; 4] = [0; 4]
+    base: Vec<Shape> = [], held_from: Vec<u64> = [], box_lo: P = P {}, box_hi: P = P {}, grab: P = P {}, live: Vec<Vtx> = [], live_segs: Vec<Seg> = [], runs: LiveRuns = LiveRuns {}, oil_line: Vec<LiveRun> = [], wet_line: Vec<LiveRun> = [], wet_fed: u64 = 0, oil_fed: u64 = 0, oil_new: bool = false, late: Late = Late {}, live_runs: Vec<GDraw> = [], in_hand: bool = false, readying: bool = false, ready: [u64; 4] = [0; 4]
     sel: Vec<u64> = [], within: Option<u64> = .None, nodes: Vec<NodeId> = [], node: NodeId = NodeId {}, nw: NodeWork = NodeWork {}, tap_t: f32 = 0.0, tap_p: P = P {}
     // Width tool and Simplify, see widthtool.blood
     grip: Grip = Grip {}, spot: Option<Spot> = .None, wview: Map<u64, WView> = Map.new(), sizing: bool = false, simp: Simp = Simp {}, tune: Tune = Tune {}
@@ -777,10 +777,22 @@ pub fn App.swap_in(mut a: App, id: u64, by: Vec<u64>) {
 /// The same for whoever changes them right away and then calls refresh_sel: only then are they worked out, once instead of twice.
 /// Should one be left over, the next frame sees to it, see fill_bare.
 pub fn App.edit_sel_soon(mut a: App) {
+    let out = a.swap_soon(a.sel.clone())
+    a.sel = move out
+}
+/// The same for some of what is selected: only those become new. Returns their new numbers.
+pub fn App.edit_some_soon(mut a: App, ids: Vec<u64>) -> Vec<u64> {
+    let out = a.swap_soon(ids)
+    for q in mut a.sel { for z in 0..ids.len() { if q == ids[z] {
+        q = out[z]
+        break
+    } } }
+    out
+}
+fn App.swap_soon(mut a: App, ids: Vec<u64>) -> Vec<u64> {
     a.mark()
     let out: Vec<u64> = []
-    for k in 0..a.sel.len() {
-        let id = a.sel[k]
+    for id in ids {
         let lo = a.pool[id].lo
         let hi = a.pool[id].hi
         let n = a.place(a.pool[id].sh.clone())
@@ -791,8 +803,8 @@ pub fn App.edit_sel_soon(mut a: App) {
         out.push(n)
     }
     a.raw.append_copy(out)
-    a.swap_ones(a.sel.clone(), out)
-    a.sel = move out
+    a.swap_ones(ids, out)
+    out
 }
 /// Gives every selected shape a fresh pool entry, ready to change in place. Records undo.
 pub fn App.edit_sel(mut a: App) needs { Host, std.tasks.Tasks } {
@@ -845,6 +857,26 @@ pub fn App.delete_sel(mut a: App) {
     a.nodes.clear()
 }
 pub const MOST_LAYERS: u64 = 60
+/// The plus: an empty layer over the one in use, one step to undo, with a number no other layer has.
+pub fn App.add_layer(mut a: App) {
+    if a.doc.layers.len() < MOST_LAYERS {
+        a.mark()
+        a.over_clipped()
+    }
+    a.new_layer(a.free_layer_name())
+}
+/// The next new layer goes over all that is clipped to this one: in between, that would be clipped to an empty layer and be gone.
+fn App.over_clipped(mut a: App) { while a.cur + 1 < a.doc.layers.len() && a.doc.layers[a.cur + 1].clip { a.cur += 1 } }
+fn App.free_layer_name(a: App) -> str {
+    let n = a.doc.layers.len() + 1
+    while true {
+        let used = false
+        for l in a.doc.layers { if l.name == "Layer $n" { used = true } }
+        if !used { break }
+        n += 1
+    }
+    "Layer $n"
+}
 pub fn App.new_layer(mut a: App, name: str) {
     if a.doc.layers.len() >= MOST_LAYERS { return a.say("$MOST_LAYERS layers is the most there can be") }
     let t: u64 = 0
@@ -942,6 +974,7 @@ pub fn App.reset(mut a: App) {
 priv fn solid(s: Shape) -> Vec<Path> { within_area(s, if s.fill { s.paths.clone() } else { solid_paths(s) }) }
 pub fn App.bool_sel(mut a: App, op: BoolOp) needs { Host } {
     if a.sel.len() < 2 { return a.say("Select two or more shapes first") }
+    if a.sel_shut() { return }
     for i in a.sel { if !a.pool[i].sh.tex.is_empty() { return a.say("Stamps stay whole: use Erase or Clip to layer below") } }
     if op == .Unite {
         // Said once; a second tap means it.
@@ -997,6 +1030,7 @@ pub fn App.outline_sel(mut a: App) needs { Host, std.tasks.Tasks } {
     let any = false
     for id in a.sel { if a.pool[id].sh.stroke { any = true } }
     if !any { return a.say("Select lines to turn into shapes") }
+    if a.sel_shut() { return }
     a.mark()
     let out: Vec<u64> = []
     let v: Vec<Shape> = []
@@ -1032,6 +1066,7 @@ pub fn App.map_sel(mut a: App, m: Mat) needs { Host, std.tasks.Tasks } {
     if a.hand.state == 4 && a.hand.shown { a.hand_down(m) }
 }
 pub fn App.duplicate_sel(mut a: App) needs { Host, std.tasks.Tasks } {
+    if a.sel_shut() { return }
     a.mark()
     let d = 24.0 * a.px() * a.dpi
     a.sel = a.sel_in_order()
@@ -1060,6 +1095,7 @@ pub fn App.duplicate_sel(mut a: App) needs { Host, std.tasks.Tasks } {
     if seen { a.hand_copied(by) }
 }
 pub fn App.order_sel(mut a: App, front: bool) {
+    if a.sel_shut() { return }
     a.mark()
     if a.inside_of() is .Some(q) {
         // Within its group.
@@ -1233,7 +1269,7 @@ pub fn join_paths(ps: Vec<Path>) -> Vec<Path> {
 }
 pub fn App.join_sel(mut a: App) needs { Host } {
     let all: Vec<Path> = []
-    if a.sel.len() == 0 { return }
+    if a.sel.len() == 0 || a.sel_shut() { return }
     let size = fmax(a.pool[a.sel[0]].sh.brush.size, 0.01)
     let open: u64 = 0
     // Trimmed lines keep the width they show, so their tapers become width points of their own.

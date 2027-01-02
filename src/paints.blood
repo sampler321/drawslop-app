@@ -8,7 +8,7 @@ pub struct Palette { name: str = "", cols: Vec<Col> = [] }
 @derive(std.Json)
 pub struct Paints { v: u64 = 1, square: bool = false, tri: bool = false, recent: Vec<Col> = [], at: u64 = 0, sets: Vec<Palette> = [], col: Option<Col> = .None, col2: Option<Col> = .None }
 /// The panel's own state. own: which colour of the brush it changes; draft: the artwork that is being recoloured.
-pub struct PaintBox { k: Paints = Paints {}, new: bool = false, due: bool = false, edit: bool = false, naming: bool = false, name: str = "", own: Option<u64> = .None, saved: bool = false, ink_new: bool = false, draft: Option<u64> = .None, kin_of: u64 = 0, kin: Kin = Kin {}, hex: str = "", hex_go: bool = false, hex_bad: bool = false }
+pub struct PaintBox { k: Paints = Paints {}, new: bool = false, due: bool = false, edit: bool = false, naming: bool = false, name: str = "", own: Option<u64> = .None, saved: bool = false, ink_new: bool = false, draft: Option<u64> = .None, kin_of: u64 = 0, kin: Kin = Kin {}, hex: str = "", hex_go: bool = false, hex_bad: bool = false, tapped: bool = false }
 /// The colours of an artwork as a few swatches: `heads` are shown, and every colour goes with one of them.
 pub struct Kin { heads: Vec<u32> = [], all: Vec<u32> = [], to: Vec<u64> = [] }
 
@@ -328,7 +328,7 @@ priv fn App.loose_art(mut a: App, at: u64) -> u64 {
 /// Gives the shown brush other colours, on every selected stroke that has the same ones.
 priv fn App.recolour(mut a: App, swap: Vec<u32>) needs { Host, std.tasks.Tasks } {
     let b = a.shown_brush() ?? return
-    if !has_own(b, a.art) { return }
+    if !has_own(b, a.art) || !a.styling && a.sel.len() > 0 && a.sel_shut() { return }
     let at = b.tip - 6
     let to = a.loose_art(at)
     a.art[to].swap = swap.clone()
@@ -578,7 +578,10 @@ pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         let c = a.col
         a.used(c)
     }
-    let first = was.pack() != a.col.pack()
+    // The colour in hand, tapped again: the first of what is selected may have it, the others not.
+    let again = a.pal.tapped && front && !a.grad.on && !a.lives.tinting && !a.same_holds() && a.sel_differs(a.col)
+    a.pal.tapped = false
+    let first = was.pack() != a.col.pack() || again
     if (!first && was2.pack() == a.col2.pack()) || a.sel.len() == 0 { return }
     // With its handles out, the colour goes to one place of the gradient, see grad_step.
     if a.grad.on { return }
@@ -590,6 +593,7 @@ pub fn App.colours(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         return a.change_same(c, was)
     }
     if !a.styling {
+        if a.sel_shut() { return }
         let v: f32 = 0.0
         for i in a.sel { v = fmax(v, if a.pool[i].sh.fill { a.pool[i].sh.fc.a } else { a.pool[i].sh.sc.a }) }
         a.hand.base = fmax(v, 0.01)
@@ -806,7 +810,17 @@ priv fn App.colour_panel(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks }
     if take is .Some(q) {
         a.show_col(q)
         a.put_aimed(q)
+        a.pal.tapped = true
     }
+}
+/// Whether something that is selected has another colour than this, or a gradient.
+fn App.sel_differs(a: App, c: Col) -> bool {
+    for i in a.sel {
+        let s: view Shape = a.pool[i].sh
+        if erases(s) || smears(s) || s.burn.len() > 0 || !s.fill && !takes_colour(s.brush, a.art) { continue }
+        if s.fill && s.grad.kind > 0 || (if s.fill { s.fc } else { s.sc }).pack() != c.pack() { return true }
+    }
+    false
 }
 /// Where a shade lies in the triangle, from its middle.
 fn tri_place(sat: f32, val: f32, r: f32) -> P {

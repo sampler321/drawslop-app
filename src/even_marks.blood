@@ -10,11 +10,11 @@ fn marks_apart(b: Brush) -> bool {
 }
 /// How closely the finished line follows the pen, when a dot of the screen is `px`.
 pub fn ink_tol(b: Brush, px: f32) -> f32 { fmax((if marks_apart(b) { 0.3 } else { 0.6 }) * px, 0.006) }
-/// How far one mark is from the next where the line has strength `w`: as lay_as() steps.
-fn mark_step(b: Brush, w: f32) -> f32 {
+/// How far one mark is from the next where the line has strength `w` and the pen went as fast as `v`: as lay_as() steps.
+fn mark_step(b: Brush, w: f32, v: f32) -> f32 {
     let t: view Tip = b.dab.main
     let full = b.size * 0.5 * t.size
-    fmax(mixf(full, w * full, b.dab.p_size) * 2.0 * t.spacing, fmax(b.size * t.size * 0.006, 0.12 * b.unit()))
+    fmax(mixf(full, w * full, b.dab.p_size) * (1.0 + b.dab.v_size * v) * 2.0 * t.spacing * (1.0 + b.dab.v_space * v * 2.0), fmax(b.size * t.size * 0.006, 0.12 * b.unit()))
 }
 /// `s`: the line under the pen, `a`: the points of the finished one, each of them a sample of that.
 pub fn even_marks(mut a: Vec<Anchor>, s: [S], b: Brush) {
@@ -27,7 +27,7 @@ pub fn even_marks(mut a: Vec<Anchor>, s: [S], b: Brush) {
         let sum: f32 = 0.0
         let there = false
         while at + 1 < s.len() && !there {
-            sum += s[at].p.dist(s[at + 1].p) / mark_step(b, (s[at].w + s[at + 1].w) * 0.5)
+            sum += s[at].p.dist(s[at + 1].p) / mark_step(b, (s[at].w + s[at + 1].w) * 0.5, (s[at].v + s[at + 1].v) * 0.5)
             at += 1
             there = s[at].p.dist(a[k].p) < 0.0001
         }
@@ -42,7 +42,7 @@ pub fn even_marks(mut a: Vec<Anchor>, s: [S], b: Brush) {
         for i in 1..v.len() {
             // Points of piece k lie between k and k + 1.
             let k = clampf((v[i].g + v[i - 1].g) * 0.5, 0.0, (n - 2).to_f32() + 0.5).to_u64()
-            now[k] += v[i].p.dist(v[i - 1].p) / mark_step(b, (v[i].w + v[i - 1].w) * 0.5)
+            now[k] += v[i].p.dist(v[i - 1].p) / mark_step(b, (v[i].w + v[i - 1].w) * 0.5, (v[i].v + v[i - 1].v) * 0.5)
         }
         for k in 0..n {
             let r: f32 = 0.0
@@ -54,6 +54,12 @@ pub fn even_marks(mut a: Vec<Anchor>, s: [S], b: Brush) {
             if k < n - 1 && want[k] > 0.0 {
                 r += now[k]
                 m += want[k]
+            }
+            // Spatter lies further apart where the pen was fast: there the speed makes up for it, which nobody sees, and the line stays as thick as it was.
+            let far = b.dab.v_space * 2.0
+            if m > 0.0 && far > 0.0 {
+                a[k].v = clampf(((1.0 + far * a[k].v) * r / m - 1.0) / far, 0.0, 4.0)
+                continue
             }
             if m > 0.0 { a[k].w = clampf(a[k].w * r / m, was[k] * 0.85, was[k] * 1.15) }
         }

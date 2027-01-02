@@ -61,10 +61,7 @@ fn App.keyless(mut a: App, i: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.zen = false
             a.pop = if a.pop == .Color { .None } else { .Color }
         }
-        JOB_NEW_LAYER => {
-            if a.doc.layers.len() < MOST_LAYERS { a.mark() }
-            a.new_layer("Layer ${a.doc.layers.len() + 1}")
-        }
+        JOB_NEW_LAYER => a.add_layer()
         JOB_MERGE => if a.cur == 0 { a.say("There is no layer below this one") } else { a.merge_down() }
         JOB_CLEAR => a.clear_layer()
         JOB_QUICK => a.quick_open()

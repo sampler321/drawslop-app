@@ -164,11 +164,7 @@ pub fn App.act(mut a: App, i: u64, held: bool) needs { Host, std.sys.Fs, std.tas
             a.say("${a.doc.layers[a.cur].name} is ${if a.doc.layers[a.cur].locked { "locked" } else { "open again" }}")
         }
         48 => if a.wide() { a.merge_many(false) } else { a.keyless(i) }
-        77 => if a.wide() { a.bin_many() } else { if a.doc.layers.len() < 2 { a.say("One layer has to stay") } else {
-            let name = a.doc.layers[a.cur].name.clone()
-            a.bin_layer()
-            a.say("$name deleted")
-        } }
+        77 => if a.wide() { a.bin_many() } else { if a.doc.layers.len() < 2 { a.say("One layer has to stay") } else { a.bin_layer() } }
         78 => a.solo(a.cur)
         // Edit
         19 => a.do_undo()
@@ -266,7 +262,9 @@ fn App.fav_brush(mut a: App, n: u64) {
 // ---- Layers: what the buttons do as well
 pub fn App.eye_tap(mut a: App, l: u64) {
     a.mark()
-    a.doc.layers[l].visible = !a.doc.layers[l].visible
+    // One whose shape still clips looks hidden too: its eye brings it back.
+    a.doc.layers[l].visible = !a.doc.layers[l].visible || a.doc.layers[l].ghost
+    a.doc.layers[l].ghost = false
     a.doc.layers[l].hid = false
     a.touch()
 }
@@ -320,7 +318,7 @@ fn App.fit_picked(mut a: App) {
 }
 /// Moves what is selected over or under its next neighbour, in every layer it is on. A group that is not open goes as one, and is passed as one.
 pub fn App.step_sel(mut a: App, up: bool) {
-    if a.sel.len() == 0 { return }
+    if a.sel.len() == 0 || a.sel_shut() { return }
     let on = a.ticked(a.sel)
     let inner = a.inside_of()
     let new: Vec<(u64, Vec<u64>)> = []

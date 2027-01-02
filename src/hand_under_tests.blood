@@ -1,0 +1,105 @@
+/// What is dragged lies under the paint that is over it, as it does once it is let go.
+namespace drawslop
+
+fn under_room(top: bool) -> App needs { Host } {
+    let a = App { w: 1200.0, h: 800.0 }
+    a.doc = Doc { w: 1000.0, h: 700.0 }
+    a.new_layer("One")
+    // Large enough to be taken in the hand as a picture.
+    let big = Shape { paths: [poly_path([pt(0.0, 0.0), pt(900.0, 0.0), pt(900.0, 600.0), pt(0.0, 600.0)])], fill: true, stroke: false }
+    let i = a.alloc(big.clone())
+    let j = a.alloc(beam(50.0))
+    a.doc.layers[0].items = if top { [j, i] } else { [i, j] }
+    a.undo.clear()
+    a.tool = .Select
+    a.hand.most = 3
+    a.sel = [i]
+    a
+}
+test "a stroke with paint over it is moved itself, one on top as a picture" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = under_room(true)
+        a.look_at_hand()
+        assert a.hand.ok && !a.hand.under && a.heavy_hand() && a.hand_up()
+        let b = under_room(false)
+        b.look_at_hand()
+        assert b.hand.ok && b.hand.under && !b.hand_up() && !b.lift.on
+        // Live water is worked out anew wherever it comes: that stays a picture, and so does what is too much work.
+        b.pool[b.sel[0]].sh = Shape { stroke: true, paths: [poly_path([pt(0.0, 0.0), pt(900.0, 600.0)])], brush: Brush { mode: MODE_OIL, size: 90.0 } }
+        b.hand.ready = false
+        b.look_at_hand()
+        assert !b.hand.under
+        let c = under_room(false)
+        // Close up only a part of it is seen, and that is all there is to paint.
+        c.zoom = 20.0
+        c.look_at_hand()
+        assert c.hand.under
+        for _ in 0..200u64 { c.doc.layers[0].items.push(c.alloc(c.pool[c.sel[0]].sh.clone())) }
+        c.hand.ready = false
+        c.look_at_hand()
+        assert !c.hand.under
+        // A hidden layer's paint, or that of another layer, is no reason: layers lie on each other as they are.
+        let e = under_room(true)
+        e.new_layer("Two")
+        e.doc.layers[1].items.push(e.alloc(beam(90.0)))
+        e.look_at_hand()
+        assert !e.hand.under
+    }
+}
+
+test "a host that can take it gets the paint that lies over what is in the hand as a part of its own" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        // The number a host says, and how many parts it gets: 512 is the one that counts.
+        for most in [3i32, 259, 771] { for over in 0..4u64 {
+            let a = under_room(false)
+            let j = a.doc.layers[0].items[1]
+            if over == 1 { a.doc.layers[0].items = [j, a.sel[0]] }
+            if over == 2 { a.pool[j].sh.wipe = true }
+            if over == 3 { a.pool[j].sh.atop = true }
+            a.hand.most = most
+            a.look_at_hand()
+            assert a.hand.ok
+            a.hand.under = false
+            a.hand.state = 1
+            a.hand.shown = true
+            let ls: Vec<GLayer> = []
+            let ds: Vec<GDraw> = []
+            a.hand_parts(mut ls, mut ds)
+            let third = most == 771 && over == 0
+            assert ls.len() == (if third { 3 } else { 2 })
+            if third { assert a.hand.over.len() == 1 && ls[2].part == 3 && ls[2].tex == ls[0].tex && ls[2].count > 0 && ls[2].first == ls[1].first + ls[1].count }
+        } }
+    }
+}
+
+test "an eraser above leaves out only what it touches, and a pool of water only the water" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = under_room(false)
+        let low = a.doc.layers[0].items[1]
+        let rub = a.alloc(Shape { stroke: true, paths: [poly_path([pt(0.0, 50.0), pt(60.0, 50.0)])], brush: Brush { mode: MODE_DAB, size: 10.0 } })
+        a.pool[rub].sh.brush.dab.tool = 3
+        let far = a.alloc(beam(500.0))
+        let top = a.alloc(beam(50.0))
+        a.doc.layers[0].items.push(far)
+        a.doc.layers[0].items.push(rub)
+        a.doc.layers[0].items.push(top)
+        a.hand.has = Vec.filled(a.pool.len(), false)
+        a.hand.has[a.sel[0]] = true
+        assert a.boxes_meet(rub, low) && !a.boxes_meet(rub, far)
+        assert a.paint_over(0) == [far, top]
+        a.hand.has[top] = true
+        assert a.paint_over(0).len() == 0
+        // Water next to water in the hand is one pool with it; what comes after is not.
+        let b = washed()
+        let ids = b.doc.layers[b.cur].items.clone()
+        let last = b.alloc(beam(50.0))
+        b.doc.layers[b.cur].items.push(last)
+        b.hand.has = Vec.filled(b.pool.len(), false)
+        b.hand.has[ids[2]] = true
+        assert is_wet(b.pool[ids[2]].sh) && is_wet(b.pool[ids[3]].sh)
+        assert b.paint_over(b.cur) == [last]
+        b.hand.has[ids[2]] = false
+        b.hand.has[ids[0]] = true
+        assert b.paint_over(b.cur).len() == 4
+    }
+}
