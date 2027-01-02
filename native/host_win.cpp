@@ -891,7 +891,7 @@ struct Quick{Quick(bool){}};
 static bool isPart(int){return false;}static void wholeLayer(int,bool=true){}static void allWhole(){}static void partGoes(int){}static bool fitLate(const DsFrame*,const DsDraw*,size_t,size_t,int){return false;}/* see Slow::aim() */
 #endif
 /// The last picture of a layer with the line under the pen on it: outside of `box` it is the layer as it is, so the next one only has to be made anew there and where the line is now.
-static const bool paintAll=getenv("DS_PAINTALL"); // every frame paints all of the window, to compare with
+static const bool paintAll=true; // every frame paints all of the window, to compare with
 static struct{int t=-1;float m[6];ID3D11Texture2D*at=0;uint64_t live=0,layer=0;D3D11_RECT box;double ranAt=0;/* running water was painted in part, last then: all of it follows once it is still, as in win/part.h */}liveLast;static struct{int n=0;D3D11_RECT r;}liveNew;/* how many lines under the pen were only painted where they changed in this picture, and where that was */
 #ifndef _WIN32
 void Slow::aim(bool may,const float*m,const DsDraw*d,size_t a,size_t c){part.on=part.add=false;D3D11_RECT q;if(!may||Fit::off()||inNav||toFile||!msT||!Fit::box(m,d,a,c,q))return;aimAt(q);}
