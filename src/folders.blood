@@ -96,11 +96,12 @@ pub fn App.folder_many(mut a: App) {
 }
 /// Whether anything in it is visible.
 fn App.folder_seen(a: App, id: u64) -> bool {
-    for l in a.doc.layers { if l.folder == id && l.visible && !l.ghost { return true } }
+    for l in a.doc.layers { if l.folder == id && a.sees(l) { return true } }
     false
 }
 /// The eye of a folder. What was hidden before stays hidden when the rest comes back.
 pub fn App.folder_eye(mut a: App, id: u64) {
+    if a.alone() { return a.sole_folder_eye(id) }
     let seen = a.folder_seen(id)
     let some = false
     for l in a.doc.layers { if l.folder == id && !l.visible && l.hid { some = true } }
@@ -262,10 +263,11 @@ pub fn App.folder_row(mut a: App, i: u64, x: f32, y: f32, w: f32) {
     let name = a.doc.folders[at].name.clone()
     a.text(1, x + 64.0 * d + ix, mid, a.fitted(1, name, ex - 38.0 * d - mw - x - 64.0 * d - ix), ink)
     a.icon(if seen { I_EYE } else { I_EYE_OFF }, ex, mid, 18.0 * d, ink)
+    if a.held(id + 2, ex - 18.0 * d, y, 40.0 * d, h, 450.0, 0.0) { a.solo_folder(r.g) }
     let eye = a.tap(id + 2, ex - 18.0 * d, y, 40.0 * d, h)
     a.reads(id + 2, if seen { "Hide $name" } else { "Show $name" })
     a.bare(id + 2)
-    if eye { return a.folder_eye(r.g) }
+    if eye { return if a.hold_id == id + 2 && a.hold_n > 0 {} else { a.folder_eye(r.g) } }
     if a.held(id, x + 36.0 * d + ix, y, w - 86.0 * d - ix, h, LAY_HOLD, 0.0) && !a.scrolling && !a.busy && a.touches.len() < 2 && std.f32.abs(a.mouse.y - a.press_at.y) < 6.0 * d {
         a.lay_take(ls[0])
         a.book.lay_all = r.g

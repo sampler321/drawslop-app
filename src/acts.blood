@@ -159,7 +159,7 @@ pub fn App.act(mut a: App, i: u64, held: bool) needs { Host, std.sys.Fs, std.tas
         74 => a.next_layer(false)
         75 => if a.wide() { a.put_many_by(true) } else {
             a.eye_tap(a.cur)
-            a.say("${a.doc.layers[a.cur].name} is ${if a.doc.layers[a.cur].visible { "shown" } else { "hidden" }}")
+            a.say("${a.doc.layers[a.cur].name} is ${if a.sees(a.doc.layers[a.cur]) { "shown" } else { "hidden" }}")
         }
         76 => if a.wide() { a.put_many_by(false) } else {
             a.lock_tap(a.cur)
@@ -167,7 +167,7 @@ pub fn App.act(mut a: App, i: u64, held: bool) needs { Host, std.sys.Fs, std.tas
         }
         48 => if a.wide() { a.merge_many(false) } else { a.keyless(i) }
         77 => if a.wide() { a.bin_many() } else { if a.doc.layers.len() < 2 { a.say("One layer has to stay") } else { a.bin_layer() } }
-        78 => a.solo(a.cur)
+        78 => a.solo_tap()
         // Edit
         19 => a.do_undo()
         20 => a.do_redo()
@@ -263,6 +263,7 @@ fn App.fav_brush(mut a: App, n: u64) {
 
 // ---- Layers: what the buttons do as well
 pub fn App.eye_tap(mut a: App, l: u64) {
+    if a.alone() { return a.sole_eye(l) }
     a.mark()
     // One whose shape still clips looks hidden too: its eye brings it back.
     a.doc.layers[l].visible = !a.doc.layers[l].visible || a.doc.layers[l].ghost
