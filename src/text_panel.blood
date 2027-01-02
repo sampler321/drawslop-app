@@ -4,9 +4,11 @@ namespace drawslop
 /// id: the group it is about, 0 before the first letter. q: how it is now. v: its words, letter by letter, with the caret before `caret`. kind: what was changed last, for the
 /// steps to undo. list: 0 the settings, 1 the families, 2 the styles. rows: every font; asked: they were sent for. font: the one in use, file and number in front.
 /// fresh: one that was just brought in, to take when the list is there. waits: words were typed before the fonts were known, and are not on the page yet.
+/// more_of: which fonts are there that lend letters, see lent.blood; lacks: letters for which none was found.
 pub struct TextBox {
     id: u64 = 0, q: Said = Said {}, v: Vec<u32> = [], caret: u64 = 0, kind: u64 = 0, list: u64 = 0, rows: Vec<FontRow> = [], asked: bool = false, here: bool = false
     font: Font = Font {}, font_of: str = "", fresh: Option<FontRow> = .None, field: bool = false, look: Option<Shape> = .None, dirs: Vec<str> = [], steps: u64 = 0, sized: bool = false, marks: u64 = 0, waits: bool = false
+    more_of: Vec<str> = [], lacks: Vec<u32> = []
 }
 const TEXT_SCROLL: u64 = 7
 /// Where a list that was just opened stands, until its rows are known.
@@ -31,6 +33,7 @@ pub fn App.open_text(mut a: App) {
     a.text_.q.a = P {}
     a.text_.q.b = P {}
     a.text_.q.way = []
+    a.text_.q.other = []
     // Words that still wait for the fonts are there again.
     if !a.text_.waits || a.sel.len() > 0 {
         a.text_.waits = false
@@ -48,6 +51,7 @@ pub fn App.open_text(mut a: App) {
 /// The fonts are there. Of those the one that was asked for, or used last, or any plain one.
 pub fn App.fonts_came(mut a: App, v: Vec<FontRow>) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.text_.rows = v.clone()
+    a.text_.lacks = []
     a.text_.here = true
     if std.mem.replace(mut a.text_.fresh, .None) is .Some(r) { a.take_font(r) } else {
         a.find_font()
@@ -87,15 +91,27 @@ fn App.find_font(mut a: App) needs { std.sys.Fs } {
         a.text_.q.name = "${r.family} ${r.style}"
     }
 }
-/// The file a font is in here: that of a text from another computer has the same name and lies elsewhere.
+/// The file a font is in here: that of a text from another computer has the same name and lies elsewhere. Those that lend to it too.
 fn App.font_here(a: App, q: Said) -> Said {
+    let o = q.clone()
+    if a.row_here(q.file, q.which, q.name) is .Some(i) {
+        o.file = a.text_.rows[i].file.clone()
+        o.which = a.text_.rows[i].which
+    }
+    for e in mut o.other { if a.row_here(e.file, e.which, e.name) is .Some(i) {
+        e.file = a.text_.rows[i].file.clone()
+        e.which = a.text_.rows[i].which
+    } }
+    o
+}
+fn App.row_here(a: App, file: str, which: u64, name: str) -> Option<u64> {
     let at: Option<u64> = .None
     for i in 0..a.text_.rows.len() {
         let r: view FontRow = a.text_.rows[i]
-        if r.file == q.file && r.which == q.which { return q.clone() }
-        if at is .None && !q.name.is_empty() && "${r.family} ${r.style}" == q.name { at = .Some(i) }
+        if r.file == file && r.which == which { return .Some(i) }
+        if at is .None && !name.is_empty() && "${r.family} ${r.style}" == name { at = .Some(i) }
     }
-    if at is .Some(i) { Said { file: a.text_.rows[i].file.clone(), which: a.text_.rows[i].which, ..q.clone() } } else { q.clone() }
+    at
 }
 /// Has the font of the text at hand ready. False when it can not be read.
 fn App.font_ready(mut a: App) -> bool needs { std.sys.Fs } {
@@ -103,10 +119,13 @@ fn App.font_ready(mut a: App) -> bool needs { std.sys.Fs } {
     // Which fonts there are is not known yet.
     if a.text_.rows.len() == 0 { return false }
     let k = "${a.text_.q.which}|${a.text_.q.file}"
-    if a.text_.font_of == k { return a.text_.font.b.len() > 0 }
-    a.text_.font_of = move k
-    a.text_.font = Font {}
-    if a.own_font(a.text_.q) is .Some(f) { a.text_.font = f.clone() }
+    if a.text_.font_of != k {
+        a.text_.font_of = move k
+        let more = std.mem.replace(mut a.text_.font.more, [])
+        a.text_.font = a.own_font(a.text_.q) ?? Font {}
+        a.text_.font.more = move more
+    }
+    a.more_ready()
     a.text_.font.b.len() > 0
 }
 /// Three places that are not on one line, and where the same three are in `to`: what was done to the one to make the other.
@@ -164,7 +183,7 @@ fn App.text_place(a: App, l: u64, g: u64) -> Mat needs { std.sys.Fs } {
     k.items = a.live_firsts(l, g)
     let q = a.font_here(k.said[0])
     let old = q.place()
-    let was: Vec<Vec<Path>> = if a.text_.font_of == "${q.which}|${q.file}" { said_rings(a.text_.font, q) } else { if a.own_font(q) is .Some(f) { said_rings(f, q) } else { [] } }
+    let was: Vec<Vec<Path>> = if a.text_.font_of == "${q.which}|${q.file}" && a.text_.more_of == lent_keys(q) { said_rings(a.text_.font, q) } else { if a.whole_font(q) is .Some(f) { said_rings(f, q) } else { [] } }
     if was.len() != k.items.len() { return if a.place_by_some(was, k.items) is .Some(m) { old.then(m) } else { old } }
     let from: Vec<P> = []
     let to: Vec<P> = []
@@ -232,6 +251,10 @@ fn App.text_write(mut a: App, kind: u64) needs { Host, std.sys.Fs, std.tasks.Tas
     }
     a.text_.waits = false
     let at = a.text_group()
+    // Letters the font lacks come from another one. A text from before keeps its boxes until its words or its font are changed.
+    let gone = false
+    for f in a.text_.font.more { if f.b.len() == 0 { gone = true } }
+    if kind == 1 || kind == 5 || at is .None || gone { a.lend() }
     if at is .None && (a.text_.v.len() == 0 || !a.can_draw()) { return }
     if at is .None && a.text_.q.b.dist(a.text_.q.a) == 0.0 {
         // The first letter: in the middle of what is in view, upright for whoever looks at it.
@@ -348,7 +371,7 @@ pub fn App.text_type(mut a: App, c: u32) -> bool needs { Host, std.sys.Fs, std.t
             a.text_.caret = k + 1
             a.text_write(1)
             // It shows as a box: better said at once.
-            if q > 32 && !unseen(q) && a.text_.font.b.len() > 0 && a.text_.font.glyph(if q == 160 { 32 } else { q }) == 0 { a.say("${a.font_row().family} does not have this letter. Choose another font") }
+            if a.boxed(q) { a.say("${a.font_row().family} does not have this letter. Choose another font") }
             return true
         }
     }
@@ -401,11 +424,11 @@ fn App.take_font(mut a: App, r: FontRow) needs { Host, std.sys.Fs, std.tasks.Tas
     a.text_.q.which = r.which
     a.text_.q.name = "${r.family} ${r.style}"
     if !a.font_ready() { return a.say("That font can not be read") }
-    // Letters it does not have show as boxes: better said than found out later.
-    let none: u64 = 0
-    for c in a.text_.v { if c > 32 && !unseen(c) && a.text_.font.glyph(if c == 160 { 32 } else { c }) == 0 { none += 1 } }
-    if none > 0 { a.say(if none == 1 { "${r.family} does not have one of these letters" } else { "${r.family} does not have $none of these letters" }) }
     if a.pop == .Words && a.text_.v.len() > 0 { a.text_write(5) }
+    // Letters nobody has show as boxes: better said than found out later.
+    let none: u64 = 0
+    for c in a.text_.v { if a.boxed(c) { none += 1 } }
+    if none > 0 { a.say(if none == 1 { "${r.family} does not have one of these letters" } else { "${r.family} does not have $none of these letters" }) }
 }
 fn App.font_row(a: App) -> FontRow {
     for r in a.text_.rows { if r.file == a.text_.q.file && r.which == a.text_.q.which { return r.clone() } }
@@ -422,7 +445,7 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.text_group() is .Some(q) {
         let g: view Group = a.doc.layers[q.0].groups[q.1]
         let (s, w) = (a.font_here(g.said[0]), a.text_.q.clone())
-        if g.id != a.text_.id || s.s != w.s || s.size != w.size || s.file != w.file || s.side != w.side || s.lead != w.lead || s.space != w.space || s.way.len() != w.way.len() { a.text_from(q.0, q.1) }
+        if g.id != a.text_.id || s.s != w.s || s.size != w.size || s.file != w.file || s.side != w.side || s.lead != w.lead || s.space != w.space || s.way.len() != w.way.len() || s.other.len() != w.other.len() { a.text_from(q.0, q.1) }
     } else { if a.text_.id != 0 {
         a.text_.id = 0
         a.text_.v.clear()
@@ -431,6 +454,7 @@ pub fn App.text_menu(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.text_.q.a = P {}
         a.text_.q.b = P {}
         a.text_.q.way = []
+        a.text_.q.other = []
     } }
     let d = a.dpi
     let t = a.theme()
