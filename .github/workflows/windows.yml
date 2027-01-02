@@ -81,6 +81,22 @@ jobs:
             target/win/test/*
             target/win/room/**
             target/win/hands/**
+  # The robots that know every button, see src/robot.blood: on the screen has to be what is painted from nothing, undone and done again, and opened again. Other sessions every time.
+  robots:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: Drawslop-windows, path: in }
+      - run: |
+          python -m pip -q install pillow; n=$((GITHUB_RUN_NUMBER * 10)); P=$(find "$PWD/in" -name Drawslop-test.exe | head -1)
+          ALL=1 LIGHT=1 STEPS=10 EXPORTS=1000000 LONGEST=420 python native/linux/random_try.py play "$(cygpath -w "$P")" robots $(seq $n $((n + 5)))
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with: { name: robots, path: robots }
   release:
     if: startsWith(github.ref, 'refs/tags/win-v')
     needs: build

@@ -106,7 +106,7 @@ priv fn App.brim(mut a: App, id: u64) -> bool {
 @overflow(wrap) priv fn App.sheet_sign(a: App) -> u64 {
     let h: u64 = 1469598103934665603
     for l in a.doc.layers {
-        h = (h ^ (if l.visible { 1u64 } else { 0u64 }) ^ (if l.ghost { 2u64 } else { 0u64 }) ^ (if l.locked { 4u64 } else { 0u64 })) * 1099511628211
+        h = (h ^ (if l.visible { 1u64 } else { 0u64 }) ^ (if a.sees(l) { 8u64 } else { 0u64 }) ^ (if l.ghost { 2u64 } else { 0u64 }) ^ (if l.locked { 4u64 } else { 0u64 })) * 1099511628211
         for i in l.items { h = (h ^ i) * 1099511628211 }
     }
     h
@@ -126,7 +126,7 @@ pub fn App.pour_tap(mut a: App, p: P) needs { Host, std.tasks.Tasks } {
     a.pour_step(12.0)
 }
 /// Whether what is on layer k counts for this tap.
-fn App.pour_sees(a: App, t: Tap, k: u64) -> bool { a.doc.layers[k].visible && !a.doc.layers[k].ghost && (!t.own || k == a.cur) }
+fn App.pour_sees(a: App, t: Tap, k: u64) -> bool { a.sees(a.doc.layers[k]) && (!t.own || k == a.cur) }
 priv fn App.pour_begin(mut a: App, t: Tap) needs { Host } {
     let info = GInfo {}
     Host.info(mut info)
@@ -194,7 +194,7 @@ pub fn App.pour_idle(mut a: App) needs { Host, std.tasks.Tasks } {
     let until = info.ms + 4.0
     for l in 0..a.doc.layers.len() { for k in 0..a.doc.layers[l].items.len() {
         let id = a.doc.layers[l].items[k]
-        if !a.doc.layers[l].visible || !blocks(a.pool[id].sh) && !erases(a.pool[id].sh) { continue }
+        if !a.sees(a.doc.layers[l]) || !blocks(a.pool[id].sh) && !erases(a.pool[id].sh) { continue }
         if !a.brim(id) && !a.look_at(id) { continue }
         a.frames = 3
         Host.info(mut info)
