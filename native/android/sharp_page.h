@@ -2,6 +2,9 @@
 // were painted again. As the iPad does for its layers at 100%; here it is one picture of all layers together, so thirty of them take no more room than one. After a stroke only the squares it
 // touched are painted again. Only where there is memory for it.
 #pragma once
+/// A pen is close: nothing is painted ahead until it has been gone for a moment.
+static bool penNear(){return penWas&&nowms()-penAt<1500;}
+static bool powerLow(); // whether work that only helps later had better wait: linux/app.h and android/leave.h
 static struct Ahead{static const LONG S=512,RIM_=64;ID3D11Texture2D*t=0;ID3D11RenderTargetView*r=0;ID3D11ShaderResourceView*v=0;UINT w=0,h=0;int cols=0,rows=0;float m[6]={};std::vector<uint8_t>ok;
  TS set={};decltype(job)at={};Slow slow_;int tile=-1;/* the square that is being painted */uint64_t now=0,look=0,no=0;/* what it was last compared with; for what drawing there is no room */std::map<uint32_t,std::vector<Item>>of;bool due=false;/* its smaller copies are out of date */
  void gone(){swapset(set);::drop();for(auto&q:ls)q.ok=false;tw=th=0;swapset(set);slow_.drop();at.t=-1;tile=-1;SAFE(r);SAFE(v);SAFE(t);w=h=0;ok.clear();of.clear();look=now=0;due=false;}
@@ -16,17 +19,17 @@ static struct Ahead{static const LONG S=512,RIM_=64;ID3D11Texture2D*t=0;ID3D11Re
   for(auto&q:is){if(!same)break;auto o=of.find(q.first);if(o==of.end()){same=false;break;}std::vector<uint64_t>a,b,u,v_;for(auto&i:o->second)a.push_back(i.id);for(auto&i:q.second)b.push_back(i.id);std::sort(a.begin(),a.end());std::sort(b.begin(),b.end());for(auto&i:o->second)if(std::binary_search(b.begin(),b.end(),i.id))u.push_back(i.id);else hit(i);for(auto&i:q.second)if(std::binary_search(a.begin(),a.end(),i.id))v_.push_back(i.id);else hit(i);same=u==v_;}
   if(!same)std::fill(ok.begin(),ok.end(),0);of=std::move(is);}
  /// Whether there is something to paint for it now.
- bool wants(){return whole.still&&!pending&&!navOwes&&!roughAt(-1)&&heldV.empty()&&!opening&&no!=whole.now&&may(&lf)&&!wholeWants()&&(now!=whole.now||!all()||due);}
+ bool wants(){return whole.still&&!pending&&!navOwes&&!roughAt(-1)&&heldV.empty()&&!opening&&no!=whole.now&&may(&lf)&&!powerLow()&&!wholeWants()&&(now!=whole.now||!all()||due);}
  /// A bit of it. Says what that cost.
- float step(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd){if(t&&(roomStep||exporting))gone();if(!nl||!wants()||nowms()-touched<(t?2000u:900u)/* who goes on painting is not to feel it */||nowms()-whole.at<900)return 0;const float s=scaleOf(f);const UINT W=(UINT)ceilf(f->art[2]*s),H=(UINT)ceilf(f->art[3]*s);
+ float step(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd){if(t&&(roomStep||exporting))gone();if(!nl||penNear()||!wants()||nowms()-touched<(t?2000u:900u)/* who goes on painting is not to feel it */||nowms()-whole.at<900)return 0;const float s=scaleOf(f);const UINT W=(UINT)ceilf(f->art[2]*s),H=(UINT)ceilf(f->art[3]*s);
   if(!t||w!=W||h!=H||m[0]!=s){gone();const bool was=scant,lack=lacking;D3D11_TEXTURE2D_DESC q={W,H,0,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS};if(SUCCEEDED(D->CreateTexture2D(&q,0,&t))){D->CreateRenderTargetView(t,0,&r);D->CreateShaderResourceView(t,0,&v);}scant=was;lacking=lack;if(!t||!r||!v){gone();no=whole.now;return 0;}
    w=W;h=H;cols=(int)((W+S-1)/S);rows=(int)((H+S-1)/S);ok.assign((size_t)cols*rows,0);const float k[6]={s,0,-f->art[0]*s,0,s,-f->art[1]*s};memcpy(m,k,24);}
   compare(f,l,nl,d,nd);if(all()){if(due){C->GenerateMips(v);due=false;}return 1e6f;}
   if(tile<0||ok[(size_t)tile]){float o[8],best=1e30f;warp(m,f->m,o);const float cx=o[0]*tw/2+o[1]*th/2+o[2],cy=o[4]*tw/2+o[5]*th/2+o[6];for(size_t i=0;i<ok.size();i++)if(!ok[i]){const D3D11_RECT b=box((int)i);const float x=(b.left+b.right)*.5f-cx,y=(b.top+b.bottom)*.5f-cy;if(x*x+y*y<best){best=x*x+y*y;tile=(int)i;}}at.t=-1;swapset(set);for(auto&q:ls)q.ok=false;ex.stackK=0;swapset(set);}
   const D3D11_RECT b=box(tile);DsFrame g=*f;memcpy(g.m,m,24);const LONG X=b.left-RIM_,Y=b.top-RIM_;g.m[2]-=(float)X;g.m[5]-=(float)Y;const UINT Z=(UINT)(S+2*RIM_);g.w=g.h=(float)Z;g.grid=0;std::vector<DsLayer>k(l,l+nl);for(auto&x:k){x.dirty=0;/* a layer with nothing here costs nothing */bool any=false;const size_t e=std::min<size_t>((size_t)x.first+x.count,nd);for(size_t q=x.first;q<e&&!any;q++){const DsDraw&y=d[q];any=y.count&&y.kind!=8&&(y.kind>7||(y.x1*s+g.m[2]>-8&&y.x0*s+g.m[2]<Z+8.f&&y.y1*s+g.m[5]>-8&&y.y0*s+g.m[5]<Z+8.f));}if(!any)x.visible=0;}
-  const float nav_=navSpent;navSpent=0;swapset(set);std::swap(job,at);std::swap(slow,slow_);inNav=true;if(tw!=Z||th!=Z||!canPaint()){tw=th=Z;texs();}bool can=canPaint();const int a=can?scene(&g,k.data(),nl,d,nd,false):0;const bool done=can&&!pending;if(done){for(size_t i=0;i<nl;i++)if(k[i].visible&&!lyV[k[i].tex%MAXL])can=false;
+  const float nav_=navSpent;navSpent=0;swapset(set);std::swap(job,at);std::swap(slow,slow_);inNav=easily=true;if(tw!=Z||th!=Z||!canPaint()){tw=th=Z;texs();}bool can=canPaint();const int a=can?scene(&g,k.data(),nl,d,nd,false):0;const bool done=can&&!pending;if(done){for(size_t i=0;i<nl;i++)if(k[i].visible&&!lyV[k[i].tex%MAXL])can=false;
    if(can){C->OMSetRenderTargets(0,0,0);const D3D11_BOX x={(UINT)RIM_,(UINT)RIM_,0,(UINT)(RIM_+b.right-b.left),(UINT)(RIM_+b.bottom-b.top),1};C->CopySubresourceRegion(t,0,(UINT)b.left,(UINT)b.top,0,acT[a],0,&x);}}
-  pending=false;inNav=false;std::swap(slow,slow_);std::swap(job,at);swapset(set);C->OMSetRenderTargets(0,0,0);const float cost=navSpent;navSpent=nav_;
+  pending=false;inNav=easily=false;std::swap(slow,slow_);std::swap(job,at);swapset(set);C->OMSetRenderTargets(0,0,0);const float cost=navSpent;navSpent=nav_;
   if(!can){gone();no=whole.now;}else if(done){ok[(size_t)tile]=1;tile=-1;due=true;if(all()){/* only the picture is kept: what it was painted in takes as much again */swapset(set);::drop();for(auto&q:ls)q.ok=false;tw=th=0;swapset(set);slow_.drop();}}
   again(f);return std::max(cost,1e6f);}
  /// Is all of the page that view `n` shows in it, and is it worth looking at there?
