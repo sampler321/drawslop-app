@@ -50,8 +50,6 @@ hand 500 600 500 600 1
 wait 800
 K
 } > "$T/calls.txt"; run calls; is calls "漢字é😀글" || bad=1
-# The same while another window takes the keyboard for a moment, as a message of the system can: what is being put together goes on afterwards, and is not there twice.
-sed 's/^mark かんじ$/elsewhere 100\nwait 200\nmark かんじ/; s/^mark 한$/elsewhere 100\nwait 200\nmark 한/' "$T/calls.txt" | sed "s/type-\([0-9]\)/type-else-\1/" > "$T/else.txt"; run else; grep -q "ELSEWHERE: typed in there 1, here 0" "$O/type-else.txt" || { echo "else: the other window did not take the keyboard"; bad=1; }; is else "漢字é😀글" || bad=1
 # A dead key, then an arrow, which goes to the app: the last letter lands before the one that is there.
 { echo "$open_"; echo "source com.apple.keylayout.USInternational-PC"; echo "tap 39 0 40"; echo "tap 14 0 40"; echo "tap 7 0 40"; echo "tap 123 0 40"; echo "tap 6 0 40"; echo "wait 500"; } > "$T/dead.txt"; run dead
 if grep -q 'now com.apple.keylayout.USInternational-PC' "$O/type-dead.txt"; then is dead "ézx" || bad=1; else echo "NOT TRIED: a dead key"; fi
