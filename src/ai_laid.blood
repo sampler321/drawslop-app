@@ -635,7 +635,7 @@ fn App.lay_marks(mut a: App, mut j: StrokeJob) needs { Host, std.tasks.Tasks } {
     let ids: Vec<u64> = []
     for l in j.layers { for id in a.doc.layers[l].items { if own_wants(j, a.pool[id].sh, id) { if j.of.lookup(id) is .Some(i) {
         let k = j.kinds[i].clone()
-        if k.marks && k.how == LIVE_SCATTER && k.dots.len() == 0 && k.bits.len() > 0 && a.pool[id].sh.brush.dab.dual == 0 && !ids.contains(id) { ids.push(id) }
+        if k.marks && k.how == LIVE_SCATTER && k.dots.len() == 0 && k.bits.len() > 0 && a.pool[id].sh.brush.dab.dual == 0 { ids.push(id) }
     } } } }
     // The tip of a brush is looked at once for all its strokes.
     let known: Map<u64, Vec<Vec<AiBit>>> = Map.new()
