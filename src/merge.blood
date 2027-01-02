@@ -46,7 +46,7 @@ pub fn App.merge_begin(mut a: App) {
 pub fn App.join_layer(mut a: App) {
     let l = a.cur
     if l >= a.doc.layers.len() || a.merge.on { return }
-    if a.doc.layers[l].locked || !a.sees(a.doc.layers[l]) { return a.say("This layer is locked or hidden") }
+    if a.doc.layers[l].locked || !a.doc.layers[l].visible { return a.say("This layer is locked or hidden") }
     let v = a.free_items(l)
     let paint = false
     for i in v {

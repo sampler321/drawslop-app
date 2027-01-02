@@ -27,7 +27,7 @@ pub fn App.erase_menu(mut a: App) {
     let w = 320.0 * d
     let x = fmax(fmin(fmax(a.w * 0.5 - 184.0 * d - w * 0.5, 62.0 * d), a.w - 60.0 * d - w), 8.0 * d)
     let cut = a.cuts()
-    let y = a.tall_panel(x, a.top() + 8.0 * d, w, if cut { 196.0 * d } else { (if a.erase_how == 3 { 290.0 } else { 246.0 }) * d } + RUB_CHOICE * d)
+    let y = a.tall_panel(x, a.top() + 8.0 * d, w, if cut { 196.0 * d } else { (if a.erase_how == 3 { 290.0 } else { 246.0 }) * d })
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
     let bw = (iw - 8.0 * d) * 0.5
@@ -36,7 +36,6 @@ pub fn App.erase_menu(mut a: App) {
     let say: u64 = if cut { 0 } else { 1 }
     a.text(3, ix, y + 74.0 * d, ERASE_WORDS[say], t.dim)
     let by = y + 90.0 * d
-    a.rub_choice(ix, y + (if cut { 192.0 } else { if a.erase_how == 3 { 286.0 } else { 242.0 } }) * d, iw)
     if cut {
         if a.btn(663, ix, by, bw, 36.0 * d, "Part of a line", a.erase_how == 1) { a.erase_how = 1 }
         if a.btn(665, ix + bw + 8.0 * d, by, bw, 36.0 * d, "Whole line", a.erase_how == 2) { a.erase_how = 2 }

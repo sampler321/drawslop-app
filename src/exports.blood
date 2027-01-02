@@ -114,7 +114,6 @@ pub fn App.export_run(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.frames = 3
         return
     }
-    if a.sole_waits() { return }
     if a.out_go > 0 {
         let share = a.out_go == 2
         let s = a.out
@@ -350,12 +349,11 @@ pub fn App.svg_told(mut a: App, s: str, how: str) needs { Host } {
     let k = a.job.set.kind
     if k == OUT_SLOP || k == OUT_PSD || a.job.set.one || a.job.set.hidden && (k == OUT_PDF || k == OUT_AI) { out = 0 }
     if k == OUT_SLOP || a.job.set.hidden && k == OUT_AI && a.job.set.strokes { away = 0 }
-    let all = a.alone() && !a.job.set.one
     let name = tail_name(a.job.path)
     let share = a.job.share
     let path = a.job.path.clone()
     if good && share && !a.robot.files { let _ = Host.share(path) }
-    a.job = SvgJob { done: if good { "${if share { "Ready to share: " } else { "Exported " }}$name" } else { s.clone() }, more: if good { "$how${without(out, away)}${if k == OUT_AI && a.job.set.strokes && a.fans_in_one() { ", fans and combs that met other paint in one colour each" } else { "" }}${if all { ". ${a.sole_export_words()}" } else { "" }}" } else { how.clone() }, path: if good { move path } else { "" } }
+    a.job = SvgJob { done: if good { "${if share { "Ready to share: " } else { "Exported " }}$name" } else { s.clone() }, more: if good { "$how${without(out, away)}${if k == OUT_AI && a.job.set.strokes && a.fans_in_one() { ", fans and combs that met other paint in one colour each" } else { "" }}" } else { how.clone() }, path: if good { move path } else { "" } }
     a.frames = 3
 }
 /// While it works, and until the result was read, everything else waits.
@@ -768,8 +766,6 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     let deep = s.kind != OUT_SLOP
     // How tall it gets, before anything is drawn.
     let tall: f32 = 40.0 + 100.0 + 50.0 + 66.0
-    let all = a.alone() && !s.one
-    if all { tall += 20.0 }
     if pic { tall += 74.0 }
     if s.kind == OUT_SVG { tall += 94.0 }
     if s.kind == OUT_PDF { tall += 70.0 }
@@ -809,10 +805,6 @@ pub fn App.export_sheet(mut a: App) needs { Host } {
     a.text(3, ix, q + 12.0 * d, says.0, t.dim)
     a.text(3, ix, q + 28.0 * d, says.1, t.dim)
     q += 44.0 * d
-    if all {
-        a.text(3, ix, q + 2.0 * d, a.fitted(3, a.sole_export_words(), iw), t.ink)
-        q += 20.0 * d
-    }
     if pic {
         let z = a.export_area(s)
         let most = fmin(4.0, OUT_MOST / fmax(z.w, z.h))

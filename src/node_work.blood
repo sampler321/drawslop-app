@@ -491,7 +491,7 @@ fn App.take_lines_in(mut a: App, t: [P]) {
     let only = a.inside_of()
     for l in 0..a.doc.layers.len() {
         let y: view Layer = a.doc.layers[l]
-        if !a.sees(y) || y.locked { continue }
+        if !y.visible || y.ghost || y.locked { continue }
         if only is .Some(q) { if q.0 != l { continue } }
         let in_it: Vec<bool> = if only is .Some(q) { a.ticked(y.groups[q.1].items) } else { [] }
         let on: Vec<bool> = a.ticked(a.free_items(l))

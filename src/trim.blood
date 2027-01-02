@@ -222,7 +222,7 @@ priv fn App.marks_on(a: App, mut ts: Tracks, id: u64, j: u64) -> Vec<Stop> {
     let room = a.pool[id].sh.brush.size
     let own_most = if a.pool[id].sh.stroke { room * 0.5 * widest_of(own) } else { 0.0 }
     for l in a.doc.layers {
-        if !a.sees(l) { continue }
+        if !l.visible || l.ghost { continue }
         for k in l.items {
             if a.pool[k].lo.x > u.b.x + room || a.pool[k].hi.x < u.a.x - room || a.pool[k].lo.y > u.b.y + room || a.pool[k].hi.y < u.a.y - room { continue }
             let s: view Shape = a.pool[k].sh
@@ -286,7 +286,7 @@ priv fn App.marks_on(a: App, mut ts: Tracks, id: u64, j: u64) -> Vec<Stop> {
 priv fn App.is_line(a: App, id: u64) -> bool { a.pool[id].sh.stroke && !erases(a.pool[id].sh) && !smears(a.pool[id].sh) && !a.pool[id].sh.wipe && a.pool[id].sh.tex.is_empty() }
 /// Takes the pieces of lines that `t` crosses in one layer. 0: it met no line, 1: only lines without crossings, 2: done.
 priv fn App.trim_lines(mut a: App, t: Vec<P>, l: u64, dot: bool) -> u64 needs { Host } {
-    if !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { return 0 }
+    if !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { return 0 }
     let px = a.px() * a.dpi
     let slack = (if dot { 7.0 } else { 4.0 }) * px
     let knife = track_of(t)
@@ -381,7 +381,7 @@ priv fn tail_len(q: Path, r: Ruler, marks: Vec<Stop>, first: bool) -> f32 {
 }
 /// Takes away the fills that `t` runs through in one layer, whichever lies on top; a line around one stays.
 priv fn App.take_fills(mut a: App, t: Vec<P>, l: u64) -> bool needs { Host } {
-    if !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { return false }
+    if !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { return false }
     let step = 4.0 * a.px() * a.dpi
     let run: Vec<(u64, u64)> = []
     for k in 1..t.len() {
@@ -431,7 +431,7 @@ pub fn App.remove_fill(mut a: App, p: P) needs { Host } {
     for k in 0..=n {
         let l = if k == 0 { a.cur } else { n - k }
         if k > 0 && (l == a.cur || a.inp.here) { continue }
-        if !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
         if a.fill_at(p, l) is .Some(id) {
             a.mark()
             a.unfill(id)
