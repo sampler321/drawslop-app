@@ -3,7 +3,7 @@
 # Needs python3, and xvfb, openbox, xdotool, xclip or sway, wtype, wl-clipboard.
 set -eu
 P=$(realpath "$1"); M=$2; T=$(mktemp -d); mkdir "$T/home" "$T/data"; X=; O=; A=
-trap 'kill $A $O $X 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'kill $A $O $X 2>/dev/null || true; rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }' EXIT
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY DS_SCRIPT 2>/dev/null || true
 export HOME="$T/home" DS_DATA="$T/data" LIBGL_ALWAYS_SOFTWARE=1
 echo '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 60"><rect x="5" y="5" width="40" height="30" fill="#12ab34"/><circle cx="60" cy="40" r="15" fill="#b01030"/></svg>' > "$T/a.svg"

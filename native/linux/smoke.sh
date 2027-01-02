@@ -1,7 +1,7 @@
 #!/bin/sh
 # smoke.sh PROGRAM FOLDER : without a window: draws with six brushes, takes a picture (FOLDER/drawn.png) and exports a PNG, an SVG and a drawing. Fails when one is missing or empty.
 set -eu
-P=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+P=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); T=$(mktemp -d); trap 'rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }' EXIT
 rm -f "$O"/drawn.png "$O"/out.*
 tap() { printf '10 0 1 0 %s %s 0\n1 0 1 0 %s %s 0.5\n3 0 1 0 %s %s 0.5\nwait 700\n' "$1" "$2" "$1" "$2" "$1" "$2"; }
 press() { printf '99 0 0 0 0 0 0 %s\nwait 700\n' "$1"; } # a button by its number in the app, wherever it is

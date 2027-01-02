@@ -3,7 +3,7 @@
 # Every line has to be in the drawing, and the app has to paint at the size of the screen it is on. Needs sway and python3. PICS=FOLDER keeps pictures, with grim.
 set -eu
 P=$(realpath "$1"); T=$(mktemp -d); mkdir "$T/home" "$T/data"; mkdir -m 700 "$T/run"; X=; A=
-trap 'kill $A $X 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'kill $A $X 2>/dev/null || true; rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }' EXIT
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY DS_SCRIPT DS_X11 2>/dev/null || true
 export HOME="$T/home" DS_DATA="$T/data" LIBGL_ALWAYS_SOFTWARE=1 XDG_RUNTIME_DIR="$T/run" DS_HEAR=1
 printf 'output HEADLESS-1 resolution 1600x1200 position 0 0 scale 2\nworkspace 1 output HEADLESS-1\ndefault_border none\n' > "$T/sway"

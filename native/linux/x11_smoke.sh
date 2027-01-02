@@ -3,7 +3,7 @@
 # Needs xvfb, openbox and xdotool.
 set -eu
 P=$(realpath "$1"); T=$(mktemp -d); mkdir "$T/home" "$T/data"; X=; O=; A=
-trap 'kill $A $O $X 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'kill $A $O $X 2>/dev/null || true; rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }' EXIT
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DS_SCRIPT 2>/dev/null || true
 Xvfb -displayfd 3 -screen 0 1400x900x24 3> "$T/no" > "$T/x.txt" 2>&1 & X=$!
 n=0; while [ ! -s "$T/no" ]; do n=$((n+1)); [ $n -lt 100 ] || { cat "$T/x.txt"; echo "no X server"; exit 1; }; sleep .1; done
