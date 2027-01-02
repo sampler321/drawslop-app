@@ -532,13 +532,15 @@ static void simulate(Sim&s,Carry&c,const std::vector<Step>&v,uint32_t row,float 
 /// Lets go of the pictures of what lies under smudges, all but the `keep` used last: each can take hundreds of MB.
 static void widesGone();static void hiddenGone();static void basesGone(size_t keep){if(!keep){widesGone();hiddenGone();}while(bases.size()>keep){size_t k=bases.size();for(size_t i=0;i<bases.size();i++)if(!bases[i]->busy&&(k==bases.size()||bases[i]->used<bases[k]->used))k=i;if(k==bases.size())break;bases.erase(bases.begin()+k);}}
 /// What a frame may still do for what lies under a stroke, or nothing where it can not wait; and whether it has to be asked for again.
-static float*baseLeft;static bool baseWait;static bool carryAhead(const DsDraw*d,size_t q,float&left);static Carried carryOf(const DsDraw*d,size_t q);static size_t portion(const DsDraw*d,size_t q,size_t end,const float*m,float&left);
+static float*baseLeft;static bool baseWait;static bool baseRoomy=false; // roomy: a smudge is being made wider: with some room around it what lies under it is not painted again for every step
+static bool carryAhead(const DsDraw*d,size_t q,float&left);static Carried carryOf(const DsDraw*d,size_t q);static size_t portion(const DsDraw*d,size_t q,size_t end,const float*m,float&left);
 static size_t pastGround(const DsDraw*d,size_t q,size_t end);
 /// The layer as it was before draw `q`, on a grid of `sg` cells per unit that holds at least the box `o`.
 static std::shared_ptr<Base>baseOf(const DsDraw*d,size_t q,float sg,const int*o,size_t end){std::shared_ptr<Base>b;size_t have=0;
  for(auto&x:bases){if(x->sg!=sg||o[0]<x->x||o[1]<x->y||o[2]>x->x+x->w||o[3]>x->y+x->h)continue;size_t n=x->ids.size();if(n>q-layerAt||(b&&n<have))continue;bool ok=true;for(size_t i=0;i<n&&ok;i++)ok=x->ids[i]==idAt(d,layerAt+i);if(ok){b=x;have=n;}}
  if(b&&b->busy)b=nullptr; // its place holds the pictures of whoever asked for it: to look into it now crashed (own1, turned; the same trap as 17e13b7 on the iPad)
  if(!b){int u[4]={o[0],o[1],o[2],o[3]};for(size_t j=q;j<end;j++)if(d[j].kind==7&&!d[j].src){const DsShape&X=shp[(d[j].row&RM)+4];if(X.c1[3]!=sg)continue;int e[4];cellBox(d[j],sg,(int)X.c1[2],e);int w[4]={std::min(u[0],e[0]),std::min(u[1],e[1]),std::max(u[2],e[2]),std::max(u[3],e[3])};if((size_t)(w[2]-w[0])*(w[3]-w[1])<=CELLS*2&&w[2]-w[0]<=8192&&w[3]-w[1]<=8192)memcpy(u,w,16);}
+  if(baseRoomy){const int p=std::clamp(std::max(u[2]-u[0],u[3]-u[1])/8,32,256),w[4]={u[0]-p,u[1]-p,u[2]+p,u[3]+p};if((size_t)(w[2]-w[0])*(w[3]-w[1])<=CELLS*2&&w[2]-w[0]<=8192&&w[3]-w[1]<=8192)memcpy(u,w,16);}
   for(;;){size_t n=0;for(auto&x:bases)n+=!x->busy;if(n<(size_t)BASES)break;size_t k=bases.size();for(size_t i=0;i<bases.size();i++)if(!bases[i]->busy&&(k==bases.size()||bases[i]->used<bases[k]->used))k=i;bases.erase(bases.begin()+k);}
   b=std::make_shared<Base>();b->set.old=1;b->sg=sg;b->x=u[0];b->y=u[1];b->w=std::min(8192,u[2]-u[0]);b->h=std::min(8192,u[3]-u[1]);bases.push_back(b);}
  b->used=++stampB;size_t at=b->ids.size();if(b->set.lyT[0]&&at==q-layerAt)return b;
@@ -607,7 +609,7 @@ static void mixStroke(const DsFrame*f,const DsDraw*d,size_t q,const D3D11_RECT&r
 #ifndef _WIN32
 #include "android/close.h"
 #endif
-struct LiveMix{Sim sim;Carry c;Cells was_[5];size_t wasN=0;bool ahead=false;int last=-1;~LiveMix(){for(auto&q:was_)q.drop();}
+struct LiveMix{Sim sim;Carry c;Cells was_[5];size_t wasN=0;bool ahead=false;int last=-1;bool cut=false;size_t more=1;~LiveMix(){for(auto&q:was_)q.drop();}
  std::vector<Cells*>parts_(){
 #ifndef _WIN32
   return{&sim.cv,&sim.un,&sim.f[0]};}
@@ -641,7 +643,7 @@ static bool liveMixes(const DsFrame*f,const DsDraw*d,size_t k,size_t b,const flo
   for(auto&u:sureAt)if(u.first==d[q].start){if(cnt-std::min(cnt,u.second)>40)a.missed=true;if(a.missed)to=std::min(to,u.second);}
   while(to>a.m&&to<cnt&&(int)v[to].t==(int)v[to-1].t)to--;
   // Of a brush with thousands of dabs nothing may have settled yet. Then the first one counts as settled: the rest is shown with what that carries, and not at all without it.
-  if(!to&&!a.m&&cnt)for(to=1;to<cnt&&(int)v[to].t==(int)v[0].t;)to++;to=std::max(to,a.m);if(!cnt||(to<=a.m&&a.ahead&&i==cnt&&had==cnt))continue;a.c.last=a.last;a.ahead=false;
+  if(!to&&!a.m&&cnt)for(to=1;to<cnt&&(int)v[to].t==(int)v[0].t;)to++;to=std::max(to,a.m);if(!cnt||(to<=a.m&&a.ahead&&!a.cut&&i==cnt&&had==cnt))continue;a.c.last=a.last;a.ahead=false;
   bool fresh=a.m==0;std::vector<Step>st;steps(v,to,a.m,st,parts(row));int o[4],N=(int)X.c1[2];DsDraw e={};e.x0=e.y0=1e9f;e.x1=e.y1=-1e9f;for(size_t z=0;z<cnt;z++){e.x0=std::min(e.x0,v[z].x);e.y0=std::min(e.y0,v[z].y);e.x1=std::max(e.x1,v[z].x);e.y1=std::max(e.y1,v[z].y);}
   if(!a.base){a.c.f=1;a.sg=X.c1[3];}N=(int)(N*a.c.f);
   // What it carries at every step has to fit in one picture, as for a finished stroke: coarser when there are too many steps, or the end of the line is missing.
@@ -652,7 +654,9 @@ static bool liveMixes(const DsFrame*f,const DsDraw*d,size_t k,size_t b,const flo
    if(on&&widen(a.sim,a.c,row,a.sg,on,a.base->x,a.base->y,u))underDid.widened++;else if(!a.base||!a.sim.prep(u[0],u[1],std::min(8192,u[2]-u[0]),std::min(8192,u[3]-u[1])))continue;else{fresh=true;st.clear();steps(v,to,0,st,parts(row));a.c.last=-1;}}
   a.c.N=N;a.c.cols=4096/N;int need=std::min(8192,((int)v[cnt-1].t/a.c.cols+1)*N);if(!a.c.t||a.c.h<need||a.c.w!=a.c.cols*N){Carry t;if(!t.make(a.c.cols*N,std::min(8192,need*2)))continue;if(a.c.t&&!fresh)C->CopySubresourceRegion(t.t,0,0,0,0,a.c.t,0,0);std::swap(t.t,a.c.t);std::swap(t.v,a.c.v);std::swap(t.u,a.c.u);std::swap(t.w,a.c.w);std::swap(t.h,a.c.h);}
   ID3D11ShaderResourceView*sees=a.base->set.lyV[0];if(fresh&&(d[q].more&2)){sees=met(*a.base,d,q);again(f);}if(!st.empty())simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,fresh);a.last=a.c.last;a.m=to;size_t up=to;while(up>a.laid&&(int)v[up-1].t>=a.c.last)up--;if(up>a.laid){mixDabs(lmA.r,all,vbL,d[q].start+(UINT)a.laid,(UINT)(up-a.laid),row,a.c);a.laid=up;}
-  st.clear();steps(v,cnt,to,st,parts(row));if(const size_t most=(4u<<20)/((size_t)N*N);st.size()>most)st.resize(most);if(!st.empty()&&a.aside(st,a.sg)){const int flip=a.sim.flip;simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back();a.sim.flip=flip;}a.ahead=true;}
+  st.clear();steps(v,cnt,to,st,parts(row));
+  // One picture works out only so much of what may still change. While the pen rests the next ones do more, until nothing is missing: the end of a fast smudge kept the one colour it had got to.
+  a.more=i==cnt&&had==cnt?std::min<size_t>(a.more*4,1024):1;const size_t most=(4u<<20)/((size_t)N*N)*a.more;a.cut=st.size()>most&&a.more<1024;if(st.size()>most)st.resize(most);if(st.empty()||!a.aside(st,a.sg))a.cut=false;else{const int flip=a.sim.flip;simulate(a.sim,a.c,st,row,a.sg,sees,a.base->x,a.base->y,false);a.back();a.sim.flip=flip;}a.ahead=true;}
  bool few=false;
  if(spot){const D3D11_RECT none={(LONG)tw,(LONG)th,0,0};D3D11_RECT now=none,r=lmWas.box;j=0;for(size_t q=k;q<b;q++)if(d[q].kind==7){const DsVtx*v=liveV.data()+d[q].start;dabsReach(f->m,v,lm[j]->laid,d[q].count,now);dabsReach(f->m,v,std::min(laid0[j],lm[j]->laid),d[q].count,r);j++;}
   few=!anew&&lmWas.gen==gen&&lmWas.at==ex.liveT&&ex.liveT&&lmWas.live==marks(ex.liveT).no&&mixSpot(r);lmWas.box=now;lmWas.gen=gen;if(few&&(r.right<=r.left||r.bottom<=r.top))return true;if(few)all=r;}

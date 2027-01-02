@@ -121,7 +121,7 @@ test "a pen that slides from one mode to another gives the one where it lifts, a
         assert a.doc.layers[1].blend == 9 && a.undo.len() == n + 1
     }
 }
-test "strokes that blend are moved themselves, also textured ones: as a picture they would cover" {
+test "strokes that blend are moved themselves while that is light, also textured ones: as a picture they would cover" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         for way in 0..5u64 {
             let a = pile()
@@ -141,7 +141,28 @@ test "strokes that blend are moved themselves, also textured ones: as a picture 
             a.doc.layers[0].items.push(id)
             a.sel = [id]
             a.look_at_hand()
-            assert a.hand.ok == (way == 0)
+            assert a.hand.ok && a.hand.under == (way > 0)
+            // In a full layer that would lag behind the hand: there they are a picture until they are let go of.
+            a.hand.ready = false
+            for _ in 0..40u64 { a.doc.layers[0].items.insert(0, a.alloc(Shape { brush: Brush { mode: MODE_DAB, size: 900.0, min_size: 1.0 }, ..even_line([1.0, 1.0, 1.0, 1.0, 1.0], 900.0) })) ?? () }
+            a.look_at_hand()
+            assert a.hand.ok && !a.hand.under
         }
     }
+}
+test "a step of a change that is painted in the layer itself waits for the last one to be seen, but never when the hand is up" {
+    let a = App {}
+    a.now = 10000.0
+    a.down = true
+    a.hand.redo_t = 9900.0
+    a.hand.took = 5.0
+    assert !a.redo_waits(2.0)
+    a.hand.waits = true
+    assert a.redo_waits(2.0) && !a.redo_waits(1.0) && !a.redo_waits(0.0)
+    // A screen that is never done does not hold it up for good.
+    a.hand.redo_t = 10000.0 - REDO_MOST - 1.0
+    assert !a.redo_waits(2.0)
+    a.hand.redo_t = 9900.0
+    a.down = false
+    assert !a.redo_waits(2.0)
 }

@@ -1,7 +1,7 @@
 /// The width tool under a real hand: it changes the place that is held, and not the line from end to end.
 namespace drawslop
 
-priv fn even_line(w: Vec<f32>, size: f32) -> Shape {
+fn even_line(w: Vec<f32>, size: f32) -> Shape {
     let q = Path {}
     for k in 0..w.len() {
         let p = pt(300.0 + k.to_f32() * 200.0, 400.0)
