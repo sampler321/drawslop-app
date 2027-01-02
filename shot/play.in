@@ -1,0 +1,3 @@
+apt-get install -y --no-install-recommends python3-pil > /dev/null 2>&1; mkdir -p /tmp/ro; echo "import sys;sys.path.insert(0,'native/linux');import random_try as r;print(r.one('target/linux/drawslop','/tmp/ro',21104,12))" > /tmp/go.py
+env A=1 DEEP=1 KIND=change LONGEST=1150 python3 /tmp/go.py > $T/rnd.txt.png 2>&1; cp /tmp/ro/21104-screen.log $T/s.log.png; for i in 0 1 2 3 4 5 6 7 8 9 10 11; do cp /tmp/ro/21104-$i-b.png $T/$i.png; done
+echo "wait 10"
