@@ -718,8 +718,6 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
                 if (try back.recv()).ok() is .Some(o) { a.wet_back(move o) } else { break }
             }
         }
-        // The clock of a script is ahead of the other threads: a robot that looks at the page waits for all water that is out.
-        while a.robot.waits && a.water_out() { if (try back.recv()).ok() is .Some(o) { a.wet_back(move o) } else { break } }
         if more { a.wet_settle() }
         // Tapped before the first picture was there: without an interface it went to the page, and a dot of paint lay where the brushes should have opened.
         if count > 0 && !built { a.build_ui() }
