@@ -213,7 +213,7 @@ pub fn App.shot_due(mut a: App, also: str) {
 }
 /// Takes it as soon as the screen is finished, unless the drawing went on by then: then the home page makes one.
 pub fn App.early_shot(mut a: App, busy: bool) needs { Host, std.sys.Fs } {
-    if a.hist.shot.is_empty() || busy || a.frames > 0 || a.drag != .None || a.down || a.lift.on || a.arrive.on || a.opening || a.look.on { return }
+    if a.hist.shot.is_empty() || busy || a.alone() || a.frames > 0 || a.drag != .None || a.down || a.lift.on || a.arrive.on || a.opening || a.look.on { return }
     let to = a.hist.shot.clone()
     if a.hist.shot_mark != a.look_mark() || a.home.on || a.doc.clear || !a.drawn {
         a.hist.shot = ""
