@@ -15,7 +15,7 @@ pub fn App.drop_find(a: App, p: P, slack: f32) -> Option<(u64, bool)> {
     let n = a.doc.layers.len()
     for k in 0..n {
         let l = n - 1 - k
-        if !a.sees(a.doc.layers[l]) || a.doc.layers[l].locked { continue }
+        if !a.doc.layers[l].visible || a.doc.layers[l].ghost || a.doc.layers[l].locked { continue }
         let no = a.ticked_some(a.fixed(l))
         let m = a.doc.layers[l].items.len()
         for j in 0..m {
