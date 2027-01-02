@@ -119,6 +119,8 @@ priv fn taskbar(mut a: App) {
     let k = clampf((a.h - (if a.help_on_top() { 80.0 } else { 126.0 }) * d - y - 20.0 * d) / (354.0 * d), 0.5, 1.0)
     let b = fmin(40.0, 46.0 * k) * d
     if a.icon_btn(40, I_LAYERS, cx, y, b, a.pop == .Layers || a.pop == .Blend || a.pop == .Grain, true) { a.pop = if a.pop == .Layers || a.pop == .Blend || a.pop == .Grain { .None } else { .Layers } }
+    // Some layers are out of sight for now.
+    if a.alone() { a.dot(pt(cx + b * 0.34, y - b * 0.34), 4.5 * d, if a.pop == .Layers || a.pop == .Blend || a.pop == .Grain { rgb(0xffffff) } else { t.on }) }
     if a.icon_btn(41, I_STUDIO, cx, y + 46.0 * k * d, b, a.studio, true) { a.studio = !a.studio }
     let of_canvas = a.pop == .Canvas || a.pop == .Size || a.pop == .Guide
     if a.icon_btn(42, I_GRID, cx, y + 92.0 * k * d, b, of_canvas, true) { a.pop = if of_canvas { .None } else { .Canvas } }
@@ -126,7 +128,7 @@ priv fn taskbar(mut a: App) {
     if a.icon_btn(43, I_PLUS, cx, y + 150.0 * k * d, b, false, true) {
         a.add_layer()
     }
-    let vis = a.doc.layers[a.cur].visible
+    let vis = a.sees(a.doc.layers[a.cur])
     if a.icon_btn(44, if vis { I_EYE } else { I_EYE_OFF }, cx, y + 196.0 * k * d, b, false, true) {
         a.eye_tap(a.cur)
     }
@@ -332,14 +334,14 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let wide = a.wide()
     if !a.down { a.book.fades.clear() }
     let half = !wide && a.cur < n && (a.has_clipped(a.cur) || a.doc.layers[a.cur].ghost)
-    let most = a.h - a.top() - (if half { 476.0 } else { 438.0 }) * d
+    let most = a.h - a.top() - 480.0 * d
     // The bars for a selection stay free.
     if a.bar_tall > 0.0 { most = fmax(most - fmax(a.bar_tall - 90.0 * d, 0.0), fmin(most, 190.0 * d)) }
     // In a low window two layers stay in sight, and the panel itself scrolls.
     most = fmax(most, 124.0 * d)
     a.book_begin(fmin(a.book.tall, most))
     let list = fmin(a.book.tall, most)
-    let h = list + (if half { 368.0 } else { 330.0 }) * d
+    let h = list + 372.0 * d
     let x = a.right_x(w)
     let y = a.top() + 10.0 * d
     // The buttons for what is selected stay in reach: in a low window the panel ends above them and scrolls.
@@ -443,7 +445,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         }
         a.text(3, x + 92.0 * d + sx + ix, ry + rh * 0.5 + 9.0 * d, a.fitted(3, sub, w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix - sx), ink.fade(0.7))
         let ex = x + w - 32.0 * d
-        a.icon(if a.doc.layers[l].visible && !a.doc.layers[l].ghost { I_EYE } else { I_EYE_OFF }, ex, ry + rh * 0.5, 18.0 * d, ink.fade(if a.doc.layers[l].visible { 0.9 } else { 0.5 }).laid_on(if on && !part { t.on } else { t.panel }))
+        a.icon(if a.sees(a.doc.layers[l]) { I_EYE } else { I_EYE_OFF }, ex, ry + rh * 0.5, 18.0 * d, ink.fade(if a.sees(a.doc.layers[l]) { 0.9 } else { 0.5 }).laid_on(if on && !part { t.on } else { t.panel }))
         if a.held(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh, 450.0, 0.0) { a.solo(l) }
         a.lay_held(l, x + 20.0 * d + ix, ry, w - 70.0 * d - ix, rh)
         let eye = a.tap(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh)
@@ -506,11 +508,10 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     if a.btn(402, x + 18.0 * d, by + 50.0 * d, hw, 30.0 * d, if inner { if a.picked_mode() is .Some(m) { "Picked: ${blend_name(m)}" } else { "Picked: Mixed" } } else { if a.layers_mode() is .Some(m) { blend_name(m) } else { "Mixed" } }, a.pop == .Blend) { a.pop = if a.pop == .Blend { .Layers } else { .Blend } }
     let gr = a.doc.layers[c].grain
     if a.btn(if wide { 3718 } else { 409 }, x + 24.0 * d + hw, by + 50.0 * d, hw, 30.0 * d, if wide { "Show inside" } else { if gr == 0 { if inner { "Layer: Grain" } else { "Grain" } } else { "Grain: ${INK_NAMES[(gr - 1) % 8]}" } }, gr > 0 && !wide) { if wide { a.ask_held(by + 50.0 * d) } else { a.pop = if a.pop == .Grain { .Layers } else { .Grain } } }
+    a.sole_row(x + 18.0 * d, by + 88.0 * d, if half { hw } else { w - 36.0 * d }, half)
     // A layer others are clipped to can be hidden while its shape still counts.
-    if half {
-        if a.btn(3710, x + 18.0 * d, by + 88.0 * d, w - 36.0 * d, 30.0 * d, "Hide, still clip", a.doc.layers[c].ghost) { a.toggle_ghost(c) }
-        by += 38.0 * d
-    }
+    if half && a.btn(3710, x + 24.0 * d + hw, by + 88.0 * d, hw, 34.0 * d, "Hide, still clip", a.doc.layers[c].ghost) { a.toggle_ghost(c) }
+    by += 42.0 * d
     a.shift_row(x + 18.0 * d, by + 90.0 * d, w - 36.0 * d)
     if a.btn(3716, x + 18.0 * d, by + 130.0 * d, hw, 34.0 * d, "Flip horizontal", false) { a.flip_picked(true) }
     if a.btn(3717, x + 24.0 * d + hw, by + 130.0 * d, hw, 34.0 * d, "Flip vertical", false) { a.flip_picked(false) }
@@ -1306,6 +1307,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             a.book.seen = .None
         }
     }
+    a.sole_step()
     a.pad_z = Zone {}
     a.run = 0
     a.slot = 8
@@ -1342,8 +1344,10 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         a.shape_list_show()
         a.only_bar()
         a.away_note()
+        a.rub_note()
         a.mix_note()
         a.mirror_sign()
+        a.sole_sign()
         a.level = 1
         if a.studio { studio(mut a) }
         a.level = 2
@@ -1387,6 +1391,7 @@ pub fn App.build_ui(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     } else { if !a.home.on {
         a.back_button()
         a.mirror_sign()
+        a.sole_sign()
     } }
     a.back_to_page()
     a.level = 0
