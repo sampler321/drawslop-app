@@ -135,10 +135,6 @@ static void fonts(){std::vector<uint8_t>a(AT*ATH);CGColorSpaceRef cs=CGColorSpac
   X=2;Y+=H+3;CFRelease(F);}
  CGContextRelease(c);MTLTextureDescriptor*d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:AT height:ATH mipmapped:NO];d.storageMode=MTLStorageModeShared;atlasT=[D newTextureWithDescriptor:d];[atlasT replaceRegion:MTLRegionMake2D(0,0,AT,ATH)mipmapLevel:0 withBytes:a.data()bytesPerRow:AT];lettersAgain();}
 #include "../letters.h"
-/// Which font of the system has letters that another one lacks. Apple does not say which of the fonts in the file it is: the app finds the one that looks most like the other.
-API int64_t ds_font_for(const uint8_t*f,size_t n,uint32_t which,uint32_t weight,uint32_t slant,const uint8_t*s,size_t k,uint8_t*o,size_t m){(void)weight;(void)slant;@autoreleasepool{NSString*t=str(s,k);if(!t.length)return 0;
- NSArray*all=CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)[NSURL fileURLWithPath:str(f,n)]));CTFontRef was=all.count?CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)all[which<all.count?which:0],24,0):CTFontCreateUIFontForLanguage(kCTFontUIFontSystem,24,0);if(!was)return 0;
- CTFontRef to=CTFontCreateForString(was,(__bridge CFStringRef)t,CFRangeMake(0,(CFIndex)t.length));CFRelease(was);if(!to)return 0;NSURL*u=CFBridgingRelease(CTFontCopyAttribute(to,kCTFontURLAttribute));CFRelease(to);return u.path.length?out([@"-\n" stringByAppendingString:u.path],o,m):0;}}
 static void leanTargets(MTLRenderPipelineDescriptor*d){d.colorAttachments[0].pixelFormat=MTLPixelFormatR16Float;d.colorAttachments[1].pixelFormat=MTLPixelFormatRG8Unorm;}
 static double startMs; // how long the start had to wait for the shaders
 /// Everything the chip needs to know of painting is made side by side: the four parts were compiled one after the other, 0.9 s on a fast Mac and many times that on an iPad,
