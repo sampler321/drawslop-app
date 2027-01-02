@@ -1,0 +1,1 @@
+pip install -q psutil pillow > /dev/null 2>&1; export HOST=linux LONGEST=1200 PYTHONIOENCODING=utf-8; python native/linux/long_try.py endure "$(cygpath -w "$APP")" "$(cygpath -w "$OUT")" 7; echo "rc $?"; tail -3 $OUT/log.txt; true
