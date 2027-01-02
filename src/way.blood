@@ -447,7 +447,7 @@ fn App.way_put(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks } 
     if was.way.len() > 0 { at = was.way[0].at.clone() } else {
         // Where every letter stands now.
         let here = a.font_here(was)
-        let .Some(f) = a.whole_font(here) else { return a.say("The font of this text is not on this device. Choose another one with Edit text first") }
+        let .Some(f) = a.own_font(here) else { return a.say("The font of this text is not on this device. Choose another one with Edit text first") }
         let m = a.text_place(l, g)
         was.put(m)
         here.put(m)
