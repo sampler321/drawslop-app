@@ -190,7 +190,8 @@ def show(picture): # the whole page, with nothing over it
     shut = key(66) + key(75, 8) * 2 # the list of keys, open and shut: any other panel goes with it
     studio = tap(387, 26) + tap(661, 93) + tap(1253, 128) + shut # Brush Studio stays through that: its button in the list of brushes always opens it, the one on the right shuts it
     mirror = tap(1253, 174) + tap(968, 148) + shut # the line of a mirror is not kept with the drawing
-    return key(27) * 3 + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
+    rest = f'99 0 0 0 0 0 0 {ROBOT + 7}\nwait 300\n' # all layers back, when one was shown alone: that is not kept either
+    return key(27) * 3 + rest + shut + studio + mirror + key(66) + key(48, 8) + f'10 0 1 0 1275 795 0\nwait 7000\nsnap {picture}\nwait 1500\n'
 
 def smudges():
     """A coloured line, a smudge over it, a second smudge over the first but clear of the line. Then the line goes, and its colour with it, out of both: the second once kept it."""
