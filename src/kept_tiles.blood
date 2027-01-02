@@ -1,0 +1,60 @@
+/// The papers and tips of the app itself are drawn from formulas, a tenth of a second and more for each on a tablet, and that was done again at every start before the drawing showed. Now each is
+/// kept as a file once it was made, in the folder Samples, to the last bit. A file that is not whole is made again.
+namespace drawslop
+
+/// Raised whenever one of them is drawn another way: what was kept before is not looked at any more. A test watches over it.
+const TILE_MAKE: u64 = 1
+
+/// Its name there, or nothing for one that is made from a picture of somebody's own.
+fn Batter.kept_as(t: Batter) -> str {
+    let own = t.how == 1 || t.how == 4 || t.how == 10 || t.how == 5 && t.w.key < USER_TIP && t.q.pic.is_none()
+    if !own || t.keep.is_empty() { "" } else { "${t.keep}/tile-$TILE_MAKE-${t.how}-${if t.how == 10 { 0u64 } else { t.w.key }}" }
+}
+fn bytes_mark(v: [u8]) -> u64 {
+    let h: u64 = 1469598103934665603
+    for b in v { h = (h ^ b.to_u64()).wrapping_mul(1099511628211u64) }
+    h
+}
+pub fn tile_packed(q: Baked) -> Vec<u8> {
+    let o: Vec<u8> = []
+    for n in [q.w, q.h, q.px.len(), bytes_mark(q.px)] { for k in 0..8u64 { o.push(((n >> (k * 8)) & 255).to_u8()) } }
+    for b in std.compress.deflate.deflate_zlib(q.px) { o.push(b) }
+    o
+}
+/// Empty when it is not one, or not whole.
+pub fn tile_opened(b: Vec<u8>) -> Baked {
+    if b.len() < 34 { return Baked {} }
+    let n: [u64; 4] = [0, 0, 0, 0]
+    for i in 0..4u64 { for k in 0..8u64 { n[i] |= b[i * 8 + k].to_u64() << (k * 8) } }
+    if n[0] == 0 || n[1] == 0 || n[0] > 4096 || n[1] > 4096 || n[2] > 64000000 { return Baked {} }
+    let px = (try std.compress.deflate.inflate_zlib(b.slice(32, b.len()), std.compress.deflate.Options { max_out: n[2] })).ok() ?? []
+    if px.len() != n[2] || bytes_mark(px) != n[3] { return Baked {} }
+    Baked { w: n[0], h: n[1], px: move px }
+}
+/// Makes all of these, or reads them where they were kept: on every core.
+pub fn bake_or_read(v: Vec<Batter>) -> Vec<Baked> needs { std.sys.Fs, std.tasks.Tasks } {
+    let had: Vec<Vec<u8>> = []
+    let at: Vec<u64> = []
+    for i in 0..v.len() {
+        let p = v[i].kept_as()
+        had.push(if p.is_empty() { [] } else { (try std.sys.Fs.read(p)).ok() ?? [] })
+        at.push(i)
+    }
+    std.tasks.par_map_dynamic(at, 1, { i => tile_kept(v[i], had[i]) })
+}
+fn tile_kept(t: Batter, had: Vec<u8>) -> Baked {
+    if had.len() > 0 {
+        let q = tile_opened(had)
+        if q.px.len() > 0 { return q }
+    }
+    let q = cook(t)
+    q.new = !t.kept_as().is_empty() && q.px.len() > 0
+    q
+}
+pub fn keep_tiles(v: Vec<(str, Baked)>) needs { std.sys.Fs } {
+    for q in v {
+        let p = q.0.split("/")
+        let _ = try std.sys.Fs.create_dir(q.0[0..q.0.len() - p[p.len() - 1].len() - 1])
+        let _ = try std.sys.Fs.write_atomic(q.0, tile_packed(q.1))
+    }
+}

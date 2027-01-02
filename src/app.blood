@@ -743,14 +743,19 @@ pub fn App.do_undo(mut a: App) {
         return
     }
     a.gone.on = false
-    if a.undo.len() > 0 { a.go_steps(a.undo.len() - 1) }
+    if a.undo.len() == 0 { return }
+    // What is taken back is not said any longer.
+    a.toast_t = -99999.0
+    a.go_steps(a.undo.len() - 1)
 }
 pub fn App.do_redo(mut a: App) {
     // While a path is being drawn, redo puts its points back.
     if a.pen_can() { return a.pen_forth() }
     if a.pen_live { return }
     if a.lift.on { return }
-    if a.redo.len() > 0 { a.go_steps(a.undo.len() + 1) }
+    if a.redo.len() == 0 { return }
+    a.toast_t = -99999.0
+    a.go_steps(a.undo.len() + 1)
 }
 /// The layer a shape is on. A copy of a layer shares its shapes until they change: then the layer in use counts.
 pub fn App.layer_of(a: App, id: u64) -> Option<u64> {
