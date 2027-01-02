@@ -13,11 +13,6 @@ struct Squares{static const int S=64;int w=0,h=0;std::vector<uint8_t>on;
  /// As boxes that do not overlap. When there are more than `most` one box around them all, and then those squares count too.
  std::vector<D3D11_RECT>boxes(size_t most=~(size_t)0){std::vector<D3D11_RECT>v;const LONG W=(LONG)tw,H=(LONG)th;int l=w,t=h,r=0,b=0;
   for(int y=0;y<h;y++)for(int x=0;x<w;x++){if(!on[(size_t)y*w+x])continue;int e=x;while(e<w&&on[(size_t)y*w+e])e++;l=std::min(l,x);r=std::max(r,e);t=std::min(t,y);b=y+1;const D3D11_RECT q={x*S,y*S,std::min<LONG>(W,e*S),std::min<LONG>(H,(y+1)*S)};bool more=false;for(auto&p:v)if(p.left==q.left&&p.right==q.right&&p.bottom==q.top){p.bottom=q.bottom;more=true;break;}if(!more)v.push_back(q);x=e;}
-  // Too many: the two that lie best together become one, until they are few enough. One box around all of them was the whole window, with a button that changed at the top and a slider at the side.
-  if(v.size()>most&&v.size()<=80&&most>0){auto sum=[](const D3D11_RECT&a,const D3D11_RECT&b){return D3D11_RECT{std::min(a.left,b.left),std::min(a.top,b.top),std::max(a.right,b.right),std::max(a.bottom,b.bottom)};};
-   while(v.size()>most){size_t a=0,c=1;int64_t best=INT64_MAX;for(size_t i=0;i<v.size();i++)for(size_t j=i+1;j<v.size();j++){const int64_t k=Since::size(sum(v[i],v[j]))-Since::size(v[i])-Since::size(v[j]);if(k<best){best=k;a=i;c=j;}}
-    D3D11_RECT q=sum(v[a],v[c]);v.erase(v.begin()+(long)c);v.erase(v.begin()+(long)a);/* none may lie over another */for(size_t i=0;i<v.size();)if(Since::size(Since::both(v[i],q))){q=sum(q,v[i]);v.erase(v.begin()+(long)i);i=0;}else i++;v.push_back(q);}
-   for(auto&q:v)for(LONG y=q.top/S;y*S<q.bottom;y++)for(LONG x=q.left/S;x*S<q.right;x++)on[(size_t)y*w+x]=1;return v;}
   if(v.size()>most){for(int y=t;y<b;y++)for(int x=l;x<r;x++)on[(size_t)y*w+x]=1;v.assign(1,{l*S,t*S,std::min<LONG>(W,r*S),std::min<LONG>(H,b*S)});}return v;}};
 struct Drawn{DsUi x;D3D11_RECT c;uint64_t k;}; // what is drawn, within which box, and all that it reads besides its points
 static struct{ID3D11Texture2D*t=0;ID3D11RenderTargetView*r=0;ID3D11ShaderResourceView*v=0;UINT w=0,h=0;std::vector<DsVtx>u;std::vector<Drawn>d;Squares has;bool ok=false,under=false;uint64_t page=0,turn=0;Squares past[8];/* what changed in the last frames */}face;

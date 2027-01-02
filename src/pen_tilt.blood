@@ -405,6 +405,6 @@ fn App.tape_round(mut a: App) needs { Host, std.sys.Fs } {
     let path = "${a.data}/pen-recording.txt"
     if (try std.sys.Fs.write_atomic(path, tape_text(t.v, system_of(a.data), pt(a.w, a.h), a.dpi))).is_ok() {
         a.say("Recorded. Choose where it goes")
-        if !a.robot.files { let _ = Host.share(path) }
+        let _ = Host.share(path)
     } else { a.say("The recording could not be written. Is the disk full?") }
 }

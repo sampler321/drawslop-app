@@ -109,7 +109,7 @@ pub fn App.hand_on(mut a: App) needs { Host } {
     let r = a.arrive.packed.pop() ?? return
     a.frames = 3
     if !r.why.is_empty() { return a.say(r.why) }
-    let out = if r.hand && !a.robot.files { "" } else { "Brushes exported." }
+    let out = if r.hand { "" } else { "Brushes exported." }
     if r.lost > 0 { out = "$out ${if r.lost == 1 { "A picture" } else { "${r.lost} pictures" }} they need could not be found." }
     // Said once, not every time.
     if r.maker && !a.told_maker {

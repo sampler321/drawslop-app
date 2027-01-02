@@ -73,7 +73,7 @@ fn App.near_take(mut a: App, moving: bool, points: bool) {
     let solid: Vec<NearBox> = []
     let loose: Vec<NearBox> = []
     for l in a.doc.layers {
-        if !a.sees(l) { continue }
+        if !l.visible || l.ghost { continue }
         for g in l.groups {
             // In a group that is being worked in, or of which only a part is picked, every shape is one by itself.
             if g.hide || a.within == .Some(g.id) { continue }
