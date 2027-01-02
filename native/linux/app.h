@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 #include "card.h"
-#include "power.h"
 #include "wl_shim.h"
 #include "fonts.h"
 #include "crash.h"
@@ -46,7 +45,6 @@ static void post(const DsEv& e) { Q.push_back(e); }
 static int64_t told(const DsEv* o, int64_t k) {
  for (int64_t i = 0; i < k; i++) {
   const DsEv& e = o[i];
-  penSeen(e);
   if (e.kind != 1 && e.kind != 2 && e.kind != 3 && e.kind != 11) continue;
   auto d = std::find_if(downs.begin(), downs.end(), [&](const DsEv& x) {
    return x.id == e.id && x.dev == e.dev;
@@ -426,20 +424,6 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
  logf("SCRIPT done");
  got = -1;
  return true;
-}
-
-/// Looked up four times a minute. DS_POWER: another folder than /sys, for tests.
-static bool powerLow() {
- static double at = -1e9;
- static bool low = false;
- if (tick() - at > 15000) {
-  at = tick();
-  const char* d = getenv("DS_POWER");
-  const bool was = low;
-  low = powerShort(d ? d : "/sys");
-  if (low != was) logf(low ? "power is short: nothing is painted ahead" : "power enough to paint ahead");
- }
- return low;
 }
 
 /// Pre-link brush shader pairs while idle so the first stroke does not hitch.
