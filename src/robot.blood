@@ -172,6 +172,16 @@ pub fn App.robot_event(mut a: App, e: Ev) -> Option<Ev> needs { Host, std.sys.Fs
             a.robot.gift_kind = std.f32.round(e.p).to_u64()
         }
         21 => for v in [e.tx, e.ty, e.tw] { if v >= 0.0 { a.robot.gift.push(std.f32.round(v).to_u64().to_u8()) } }
+        // A brush of the app by its number, as large as it says: for a look at every one of them, see native/linux/flash_try.py.
+        26 => if a.presets.len() > 0 && e.tx >= 0.0 {
+            let k = std.f32.round(e.tx).to_u64() % a.presets.len()
+            a.tool = .Brush
+            a.preset = k
+            a.brush = a.presets[k].b
+            if e.ty > 0.0 { a.size_to(e.ty) }
+            a.col = rgb(0x000000)
+            a.robot_says("brush $k of ${a.presets.len()}: ${a.presets[k].name}")
+        }
         1 => a.robot_rest()
         // The same, and on it goes with all the buttons there.
         7 => {
