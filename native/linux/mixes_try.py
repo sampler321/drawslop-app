@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""mixes_try.py PROGRAM FOLDER : a drawing with smudges in many places, some of them over each other. It is opened as it is, and with the smudges worked out one after the other (DS_ONEMIX): the picture has to be
+the same to the dot, and the chip has to be waited for much less. Then somebody draws a line and keeps the pen over the glass: nothing may be painted ahead until it is gone."""
+import gzip, json, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image, ImageChops
+HERE = os.path.dirname(os.path.abspath(__file__)); COLS, ROWS = 4, 3
+
+def drawing(path):
+    d = json.loads(gzip.open(HERE + '/../speed/heavy.slop.gz').read()); first = d['doc']['layers'][0]; art = d['doc'].get('art') or d['art']
+    kinds = {m: [s for s in d['shapes'] if s['stroke'] and s['brush']['mode'] == m and len(s['paths'][0]['a']) > 5] for m in (0, 1, 4)}; shapes, layers = [], []
+    def put(s, x, y):
+        s = json.loads(json.dumps(s)); p = s['paths'][0]; p['a'] = p['a'][:8]; s['paths'] = [p]; s['lie'] = [1., 0., 0., 1., 0., 0., 1.]; s['brush']['size'] = min(s['brush']['size'], 60.)
+        cx, cy = (sum(a['p'][k] for a in p['a']) / len(p['a']) for k in 'xy')
+        for a in p['a']:
+            for q in 'pio': a[q] = {'x': (a[q]['x'] - cx) * .5 + x, 'y': (a[q]['y'] - cy) * .5 + y}
+        shapes.append(s); return len(shapes) - 1
+    for l in range(2):
+        items = []
+        for i in range(COLS * ROWS):
+            x, y = 250 + i % COLS * 480 + l * 90, 250 + i // COLS * 480 + l * 70
+            for m, dx in ((0, 0), (0, 20), (1, -20)): items.append(put(kinds[m][(i + l + dx) % len(kinds[m])], x + dx, y + dx / 2))
+        for i in [*range(COLS * ROWS), 0, 5]: items.append(put(kinds[4][i % len(kinds[4])], 250 + i % COLS * 480 + l * 90, 250 + i // COLS * 480 + l * 70))
+        layers.append({**first, 'name': f'Layer {l + 1}', 'tex': l, 'items': items, 'blend': 0, 'clip': False, 'visible': True, 'opacity': 1.})
+    d['shapes'] = shapes; d['doc']['layers'] = layers; d['here']['layer'] = 0; json.dump(d, open(path, 'w'))
+
+def script(w, pen):
+    o = ['wait 300', 'stat opened', f'snap {w}/open.png', 'wait 100']
+    if pen:
+        o += ['5 0 0 0 0 0 0 66', '6 0 0 0 0 0 0 66', 'wait 60', '1 1 7 0 500 400 .5', *(f'2 1 7 0 {500 + i * 30} 420 .6' for i in range(1, 9)), '3 1 7 0 740 420 0', 'wait 60', 'stat line']
+        for i in range(260): o += [f'10 1 7 0 {500 + i} 500 0', 'wait 120']
+        o += ['stat near', '14 1 7 0 0 0 0', 'wait 60000', 'stat away']
+    return '\n'.join(o) + '\n'
+
+def play(program, w, **env):
+    os.makedirs(w + '/d', exist_ok=True); drawing(w + '/d/autosave.slop'); open(w + '/s', 'w').write(script(w, 'DS_AHEAD' in env))
+    r = subprocess.run([program], env={**os.environ, 'HOME': w, 'DS_DATA': w + '/d', 'DS_SIZE': '1280x900x1', 'DS_SCRIPT': w + '/s', 'LIBGL_ALWAYS_SOFTWARE': '1', **env}, capture_output=True, text=True, timeout=400); log = r.stdout + r.stderr; open(w + '/log.txt', 'w').write(log)
+    return {m[1]: tuple(map(int, m.groups()[1:])) for m in re.finditer(r'WORK (\S+): (\d+)M dots .*?, (\d+) layers;.*?(\d+) steps of smudging, (\d+) waits', log)}
+
+if __name__ == '__main__':
+    program, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); bad = 0
+    ways = [(way + '-' + kind, {**({'DS_SOFT': '1'} if way == 'tablet' else {}), **env}) for way in ('pc', 'tablet') for kind, env in (('now', {}), ('one', {'DS_ONEMIX': '1'}))] + [('pen', {'DS_SOFT': '1', 'DS_AHEAD': '1'})]
+    with ThreadPoolExecutor(int(os.environ.get('JOBS', '3'))) as pool: got = dict(zip([w[0] for w in ways], pool.map(lambda a: play(program, f'{folder}/{a[0]}', **a[1]), ways)))
+    for way in ('pc', 'tablet'):
+        try:
+            now, one = (got[f'{way}-{k}']['opened'] for k in ('now', 'one')); a, b = (Image.open(f'{folder}/{way}-{k}/open.png').convert('RGB') for k in ('now', 'one'))
+        except (KeyError, OSError) as e: print(f'WRONG {way}: {e} is missing'); bad += 1; continue
+        print(f'{way}: {now[2]} steps of smudging in {now[3]} waits, {one[3]} one after the other; {now[0]}M dots, {one[0]}M')
+        if ImageChops.difference(a, b).getbbox(): print(f'WRONG {way}: the picture is not the same'); bad += 1
+        if not one[2] or now[3] * 3 > one[3] * 2: print(f'WRONG {way}: the chip is waited for too often'); bad += 1
+    pen = got['pen']; print('pen:', pen)
+    if 'away' not in pen or pen['near'][1]: print('WRONG pen: something was painted ahead while the pen was near'); bad += 1
+    elif not pen['away'][1]: print('WRONG pen: nothing was painted ahead after it went'); bad += 1
+    sys.exit(bad > 0)
