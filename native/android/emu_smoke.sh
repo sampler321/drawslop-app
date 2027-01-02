@@ -5,7 +5,7 @@ set -u
 A=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); export ANDROID_AVD_HOME=$W/avd; mkdir -p "$ANDROID_AVD_HOME"
 B=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1); keytool -genkeypair -keystore "$W/k" -storepass try123 -alias a -keyalg RSA -validity 99 -dname CN=t 2>/dev/null
 "$B/apksigner" sign --ks "$W/k" --ks-pass pass:try123 --out "$W/a.apk" "$A" || exit 1
-S=$ANDROID_HOME/cmdline-tools/latest/bin; I="system-images;android-36;google_apis;x86_64"; yes | "$S/sdkmanager" emulator platform-tools "$I" > /dev/null
+S=$ANDROID_HOME/cmdline-tools/latest/bin; A=36; [ "${PART:-}" != robots ] || A=34; I="system-images;android-$A;google_apis;x86_64"; yes | "$S/sdkmanager" emulator platform-tools "$I" > /dev/null
 echo no | "$S/avdmanager" create avd -n t -k "$I" -d pixel_c > /dev/null; export PATH=$ANDROID_HOME/platform-tools:$PATH
 "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu lavapipe -feature GuestAngle,GLESDynamicVersion -memory 4096 > "$O/emulator.log" 2>&1 &
 timeout 200 adb wait-for-device || { tail -20 "$O/emulator.log"; exit 1; }
