@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """mixes_try.py PROGRAM FOLDER : a drawing with smudges in many places, some of them over each other. It is opened as it is, and with the smudges worked out one after the other (DS_ONEMIX): the picture has to be
-the same to the dot, and the chip has to be waited for much less. Then somebody draws a line and keeps the pen over the glass: nothing may be painted ahead until it is gone."""
+the same to the dot, and the chip has to be waited for much less. Somebody draws on the lower layer while
+those of the upper one are still worked out: opened again it has to look the same. Then somebody draws a line and keeps the pen over the glass: nothing may be painted ahead until it is gone."""
 import gzip, json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageChops
@@ -32,6 +33,27 @@ def script(w, pen):
         o += ['stat near', '14 1 7 0 0 0 0', 'wait 60000', 'stat away']
     return '\n'.join(o) + '\n'
 
+def early(w):
+    """Lines on the lower layer, before the smudges are known; then all of them wider and back again, a few times."""
+    o = ['wait 80', '5 0 0 0 0 0 0 66', '6 0 0 0 0 0 0 66']
+    for i in range(12): o += ['wait 24', f'1 1 7 0 {300 + i * 50} 820 .5', f'2 1 7 0 {310 + i * 50} 830 .6', f'2 1 7 0 {320 + i * 50} 825 .6', f'3 1 7 0 {330 + i * 50} 830 0']
+    for i in range(5): o += ['5 0 0 0 0 0 0 86', '6 0 0 0 0 0 0 86', 'wait 16', '5 0 0 8 0 0 0 65', '6 0 0 8 0 0 0 65', 'wait 24', '10 0 1 0 30 309 0', '1 0 1 0 30 309 .5', *(f'2 0 1 0 30 {309 - k * 6} .5' for k in range(1, 6)), '3 0 1 0 30 279 .5', 'wait 32'] + ([f'snap {w}/mid.png'] if i == 1 else []) + ['5 0 0 8 0 0 0 90', '6 0 0 8 0 0 0 90', 'wait 40', '5 0 0 0 0 0 0 27', '6 0 0 0 0 0 0 27']
+    o += ['5 0 0 0 0 0 0 66', '6 0 0 0 0 0 0 66']
+    return o
+def quick(w):
+    """Smudges right after each other, each somewhere else: one is not done yet when the next one comes."""
+    o = ['wait 20000', '5 0 0 0 0 0 0 83', '6 0 0 0 0 0 0 83', 'wait 60']
+    for a, b in ((230, 200), (620, 640)), ((900, 640), (420, 250)), ((180, 480), (980, 440)), ((700, 180), (860, 700)), ((1000, 300), (300, 660)), ((250, 700), (700, 320)):
+        o += [f'1 1 7 0 {a[0]} {a[1]} .5', *(f'2 1 7 0 {a[0] + (b[0] - a[0]) * i / 24:.1f} {a[1] + (b[1] - a[1]) * i / 24:.1f} .7' for i in range(1, 24)), f'3 1 7 0 {b[0]} {b[1]} 0', 'wait 8']
+    return o
+def reopened(program, w, what, **env):
+    """How many dots are not the same when the drawing is opened again."""
+    os.makedirs(w + '/d', exist_ok=True); drawing(w + '/d/autosave.slop'); o = what(w)
+    for n, s in ('first', o + ['wait 20000', f'snap {w}/first.png', 'wait 3000']), ('again', ['wait 1500', f'snap {w}/again.png', 'wait 100']):
+        open(w + '/s', 'w').write('\n'.join(s) + '\n')
+        r = subprocess.run([program], env={**os.environ, 'HOME': w, 'DS_DATA': w + '/d', 'DS_SIZE': '1280x900x1', 'DS_SCRIPT': w + '/s', 'LIBGL_ALWAYS_SOFTWARE': '1', **env, **({'DS_EARLY': '1'} if n == 'first' and what is early else {})}, capture_output=True, text=True, timeout=400); open(f'{w}/{n}.txt', 'w').write(r.stdout + r.stderr)
+    a, b = (Image.open(f'{w}/{n}.png').convert('RGB').crop((72, 60, 1220, 890)) for n in ('first', 'again')); return sum(ImageChops.difference(a, b).convert('L').histogram()[9:])
+
 def play(program, w, **env):
     os.makedirs(w + '/d', exist_ok=True); drawing(w + '/d/autosave.slop'); open(w + '/s', 'w').write(script(w, 'DS_AHEAD' in env))
     r = subprocess.run([program], env={**os.environ, 'HOME': w, 'DS_DATA': w + '/d', 'DS_SIZE': '1280x900x1', 'DS_SCRIPT': w + '/s', 'LIBGL_ALWAYS_SOFTWARE': '1', **env}, capture_output=True, text=True, timeout=400); log = r.stdout + r.stderr; open(w + '/log.txt', 'w').write(log)
@@ -51,6 +73,13 @@ if __name__ == '__main__':
         late = got[f'{way}-late'].get('opened'); c = Image.open(f'{folder}/{way}-late/open.png').convert('RGB') if late else a; q = sum(ImageChops.difference(c, b).convert('L').histogram()[5:]); print(f'{way}, begun alone: {late and late[3]} waits, {q} dots are not the same')
         if not late or late[3] >= one[3] or q: print(f'WRONG {way}: a smudge that was begun alone does not go on with others beside it'); bad += 1
         if not one[2] or now[3] * 3 > one[3] * 2: print(f'WRONG {way}: the chip is waited for too often'); bad += 1
+    with ThreadPoolExecutor(int(os.environ.get('JOBS', '3'))) as pool:
+        again = {(way, what): pool.submit(reopened, program, f'{folder}/{way}-{what.__name__}', what, DS_SLOW=slow, **env) for way, env in (('pc', {}), ('tablet', {'DS_SOFT': '1'})) for what, slow in ((early, '1'), (quick, '3'))}
+    for (way, what), q in again.items():
+        try: q = q.result()
+        except OSError as e: q = f'{e} is missing:'
+        print(f'{way}, {"smudges right after each other" if what is quick else "lines under smudges that are not known yet, and those wider and back"}: {q} dots are not the same when it is opened again')
+        if q: print(f'WRONG {way}: what is on the screen is not what is in the drawing'); bad += 1
     pen = got['pen']; print('pen:', pen)
     if 'away' not in pen or pen['near'][1]: print('WRONG pen: something was painted ahead while the pen was near'); bad += 1
     elif not pen['away'][1]: print('WRONG pen: nothing was painted ahead after it went'); bad += 1
