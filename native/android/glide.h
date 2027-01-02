@@ -18,7 +18,7 @@ static void glideShow(const DsFrame*f,ID3D11RenderTargetView*to){ID3D11ShaderRes
  for(Still*s:{&far_,&near_})if(on(*s)&&s->due&&zoomOf(f->m)<zoomOf(s->m)*.95f){C->GenerateMips(s->v);s->due=false;}
  C->OMSetRenderTargets(1,&to,WITH_DS(to));C->VSSetShader(vsq,0,0);C->OMSetBlendState(bNone,0,~0u);C->PSSetShader(psa,0,0);around(in,[&]{C->Draw(3,0);});
  C->OMSetBlendState(bOver,0,~0u);C->PSSetShader(psst,0,0);auto lay=[&](ID3D11ShaderResourceView*v,const float*m){float k[12]={};warp(m,f->m,k+4);comC(k,12);C->PSSetShaderResources(0,1,&v);C->Draw(3,0);};
- if(!on(near_)||!insideOf(near_.m,f->m))around(in,[&]{if(whole.key==whole.now&&wv.acV[wholeI])lay(wv.acV[wholeI],whole.m);if(on(far_))lay(far_.v,far_.m);});
+ if(!on(near_)||!insideOf(near_.m,f->m))around(in,[&]{if(wholeHas())lay(wv.acV[wholeI],whole.m);if(on(far_))lay(far_.v,far_.m);});
  if(on(near_))lay(near_.v,near_.m);
  if(psr){C->PSSetShader(psr,0,0);around(page,[&]{C->Draw(3,0);});}
  C->PSSetShaderResources(0,4,nul);if(to!=msR)C->OMSetRenderTargets(0,0,0);}

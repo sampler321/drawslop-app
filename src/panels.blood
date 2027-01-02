@@ -263,19 +263,7 @@ priv fn sidebar(mut a: App) needs { std.sys.Fs } {
         if on {
             let label = if k == 0 { "${std.f32.round(if erase { a.eraser } else { a.brush.size }).to_i64()} px" } else { "${std.f32.round((if erase { a.erase_op } else { a.brush.opacity }) * 100.0).to_i64()}%" }
             if k == 1 && a.tool == .Smudge { label = "Strength $label" }
-            // The size itself shows over the canvas, see show_size.
-            let r = if k == 0 { 0.0 } else { 24.0 * d }
-            let bx = x + w + 14.0 * d
-            let bw = fmax(r * 2.0 + 28.0 * d, if k == 1 && a.tool == .Smudge { 126.0 * d } else { 76.0 * d })
-            let bh = r * 2.0 + (if k == 0 { 34.0 } else { 48.0 }) * d
-            a.shadow(bx, ky - bh * 0.5, bw, bh, 12.0 * d)
-            a.box(bx, ky - bh * 0.5, bw, bh, 12.0 * d, t.panel)
-            let mx = bx + bw * 0.5
-            if k == 1 {
-                a.dot(pt(mx, ky - 10.0 * d), r, if erase { t.ink.fade(a.erase_op) } else { (if a.tool == .Brush { a.col } else { t.ink }).fade(a.brush.opacity) })
-                a.ring(mx - r, ky - 10.0 * d - r, r * 2.0, r * 2.0, r, t.dim)
-            }
-            a.text_mid(1, mx, ky + bh * 0.5 - (if k == 0 { 17.0 } else { 15.0 }) * d, label, t.ink)
+            a.beside_slider(k == 0, x + w + 14.0 * d, ky, label, erase)
         }
     }
     let rests = erase || a.tool == .Eraser && !a.own_eraser()
@@ -424,7 +412,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
         if a.has_clipped(l) { a.line(pt(x + 92.0 * d + ix, ry + rh * 0.5 + 0.5 * d), pt(x + 92.0 * d + ix + a.text_w(1, a.fitted(1, name, w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix)), ry + rh * 0.5 + 0.5 * d), 1.2 * d, ink) }
         a.text(3, x + 92.0 * d + ix, ry + rh * 0.5 + 9.0 * d, a.fitted(3, sub, w - (if on && !wide { 178.0 } else { 146.0 }) * d - ix), ink.fade(0.7))
         let ex = x + w - 32.0 * d
-        a.icon(if a.doc.layers[l].visible && !a.doc.layers[l].ghost { I_EYE } else { I_EYE_OFF }, ex, ry + rh * 0.5, 18.0 * d, ink.fade(if a.doc.layers[l].visible { 0.9 } else { 0.5 }))
+        a.icon(if a.doc.layers[l].visible && !a.doc.layers[l].ghost { I_EYE } else { I_EYE_OFF }, ex, ry + rh * 0.5, 18.0 * d, ink.fade(if a.doc.layers[l].visible { 0.9 } else { 0.5 }).laid_on(if on && !part { t.on } else { t.panel }))
         if a.held(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh, 450.0, 0.0) { a.solo(l) }
         a.lay_held(l, x + 20.0 * d + ix, ry, w - 70.0 * d - ix, rh)
         let eye = a.tap(410 + l, ex - 18.0 * d, ry, 40.0 * d, rh)
@@ -452,7 +440,7 @@ priv fn layers(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
             continue
         } }
         if on && !wide {
-            a.icon(I_NAME, ex - 38.0 * d, ry + rh * 0.5, 17.0 * d, ink.fade(0.9))
+            a.icon(I_NAME, ex - 38.0 * d, ry + rh * 0.5, 17.0 * d, ink.fade(0.9).laid_on(if on && !part { t.on } else { t.panel }))
             if a.tap(7200, ex - 58.0 * d, ry, 40.0 * d, rh) { a.name_it(1, l) }
             a.bare(7200)
         }

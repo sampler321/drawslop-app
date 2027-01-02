@@ -36,6 +36,7 @@ pub struct Ink {
     bunch_was: u64 = 0
     bunch_ms: f32 = 0.0
     bunch_at: u64 = 0      // and the first sample of the last bunch in `nibs`
+    even: bool = false     // the lean comes steadied already, see pen_tilt.blood
 }
 pub fn Ink.begin(mut k: Ink, r: Raw, b: Brush, real: bool) {
     k.on = true
@@ -102,9 +103,10 @@ pub fn Ink.add(mut k: Ink, got: Raw, b: Brush, real: bool, lean: f32, px: f32) {
     k.nibs.push(Nib { p: k.anchor, w: k.pr, t: r.t, lean: k.lean, gain: gain, v: clampf(fast * 0.14, 0.0, 1.0), s: smooth_ms(b, fast), k: k.turn })
     k.last = r
     // How the pen is held is only a guess at first: the start of the ink waits for it.
-    while (k.lean.len() < 0.02 && k.turn.len() < 0.5 || r.t - k.t0 >= LEARN_MS) && k.done < k.nibs.len() && r.t - k.nibs[k.done].t >= fmax(k.nibs[k.done].s, press_ms(b)) * 2.0 {
+    while (k.lean.len() < 0.02 && k.turn.len() < 0.5 || r.t - k.t0 >= LEARN_MS) && k.done < k.nibs.len() && r.t - k.nibs[k.done].t >= fmax(fmax(k.nibs[k.done].s, press_ms(b)), k.lean_wait()) * 2.0 {
         if k.done == 1 && k.pts.len() == 1 { k.pts[0].p = k.start(b) }
         let e = eased(k.nibs, k.done, b)
+        if k.even { e.0.t = k.lean_around(k.done) }
         k.way = lay_ink(mut k.pts, k.way, k.way_t, e.0, e.1, k.nibs[k.done].t, px)
         k.way_t = k.nibs[k.done].t
         k.done += 1
@@ -147,7 +149,7 @@ fn Ink.steady_lean(mut k: Ink, r: Raw, dt: f32) {
     if l >= SURE { k.aim = r.lean.mul(1.0 / l) }
     let now = if l < SURE && k.aim.len() > 0.5 { k.aim.mul(l) } else { r.lean }
     let known = r.t - k.t0
-    k.lean = k.lean.mix(now, dt / (dt + fmin(fmax(known - dt, 0.0), 30.0)))
+    k.lean = k.lean.mix(now, dt / (dt + fmin(fmax(known - dt, 0.0), if k.even { 4.0 } else { 30.0 })))
     if known < LEARN_MS {
         for n in mut k.nibs { n.lean = k.lean }
         if k.pts.len() == 1 { k.pts[0].t = k.lean }
@@ -256,6 +258,7 @@ priv fn Ink.tail_on(k: Ink, b: Brush, move out: Vec<S>) -> (Vec<S>, P) {
     if k.done == 1 && out.len() == 1 && k.nibs.len() > 1 { out[0].p = k.start(b) }
     for i in k.done..k.nibs.len() {
         let e = eased(k.nibs, i, b)
+        if k.even { e.0.t = k.lean_around(i) }
         way = lay_ink(mut out, way, was, e.0, e.1, k.nibs[i].t, k.px)
         was = k.nibs[i].t
         at = e.1

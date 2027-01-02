@@ -171,7 +171,7 @@ pub fn App.tile(mut a: App, i: u64, x: f32, y: f32, cw: f32, ph: f32, mut room: 
         a.pic_image(s.to_u32(), std.f32.round(px + (pw - w) * 0.5), std.f32.round(py + (pt_ - h) * 0.5), w, h)
         shown = true
     } } }
-    if !shown { a.icon(I_FOLDER, px + pw * 0.5, py + pt_ * 0.5, 34.0 * d, t.dim.fade(0.6)) }
+    if !shown { a.icon(I_FOLDER, px + pw * 0.5, py + pt_ * 0.5, 34.0 * d, t.dim.fade(0.6).laid_on(t.panel)) }
     let hit = a.tap(G_TILE + i % TILES, x, y, cw, ph)
     let name = a.home.tiles[i].name.clone()
     a.reads(G_TILE + i % TILES, name)

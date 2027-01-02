@@ -733,7 +733,7 @@ pub fn App.group_tag(mut a: App) {
     a.zone(x, y - 8.0 * d, w, h + 16.0 * d)
     a.box(x, y, w, h, 14.0 * d, c)
     a.text(1, x + 12.0 * d, y + h * 0.5, s, rgb(0xffffff))
-    a.icon(I_NAME, x + w - 18.0 * d, y + h * 0.5, 14.0 * d, rgb(0xffffff).fade(0.9))
+    a.icon(I_NAME, x + w - 18.0 * d, y + h * 0.5, 14.0 * d, rgb(0xffffff).fade(0.9).laid_on(c))
     let hit = a.tap(9107, x, y - 8.0 * d, w, h + 16.0 * d)
     a.reads(9107, name)
     if hit { a.name_it(4, id) }

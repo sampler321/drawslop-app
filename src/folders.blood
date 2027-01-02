@@ -224,7 +224,7 @@ pub fn App.folder_row(mut a: App, i: u64, x: f32, y: f32, w: f32) {
     if !seen { ink = ink.fade(0.5) }
     let mid = y + h * 0.5
     if a.fold(id + 1, x + 6.0 * d + ix, y, 30.0 * d, h, !shut, if all { rgb(0xffffff) } else { t.dim }) { a.doc.folders[at].shut = !shut }
-    a.folder_icon(x + 47.0 * d + ix, mid, ink.fade(if seen { 0.75 } else { 0.4 }))
+    a.folder_icon(x + 47.0 * d + ix, mid, ink.fade(if seen { 0.75 } else { 0.4 }).laid_on(if all { t.on } else { t.panel }))
     let much = "${ls.len()}"
     let mw = a.text_w(3, much)
     let ex = x + w - 32.0 * d

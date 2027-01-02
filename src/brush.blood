@@ -5,6 +5,8 @@ namespace drawslop
 pub struct Col { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 1.0 }
 pub fn rgb(h: u32) -> Col { Col { r: ((h >> 16) & 255).to_f32() / 255.0, g: ((h >> 8) & 255).to_f32() / 255.0, b: (h & 255).to_f32() / 255.0 } }
 pub fn Col.fade(c: Col, a: f32) -> Col { Col { a: c.a * a, ..c } }
+/// How `c` looks on `under`, as a full colour: where the lines of an icon that one sees through meet, they show as dots.
+pub fn Col.laid_on(c: Col, under: Col) -> Col { Col { a: 1.0, ..under.mix(c, c.a) } }
 pub fn Col.mix(c: Col, d: Col, t: f32) -> Col { Col { r: mixf(c.r, d.r, t), g: mixf(c.g, d.g, t), b: mixf(c.b, d.b, t), a: mixf(c.a, d.a, t) } }
 pub fn Col.pack(c: Col) -> u32 {
     let q = clampf(c.r, 0.0, 1.0) * 255.0 + 0.5

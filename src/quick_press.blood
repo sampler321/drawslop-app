@@ -78,7 +78,7 @@ pub fn App.press_chip(mut a: App, x: f32, y: f32, w: f32, rests: bool) {
     let open = a.pop == .Press
     let o = a.over(x, y, w, h)
     a.box(x + 3.0 * d, y, w - 6.0 * d, h, 8.0 * d, if open { t.on } else { if o && !rests { t.field.mix(t.ink, 0.12) } else { t.field } })
-    a.icon(I_PRESS, x + w * 0.5, y + h * 0.5, 19.0 * d, if open { rgb(0xffffff) } else { if rests { t.ink.fade(0.25) } else { t.dim } })
+    a.icon(I_PRESS, x + w * 0.5, y + h * 0.5, 19.0 * d, if open { rgb(0xffffff) } else { if rests { t.ink.fade(0.25).laid_on(t.panel) } else { t.dim } })
     if !rests && a.bend_changed() {
         a.dot(pt(x + w - 9.0 * d, y + 6.0 * d), 5.0 * d, t.panel)
         a.dot(pt(x + w - 9.0 * d, y + 6.0 * d), 3.5 * d, if open { rgb(0xffffff) } else { t.on })

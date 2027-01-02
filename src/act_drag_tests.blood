@@ -160,3 +160,16 @@ test "the numbers at the side are numbers, and held keys do once what should hap
         assert a.key_text(11) == "Ü" && a.key_text(79) == "Cmd Ü" && a.key_text(12) == "]"
     }
 }
+test "the size shows beside its slider, and not over the middle of the drawing as well" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        a.build_ui()
+        let n = a.cmds.len()
+        a.down = true
+        a.hot = 50
+        a.show_size()
+        assert a.sizing_tip() && a.cmds.len() == n
+        a.beside_slider(true, 60.0, 300.0, "9 px", false)
+        assert a.cmds.len() > n
+    }
+}

@@ -231,17 +231,61 @@ fn still(b: Brush) -> Brush {
 }
 /// While the size is set: one print of the brush over the middle of the canvas, as large as it will draw there.
 pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
-    if !a.sizing_tip() { return }
+    // The left bar shows it right beside its slider, see beside_slider.
+    if !a.sizing_tip() || a.hot == 50 && a.drag != .Pull { return }
     let at = pt((a.w - a.studio_w() - 10.0 * a.dpi) * 0.5, a.h * 0.5 + 26.0 * a.dpi)
     let b = if a.hot == 662 { Brush { size: a.eraser } } else { if a.hot == 720 { a.brush } else { a.held_brush() } }
-    let erase = a.hot == 662 || a.held_brush().size != a.brush.size && (a.hot == 50 || a.drag == .Pull)
+    let erase = a.hot == 662 || a.held_brush().size != a.brush.size && a.drag == .Pull
+    a.print_tip(b, at, 1.0, erase, true)
+}
+/// What the sliders in the left bar do, in a small window right beside them: the tip as large as it will draw there, and as see-through. `size`: it is the slider for the size. y: where its knob is.
+pub fn App.beside_slider(mut a: App, size: bool, x: f32, y: f32, label: str, erase: bool) needs { std.sys.Fs } {
+    let d = a.dpi
+    let t = a.theme()
+    let b = if erase { Brush { size: a.eraser } } else { a.held_brush() }
+    let real = b.size * a.zoom
+    // One that is larger than the window can be is shown smaller, and that is said.
+    let most = clampf(a.h * 0.5, 110.0 * d, 300.0 * d)
+    let room = if size { clampf(real + 28.0 * d, 88.0 * d, most) } else { 96.0 * d }
+    let fits = (room - 28.0 * d) / fmax(real, 0.01)
+    let k = if size { fmin(fits, 1.0) } else { fits }
+    let label = if size && k < 1.0 { "$label, shown smaller" } else { label }
+    let w = fmax(room, a.text_w(1, label) + 12.0 * d) + 16.0 * d
+    let h = room + 42.0 * d
+    let top = clampf(y - h * 0.5, a.top() + 8.0 * d, fmax(a.h - h - 8.0 * d, a.top() + 8.0 * d))
+    a.shadow(x, top, w, h, 14.0 * d)
+    a.box(x, top, w, h, 14.0 * d, t.panel)
+    a.ring(x, top, w, h, 14.0 * d, t.line)
+    let px = x + 8.0 * d
+    let py = top + 8.0 * d
+    let pw = w - 16.0 * d
+    a.box(px, py, pw, room, 8.0 * d, Col { a: 1.0, ..a.doc.bg })
+    a.clip_to(px, py, pw, room)
+    let at = pt(px + pw * 0.5, py + room * 0.5)
+    if !size {
+        // Something dark to shine through.
+        a.box(px, at.y - 7.0 * d, pw, 14.0 * d, 0.0, (if a.doc.bg.r + a.doc.bg.g + a.doc.bg.b > 1.5 { rgb(0x26262a) } else { rgb(0xececee) }).fade(0.55))
+    }
+    if size || !erase { a.print_tip(b, at, k, erase, size && k >= 1.0) }
+    if erase && (!size || k < 1.0) {
+        let r = if size { real * k * 0.5 } else { 34.0 * d }
+        if !size { a.dot(at, r, Col { a: 1.0, ..a.doc.bg }.fade(a.erase_op)) }
+        a.ring(at.x - r, at.y - r, r * 2.0, r * 2.0, r, t.dim)
+    }
+    a.clip_off()
+    a.ring(px, py, pw, room, 8.0 * d, t.line)
+    a.text_mid(1, x + w * 0.5, top + h - 17.0 * d, label, t.ink)
+}
+/// One print of brush `b` at a place of the screen, k times as large as it draws there. lines: with its outline around it.
+fn App.print_tip(mut a: App, b: Brush, at: P, k: f32, erase: bool, lines: bool) needs { std.sys.Fs } {
+    let zoom = a.zoom * k
     if !erase && a.slot + ROWS <= SLOTS - 24 {
         let q = still(b)
-        q.size = b.size * a.zoom
+        q.size = b.size * zoom
         if q.mode == MODE_WATER && !water_head(q) { q.mode = MODE_RIBBON }
-        if q.mode != MODE_OIL && !b.grows() { q.look.scale = b.look.scale / a.zoom }
-        if b.dab.main.move_g > 0.995 && !b.grows() { q.dab.main.gscale = b.dab.main.gscale * a.zoom }
-        if b.dab.second.move_g > 0.995 && !b.grows() { q.dab.second.gscale = b.dab.second.gscale * a.zoom }
+        if q.mode != MODE_OIL && !b.grows() { q.look.scale = b.look.scale / zoom }
+        if b.dab.main.move_g > 0.995 && !b.grows() { q.dab.main.gscale = b.dab.main.gscale * zoom }
+        if b.dab.second.move_g > 0.995 && !b.grows() { q.dab.second.gscale = b.dab.second.gscale * zoom }
         let id = a.slot
         a.slot += ROWS
         let c = a.col
@@ -274,7 +318,7 @@ pub fn App.show_size(mut a: App) needs { std.sys.Fs } {
         mesh_ui(mut a, m)
         if far > 0.0 { return }
     }
-    a.tip_lines(b, at, Hold { went: pt(a.view().a, a.view().b).mul(a.px()) })
+    if lines { a.tip_lines(b, at, Hold { went: pt(a.view().a, a.view().b).mul(a.px()) }) }
 }
 /// The colour that is seen at a place on the canvas: see-through paint with what shines through it, layers on each other with their strength
 /// and blend. On bare paper that of the paper, without its texture. Always solid, so painting with it gives that same tone.

@@ -54,6 +54,7 @@ pub fn explain(id: u64, label: str, tool: Tool) -> (str, str) {
     if id >= T_WET && id < T_WET + 1000 { return wet_words(id) }
     if id >= 603000 && id < 604000 { return gallery_words(id) }
     if id >= 609000 && id < 610000 { return pen_words(id) }
+    if id >= 634000 && id < 635000 { return tilt_words(id) }
     if id >= 607000 && id < 608000 { return honest_words(id) }
     if id >= T_MIX && id < T_MIX + 1000 { return mix_words(id) }
     if id >= 601000 && id < 602000 { return version_words(id) }

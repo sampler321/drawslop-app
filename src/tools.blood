@@ -1488,6 +1488,11 @@ pub fn App.event(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
     }
     // Here, before anything is made of it: what is drawn already stays as it is.
     let e = a.tuned(e)
+    // A pen laid far over can lose the glass for a moment: that is no end of the line.
+    let (go, ui) = a.bridged(e)
+    if go is .Some(q) { a.heard(q) || ui } else { ui }
+}
+pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
     let e = if e.kind == 5 || e.kind == 6 { Ev { key: side_key(e.key), ..e } } else { e }
     if a.late.on && e.kind != 10 && e.kind != 14 { a.late_step(-1.0) }
     // A key that is let go of counts everywhere, or it would stay down for the drawing.

@@ -1,0 +1,407 @@
+/// A pen that is laid far over. Its lean comes as whole degrees with a tremor, now and then with a wrong answer in between, and as soon as the thick part
+/// of the tip lifts the point off the glass the touch is gone, though the hand goes on. Here the lean is steadied, and a touch that was only lost goes
+/// on as the same line. On iPad and Mac the system does this itself and nothing is touched.
+/// A recording of what the pen says is at the end.
+namespace drawslop
+
+/// The lean as steadied so far, in degrees along the way it leans, so that turning past a whole turn is no jump.
+pub struct Steadied {
+    on: bool = false
+    at: P = P {}         // what is given out
+    raw: P = P {}        // the last answer that was believed, when, and how fast the lean changes, in degrees a millisecond
+    t: f32 = 0.0
+    speed: P = P {}
+    seen: f32 = 0.0      // the last answer of any kind
+    odd: P = P {}        // an answer far from the rest waits here until a second one says the same
+    odd_t: f32 = 0.0
+    odd_n: u64 = 0
+    slow: f32 = 0.0      // how far it leaned a moment ago: laid down further, it loses touch; lifted, it does not
+}
+/// A touch that ended while the pen was laid far over: for a moment it may still come back.
+pub struct Gap {
+    on: bool = false
+    up: Ev = Ev {}              // the end, as it will count if it was one, and how far the pen leaned then
+    lean: P = P {}
+    way: P = P {}               // how fast the pen went, in dots a millisecond
+    since: f32 = 0.0            // by the clock of the app
+    air: Vec<Ev> = []           // where it went in the air
+    left: bool = false
+    told: bool = false          // that it was lost is written down already
+    from: f32 = 0.0             // when the line began, and its last places
+    trail: Vec<Raw> = []
+    press: f32 = 0.0            // how hard it pressed before; that fades into what it says again until `soft`
+    back: f32 = 0.0
+    soft: f32 = -1.0
+}
+/// What the pen says, for 20 seconds from its first touch.
+pub struct Tape { on: bool = false, from: f32 = -1.0, asked: f32 = 0.0, v: Vec<Ev> = [], told: u64 = 99 }
+
+// From here on a pen counts as laid far over, and so long it may be off the glass. Nobody lifts a pen and puts it down for a new line faster.
+const GAP_LEAN: f32 = 45.0
+const GAP_MS: f32 = 90.0
+// A line has to be this old: dots in quick order stay dots.
+const GAP_LINE: f32 = 150.0
+const GAP_FADE: f32 = 40.0
+const LEAN_LAG: f32 = 1.3
+const LOST_MOST: u64 = 5
+const TAPE_MS: f32 = 20000.0
+const TAPE_MOST: u64 = 60000
+/// Android's pens stop feeling the glass at some 60 to 65 degrees. So there flat comes well before that; up to 30 degrees, where a hand writes, all stays.
+const DROID_FLAT: f32 = 54.0
+const DROID_KNEE: f32 = 30.0
+
+pub fn pen_steadied(sys: u64) -> bool { sys == ON_ANDROID || sys == ON_WINDOWS || sys == ON_LINUX }
+/// Where a pen nobody set up counts as flat, and from where on that makes a difference.
+pub fn start_lean(sys: u64) -> (f32, f32) { if sys == ON_ANDROID { (DROID_FLAT, DROID_KNEE) } else { (LEAN_FLAT, 0.0) } }
+/// A pen that was never told from where to where its lean counts gets the range of its system. One that was told keeps it.
+pub fn PenKind.at_start(k: PenKind, sys: u64) -> PenKind {
+    if k.knee > 0.0 || k.lean_lo != 0.0 || k.lean_hi != LEAN_FLAT { return k.clone() }
+    let s = start_lean(sys)
+    PenKind { lean_hi: s.0, knee: s.1, ..k.clone() }
+}
+/// From what the pen says to what counts, in degrees: even from one mark to the other, or as it is up to the knee and faster from there.
+pub fn PenKind.counts(k: PenKind, deg: f32) -> f32 {
+    if k.knee <= 0.0 { return clampf((deg - k.lean_lo) / fmax(k.lean_hi - k.lean_lo, 1.0), 0.0, 1.0) * LEAN_FLAT }
+    // What it says beyond the mark for upright, one for one; with that mark past the knee it is even all the way again.
+    let n = fmax(fmin(k.knee, k.lean_lo + (k.lean_hi - k.lean_lo) * 0.6), k.lean_lo)
+    let m = n - k.lean_lo
+    if deg <= n { fmax(deg - k.lean_lo, 0.0) } else { m + clampf((deg - n) / fmax(k.lean_hi - n, 1.0), 0.0, 1.0) * (LEAN_FLAT - m) }
+}
+
+// ---- The lean, steadied
+/// The two tilts as one lean, in degrees, pointing where the pen leans; and back.
+pub fn lean_deg(t: P) -> P {
+    let q = pt(std.f32.tan(clampf(t.x, -89.0, 89.0) * RAD), std.f32.tan(clampf(t.y, -89.0, 89.0) * RAD))
+    let l = q.len()
+    if l < 0.00001 { P {} } else { q.mul(std.f32.atan(l) / RAD / l) }
+}
+pub fn tilts_of(v: P) -> P {
+    let l = v.len()
+    if l < 0.001 { return P {} }
+    let q = v.mul(std.f32.tan(fmin(l, 89.0) * RAD) / l)
+    pt(std.f32.atan(q.x) / RAD, std.f32.atan(q.y) / RAD)
+}
+/// One more answer. Still, the lean is averaged over a tenth of a second; the faster it changes the less, and it never lies more than 1.3 degrees behind.
+pub fn Steadied.step(mut k: Steadied, v: P, t: f32) -> P {
+    if !k.on || t < k.seen || t - k.seen > 80.0 {
+        k = Steadied { on: true, at: v, raw: v, t: t, seen: t, slow: v.len() }
+        return v
+    }
+    let gone = clampf(t - k.seen, 2.0, 40.0)
+    k.seen = t
+    // No hand tilts a pen this fast. Either it is a slip, or the pen knows better now: then it says so again. Nothing at all in the middle of a lean is
+    // what pens say that lost count, and that can take longer.
+    let none = v.len() < 1.0 && k.raw.len() > 8.0
+    if none || v.dist(k.raw) > 6.0 + gone * 1.5 {
+        if k.odd_n == 0 || v.dist(k.odd) > 8.0 {
+            k.odd_n = 1
+            k.odd_t = t
+        } else { k.odd_n += 1 }
+        k.odd = v
+        if k.odd_n < 2 || t - k.odd_t < (if none { 60.0 } else { 6.0 }) { return k.at }
+        k.at = v
+        k.raw = v
+        k.speed = P {}
+        k.t = t
+        k.odd_n = 0
+        return v
+    }
+    k.odd_n = 0
+    let dt = clampf(t - k.t, 2.0, 40.0)
+    k.t = t
+    k.speed = k.speed.mix(v.sub(k.raw).mul(1.0 / dt), dt / (dt + 40.0))
+    k.raw = v
+    let tau = 159.0 / (1.6 + 130.0 * k.speed.len())
+    k.at = k.at.mix(v, dt / (dt + tau))
+    let off = k.at.sub(v)
+    if off.len() > LEAN_LAG { k.at = v.add(off.unit().mul(LEAN_LAG)) }
+    k.slow = mixf(k.slow, k.at.len(), dt / (dt + 250.0))
+    k.at
+}
+/// The pen's event with its lean steadied.
+pub fn App.calmed(mut a: App, e: Ev) -> Ev {
+    let own = pen_steadied(system_of(a.data))
+    if e.kind == 1 {
+        a.ink.even = own
+        a.pad_ink.even = own
+    }
+    let v = lean_deg(pt(e.tx, e.ty))
+    let q = a.mypen.flow.step(v, e.t.to_f32())
+    if e.kind == 1 { a.mypen.flow.slow = q.len() }
+    // Elsewhere it is only watched, for the picture in My pen.
+    if !own || q.x == v.x && q.y == v.y { return e }
+    let o = tilts_of(q)
+    Ev { tx: o.x, ty: o.y, ..e }
+}
+/// How far the lean of ink is smoothed, with what came before and after: that takes the last tremor away without falling behind.
+const LEAN_MS: f32 = 14.0
+pub fn Ink.lean_wait(k: Ink) -> f32 { if k.even && k.lean.len() > 0.02 { LEAN_MS } else { 0.0 } }
+pub fn Ink.lean_around(k: Ink, i: u64) -> P {
+    let t = k.nibs[i].t
+    let sum = k.nibs[i].lean
+    let all: f32 = 1.0
+    for way in 0..2u64 {
+        let j = i
+        while if way == 0 { j > 0 } else { j + 1 < k.nibs.len() } {
+            j = if way == 0 { j - 1 } else { j + 1 }
+            let x = (k.nibs[j].t - t) / LEAN_MS
+            if x * x > 6.25 { break }
+            let q = std.f32.exp(-0.5 * x * x)
+            sum = sum.add(k.nibs[j].lean.mul(q))
+            all += q
+        }
+    }
+    sum.mul(1.0 / all)
+}
+
+// ---- A touch that was lost
+/// Remembers where the line went; whether an end may be none.
+fn App.may_be_gap(mut a: App, e: Ev) -> bool {
+    if e.dev != 1 || !pen_steadied(system_of(a.data)) { return false }
+    let t = e.t.to_f32()
+    if e.kind == 1 {
+        a.mypen.gap = Gap { from: t, trail: [Raw { p: pt(e.x, e.y), t: t, w: e.p }] }
+        return false
+    }
+    if e.kind == 2 {
+        // Twice as long as is needed for the speed: how hard it pressed before it went is in there too.
+        while a.mypen.gap.trail.len() > 1 && t - a.mypen.gap.trail[0].t > 70.0 { let _ = a.mypen.gap.trail.remove(0) ?? Raw {} }
+        a.mypen.gap.trail.push(Raw { p: pt(e.x, e.y), t: t, w: e.p })
+        return false
+    }
+    if e.kind != 3 || a.own_dev != 1 || e.id != a.own_id || a.mypen.flow.at.len() < GAP_LEAN || t - a.mypen.gap.from < GAP_LINE { return false }
+    a.pad_on || a.drag == .Ink && !a.ink.snapped
+}
+fn App.gap_opens(mut a: App, e: Ev, told: bool) {
+    let v = a.mypen.gap.trail.clone()
+    let t = e.t.to_f32()
+    let way = P {}
+    let press = e.p
+    if v.len() > 1 {
+        let z = v[v.len() - 1]
+        // From the older half: on its way off the glass the pen presses less and less.
+        let i: u64 = 0
+        for q in v { if t - q.t > 35.0 { press = fmax(press, q.w) } }
+        while i + 2 < v.len() && z.t - v[i].t > 40.0 { i += 1 }
+        if z.t > v[i].t { way = z.p.sub(v[i].p).mul(1.0 / (z.t - v[i].t)) }
+    }
+    a.mypen.gap.on = true
+    a.mypen.gap.up = e
+    a.mypen.gap.lean = a.mypen.flow.at
+    a.mypen.gap.way = way
+    a.mypen.gap.press = press
+    a.mypen.gap.since = a.now
+    a.mypen.gap.air = []
+    a.mypen.gap.left = false
+    a.mypen.gap.told = told
+}
+/// Could the pen have got here without being lifted for a new line? It is where it was, or where it was going.
+fn Gap.near(g: Gap, e: Ev, lean: P, dpi: f32) -> bool {
+    let dt = e.t.to_f32() - g.up.t.to_f32()
+    if dt < 0.0 || dt > GAP_MS || lean.len() < GAP_LEAN - 7.0 || lean.dist(g.lean) > 15.0 || ((e.flags ^ g.up.flags) & 515) != 0 { return false }
+    let d = pt(e.x - g.up.x, e.y - g.up.y)
+    let l = d.len()
+    let base = 14.0 * dpi
+    l <= base || l <= base + g.way.len() * dt * 1.5 && d.dot(g.way) > 0.5 * l * g.way.len()
+}
+/// Here the line goes on: through the air with the press it had, in small steps, or the smoothing would take the gap for a rest.
+fn App.gap_closes(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let g = std.mem.replace(mut a.mypen.gap, Gap {})
+    let px = g.press
+    if a.pad_on { a.pad_ink.held_press(g.up.t.to_f32() - 30.0, px) } else { a.ink.held_press(g.up.t.to_f32() - 30.0, px) }
+    a.mypen.gap = Gap { from: g.from, press: px, back: e.t.to_f32(), soft: e.t.to_f32() + GAP_FADE }
+    a.own_id = e.id
+    let went: Vec<Ev> = [g.up]
+    for q in g.air { if q.t > went[went.len() - 1].t && q.t < e.t { went.push(q) } }
+    went.push(e)
+    let ui = false
+    for i in 0..went.len() {
+        let z = went[i]
+        let u = if i > 0 { went[i - 1] } else { z }
+        let n = clampf(std.f32.ceil((z.t - u.t).to_f32() / 10.0), 1.0, 20.0).to_u64()
+        for j in 1..=n {
+            let s = j.to_f32() / n.to_f32()
+            let last = i + 1 == went.len() && j == n
+            let o = Ev { kind: 2, dev: 1, id: e.id, flags: e.flags, key: e.key, t: u.t + ((z.t - u.t).to_f32() * s).to_u32(), x: mixf(u.x, z.x, s), y: mixf(u.y, z.y, s), p: if last { fmax(z.p, px) } else { px }, tx: mixf(u.tx, z.tx, s), ty: mixf(u.ty, z.ty, s), tw: e.tw }
+            let _ = a.may_be_gap(o)
+            ui = a.heard(o) || ui
+        }
+    }
+    ui
+}
+/// The end was one.
+pub fn App.gap_ends(mut a: App) -> bool needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if !a.mypen.gap.on { return false }
+    a.mypen.gap.on = false
+    let e = a.mypen.gap.up
+    a.mypen.gap.air = []
+    let over = a.hover
+    let ui = a.heard(e)
+    // It hangs over the page already.
+    if over && !a.mypen.gap.left { a.hover = true }
+    ui
+}
+/// Pressing comes back from nothing; until then it is as hard as before.
+fn Gap.softly(g: Gap, e: Ev) -> Ev {
+    let t = e.t.to_f32()
+    if e.kind != 2 || e.dev != 1 || t >= g.soft || g.soft < 0.0 { return e }
+    Ev { p: fmax(e.p, g.press * (1.0 - clampf((t - g.back) / GAP_FADE, 0.0, 1.0))), ..e }
+}
+/// What was still on its way to becoming ink when the touch went gets the press from before.
+pub fn Ink.held_press(mut k: Ink, from: f32, press: f32) {
+    for j in k.done..k.nibs.len() { if k.nibs[j].t >= from { k.nibs[j].w = fmax(k.nibs[j].w, press) } }
+}
+/// Every event goes through here after My pen and before the tools. None: it is kept back, or has been seen to.
+pub fn App.bridged(mut a: App, e: Ev) -> (Option<Ev>, bool) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    let told = a.hear_lost(e)
+    let ui = false
+    if a.mypen.gap.on {
+        if e.dev == 1 && (e.kind == 1 || e.kind == 10) {
+            if a.mypen.gap.near(e, a.mypen.flow.at, a.dpi) {
+                if e.kind == 1 {
+                    if !a.mypen.gap.told { a.lost_at(a.mypen.gap.lean) }
+                    return (.None, a.gap_closes(e))
+                }
+                a.mypen.gap.air.push(e)
+                a.mypen.gap.left = false
+                return (.None, false)
+            }
+            ui = a.gap_ends()
+        } else { if e.kind == 14 {
+            // Android says this right before every touch.
+            a.mypen.gap.left = true
+            return (.None, false)
+        } else {
+            // The hand that lies on the glass has nothing to do with it.
+            if e.dev != 2 || e.kind > 3 && e.kind != 11 { ui = a.gap_ends() }
+        } }
+    }
+    if a.may_be_gap(e) {
+        a.gap_opens(e, told)
+        return (.None, ui)
+    }
+    (.Some(a.mypen.gap.softly(e)), ui)
+}
+/// A pen that was laid down further and further until it was gone: that is where this one loses touch. Lifted off the glass it was not getting flatter.
+fn App.hear_lost(mut a: App, e: Ev) -> bool {
+    if e.kind != 3 || e.dev != 1 { return false }
+    let l = a.mypen.flow.at.len()
+    if l < GAP_LEAN || l - a.mypen.flow.slow <= 2.0 { return false }
+    a.lost_at(a.mypen.flow.at)
+    true
+}
+fn App.lost_at(mut a: App, lean: P) {
+    let i = a.mypen.box.at
+    let deg = lean_deg(tilts_of(lean).sub(a.mypen.box.pens[i].up)).len()
+    a.mypen.box.pens[i].lost.push(std.f32.round(deg * 10.0) / 10.0)
+    while a.mypen.box.pens[i].lost.len() > LOST_MOST { let _ = a.mypen.box.pens[i].lost.remove(0) ?? 0.0 }
+}
+/// Once per round, after everything that came in was heard.
+pub fn App.pen_round(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
+    if a.mypen.gap.on {
+        a.frames = if a.frames > 2 { a.frames } else { 2 }
+        if a.now - a.mypen.gap.since > GAP_MS + 10.0 { let _ = a.gap_ends() }
+    }
+    a.tape_round()
+}
+
+// ---- Seen in My pen
+/// A flat that fits this pen: a good way before it loses touch.
+pub fn flat_for(lost: [f32]) -> Option<f32> {
+    if lost.len() == 0 { return .None }
+    let v: Vec<f32> = []
+    for q in lost { v.push(q) }
+    v.sort_by { x, y => if x < y { Ordering.Less } else { if x > y { Ordering.Greater } else { Ordering.Equal } } }
+    .Some(clampf(std.f32.round(v[(v.len() - 1) / 2] - 8.0), 38.0, LEAN_FLAT))
+}
+/// Under the picture of the lean: fit flat to where touch is lost, and the recording.
+pub fn App.tilt_rows(mut a: App, x: f32, y: f32, w: f32) {
+    let d = a.dpi
+    let at = a.mypen.box.at
+    let bw = (w - 8.0 * d) * 0.5
+    if a.btn(634000, x, y, bw, 38.0 * d, "Fit to my pen", false) {
+        if flat_for(a.mypen.box.pens[at].lost) is .Some(f) {
+            a.mypen.box.pens[at].lean_hi = fmax(f, a.mypen.box.pens[at].lean_lo + LEAN_GAP)
+            // A writing hand keeps its line.
+            a.mypen.box.pens[at].knee = DROID_KNEE
+            a.say("Flat from ${a.mypen.box.pens[at].lean_hi.to_i64()} degrees now")
+        } else { a.say("First lay the pen down on the glass until it loses touch") }
+    }
+    if a.btn(634001, x + bw + 8.0 * d, y, bw, 38.0 * d, if a.mypen.tape.on { "Stop recording" } else { "Record my pen" }, a.mypen.tape.on) {
+        if a.mypen.tape.on { a.mypen.tape.asked = -1.0e9 } else {
+            a.mypen.tape = Tape { on: true, asked: a.now }
+            a.say("Recording starts when your pen touches the page")
+        }
+    }
+}
+pub fn tilt_words(id: u64) -> (str, str) {
+    match id {
+        634000 => said("", "Lay the pen down on the glass, further and further, until it loses touch. Red marks show where. This puts flat a little before that.")
+        _ => said("", "Writes down for 20 seconds what your pen says: where it is, how hard it presses and how it leans. You then choose where the small text file goes. Nothing is sent by itself.")
+    }
+}
+
+// ---- The recording
+/// What the host said, before anything is made of it.
+pub fn App.tape_hears(mut a: App, e: Ev) {
+    if !a.mypen.tape.on || !(e.kind >= 1 && e.kind <= 3 || e.kind == 10 || e.kind == 11 || e.kind == 14) || a.mypen.tape.v.len() >= TAPE_MOST { return }
+    if a.mypen.tape.from < 0.0 {
+        // The tap on the button itself, and a mouse, don't count.
+        if e.dev != 1 || e.kind != 1 || over_ui(a, pt(e.x, e.y)) { return }
+        a.mypen.tape.from = a.now
+    }
+    a.mypen.tape.v.push(e)
+}
+/// "when kind dev id flags x y press tilt-x tilt-y turned", one event a line.
+pub fn tape_text(v: [Ev], sys: u64, size: P, dpi: f32) -> str {
+    let o = "# Drawslop pen recording 1\n# ${["iPad", "Windows", "Android", "Linux", "Mac"][sys]}, window ${size.x.to_i64()} x ${size.y.to_i64()}, scale $dpi\n# ms kind dev id flags x y press tiltx tilty turned\n# kind: 1 down, 2 drawing, 3 up, 10 in the air, 11 taken back, 14 out of sight. dev: 0 mouse, 1 pen, 2 finger\n"
+    let t0 = if v.len() > 0 { v[0].t } else { 0 }
+    for e in v {
+        let t = if e.t > t0 { e.t - t0 } else { 0 }
+        o.push("$t ${e.kind} ${e.dev} ${e.id} ${e.flags} ${cut_to(e.x, 100.0)} ${cut_to(e.y, 100.0)} ${cut_to(e.p, 10000.0)} ${cut_to(e.tx, 100.0)} ${cut_to(e.ty, 100.0)} ${cut_to(e.tw, 100.0)}\n")
+    }
+    o
+}
+fn cut_to(v: f32, k: f32) -> f32 { std.f32.round(v * k) / k }
+/// The same read back, as from a pen that touches the glass `t0` ms after the start. Lines that say nothing are left out.
+pub fn tape_read(s: str, t0: u32) -> Vec<Ev> {
+    let out: Vec<Ev> = []
+    for l in s.split("\n") {
+        if l.starts_with("#") { continue }
+        let q = l.trim().split(" ")
+        if q.len() < 11 { continue }
+        let n: Vec<f32> = []
+        for w in q { n.push(num_of(w)) }
+        out.push(Ev { t: t0 + fmax(n[0], 0.0).to_u32(), kind: fmax(n[1], 0.0).to_u32(), dev: fmax(n[2], 0.0).to_u32(), id: fmax(n[3], 0.0).to_u32(), flags: fmax(n[4], 0.0).to_u32(), x: n[5], y: n[6], p: n[7], tx: n[8], ty: n[9], tw: n[10] })
+    }
+    out
+}
+fn App.tape_round(mut a: App) needs { Host, std.sys.Fs } {
+    if !a.mypen.tape.on { return }
+    a.frames = if a.frames > 2 { a.frames } else { 2 }
+    let went = a.now - a.mypen.tape.from
+    let stop = a.mypen.tape.asked < -1.0e8
+    if a.mypen.tape.from < 0.0 {
+        if stop || a.now - a.mypen.tape.asked > 60000.0 {
+            a.mypen.tape = Tape {}
+            a.say("Nothing was recorded")
+        }
+        return
+    }
+    if !stop && went < TAPE_MS {
+        let left = ((TAPE_MS - went) / 1000.0).to_u64() + 1
+        if left != a.mypen.tape.told {
+            a.mypen.tape.told = left
+            a.say("Recording your pen: $left")
+        }
+        return
+    }
+    // Not in the middle of a line, unless it never ends.
+    if !stop && a.drag == .Ink && went < TAPE_MS + 5000.0 { return }
+    let t = std.mem.replace(mut a.mypen.tape, Tape {})
+    let path = "${a.data}/pen-recording.txt"
+    if (try std.sys.Fs.write_atomic(path, tape_text(t.v, system_of(a.data), pt(a.w, a.h), a.dpi))).is_ok() {
+        a.say("Recorded. Choose where it goes")
+        let _ = Host.share(path)
+    } else { a.say("The recording could not be written. Is the disk full?") }
+}

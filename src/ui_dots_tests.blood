@@ -1,0 +1,6 @@
+namespace drawslop
+test "an icon that is not on has one colour all over, without dots where its lines meet" {
+    let c = rgb(0xececee).fade(0.28).laid_on(rgb(0x26262a))
+    assert c.a == 1.0
+    assert c.r > rgb(0x26262a).r && c.r < rgb(0xececee).r
+}

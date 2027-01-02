@@ -223,7 +223,7 @@ pub fn App.icon_btn(mut a: App, id: u64, d: str, cx: f32, cy: f32, size: f32, on
     a.bare(id)
     let o = a.over(cx - h, cy - h, size, size) && enabled
     if on { a.box(cx - h, cy - h, size, size, r, t.on) } else { if o { a.box(cx - h, cy - h, size, size, r, t.ink.fade(if a.down { 0.16 } else { 0.08 })) } }
-    let c = if on { rgb(0xffffff) } else { if enabled { t.ink } else { t.ink.fade(0.28) } }
+    let c = if on { rgb(0xffffff) } else { if enabled { t.ink } else { t.ink.fade(0.28).laid_on(t.panel) } }
     a.icon(d, cx, cy, size * 0.56, c)
     hit && enabled
 }

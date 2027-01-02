@@ -9,6 +9,9 @@ pub struct PenKind {
     // What this pen says when it stands straight up, in degrees both ways; how far it leans before that counts, and where it counts as flat
     up: P = P {}, lean_lo: f32 = 0.0, lean_hi: f32 = 75.0
     roll0: f32 = 0.0, roll: bool = true, key: u64 = 0
+    // Up to here the lean counts as it is, and faster from there to flat; 0: even all the way. And how far it leaned when it last lost touch
+    knee: f32 = 0.0
+    @std.Json(omit_empty) lost: Vec<f32> = []
 }
 @derive(std.Json)
 pub struct PenBox { v: u64 = 1, at: u64 = 0, pens: Vec<PenKind> = [PenKind {}] }
@@ -17,6 +20,7 @@ pub struct MyPen {
     box: PenBox = PenBox {}, was: str = "", page: u64 = 0, hold: u64 = 0, sure: f32 = -9999.0
     p: f32 = -1.0, tilt: P = P {}, turn: f32 = 0.0, turns: bool = false, key: u64 = 0
     setting: u64 = 0, from: f32 = 0.0, force: Vec<f32> = []
+    flow: Steadied = Steadied {}, gap: Gap = Gap {}, tape: Tape = Tape {}
 }
 const PENS_MOST: u64 = 8
 const LEAN_FLAT: f32 = 75.0
@@ -31,7 +35,9 @@ pub fn PenKind.leaned(k: PenKind, t: P) -> P {
     let x = std.f32.tan(clampf(t.x - k.up.x, -89.0, 89.0) * RAD)
     let y = std.f32.tan(clampf(t.y - k.up.y, -89.0, 89.0) * RAD)
     let l = std.f32.sqrt(x * x + y * y)
-    let deg = clampf((std.f32.atan(l) / RAD - k.lean_lo) / fmax(k.lean_hi - k.lean_lo, 1.0), 0.0, 1.0) * LEAN_FLAT
+    let said = std.f32.atan(l) / RAD
+    if k.up.x == 0.0 && k.up.y == 0.0 && k.lean_lo == 0.0 && k.knee > 0.0 && said <= fmin(k.knee, k.lean_hi * 0.6) + 0.001 { return t }
+    let deg = k.counts(said)
     if l < 0.0001 || deg <= 0.0 { return P {} }
     let q = std.f32.tan(deg * RAD) / l
     pt(std.f32.atan(x * q) / RAD, std.f32.atan(y * q) / RAD)
@@ -50,8 +56,10 @@ pub fn PenKind.pressed(k: PenKind, v: f32, feel: f32) -> f32 {
 }
 /// Every event of a pen goes through here first. A pen nobody set up comes out as it went in.
 pub fn App.tuned(mut a: App, e: Ev) -> Ev {
+    a.tape_hears(e)
     if e.dev != 1 || !(e.kind >= 1 && e.kind <= 3 || e.kind == 10) { return e }
     if e.key != 0 && e.key.to_u64() != a.mypen.key && (e.kind == 1 || e.kind == 10) { a.pen_met(e.key.to_u64()) }
+    let e = a.calmed(e)
     a.mypen.p = if e.kind == 1 || e.kind == 2 { e.p } else { -1.0 }
     a.mypen.tilt = pt(e.tx, e.ty)
     a.mypen.turn = e.tw
@@ -110,7 +118,7 @@ pub fn App.pen_new(mut a: App) {
         for q in a.mypen.box.pens { if q.name == "Pen $k" { free = false } }
         if !free { k += 1 }
     }
-    a.mypen.box.pens.push(PenKind { name: "Pen $k" })
+    a.mypen.box.pens.push(PenKind { name: "Pen $k" }.at_start(system_of(a.data)))
     a.pen_pick(n)
 }
 pub fn App.pen_drop(mut a: App) {
@@ -132,7 +140,7 @@ pub fn App.keep_pens(mut a: App) needs { std.sys.Fs } {
 }
 /// Reads them after hand.json: whoever comes from a version without pens has one, as soft or firm as it was.
 pub fn App.load_pens(mut a: App) needs { std.sys.Fs } {
-    a.mypen.box = PenBox { pens: [PenKind { feel: a.pen_feel }] }
+    a.mypen.box = PenBox { pens: [PenKind { feel: a.pen_feel }.at_start(system_of(a.data))] }
     let .Some(t) = (try std.sys.Fs.read_text("${a.data}/pens.json")).ok() else { return }
     let .Some(b) = (try std.json.decode<PenBox>(t)).ok() else { return }
     if b.pens.len() == 0 { return }
@@ -145,6 +153,10 @@ pub fn App.load_pens(mut a: App) needs { std.sys.Fs } {
         k.lean_lo = clampf(k.lean_lo, 0.0, 60.0)
         k.lean_hi = clampf(k.lean_hi, k.lean_lo + LEAN_GAP, 89.0)
         k.roll0 = clampf(k.roll0, -360.0, 360.0)
+        k.knee = clampf(k.knee, 0.0, 60.0)
+        for q in mut k.lost { q = clampf(q, 0.0, 90.0) }
+        while k.lost.len() > LOST_MOST { let _ = k.lost.pop() ?? 0.0 }
+        k = k.at_start(system_of(a.data))
     }
     if b.at >= b.pens.len() { b.at = 0 }
     a.mypen.box = move b
@@ -205,7 +217,7 @@ pub fn App.pen_window(mut a: App) {
     let n = a.mypen.box.pens.len()
     let more = n < PENS_MOST
     let rows = ((if more { n + 1 } else { n }) + 2) / 3
-    let y = a.tall_panel(x, a.top() + 10.0 * d, w, ([372.0f32, 396.0, if a.mypen.turns { 384.0 } else { 406.0 }][if a.mypen.page < 3 { a.mypen.page } else { 2 }] + rows.to_f32() * 42.0) * d)
+    let y = a.tall_panel(x, a.top() + 10.0 * d, w, ([372.0f32, 446.0, if a.mypen.turns { 384.0 } else { 406.0 }][if a.mypen.page < 3 { a.mypen.page } else { 2 }] + rows.to_f32() * 42.0) * d)
     let ix = x + 18.0 * d
     let iw = w - 36.0 * d
     a.text(2, ix, y + 28.0 * d, "My pen", t.ink)
@@ -304,11 +316,15 @@ fn App.pen_lean_page(mut a: App, x: f32, y: f32, w: f32) {
     let t = a.theme()
     let at = a.mypen.box.at
     let k = a.mypen.box.pens[at].clone()
+    let own = start_lean(system_of(a.data))
     let h = 168.0 * d
     a.box(x, y, w, h, 10.0 * d, t.field)
     let c = pt(x + 66.0 * d, y + h - 22.0 * d)
     let r = 124.0 * d
-    if a.grabs(609020, x, y, w, h, "Lean") {
+    // Only the dots are taken hold of: the rest of the picture is a place to lay the pen down and watch.
+    let close = fmin(dial(c, r, k.lean_lo).dist(a.mouse), dial(c, r, k.lean_hi).dist(a.mouse)) < 34.0 * d
+    if !close { a.mean(609020, x, y, w, h, "Lean") }
+    if close && a.grabs(609020, x, y, w, h, "Lean") {
         a.hot = 609020
         let (p, q) = (dial(c, r, k.lean_lo), dial(c, r, k.lean_hi))
         a.mypen.hold = if p.dist(a.mouse) < q.dist(a.mouse) { 1 } else { 2 }
@@ -318,7 +334,7 @@ fn App.pen_lean_page(mut a: App, x: f32, y: f32, w: f32) {
         let q = a.mouse.add(a.grab).sub(c)
         let deg = clampf(std.f32.atan2(q.x, 0.0 - q.y) / RAD, 0.0, 89.0)
         // The ends hold on, so that they can be found again.
-        if a.mypen.hold == 1 { k.lean_lo = clampf(if deg < 2.0 { 0.0 } else { deg }, 0.0, fmin(k.lean_hi - LEAN_GAP, 60.0)) } else { k.lean_hi = clampf(if std.f32.abs(deg - LEAN_FLAT) < 1.5 { LEAN_FLAT } else { deg }, k.lean_lo + LEAN_GAP, 89.0) }
+        if a.mypen.hold == 1 { k.lean_lo = clampf(if deg < 2.0 { 0.0 } else { deg }, 0.0, fmin(k.lean_hi - LEAN_GAP, 60.0)) } else { k.lean_hi = clampf(if std.f32.abs(deg - own.0) < 1.5 { own.0 } else { deg }, k.lean_lo + LEAN_GAP, 89.0) }
         a.mypen.box.pens[at].lean_lo = k.lean_lo
         a.mypen.box.pens[at].lean_hi = k.lean_hi
         a.busy = true
@@ -329,13 +345,15 @@ fn App.pen_lean_page(mut a: App, x: f32, y: f32, w: f32) {
         let on = g >= k.lean_lo - 1.0 && g < k.lean_hi
         a.line(dial(c, r, g), dial(c, r, g + 2.0), (if on { 4.0 } else { 2.0 }) * d, if on { t.on } else { t.ink.fade(0.25) })
     }
+    // Where it lost touch the last times.
+    for q in k.lost { a.line(dial(c, r - 9.0 * d, q), dial(c, r + 9.0 * d, q), 2.5 * d, rgb(0xe5484d)) }
     // The pen itself, as it is held now.
     let x1 = std.f32.tan(clampf(a.mypen.tilt.x - k.up.x, -89.0, 89.0) * RAD)
     let y1 = std.f32.tan(clampf(a.mypen.tilt.y - k.up.y, -89.0, 89.0) * RAD)
     let now = std.f32.atan(std.f32.sqrt(x1 * x1 + y1 * y1)) / RAD
     for i in 0..60u64 {
         let u = i.to_f32() / 59.0
-        a.dot(dial(c, 3.0 * d + u * (r - 15.0 * d), now), fmin(1.0 + u * 14.0, 3.0) * d, t.ink)
+        a.dot(dial(c, 3.0 * d + u * (r - 15.0 * d), now), fmin(1.0 + u * 14.0, 3.0) * d, if now >= k.lean_hi { t.on } else { t.ink })
     }
     for i in 1..3u64 {
         let q = dial(c, r, if i == 1 { k.lean_lo } else { k.lean_hi })
@@ -344,7 +362,8 @@ fn App.pen_lean_page(mut a: App, x: f32, y: f32, w: f32) {
         a.dot(q, s - 2.0 * d, rgb(0xffffff))
     }
     let tx = x + w - 92.0 * d
-    a.text(1, tx, y + 24.0 * d, "${std.f32.round(now).to_i64()} deg", t.ink)
+    a.text(1, tx, y + 24.0 * d, "${std.f32.round(now).to_i64()} deg", if now >= k.lean_hi { t.on } else { t.ink })
+    if k.lost.len() > 0 { a.text(3, tx, y + 82.0 * d, "Lost at ${std.f32.round(k.lost[k.lost.len() - 1]).to_i64()}", rgb(0xe5484d)) }
     a.text(3, tx, y + 46.0 * d, "Upright to ${std.f32.round(k.lean_lo).to_i64()}", t.dim)
     a.text(3, tx, y + 64.0 * d, "Flat from ${std.f32.round(k.lean_hi).to_i64()}", t.dim)
     let bw = (w - 8.0 * d) * 0.5
@@ -358,10 +377,12 @@ fn App.pen_lean_page(mut a: App, x: f32, y: f32, w: f32) {
     if a.btn(609022, x + bw + 8.0 * d, y + h + 12.0 * d, bw, 38.0 * d, "Back to normal", false) {
         a.mypen.box.pens[at].up = P {}
         a.mypen.box.pens[at].lean_lo = 0.0
-        a.mypen.box.pens[at].lean_hi = LEAN_FLAT
+        a.mypen.box.pens[at].lean_hi = own.0
+        a.mypen.box.pens[at].knee = own.1
     }
-    let ls = a.lines_of(3, "Hold the pen straight up and tap Set straight up with it. Drag the two marks to where it should count as upright and as flat.", w)
-    for i in 0..ls.len() { a.text(3, x, y + h + 66.0 * d + i.to_f32() * 17.0 * d, ls[i], t.dim) }
+    a.tilt_rows(x, y + h + 58.0 * d, w)
+    let ls = a.lines_of(3, "Lay the pen down on this picture until it loses touch: a red mark shows where. Drag the two dots to where it counts as upright and as flat.", w)
+    for i in 0..ls.len() { a.text(3, x, y + h + 114.0 * d + i.to_f32() * 17.0 * d, ls[i], t.dim) }
 }
 fn App.pen_turn_page(mut a: App, x: f32, y: f32, w: f32) {
     let d = a.dpi
@@ -405,7 +426,7 @@ pub fn pen_words(id: u64) -> (str, str) {
         609009 => ("Pressure curve", "To the right is pressing harder, upwards is more paint or a wider line. Drag the dots. The dark dot is your pen now.")
         609010 => ("Draw to set it up", "Draw in the field for five seconds, softly and hard, as you always do. The curve is then made to fit your hand.")
         609011 | 609022 | 609033 => ("Back to normal", "The pen counts again just as it says itself.")
-        609020 => ("Lean", "The dark line is your pen. Drag the two dots to where it counts as upright and as flat.")
+        609020 => ("Lean", "The dark line is your pen, and it changes colour where it counts as flat. Drag the two dots to where it counts as upright and as flat. A red mark is where it lost touch with the glass.")
         609021 => ("Set straight up", "Hold the pen straight up and tap this with it. Useful when a brush thinks the pen leans while it does not.")
         609030 => ("Turning", "Shows how your pen is turned around its own length.")
         609031 => ("", "Off: brushes do as if this pen can't tell how it is turned.")

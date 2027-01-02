@@ -517,7 +517,7 @@ const LATE_MS: f32 = 3.0
 priv fn hold(mut a: App) {
     if a.late.on { return }
     // Holding the pen still at the end of a stroke straightens it.
-    if a.drag != .Ink || a.ink.snapped || a.brush.stab > 0.01 { return }
+    if a.drag != .Ink || a.ink.snapped || a.brush.stab > 0.01 || a.mypen.gap.on { return }
     if a.now - a.ink.still < 520.0 || a.ink.pts.len() < 8 { return }
     if quick_shape(a.held_line(), a.px() * a.dpi) is .Some(q) { a.snap_to(q) }
 }
@@ -715,6 +715,7 @@ priv fn rounds(mut a: App, mut info: GInfo, out: std.sync.Channel<Job>, slow: st
             if i >= count { break }
         }
         a.fingers_held()
+        a.pen_round()
         // The stroke that just ended: what a tablet can do besides a frame.
         a.late_step(LATE_MS)
         // 2: the screen itself is not finished; 1: only pictures for later are still being made.

@@ -1069,7 +1069,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
  const bool shows=false;int a=scene(f,l,nl,d,nd,force);
 #endif
  if(paints)navigator(f,l,nl,d,nd);if(probe){probed=spent+small_+navSpent;didProbed=did;}did=Did{};paintedOf(f,l,every);accI=a;lf=*f;ll.assign(l,l+every);ld.assign(d,d+nd);if(!paints)pending=true;if(!every)opening=true;else if(!pending)opening=false;
- wholeTake(f,l,nl,a);
+ wholeTake(f,l,nl,d,nd,a);wholeMend(f,l,nl,d,nd,a);
 #ifndef _WIN32
  if(shows&&glideSame(f,u,nu,uc,nuc)){if(S)S->stay();if(probe){C->End(q1);C->End(qd);qs=2;}shown=true;QueryPerformanceCounter(&t1);cpums=(float)((t1.QuadPart-t0.QuadPart)*1000./qf.QuadPart);return;} // all it did is out of sight
 #endif
@@ -1113,11 +1113,11 @@ API void ds_frame(const DsFrame*f,const DsLayer*l,size_t nl,const DsDraw*d,size_
   else{C->OMSetBlendState(bOver,0,~0u);C->VSSetConstantBuffers(0,1,&cbF);C->IASetInputLayout(ilui);C->VSSetShader(vsui,0,0);const bool th_=x.kind==2||x.kind==5||x.kind==10||x.kind==20;C->PSSetShader(th_?pst:psu,0,0);if(x.kind==2)sharp(x.tex%MAXL);ID3D11ShaderResourceView*z=x.kind==20?(x.tex<picV.size()?picV[x.tex]:0):x.kind==10?phV:x.kind==2?bare(x.tex%MAXL)?0:lyV[x.tex%MAXL]:x.kind==5?nv.acV[navI]:0;if(th_&&!z)continue;C->PSSetShaderResources(0,1,&z);C->PSSetShaderResources(3,1,&atlasV);}
   C->Draw(x.count,x.start);}};
 #ifndef _WIN32
- if(kept_){bool under_=false;if(!shows&&whole.still&&whole.key==whole.now)for(size_t i=0;i<nl;i++)under_|=l[i].visible&&l[i].count&&memcmp(ls[l[i].tex%MAXL].m,f->m,24);
+ if(kept_){bool under_=false;if(!shows&&wholeHas())for(size_t i=0;i<nl;i++)under_|=l[i].visible&&l[i].count&&memcmp(ls[l[i].tex%MAXL].m,f->m,24);
   auto show=[&]{faceShow(f,acT[a],acV[a],u,nu,uc,nuc,under_,shows,paintUi,bare,[&](ID3D11RenderTargetView*r){std::swap(r,msR);wholeUnder(f,l,nl);std::swap(r,msR);});};show();if(faceTold()&&!torn&&!shows)faceCheck(show);if(torn)face.ok=false;}else
 #endif
  paintUi(msR,0);
- C->OMSetRenderTargets(0,0,0);ID3D11Texture2D*bb=0;if(S)S->GetBuffer(0,IID_PPV_ARGS(&bb));else if((bb=shotT))bb->AddRef();bool full=bb&&msT&&msR&&acV[a]&&!torn;if(torn){/* what was painted in it may miss something */for(int t=0;t<MAXL;t++){ls[t].ok=false;items[t].clear();dirt[t]=true;}widesGone();job.t=-1;ex.stackK=whole.key=whole.tried=0;navOwes=navOwes||navWide>=1;}torn=false;if(full){
+ C->OMSetRenderTargets(0,0,0);ID3D11Texture2D*bb=0;if(S)S->GetBuffer(0,IID_PPV_ARGS(&bb));else if((bb=shotT))bb->AddRef();bool full=bb&&msT&&msR&&acV[a]&&!torn;if(torn){/* what was painted in it may miss something */for(int t=0;t<MAXL;t++){ls[t].ok=false;items[t].clear();dirt[t]=true;}widesGone();job.t=-1;ex.stackK=0;wholeGone();navOwes=navOwes||navWide>=1;}torn=false;if(full){
 #ifdef _WIN32
  if(probe){C->End(q1);C->End(qd);qs=2;probe=false;}/* before the window's own picture is touched: the chip may have to wait for that, and waiting is no work */
  marks(bb).changed();/* it is always the same one by name, but what is in it is an older picture each time */
