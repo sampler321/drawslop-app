@@ -162,6 +162,8 @@ jobs:
           sudo apt-get update > /dev/null; sudo apt-get install -y --no-install-recommends python3-pil libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libfontconfig1 libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 fonts-dejavu-core > /dev/null
           mkdir new; tar xzf $(find in -name Drawslop-x86_64.tar.gz) -C new; n=$((GITHUB_RUN_NUMBER * 10))
           ALL=1 LIGHT=1 STEPS=15 EXPORTS=10 LONGEST=420 /usr/bin/python3 native/linux/random_try.py play new/drawslop/drawslop robots $(seq $n $((n + 9)))
+          # With many layers, looked at after every few things: 1062 had printed strokes that were denser where they crossed than when they are painted from nothing.
+          LAYERS=1 ALL=1 LIGHT=1 STEPS=12 LONGEST=300 /usr/bin/python3 native/linux/random_try.py play new/drawslop/drawslop robots/layers 1062 $n $((n + 1))
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with: { name: robots, path: robots }
