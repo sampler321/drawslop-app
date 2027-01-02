@@ -34,7 +34,7 @@ static size_t portion(const Set&s,const float*m,const DsDraw*d,size_t q,size_t e
 static void hold(Set&s,const DsDraw*d,size_t q,size_t e){s.held.clear();for(;q<e;q++)s.held.push_back(item(d,q));}
 static bool holds(const Set&s,const DsDraw*d,size_t q,size_t k){if(s.held.size()>k-std::min(q,k))return false;for(size_t i=0;i<s.held.size();i++){Item n=item(d,q+i);if(n.id!=s.held[i].id||memcmp(n.b,s.held[i].b,16))return false;}return true;}
 /// They are not: what was painted of them is of nobody any more. Where it lies goes along as paint of strokes that are gone, so it is painted again.
-static void drop(Set&s){for(Item i:s.held){i.id=~i.id;i.pool=-1;/* no water any more, or only where it ran would be painted again */s.lost.push_back(i);}s.held.clear();s.band=0;s.in=false;}
+static void drop(Set&s){for(Item i:s.held){i.id=~i.id;s.lost.push_back(i);}s.held.clear();s.band=0;s.in=false;}
 /// A group on its own ground that is too much for one frame: its sheet is painted in portions as well, and laid down when it is whole. True when that is done.
 static bool ownGround(Set&s,const Con&c,const float*m,const DsDraw*d,size_t q,size_t z,float&left){uint64_t key=hash(&only,sizeof only,hash(m,24));for(size_t i=q;i<z;i++)key=(key^item(d,i).id)*1099511628211ull;key|=1;
  if(s.ownK!=key||!s.ownJob){if(!s.ownJob)s.ownJob=tex(s.w,s.h,PF,1,false);const double was=sheet_;sheet_=0;id<MTLRenderCommandEncoder>e=onto(s.ownJob,false);[e endEncoding];sheet_=was;s.ownK=key;s.ownAt=0;}
