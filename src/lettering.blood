@@ -8,7 +8,10 @@ pub struct Strange { at: Map<u64, Glyph> = Map.new(), wants: Vec<u64> = [], full
 /// A text as the letters to draw. A Mac takes names of files apart, a letter and then its mark: Japanese and Korean are put together again, and of the others the mark is left out.
 pub fn on_screen(s: str) -> Vec<u32> {
     let o: Vec<u32> = []
-    for c in letters(s) {
+    let v = letters(s)
+    // Hebrew and Arabic stand from right to left, with letters that join.
+    if goes_left(v) { v = line_signs(v).0 }
+    for c in v {
         let n = o.len()
         let was = if n > 0 { o[n - 1] } else { 0 }
         // Nothing to see: marks for the direction, joiners, variants.
@@ -36,6 +39,28 @@ fn App.odd_w(a: App, f: u64, s: str) -> f32 {
     let w: f32 = 0.0
     for c in on_screen(s) { w += if c < 127 { a.font[f * 95 + (c - 32).to_u64()].adv } else { if a.strange.at.lookup(f << 32 | c.to_u64()) is .Some(g) { g.adv } else { a.about(f, c) } } }
     w
+}
+/// How far along the caret stands in a line of a field, before letter `col`. Between letters that go from right to left that is to the right of it.
+pub fn App.caret_at(a: App, f: u64, v: [u32], col: u64) -> f32 {
+    if !goes_left(v) { return a.text_w(f, spelled(v[0..std.num.min(col, v.len())].to_vec())) }
+    let (signs, at, levels) = line_signs(v)
+    // The letter itself, or when it is not seen or the line ends there the end of one before it.
+    let k = col
+    while true {
+        if k < v.len() || k > 0 && col >= v.len() {
+            let i = if k < v.len() { k } else { k - 1 }
+            let after = i != col
+            let x: f32 = 0.0
+            for j in 0..signs.len() {
+                let w = a.text_w(f, spelled([signs[j]]))
+                if at[j] == i { return if (levels[i] & 1 == 1) != after { x + w } else { x } }
+                x += w
+            }
+        }
+        if k == 0 { return 0.0 }
+        k -= 1
+    }
+    0.0
 }
 /// The letter to draw. One that is not there yet has only a width.
 fn App.odd_glyph(mut a: App, f: u64, c: u32) -> Glyph {
