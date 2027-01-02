@@ -89,7 +89,7 @@ fn App.menu_does(mut a: App, id: u64) needs { Host, std.sys.Fs, std.tasks.Tasks 
         604 => a.place_svg()
         609 => a.copy_picture()
         610 => a.paste_any()
-        616 => { let _ = Host.share(a.mishap_notes()) }
+        616 => if !a.robot.files { let _ = Host.share(a.mishap_notes()) }
         _ => a.newer_ask(4)
     }
     a.pop = .None
