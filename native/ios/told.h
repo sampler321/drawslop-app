@@ -7,7 +7,7 @@ __attribute__((constructor(101))) static void toldFirst(){const char*p=getenv("D
 /// lasts 8.3 ms at least, and has 3 ms of work besides paint). chipT: all the chip did for a frame, in every piece it came in; gpuMs is only the last of them.
 static struct{double touch=0,all=0,mid=0,slow=0,slowAll=0,slowMid=0,was=0;}blur;static std::vector<double>chipT;
 static void touched(double at){blur.touch=blur.all=blur.mid=at;blur.slow=blur.slowAll=blur.slowMid=0;}
-static void blurred(double at,double px){const double c=chipMs;chipT.push_back(c-blur.was);blur.was=c;blur.slow+=std::max(8.3,fixedSpeed>0?px/fixedSpeed+3:0);if(!pending)return;blur.all=at;blur.slowAll=blur.slow;
+static void blurred(double at,double px){const double c=chipMs;chipT.push_back(c-blur.was);blur.was=c;blur.slow+=std::max(8.3,fixedSpeed>0?px/fixedSpeed+3:0);if(!pending)return;bool any=false;for(auto&l:ll){const int t=l.tex%MAXL;const LState&z=M.ls[t];any|=l.visible&&l.count&&(!z.ok||z.soft||!z.over.empty()||!z.over2.empty()||z.bare||M.dirt[t]||memcmp(z.m,lf.m,24));}if(!any)return;blur.all=at;blur.slowAll=blur.slow;
  for(auto&l:ll){const LState&z=M.ls[l.tex%MAXL];if(l.visible&&l.count&&(!z.ok||memcmp(z.m,lf.m,24)||(z.soft==2&&(z.one||!z.cells)&&!z.half))){blur.mid=at;blur.slowMid=blur.slow;return;}}}
 static void blurStat(const char*n){printf("%s sharp: under the fingers after %.0f ms, all of it after %.0f ms; a chip of that speed %.0f and %.0f ms\n",n,blur.mid-blur.touch,blur.all-blur.touch,blur.slowMid,blur.slowAll);}
 #endif

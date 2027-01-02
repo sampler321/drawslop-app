@@ -60,7 +60,7 @@ static float costHere(const DsDraw*d,size_t i,const float*m); // see win/within.
 /// Lines are settled before anything else goes over them. Where the samples stay in the chip that is a pass of its own over the whole picture. Measured on a Tab S9 FE: 2 to 6 ms each, and with
 /// 25 of them after an undo the app stood still for 140 to 250 ms, for none of it was counted. Counted, they are spread over some frames.
 #ifndef _WIN32
-static float settleCost(){return msT&&msT->soft?tw*(float)th*.7f:0;}
+static float settleCost(){return msT&&msT->soft?(float)msT->d.Width*msT->d.Height*.7f:0;}
 #else
 // Left out until 1 Jan: of a full drawing at 2880 x 1800 they took 60 ms a picture on a laptop (48 of them, 1.2 ms each), and it was taken for 4: so every picture of a page that is zoomed was painted whole.
 static float settleCost(){return ms>1?tw*(float)th*.2f:0;}

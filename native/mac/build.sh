@@ -20,7 +20,7 @@ for A in ${ARCHS:-arm64 x86_64}; do
   FLAGS="$(sed -n 's/^cflags: //p' $D/ir/MANIFEST.txt) -isysroot $SDK -target $A-apple-macos$MIN"; export FLAGS D
   ls $D/ir | grep '\.ll$' | xargs -P ${JOBS:-$(sysctl -n hw.ncpu)} -n1 sh -c 'xcrun clang -Wno-override-module -c $FLAGS "$D/ir/$0" -o "$D/obj/$0.o"'
   xcrun clang++ -isysroot $SDK -target $A-apple-macos$MIN -std=c++20 -fobjc-arc -O2 -DDRAWSLOP_MAC -c native/ios/host_ios.mm -o $D/obj/host.o
-  xcrun clang++ -isysroot $SDK -target $A-apple-macos$MIN -Wl,-dead_strip $D/obj/*.o -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework ImageIO -framework CoreGraphics -framework Foundation -framework UniformTypeIdentifiers -o $D/Drawslop
+  xcrun clang++ -isysroot $SDK -target $A-apple-macos$MIN -Wl,-dead_strip $D/obj/*.o -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework CoreText -framework ImageIO -framework CoreGraphics -framework Foundation -framework UniformTypeIdentifiers -o $D/Drawslop
   xcrun strip -S $D/Drawslop; BINS="$BINS $D/Drawslop"
 done
 P=$O/Drawslop.app/Contents; mkdir -p $P/MacOS $P/Resources; lipo -create $BINS -output $P/MacOS/Drawslop

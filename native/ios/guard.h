@@ -30,10 +30,10 @@ static void startLog(){
 // ---- command buffers
 /// How many shaded pixels the chip does in a millisecond, learned from what it did so far. An iPad of 2017 does some 70 thousand with a heavy brush,
 /// a new Mac a hundred times that. DS_SPEED says it for tests, which must come out the same every time.
-/// Not on a Mac, which gets the same work every time. DS_LEARN=1, for tests: there too. On GitHub's Macs it took the chip for far slower than it is, and nothing got
-/// smoother for sure; it needs a real one to be judged.
-static const bool learns=TARGET_OS_IPHONE||getenv("DS_LEARN");
-static std::atomic<float>speed{learns?TARGET_OS_IPHONE?1.5e5f:1e6f:0.f};
+/// A Mac with a chip of Apple learns as well, since 2 January 2027: judged on a real one, the longest picture while a drawing opens went from 119 to 36 ms, and a page that was moved is sharp in 8 ms
+/// instead of 88. Not where the chip is only simulated, as on GitHub's Macs, nor on one of Intel: those get the same work every time. DS_LEARN=1, for tests: there too; DS_LEARN=0: nowhere.
+static bool learns(){static const bool v=getenv("DS_LEARN")?atoi(getenv("DS_LEARN")):TARGET_OS_IPHONE||([D supportsFamily:MTLGPUFamilyApple7]&&![D.name containsString:@"Paravirtual"]);return v;}
+static std::atomic<float>speed{TARGET_OS_IPHONE?1.5e5f:0.f}; // a Mac begins with a million, see gpu()
 static const float fixedSpeed=getenv("DS_SPEED")?atof(getenv("DS_SPEED")):0;
 static float pace(){return fixedSpeed>0?fixedSpeed:speed.load();} // 0: as fast as can be
 /// What a frame costs before any paint: laying the layers over each other, the interface. Counted as paint it made the chip look four times slower than
@@ -49,8 +49,8 @@ static void learn(float px,double ms){
  // DS_WOBBLE=12, for tests: a chip whose speed is told now slow, now fast, as an iPad's was on 27 Dec, turning after so many pieces of work. Not with DS_SPEED.
  static const int turn=getenv("DS_WOBBLE")?std::max(1,atoi(getenv("DS_WOBBLE"))):0;static std::atomic<int>n{0};if(turn&&px>1e6f)speed=(n++/turn)%2?2.1e6f:6.8e5f;
 #endif
- if(px<2e5f&&ms>.2){float o=restMs;restMs=std::clamp(o+((float)ms-o)*((float)ms<o?.3f:.03f),.2f,12.f);}if(px<1e6f||ms<1)return;ms=std::max(ms-restMs*.9,ms*.3);if(!learns)return;
- float v=std::clamp((float)(px/ms),2e4f,mostSpeed()),o=speed;speed=v<o&&ms>50?v:o+(v-o)*(v<o?.35f:.12f); // slower at once, faster with care
+ if(px<2e5f&&ms>.2){float o=restMs;restMs=std::clamp(o+((float)ms-o)*((float)ms<o?.3f:.03f),.2f,12.f);}if(px<1e6f||ms<=0)return;ms=std::max({ms-restMs*.9,ms*.3,.25}); /* under a millisecond counts as well: a fast chip that was taken for a slow one got so little to do that it never was asked */ if(!learns())return;
+ float v=std::clamp((float)(px/ms),2e4f,mostSpeed()),o=speed;speed=v<o&&ms>50?v:o*powf(v/o,v<o?.35f:.2f); // slower at once, faster with care. By how many times, not by how much: one piece of work that was mostly cut away counted for more than ten real ones
  static std::atomic<double>told{-1e9};double t=CACurrentMediaTime();if(t-told>120){told=t;char b[120];snprintf(b,sizeof b,"pace: %.0f thousand brush pixels a millisecond (last: %.1fM in %.0f ms)",speed/1e3,px/1e6,ms);trouble(b);}
 }
 /// Rough shaded pixels in one command buffer: far more than an ordinary frame, far less than what the system cuts off. Less after each failure in a row.
@@ -60,7 +60,7 @@ static float slice(){static const float most=
 #else
  getenv("DS_SLICE")?atof(getenv("DS_SLICE")):6e7f;
 #endif
- float v=pace();return(v>0?std::clamp(v*40,1e6f,most):most)/(float)(1<<std::min(lost.load()*2,6));}
+ float v=TARGET_OS_IPHONE||fixedSpeed>0?pace():0; /* the same on every Mac: where a long stroke is cut in two, a dot can be rounded another way */ return(v>0?std::clamp(v*40,1e6f,most):most)/(float)(1<<std::min(lost.load()*2,6));}
 static double workDone,workEver; // all of it since a test asked, and since the app began
 static std::atomic<double>chipMs{0},chipPx{0}; // how long the chip was at it and how many brush pixels it did, all together; only for telling
 static uint64_t seq=1; // number of the command buffer at hand

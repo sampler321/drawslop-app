@@ -16,7 +16,7 @@ static bool shifted(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t){static c
  const D3D11_BOX b={(UINT)std::max<LONG>(0,-X),(UINT)std::max<LONG>(0,-Y),0,(UINT)(W-x0),(UINT)(H-std::max<LONG>(0,Y)),1};C->CopySubresourceRegion(ex.backT,0,(UINT)x0,(UINT)std::max<LONG>(0,Y),0,lyT[t],0,&b);
  std::swap(ex.backT,lyT[t]);std::swap(ex.backV,lyV[t]);memcpy(z.m,f->m,24);z.due=true;if(mini.t==t)mini.t=-1;if(job.t==t)job.t=-1;owes[t].on=lyT[t];memcpy(owes[t].m,z.m,24);owes[t].r=std::move(v);return true;}
 /// Every frame: goes on with the strips of layer t.
-static void oweStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,bool&changed){Owe&o=owes[t];if(o.r.empty())return;if(!owing(t)){o.r.clear();return;}if(memcmp(o.m,f->m,24))return;pending=true;if(mini.t>=0||left<=0||ls[t].n!=c-a)return;
+static void oweStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,Changed&changed){Owe&o=owes[t];if(o.r.empty())return;if(!owing(t)){o.r.clear();return;}if(memcmp(o.m,f->m,24))return;pending=true;if(mini.t>=0||left<=0||ls[t].n!=c-a)return;
  const D3D11_RECT r=o.r[0];partly=true;part=r;const bool ok=miniBegin(f,d,a,c,t,r);partly=false;if(!ok){o.r.clear();ls[t].ok=false;return;}/* something came that can't be painted like this: all of it, with the next frame */
  mini.owed=true;miniStep(f,d,a,c,left,changed);}
 /// The whole page in small under what is not there yet, see wholeUnder().

@@ -49,11 +49,11 @@ static bool knowMixes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left){b
 /// the same. `was`: what lies on the layer until then.
 static struct Mini{TS set={};int t=-1;UINT at=0,n=0;LONG X=0,Y=0;D3D11_RECT r={};float m[6];ID3D11Texture2D*on=0;std::vector<Item>was;bool owed=false;/* a strip that came into sight, see win/shift.h */}mini;static void oweDone(int t);
 /// Goes on with it for about `left` pixels.
-static void miniStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left,bool&changed){Mini&w=mini;const auto oj=job;swapset(w.set);
+static void miniStep(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left,Changed&changed){Mini&w=mini;const auto oj=job;swapset(w.set);
  DsFrame g=*f;g.m[2]-=(float)w.X;g.m[5]-=(float)w.Y;g.w=(float)tw;g.h=(float)th;part={w.r.left-w.X,w.r.top-w.Y,w.r.right-w.X,w.r.bottom-w.Y};partly=true;again(&g);if(w.at)onward();else begin(0,0,0);bool on=false;
  while(a+w.at<c&&(left>0||(on&&holdOn(d,a+w.at,c)))){const UINT q=a+w.at,e=(UINT)portion(d,q,c,g.m,left);drawRun(&g,d,q,e);w.at=e-a;on=true;}
  const bool done=a+w.at>=c;if(done){finish(ex.backT);D3D11_BOX b={(UINT)part.left,(UINT)part.top,0,(UINT)part.right,(UINT)part.bottom,1};C->CopySubresourceRegion(w.on,0,w.r.left,w.r.top,0,ex.backT,0,&b);}
- partly=false;swapset(w.set);job=oj;again(f);if(done){ls[w.t].due=changed=true;const int t=w.t;if(!w.owed)spotDone(t);w.t=-1;w.was.clear();if(w.owed)oweDone(t);}else pending=true;}
+ partly=false;swapset(w.set);job=oj;again(f);if(done){ls[w.t].due=true;changed.spot(w.t,w.r);const int t=w.t;if(!w.owed)spotDone(t);w.t=-1;w.was.clear();if(w.owed)oweDone(t);}else pending=true;}
 /// Begins with it. False: not possible, or it would not be less than all of the layer.
 static bool miniFits(const DsFrame*f,const DsDraw*d,UINT a,UINT c,const D3D11_RECT&r,LONG&p,LONG*X=0,LONG*Y=0,UINT*w=0,UINT*h=0);
 static bool miniBegin(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,const D3D11_RECT&r){if(mini.t>=0&&mini.t!=t)return false;LONG p,X,Y;UINT w,h;if(!miniFits(f,d,a,c,r,p,&X,&Y,&w,&h))return false;
@@ -80,14 +80,16 @@ static void jobNotes(const DsDraw*d,UINT a,UINT c){jobWas.clear();bool wet=false
 /// is the same smudge: counted as another one the layer was begun anew for as long as the water ran.
 static bool jobGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t){if(job.t!=t||jobWas.empty()||jobWas.size()!=c-a||memcmp(job.m,f->m,24)||(ls[t].ok&&!memcmp(ls[t].m,f->m,24)))return false;for(UINT q=a;q<c;q++){const Item i=itemOf(d,q);const Item&w=jobWas[q-a];if(i.id!=w.id&&(!((i.pool>=0&&w.pool>=0)||(i.mix&&w.mix))||i.dry!=w.dry))return false;}return true;}
 /// Every frame, before anything else is done to layer `t`. True: its picture has to be looked at again, as when the app says that it changed.
-static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dirty,bool all,float&left,bool&changed){Mini&w=mini;if(w.t!=t)return false;LState&z=ls[t];
+static bool miniGoes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,bool dirty,bool all,float&left,Changed&changed){Mini&w=mini;if(w.t!=t)return false;LState&z=ls[t];
  if(w.owed&&(all||dirty||!z.ok||w.on!=lyT[t]||c-a!=w.n||memcmp(w.m,f->m,24))){w.t=-1;return dirty;} // the strip is begun anew, where it lies then
  if(all||!z.ok||w.on!=lyT[t]||items[t].size()!=w.n){w.t=-1;items[t].clear();z.ok=false;return false;}
  if(memcmp(w.m,f->m,24)){w.t=-1;items[t].clear();z.n=0;z.m[2]+=1e-3f;return dirty;}/* the view moved on: what is there goes along until all is painted, and is not kept for later */
  if(dirty||c-a!=w.n){w.t=-1;z.n=(UINT)w.was.size();items[t]=std::move(w.was);return true;}
  if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return false;}
 #define CUT ((float)(r.right-r.left)*(r.bottom-r.top)*2+2e5f)
-static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,bool&changed){LState&z=ls[t];if(!z.ok||memcmp(z.m,f->m,24)||items[t].size()!=z.n)return false;
+/// Where layer t is another one than before, as far as that was found out in this frame, also when it is painted as a whole.
+static struct{int t=-1;D3D11_RECT r={};}newIn;
+static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&left,Changed&changed){LState&z=ls[t];if(!z.ok||memcmp(z.m,f->m,24)||items[t].size()!=z.n)return false;
  float est=0;for(UINT q=a;q<c;q++){est+=drawCost(d[q],f->m);if(d[q].kind==9)return false;}const bool cheap=est+settleAll(d,a,c)<=left;
  const float laid=settleAll(d,a,c);est+=laid;float all=est;for(UINT q=a;q<c;q++)if(d[q].kind==8)all+=cutCost();
  std::vector<Item>now;now.reserve(c-a);for(UINT q=a;q<c;q++)now.push_back(itemOf(d,q));D3D11_RECT r,whole,wetAll={};bool wet=false;Spot&s=spots[t];
@@ -95,6 +97,7 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
  if(!differs(items[t],now,f->m,r,part_?s.b:0,&whole,lent,&wet,&wetAll))return false;auto both=[](D3D11_RECT a,D3D11_RECT b){return D3D11_RECT{std::min(a.left,b.left),std::min(a.top,b.top),std::max(a.right,b.right),std::max(a.bottom,b.bottom)};};
  if(part_){if(whole.right>whole.left&&whole.bottom>whole.top){s.r=s.rough?both(s.r,whole):whole;s.rough=true;memcpy(s.m,f->m,24);}}else if(s.rough){r=both(r,s.r);s.rough=false;}
  if(s.wet&&!wet&&stillNow(t)){r=both(r,s.wr);s.wet=false;}else if(wet&&r.right>r.left&&r.bottom>r.top){s.wr=s.wet?both(s.wr,wetAll):wetAll;s.wet=true;s.wetAt=nowms();memcpy(s.m,f->m,24);pending=true;}
+ newIn.t=t;newIn.r=r;if(r.right<=r.left||r.bottom<=r.top)newIn.r={};
  const bool spotty=(part_||wet)&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
  if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
  if(r.right>r.left&&r.bottom>r.top){
@@ -105,7 +108,7 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
   if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;s.waits=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}
   {if(est>std::max(left,MEND))return false;
-  resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=changed=true;}}
+  resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=true;changed.spot(t,r);}}
  z.n=c-a;items[t]=std::move(now);spotDone(t);if(job.t==t)job.t=-1;return true;}
 /// Keeps what is on a layer that is up to date. Draws that were there already stay as they are until the app says that it changed.
 static void noteItems(const DsDraw*d,UINT a,UINT c,int t){auto&v=items[t];v.resize(std::min<size_t>(v.size(),c-a));for(UINT q=a+(UINT)v.size();q<c;q++)v.push_back(itemOf(d,q));}

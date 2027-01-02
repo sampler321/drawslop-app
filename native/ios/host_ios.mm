@@ -44,7 +44,9 @@ static float cw=2224,ch=1668,dpi=2;static double t0_;static std::atomic<bool>for
 static std::vector<DsEv>Q;static std::mutex qm;static dispatch_semaphore_t wake,tick,inflight;static std::atomic<bool>active{true},pumped{false};
 static uint32_t nowms(){return(uint32_t)((CACurrentMediaTime()-t0_)*1000);}
 static std::atomic<uint32_t>lastEv{0};
-static void post(const DsEv&e){lastEv=nowms();{std::lock_guard<std::mutex>g(qm);Q.push_back(e);}dispatch_semaphore_signal(wake);}
+/// Which fingers are on the glass, and when the last of them left: a view that was let go is at rest at once, it need not be waited for.
+static std::atomic<uint32_t>liftAt{0};static void lifts(const DsEv&e){static std::mutex m;static std::vector<uint32_t>down;if(e.kind!=1&&e.kind!=3&&e.kind!=11&&e.kind!=12)return;std::lock_guard<std::mutex>g(m);const uint32_t k=e.dev<<16|(e.id&0xffff);const bool some=!down.empty();std::erase(down,k);if(e.kind==12)down.clear();if(e.kind==1)down.push_back(k);liftAt=down.empty()?(some?nowms()|1:liftAt.load()):0;}
+static void post(const DsEv&e){lastEv=nowms();lifts(e);{std::lock_guard<std::mutex>g(qm);Q.push_back(e);}dispatch_semaphore_signal(wake);}
 static NSString*str(const uint8_t*p,size_t n){return[[NSString alloc]initWithBytes:p length:n encoding:NSUTF8StringEncoding]?:@"";}
 static int64_t out(NSString*s,uint8_t*o,size_t n){NSData*d=[s dataUsingEncoding:NSUTF8StringEncoding];if(!d||d.length>n)return 0;memcpy(o,d.bytes,d.length);return(int64_t)d.length;}
 
@@ -58,7 +60,7 @@ static int ring;static bool begun;static id<MTLTexture>grainT,atlasT;static DsGl
 struct Box{int x0,y0,x1,y1;bool empty()const{return x1<=x0||y1<=y0;}};
 // What a layer texture currently shows: how many draws, in which view. over: where it still shows what the pen left there instead of the finished stroke.
 struct Item{uint64_t id;float b[4];bool all=false;/* a smudge or a finish: it changes as a whole */bool mix=false;/* a smudge */int pool=-1;uint32_t gen=0;uint64_t dry=0;float at[3]={0,0,0};/* wet paint, see water.h */};
-struct LState{size_t n;float m[6];bool ok;int soft=0; /* soft 1: from the large picture, as good as painted; 2: only until it is painted */bool half=false;bool one=false;int has[5]={0,0,0,0,0}; /* how many of its strokes are in each of its pieces, see cells.h */ int cut=0; /* whether it comes in pieces, said once when it begins to stand in: 1 yes, 2 in one go, 0 not said yet */ int cells=0; /* how many cells of the screen are painted since it was a stand-in, see view.h */ std::vector<Item>it;uint64_t made;Box over={0,0,0,0},over2={0,0,0,0};bool bare=false; /* over: where the picture is not right yet; over2: and there, after that; bare: nothing to see there */};
+struct LState{size_t n;float m[6];bool ok;int soft=0; /* soft 1: from the large picture, as good as painted; 2: only until it is painted */bool moved=false; /* some of it is a picture that was moved along with the page: a dot here and there is rounded another way, see exact */ bool half=false;bool one=false;int has[5]={0,0,0,0,0}; /* how many of its strokes are in each of its pieces, see cells.h */ int cut=0; /* whether it comes in pieces, said once when it begins to stand in: 1 yes, 2 in one go, 0 not said yet */ int cells=0; /* how many cells of the screen are painted since it was a stand-in, see view.h */ std::vector<Item>it;uint64_t made;Box over={0,0,0,0},over2={0,0,0,0};bool bare=false; /* over: where the picture is not right yet; over2: and there, after that; bare: nothing to see there */};
 /// Whether a layer's picture is newer than its smaller sizes, and what is new in it since the layers were last laid over each other. = true: it was painted anew; in(): only there.
 struct Mip{bool v=false,whole=true;uint32_t gen=1,seen=0,laid=0;Box part={0,0,0,0},ext={0,0,0,0},box={0,0,0,0};float m[6]={};operator bool()const{return v;}void operator=(bool b){v=b;if(b){gen++;whole=true;ext={0,0,0,0};}}
  void in(Box b){v=true;gen++;auto j=[](Box a,Box b){return a.empty()?b:b.empty()?a:Box{std::min(a.x0,b.x0),std::min(a.y0,b.y0),std::max(a.x1,b.x1),std::max(a.y1,b.y1)};};part=j(part,b);ext=j(ext,b);}}; // ext: paint there that is not of what is said to be on the layer; box: where it has paint, in view m
@@ -185,7 +187,7 @@ static void shaders(){static std::once_flag once;std::call_once(once,[]{partsG=d
  part(^{NSError*x=nil;id<MTLLibrary>q=lib(3,"",&x);if(!q)return broken("mixing shaders",x);
   for(int i=0;i<4;i++)part(^{NSError*e=nil;bool on=i==1;MTLFunctionConstantValues*kv=[MTLFunctionConstantValues new];[kv setConstantValue:&on type:MTLDataTypeBool atIndex:1];id<MTLFunction>f=i<2?[q newFunctionWithName:@"kmix" constantValues:kv error:&e]:i==2?[q newFunctionWithName:@"kbegin" constantValues:kv error:&e]:[q newFunctionWithName:@"kgrow"];id<MTLComputePipelineState>p=f?[D newComputePipelineStateWithFunction:f error:&e]:nil;if(!p)broken("mixing",e);if(i<2)pStepV[i]=p;else if(i==2)pBegin=p;else pGrow=p;});});});}
 #undef MADE
-static bool gpu(){shaders();if(!D)return false;CQ=[D newCommandQueue];const double since=CACurrentMediaTime();dispatch_group_wait(partsG,DISPATCH_TIME_FOREVER);if(partsBad)return false;startMs=(CACurrentMediaTime()-since)*1000;
+static bool gpu(){shaders();if(!D)return false;if(!TARGET_OS_IPHONE&&learns())speed=1e6f;CQ=[D newCommandQueue];const double since=CACurrentMediaTime();dispatch_group_wait(partsG,DISPATCH_TIME_FOREVER);if(partsBad)return false;startMs=(CACurrentMediaTime()-since)*1000;
  dRib=sten(0x7f,0x7f,MTLCompareFunctionNotEqual,MTLStencilOperationReplace);dFan=sten(0x80,0x80,MTLCompareFunctionAlways,MTLStencilOperationInvert);dCov=sten(0x80,0x80,MTLCompareFunctionNotEqual,MTLStencilOperationZero);dOff=sten(0,0,MTLCompareFunctionAlways,MTLStencilOperationKeep);dClr=sten(0xff,0xff,MTLCompareFunctionAlways,MTLStencilOperationReplace);dIns=sten(0xff,0xff,MTLCompareFunctionNotEqual,MTLStencilOperationZero);
  {MTLDepthStencilDescriptor*d=[MTLDepthStencilDescriptor new];MTLStencilDescriptor*f=[MTLStencilDescriptor new],*b=[MTLStencilDescriptor new];f.stencilCompareFunction=b.stencilCompareFunction=MTLCompareFunctionAlways;f.depthStencilPassOperation=MTLStencilOperationIncrementWrap;b.depthStencilPassOperation=MTLStencilOperationDecrementWrap;d.frontFaceStencil=f;d.backFaceStencil=b;dWnd=[D newDepthStencilStateWithDescriptor:d];f.depthStencilPassOperation=MTLStencilOperationIncrementClamp;d.frontFaceStencil=d.backFaceStencil=f;dUni=[D newDepthStencilStateWithDescriptor:d];}
  weave();
@@ -525,7 +527,9 @@ static void soak(id<MTLRenderCommandEncoder>e,uint32_t row){const DsShape&s=rows
 /// `all`: wet strokes are many small pieces, some thinner than a pixel; whatever any of them touches is paint, whichever way it turns.
 static void winding(id<MTLRenderCommandEncoder>e,id<MTLBuffer>b,uint32_t start,uint32_t n,const Con&c,bool all=false){if(n<2)return;[e setRenderPipelineState:pOut];[e setDepthStencilState:all?dUni:dWnd];[e setVertexBuffer:b offset:start*sizeof(DsVtx)atIndex:0];[e setVertexBytes:&c length:sizeof c atIndex:1];[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3 instanceCount:n-1];}
 static void faultLayer(id<MTLRenderCommandEncoder>e);
-static void shapes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t b,id<MTLTexture>to){id<MTLRenderCommandEncoder>e=[cmd() renderCommandEncoderWithDescriptor:passMs(s,to,true)];[e setFragmentBuffer:sb[ring]offset:0 atIndex:2];[e setFragmentTexture:grainT atIndex:1];[e setVertexBytes:&c length:sizeof c atIndex:1];uint32_t ref=0,src=99,wrow=~0u;int pk=-1;bool torn_=false;id<MTLRenderPipelineState>now=nil;
+static id<MTLRenderCommandEncoder>upTo(MTLRenderPassDescriptor*r,id<MTLTexture>t,Box b);static Box boxOf(const Set&s,const float*m,const DsDraw*d,size_t a,size_t k);
+/// `in`: where they lie, when nobody looks at the rest of `to` afterwards. The chip then leaves out what is below and to the right of it.
+static void shapes(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t b,id<MTLTexture>to,Box in={0,0,0,0}){id<MTLRenderCommandEncoder>e=upTo(passMs(s,to,true),to,in);[e setFragmentBuffer:sb[ring]offset:0 atIndex:2];[e setFragmentTexture:grainT atIndex:1];[e setVertexBytes:&c length:sizeof c atIndex:1];uint32_t ref=0,src=99,wrow=~0u;int pk=-1;bool torn_=false;id<MTLRenderPipelineState>now=nil;
  for(size_t q=a;q<b;q++){const DsDraw&x=d[q];if(!x.count||(x.src!=1&&!vbS))continue;Box r;if(!worldBox(m,x.x0,x.y0,x.x1,x.y1,0,s,r))continue;
   if(x.kind==6){now=nil;if(wrow!=x.row||(pk!=2&&pk!=6)){wipe(e);ref=0;wrow=x.row;}{bool all=rows()[x.row&0x3fffffff].mat>15.5f;if(Run*r=runOf(x)){size_t n=std::min<size_t>(r->sure,x.count);id<MTLBuffer>b=n?keptOf(*r):nil;if(!b)n=0;if(n)winding(e,b,0,(uint32_t)n,c,all);size_t at=0;if(x.count>n){id<MTLBuffer>l=lend(r->v.data()+n,x.count-n,at);winding(e,l,(uint32_t)at,(uint32_t)(x.count-n),c,all);}}else winding(e,x.src==1?vbL[ring]:vbS,x.start,x.count,c,all);}pk=6;src=99;continue;}
   if(x.src!=src){src=x.src;[e setVertexBuffer:src==1?vbL[ring]:vbS offset:0 atIndex:0];}
@@ -607,7 +611,7 @@ static void plain(Set&s,const Con&c,const float*m,const DsDraw*d,size_t a,size_t
   if(d[q].kind==9){if(keep)burn(s,c,d[q],to);q++;continue;}
   if(d[q].kind==7){if(!keep){id<MTLRenderCommandEncoder>e=onto(to,false);[e endEncoding];keep=true;}mixStroke(s,c,m,d,q,to);unload();q++;continue;}
   if(d[q].kind<4||d[q].kind==6){size_t e=q;bool zap=clears(d,q,b);while(e<b&&(d[e].kind<4||d[e].kind==6)&&(d[e].more&1)==(d[q].more&1)&&clears(d,e,b)==zap)e++;bool any=false;Box r;for(size_t i=q;i<e&&!any;i++)any=d[i].count&&worldBox(m,d[i].x0,d[i].y0,d[i].x1,d[i].y1,0,s,r);
-   if(any&&zap&&!keep){id<MTLRenderCommandEncoder>o=onto(to,false);[o endEncoding];keep=true;}if(any){if(keep&&!s.tmp)s.tmp=tex(s.w,s.h,PF,1,false);shapes(s,c,m,d,q,e,keep?s.tmp:to);if(keep){id<MTLRenderCommandEncoder>o=onto(to,true);[o setScissorRect:rect(meet({0,0,s.w,s.h},only))];[o setFragmentTexture:s.tmp atIndex:0];quad(o,zap?pZap:d[q].more&1?pAtop:pOver);[o endEncoding];}keep=true;}q=e;continue;}
+   if(any&&zap&&!keep){id<MTLRenderCommandEncoder>o=onto(to,false);[o endEncoding];keep=true;}/* laid only where they are: a strip of a few lines went over the whole screen twice, and fourteen of those in one frame took longer than all the paint in it */ const Box in=keep&&any?meet(boxOf(s,m,d,q,e),only):Box{0,0,0,0};if(keep&&in.empty())any=false;if(any){if(keep&&!s.tmp)s.tmp=tex(s.w,s.h,PF,1,false);shapes(s,c,m,d,q,e,keep?s.tmp:to,in);if(keep){id<MTLRenderCommandEncoder>o=onto(to,true,in);[o setScissorRect:rect(in)];[o setFragmentTexture:s.tmp atIndex:0];quad(o,zap?pZap:d[q].more&1?pAtop:pOver);[o endEncoding];}keep=true;}q=e;continue;}
   std::vector<Stroke>v;size_t mem=0;while(q<b&&(d[q].kind==4||d[q].kind==5)&&v.size()<64&&mem<(48u<<20)){if(d[q].kind==5||!d[q].count||aside(d[q],m,s)){q++;continue;}if(!v.empty()){if(work>slice())break;if(d[q].src!=1)work+=costOf(d[q],m,s);}const DsDraw*y=q+1<b&&d[q+1].kind==5&&d[q+1].count?&d[q+1]:nullptr;Stroke o;if(prepare(s,c,m,d[q],y,o)){for(const Part*p:{&o.a,&o.b,&o.c,&o.d})if(p->p)mem+=p->p->bytes();v.push_back(std::move(o));}q++;}
   if(v.empty())continue;Box all={0,0,0,0};for(auto&o:v)for(const Box&q:o.cells)all=join(all,q);id<MTLRenderCommandEncoder>e=onto(to,keep,all);for(auto&o:v){
 #if TARGET_OS_SIMULATOR
@@ -646,18 +650,32 @@ static const float BUDGET=8e6f;
 #else
 static const float BUDGET=getenv("DS_SLOW")?8e6f/atof(getenv("DS_SLOW")):8e6f; // DS_SLOW=20 shows what a slow device shows
 #endif
+/// Whether a picture that went along with the page is painted once more at rest. A Mac has the time, and so has an iPad with an A14, an M1 or newer; an older one keeps it as it is, as it always did, and saves its battery.
+static bool exact(){static const bool v=fixedSpeed>0?fixedSpeed>=1e6f:!TARGET_OS_IPHONE||[D supportsFamily:MTLGPUFamilyApple7];return v;}
 static bool asHand; // scene() is at a part of a layer that is in the hand, see hand.h
 /// What one frame may do besides what is under the pen.
 /// With the hand off the screen a frame may take a little longer: what is still blurred gets sharp sooner.
+/// Never more than this, however fast the chip seems: what a stroke costs is a guess. It goes by the kind of chip: 8 million for all was a quarter of what an iPad with an M chip does in the
+/// time of one picture, so that got sharp no sooner than one of 2018. A Mac is given 64 million.
+static float most_(){
 #if TARGET_OS_IPHONE
-static const float MOST=8e6f;
+ static const float v=[D supportsFamily:MTLGPUFamilyApple7]?3.2e7f:[D supportsFamily:MTLGPUFamilyApple5]?1.6e7f:8e6f;
 #else
-static const float MOST=6.4e7f; // a new Mac does this in one frame
+ static const float v=fixedSpeed<=0?6.4e7f:fixedSpeed>=1e6f?3.2e7f:fixedSpeed>=4.5e5f?1.6e7f:8e6f;
 #endif
-static float budget(bool pen){float v=pace();return v>0?std::clamp(v*(pen?1.5f:nowms()-lastEv>250?22.f:9.f),pen?5e4f:3e5f,fixedSpeed>0?8e6f:MOST):BUDGET*(pen?1:8);}
+ return v;}
+static const float AT_REST=TARGET_OS_IPHONE||fixedSpeed>0?22:14; // ms of paint in a picture once nobody touches anything: a Mac is fast enough to stay within one picture of the screen then too
+static bool letGo=false; // the fingers moved the view and are off the glass since: nobody waits for an answer, so it need not be found out that nothing comes
+/// How long the screen shows one picture, in ms. While somebody is busy with the page paint gets what such a time leaves beside the rest of a picture: 9 ms on a screen of 60 Hz, less on a faster one,
+/// where a picture that took 9 came too late every time. DS_HZ says it for tests.
+static std::atomic<float>picMs{getenv("DS_HZ")?1000.f/std::max(1,atoi(getenv("DS_HZ"))):16.7f};
+static float busyMs(){const float p=picMs;return p>15?9.f:std::clamp(p*.9f-restMs,3.f,9.f);}
+/// The time until the next picture as the system tells it: an iPad and some Macs change their rate as they go.
+static void tickOf(double ms){if(ms>2&&ms<40){float o=picMs;picMs=o+((float)ms-o)*.2f;}}
+static float budget(bool pen){float v=pace();return v>0?std::clamp(v*(pen?1.5f:letGo||nowms()-lastEv>250?AT_REST:busyMs()),pen?5e4f:3e5f,most_()):BUDGET*(pen?1:8);}
 static Half*halfOf(const Set&s){return &s==baseSet?&half[6]:asHand?&half[4]:&s==&M?&half[0]:&s==&N?&half[1]:&s==&K?&half[2]:&s==&A?&half[3]:&s==pieces?&half[5]:nullptr;}
 /// Layers as they looked a moment ago: undo and redo then swap a picture instead of painting a layer again. Told apart by everything that is on them.
-struct Past{id<MTLTexture>t;uint64_t key;std::vector<Item>it;size_t n;uint64_t used;};static std::vector<Past>past;static uint64_t pastNo;
+struct Past{id<MTLTexture>t;uint64_t key;std::vector<Item>it;size_t n;uint64_t used;bool moved;};static std::vector<Past>past;static uint64_t pastNo;
 static uint64_t pastKey(const std::vector<Item>&v,const float*m,const Set&s){uint64_t h=hash(m,24,(uint64_t)s.w<<32|(uint32_t)s.h);for(auto&i:v)h=(h^i.id)*1099511628211ull;return h|1;}
 static size_t pastMost(){return lean?0:
 #if TARGET_OS_IPHONE
@@ -669,14 +687,14 @@ static size_t pastMost(){return lean?0:
 /// Keeps the picture of a layer before it changes. Only finished ones, and only of what takes a while to paint.
 static void keep(const Set&s,int t,float est){const LState&z=s.ls[t];if(&s!=&M||!z.ok||z.soft||!z.over.empty()||rubs[t].rough()||z.it.size()!=z.n||!z.n||!s.ly[t]||est<(pace()>0?pace()*4:2e6f))return;uint64_t k=pastKey(z.it,z.m,s);for(auto&p:past)if(p.key==k){p.used=++pastNo;return;}
  size_t most=pastMost();if(!most){past.clear();return;}id<MTLTexture>x=nil;while(past.size()>=most){auto i=std::min_element(past.begin(),past.end(),[](const Past&a,const Past&b){return a.used<b.used;});if((int)i->t.width==s.w&&(int)i->t.height==s.h)x=i->t;past.erase(i);}
- if(!x)x=tex(s.w,s.h,PF,1,true);if(!x)return;id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.ly[t] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)sourceSize:MTLSizeMake(s.w,s.h,1)toTexture:x destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[o endEncoding];past.push_back({x,k,z.it,z.n,++pastNo});}
+ if(!x)x=tex(s.w,s.h,PF,1,true);if(!x)return;id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.ly[t] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)sourceSize:MTLSizeMake(s.w,s.h,1)toTexture:x destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[o endEncoding];past.push_back({x,k,z.it,z.n,++pastNo,z.moved});}
 /// Whether a layer that was said to have changed is what its picture shows after all: undo says so of every layer.
 static bool sameAs(const LState&z,const DsDraw*d,size_t a,size_t k){if(z.made!=lostN+1||!z.over.empty()||!z.over2.empty()||z.it.size()!=k-a)return false;for(size_t q=a;q<k;q++)if(item(d,q).id!=z.it[q-a].id)return false;return true;}
 /// Puts one back when the layer is again what it was; the picture there was is kept in its place, for the way back. True when it did.
 static bool again_(Set&s,int t,const float*m,const DsDraw*d,size_t a,size_t k){if(&s!=&M||past.empty())return false;std::vector<Item>now;for(size_t q=a;q<k;q++)now.push_back(item(d,q));uint64_t key=pastKey(now,m,s);for(auto&p:past)if(p.key==key&&(int)p.t.width==s.w&&(int)p.t.height==s.h){p.used=++pastNo;LState&z=s.ls[t];
-  bool whole=z.ok&&!z.soft&&z.over.empty()&&z.n&&z.it.size()==z.n;if(whole){std::swap(p.t,s.ly[t]);p.key=pastKey(z.it,z.m,s);p.it=z.it;p.n=z.n;for(auto q=past.begin();q!=past.end();)if(&*q!=&p&&q->key==p.key){p.used=0;break;}else++q;}
+  bool whole=z.ok&&!z.soft&&z.over.empty()&&z.n&&z.it.size()==z.n;const bool moved=p.moved;if(whole){p.moved=z.moved;std::swap(p.t,s.ly[t]);p.key=pastKey(z.it,z.m,s);p.it=z.it;p.n=z.n;for(auto q=past.begin();q!=past.end();)if(&*q!=&p&&q->key==p.key){p.used=0;break;}else++q;}
   else{id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:p.t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)sourceSize:MTLSizeMake(s.w,s.h,1)toTexture:s.ly[t] destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[o endEncoding];}
-  z.it=std::move(now);z.n=k-a;z.made=lostN+1;memcpy(z.m,m,24);z.ok=true;z.soft=0;z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t]=true;if(s.job==t)s.job=-1;return true;}return false;}
+  z.it=std::move(now);z.n=k-a;z.made=lostN+1;memcpy(z.m,m,24);z.ok=true;z.soft=0;z.moved=moved;z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t]=true;if(s.job==t)s.job=-1;return true;}return false;}
 #include "blend_lay.h"
 #include "hand.h"
 /// A job takes many frames, and a stroke it painted already can move in the meantime. It remembers what it painted, where that lay then: with the
@@ -704,7 +722,7 @@ static bool ready(const DsLayer&l,const DsFrame&f,const DsDraw*d,size_t nd,size_
 #include "flat.h"
 static int lastLive=-1; // the layer the pen drew on last: it stays whole
 #include "tiles.h"
-static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force,float left){if(force&&!noFlat&&s.file)return flat(s,f,l,nl,d,nd);const float most=left;std::vector<Box>bits;bool few=false;
+static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d,size_t nd,bool force,float left){if(force&&!noFlat&&s.file)return flat(s,f,l,nl,d,nd);const float most=left;if(!asHand)wholeFrame=left;std::vector<Box>bits;bool few=false;
  // A layer without paint needs no picture, and a hidden or deleted one only the one its thumbnail shows.
  std::vector<DsLayer>L(l,l+nl);bool has[MAXL]={};for(auto&q:L){if(!q.count)q.visible=0;has[q.tex%MAXL]|=q.count&&(q.visible||&s==&M);}l=L.data();if(&s==&M&&!force)wakeGone(has,l,nl,nd);if(!force)joined(s,f,l,nl,d,nd);for(int t=0;t<MAXL&&!asHand;t++)if(!has[t]&&(s.ly[t]||(&s==&K&&hasK(t)))&&s.job!=t){if(!force)shelve(s,t);s.ly[t]=nil;if(&s==&K)cutK[t]=Cut{};s.ls[t].ok=false;}
  if(&s==&M)for(int t=0;t<MAXL;t++)if(!has[t])packM[t]=Pack{};
@@ -725,7 +743,7 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
   static const bool noShift=getenv("DS_NOSHIFT");bool queued=false; // it could be shifted, but another layer is being painted right now
   if(!noShift&&main&&!force&&!moving&&pace()>0&&z.ok&&!z.soft&&z.over.empty()&&z.made==lostN+1&&z.it.size()==z.n&&!memcmp(z.m,f.m,8)&&!memcmp(z.m+3,f.m+3,8)&&(z.m[2]!=f.m[2]||z.m[5]!=f.m[5])){
    float ex=f.m[2]-z.m[2],ey=f.m[5]-z.m[5];int dx=(int)lroundf(ex),dy=(int)lroundf(ey);if(fabsf(ex-dx)<.02f&&fabsf(ey-dy)<.02f&&abs(dx)<s.w*3/4&&abs(dy)<s.h*3/4){if(s.job==t)s.job=-1;queued=s.job>=0;if(s.job<0){
-     if(!s.back)s.back=tex(s.w,s.h,PF,1,true);int W=s.w-abs(dx),H=s.h-abs(dy);{id<MTLRenderCommandEncoder>e=onto(s.back,false);[e endEncoding];}id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.ly[t] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(std::max(0,-dx),std::max(0,-dy),0)sourceSize:MTLSizeMake(W,H,1)toTexture:s.back destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(std::max(0,dx),std::max(0,dy),0)];[o endEncoding];std::swap(s.back,s.ly[t]);
+     if(!s.back)s.back=tex(s.w,s.h,PF,1,true);int W=s.w-abs(dx),H=s.h-abs(dy);{id<MTLRenderCommandEncoder>e=onto(s.back,false);[e endEncoding];}id<MTLBlitCommandEncoder>o=[cmd() blitCommandEncoder];[o copyFromTexture:s.ly[t] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(std::max(0,-dx),std::max(0,-dy),0)sourceSize:MTLSizeMake(W,H,1)toTexture:s.back destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(std::max(0,dx),std::max(0,dy),0)];[o endEncoding];std::swap(s.back,s.ly[t]);z.moved=exact();
      memcpy(z.m,f.m,24);Box v=dx>0?Box{0,0,dx,s.h}:dx<0?Box{s.w+dx,0,s.w,s.h}:Box{0,0,0,0},h=dy>0?Box{0,0,s.w,dy}:dy<0?Box{0,s.h+dy,s.w,s.h}:Box{0,0,0,0};z.over=v.empty()?h:v;z.over2=v.empty()?Box{0,0,0,0}:h;z.bare=true;
      if(ready(l[i],f,d,nd,n,true)){z.bare=false;float w[16]={1};w[3]=1;warp(bigM,f.m,w+4);if(K.mip[t]){mips(K.ly[t]);K.mip[t]=false;}id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);if(showK(e,t,w))for(Box b:{v,h})if(!b.empty()){[e setScissorRect:rect(b)];quad(e,pFine);}[e endEncoding];if(haveOld(t)){uint64_t key=itemsKey(z.it);for(Box b:{v,h})if(!b.empty())standIns(s,t,f.m,key,zoom(bigM),b);}} // and what is sharper than that from views seen before
      s.mip[t]=true;dirty=true;}}}
@@ -755,22 +773,23 @@ static void scene(Set&s,const DsFrame&f,const DsLayer*l,size_t nl,const DsDraw*d
    // one layer without anything to show would keep back all others until everything is painted.
    if(rough&&!large_)rough=haveOld(t)&&seenWhole(s,t,f.m,itemsKey(itemsOf(d,a,k)));
    if(good||rough){float w[16]={1};w[3]=1;id<MTLRenderCommandEncoder>e;if(good||large_){warp(bigM,f.m,w+4);if(K.mip[t]){mips(K.ly[t]);K.mip[t]=false;}}e=onto(s.ly[t],false);if((good||large_)&&showK(e,t,w))quad(e,pFine);[e endEncoding];z.over=z.over2={0,0,0,0};z.bare=false;
-    s.mip[t]=true;z.n=n;z.it.clear();note(z,d,a,k);memcpy(z.m,f.m,24);z.ok=true;z.soft=rough?2:1;z.cells=0;z.cut=0;memset(z.has,0,sizeof z.has);z.one=thick>est*.15f;z.half=rough&&(haveOld(t)?standIns(s,t,f.m,itemsKey(z.it),large_?zoom(bigM):zoom(f.m)*1e-3f):zoom(bigM)/zoom(f.m))>.3f; /* half size would hardly be sharper */ if(s.job==t)s.job=-1;fits=true;}
+    s.mip[t]=true;z.n=n;z.it.clear();note(z,d,a,k);memcpy(z.m,f.m,24);z.ok=true;z.moved=false;z.soft=rough?2:1;z.cells=0;z.cut=0;memset(z.has,0,sizeof z.has);z.one=thick>est*.15f;z.half=rough&&(haveOld(t)?standIns(s,t,f.m,itemsKey(z.it),large_?zoom(bigM):zoom(f.m)*1e-3f):zoom(bigM)/zoom(f.m))>.3f; /* half size would hardly be sharper */ if(s.job==t)s.job=-1;fits=true;}
    // What is quick to paint gets painted for real once the view rests.
    else if(fits&&z.soft&&light&&!moving)fits=false;}
   bool fitsV=fits;if(z.soft==2&&main&&!moving)fits=false;
   // The large picture made smaller will do to look at, but it is not what painting gives: that follows, last of all, once nothing is asked for a moment.
-  if(z.soft==1&&fits&&main&&!moving&&!force&&k==b){if(nowms()-lastEv<400||turnWas<200)wait=true;else fits=false;turnNext=std::min(turnNext,200);}
+  // So does a picture that was moved along.
+  if((z.soft==1||(z.moved&&!asHand&&!dirty&&z.over.empty()&&n==z.n))&&fits&&main&&!moving&&!force&&k==b){if(nowms()-lastEv<400||turnWas<200)wait=true;else fits=false;turnNext=std::min(turnNext,200);}
   if(part){}
   else if(!fits||n<z.n||force){float est=0;if(!force)for(size_t q=a;q<k;q++)est+=costOf(d[q],f.m,s);if(!force&&est<=left&&halfOf(s)&&&s!=pieces&&smudgesWait(d,a,k))est=left*1.01f+1;
-   if(force||est<=left){left-=est;run(s,c,f.m,d,a,k,s.ly[t],false);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t]=true;z.n=n;z.it.clear();note(z,d,a,k);memcpy(z.m,f.m,24);z.ok=true;z.soft=0;if(s.job==t)s.job=-1;}
-   else{wait=true;bool hv=&s==&M&&z.soft==2&&fitsV&&pace()>0; /* not asked again in every frame: how fast the chip is goes up and down by three times, and each change threw away what was painted so far, for ever */ static const bool anew=getenv("DS_CUTANEW"); /* for a test: as it was */ if(hv&&(!z.cut||anew))z.cut=est>pace()*150?1:2;hv=hv&&z.cut==1;int turn=z.soft==1&&fitsV?200:hv?1+(z.half?100:0)+(z.one?CELLN/2:z.cells):0;turnNext=std::min(turnNext,turn);
+   if(force||est<=left){left-=est;run(s,c,f.m,d,a,k,s.ly[t],false);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t]=true;z.n=n;z.it.clear();note(z,d,a,k);memcpy(z.m,f.m,24);z.ok=true;z.soft=0;z.moved=false;if(s.job==t)s.job=-1;}
+   else{wait=true;bool hv=&s==&M&&z.soft==2&&fitsV&&pace()>0; /* not asked again in every frame: how fast the chip is goes up and down by three times, and each change threw away what was painted so far, for ever */ static const bool anew=getenv("DS_CUTANEW"); /* for a test: as it was */ if(hv&&(!z.cut||anew))z.cut=est>pace()*150?1:2;hv=hv&&z.cut==1;int turn=(z.soft==1||z.moved)&&fitsV?200:hv?1+(z.half?100:0)+(z.one?CELLN/2:z.cells):0;turnNext=std::min(turnNext,turn);
     if(getenv("DS_TRACE")&&main)printf("JOB t%d at%zu of%zu est%.0fM job%d soft%d half%u/%u\n",t,s.jobAt,n,est/1e6,s.job,z.soft,half[0].at,a+s.jobAt<k?d[a+s.jobAt].count:0);
     // The stroke that was just finished takes a while to be painted for good: until then its last live picture stays on the layer, or it would blink.
     if(put&&s.live&&!memcmp(s.lvM,f.m,24)&&!memcmp(z.m,f.m,24)){id<MTLRenderCommandEncoder>e=onto(s.ly[t],true);if(s.lvO&&s.was.width)[e setScissorRect:rect(meet(grown(rectBox(s.was),4),{0,0,s.w,s.h}))];[e setFragmentTexture:s.live atIndex:0];quad(e,s.lvO?pRaw:pOver);[e endEncoding];s.mip[t].in(rectBox(s.was));}
     if(s.job>=0&&(memcmp(s.jobM,f.m,24)||(s.job==t&&s.part)))s.job=-1;if(s.job==t&&s.jobCell!=hv)s.job=-1;if(hv){cells(s,f,d,a,k,t,left,most,turn<=turnWas);}
     else{if(s.job<0&&left>most*.5f){s.job=t;s.band=0;s.in=false;s.lost.clear();s.jobAt=0;s.part=s.jobHalf=s.jobCell=false;memcpy(s.jobM,f.m,24);if(!s.back)s.back=tex(s.w,s.h,PF,1,true);}
-    if(s.job==t&&left>0){if(onwards(s,c,f.m,d,a,k,left)){std::swap(s.back,s.ly[t]);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t]=true;if(!s.lost.empty()){s.dirt[t]=1;wait=true;s.jobIt.insert(s.jobIt.end(),s.lost.begin(),s.lost.end());s.lost.clear();}checkJob(s,t,f.m,d,a,k);z.it=std::move(s.jobIt);s.jobIt.clear();z.n=z.it.size();z.made=lostN+1;memcpy(z.m,f.m,24);z.ok=true;z.soft=0;s.job=-1;}}}}}
+    if(s.job==t&&left>0){if(onwards(s,c,f.m,d,a,k,left)){std::swap(s.back,s.ly[t]);z.over=z.over2={0,0,0,0};z.bare=false;s.mip[t]=true;if(!s.lost.empty()){s.dirt[t]=1;wait=true;s.jobIt.insert(s.jobIt.end(),s.lost.begin(),s.lost.end());s.lost.clear();}checkJob(s,t,f.m,d,a,k);z.it=std::move(s.jobIt);s.jobIt.clear();z.n=z.it.size();z.made=lostN+1;memcpy(z.m,f.m,24);z.ok=true;z.soft=0;z.moved=false;s.job=-1;}}}}}
   else if(n>z.n){float est=0;for(size_t q=a+z.n;q<k;q++)est+=costOf(d[q],f.m,s);if(main&&s.job!=t&&!again_(s,t,f.m,d,a,k)){float all=est;for(size_t q=a;q<a+z.n;q++)all+=costOf(d[q],f.m,s);keep(s,t,all);}
    if(n==z.n){est=0;}bool lay=pace()>0&&halfOf(s)&&(est>left||s.job==t);
    if(!lay){left-=est;run(s,c,f.m,d,a+z.n,k,s.ly[t],true);s.mip[t].in(boxOf(s,f.m,d,a+z.n,k));z.n=n;note(z,d,a,k);}
@@ -884,7 +903,7 @@ API void ds_frame(const DsFrame*f,const DsLayer*l0,size_t nl0,const DsDraw*d,siz
  if(!nl){H=Set();uncutK();uncutM();for(Set*s:{&M,&N,&K}){s->job=-1;for(int i=0;i<MAXL;i++){s->ly[i]=nil;s->ls[i]=LState{};}}olds.clear();aheadOff();if(!opening)careful(false);opening=true;}
  grow(vbL[ring],lv,nlv*sizeof(DsVtx),1u<<20);liveN=nlv;grow(vbU[ring],u,nu*sizeof(DsVtx),1u<<21);
  bool still=true,pen=false;for(size_t i=0;i<nd&&!pen;i++)pen=d[i].src==1;for(size_t i=0;i<nl;i++)still&=!l[i].dirty;still&=!pen;if(memcmp(seen.last,f->m,24)){memcpy(seen.last,f->m,24);seen.at=nowms();}
- tilesUsed(d,nd);uint64_t look=lookOf(*f,l,nl);bool holds=false;for(auto&q:splits)holds|=q.state!=0;bool away=!force&&still&&!holds&&seen.ok&&seen.look==look&&memcmp(seen.m,f->m,24),quick=away;moving=(int32_t)(nowms()-seen.at)<80;for(size_t i=0;i<nl&&quick;i++)quick=!l[i].visible||ready(l[i],*f,d,nd,settled(l[i],d,nd,true));if(turnT&&!away){force=true;turnT=nil;} // nothing to show meanwhile: all of it now
+ tilesUsed(d,nd);uint64_t look=lookOf(*f,l,nl);bool holds=false;for(auto&q:splits)holds|=q.state!=0;bool away=!force&&still&&!holds&&seen.ok&&seen.look==look&&memcmp(seen.m,f->m,24),quick=away;{const uint32_t up=liftAt;const int32_t after=(int32_t)(up-seen.at);letGo=up&&after>=-40&&after<400;moving=(int32_t)(nowms()-seen.at)<(letGo?24:80);}for(size_t i=0;i<nl&&quick;i++)quick=!l[i].visible||ready(l[i],*f,d,nd,settled(l[i],d,nd,true));if(turnT&&!away){force=true;turnT=nil;} // nothing to show meanwhile: all of it now
  {static float at[6];if(!moving&&memcmp(at,f->m,24)){memcpy(at,f->m,24);if(seen.ok&&memcmp(seen.m,f->m,24))aim(seen.m,f->m,(float)M.w,(float)M.h);else aimX=aimY=.5f;}}
  bool held=away&&!quick&&(moving||!madeN);keepAc=away;
  const bool bar=onlyBar&&!force&&seen.ok&&M.ac&&!pen;onlyBar=false; // an export has the chip: the last picture, and the interface over it
@@ -1062,6 +1081,7 @@ API int32_t ds_image(uint32_t kind,const uint8_t*p,size_t n,uint8_t*o,size_t m){
  CGFloat w=CGImageGetWidth(i),h=CGImageGetHeight(i),k=kind?z/std::min(w,h):z/std::max(w,h);CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();CGContextRef c=CGBitmapContextCreate(o,z,z,8,z,cs,kCGImageAlphaNone);CGColorSpaceRelease(cs);CGContextSetGrayFillColor(c,1,1);CGContextFillRect(c,CGRectMake(0,0,z,z));CGContextSetInterpolationQuality(c,kCGInterpolationHigh);CGContextDrawImage(c,CGRectMake((z-w*k)/2,(z-h*k)/2,w*k,h*k),i);CGContextRelease(c);CGImageRelease(i);return 1;}}
 API int64_t ds_files(const uint8_t*p,size_t n,uint8_t*o,size_t m){@autoreleasepool{NSString*d=str(p,n);NSMutableString*r=[NSMutableString string];for(NSString*f in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:d error:nil]sortedArrayUsingSelector:@selector(compare:)]){BOOL dir=NO;if([NSFileManager.defaultManager fileExistsAtPath:[d stringByAppendingPathComponent:f]isDirectory:&dir]&&!dir)[r appendFormat:@"%@\n",f];}return out(r,o,m);}}
 static std::atomic<bool>typing_{false};
+#include "compose.h"
 API void ds_leave(void){} // only a tablet with a back button has that
 #ifdef DRAWSLOP_MAC
 static void titled(NSString*s);
@@ -1096,6 +1116,7 @@ static double cutsMb(){size_t b=cutSpare.allocatedSize;for(auto&c:cutK)b+=c.t.al
 static void memStat(const char*n){task_vm_info_data_t v;mach_msg_type_number_t c=TASK_VM_INFO_COUNT;if(task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&v,&c))return;auto mb=[](double b){return b/1048576;};auto set=[&](const Set&s){size_t b=0;for(id<MTLTexture>t:{s.bef,s.jobBef,s.msk,s.ms,s.st,s.tmp,s.art,s.ac,s.live,s.back})b+=t.allocatedSize;for(auto t:s.ly)b+=t.allocatedSize;return mb(b);};
  size_t p=0,q=0,r=0,t=0,m=0;for(auto&x:pool)p+=x->c.allocatedSize+x->m.allocatedSize;for(auto&x:carries)q+=x.second->bytes();for(auto&x:bases){r+=x->t.allocatedSize;if(x->set)r+=(size_t)(set(*x->set)*1048576);}for(auto*l:{&tipV,&grV,&poolT})for(auto&x:*l)t+=x.allocatedSize;for(auto&x:laterP)m+=x.from.length;
  size_t o=0,u=0,y=0,g=0,w=0,e=0;for(auto&x:olds)o+=x.bytes();for(auto&x:past)u+=x.t.allocatedSize;for(auto&x:picT)y+=x.allocatedSize;y+=photoT.allocatedSize+sheetT.allocatedSize+grainT.allocatedSize+atlasT.allocatedSize;for(auto&x:ups)g+=x.bytes;auto sim=[](const Sim&x){return x.cv.length+x.un.length+x.seen.length;};w=sim(scratch)+sim(mixNow.sim)+lmAcc.allocatedSize+turnT.allocatedSize;for(auto&x:lm)w+=sim(x.sim)+x.c.bytes();w+=(size_t)((set(R)+set(A)+set(H))*1048576);for(auto&x:ld)if(x.src!=1)e=std::max(e,(size_t)x.start+x.count);
+ malloc_statistics_t hp;malloc_zone_statistics(nullptr,&hp);printf("%s heap: %.0f MB in use, %.0f held\n",n,mb(hp.size_in_use),mb(hp.size_allocated));
  printf("%s memory: %.0f MB, worst %.0f, graphics %.0f: points %.0f, screen %.0f, small %.0f, large %.0f, strokes %.0f, mixing %.0f + %.0f, tips and papers %.0f, live %.0f, points on their way %.0f, views seen before %.0f, undo pictures %.0f, interface %.0f, uploads %.0f, other %.0f; in use %.0f of the points\n",n,mb(v.phys_footprint),mb(v.ledger_phys_footprint_peak),mb(D.currentAllocatedSize),mb(vbS.length),set(M)+cutsMbM(),set(N),set(K)+cutsMb(),mb(p),mb(q),mb(r),mb(t),mb(vbL[0].length+vbL[1].length+vbU[0].length+vbU[1].length+sb[0].length+sb[1].length),mb(m),mb(o),mb(u),mb(y),mb(g),mb(w),mb(e*sizeof(DsVtx)));}
 /// DS_PARTS=1: what all of it took, for tests: brush pixels and time of the chip, processor time, memory now and at its worst.
 static void tellAll(){if(!getenv("DS_PARTS"))return;atexit([]{task_vm_info_data_t v;mach_msg_type_number_t n=TASK_VM_INFO_COUNT;task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&v,&n);printf("whole chip %.0f ms %.0fM pixels, processor %.0f ms, memory %.0f worst %.0f MB\n",chipMs.load(),chipPx.load()/1e6,clock()/(double)CLOCKS_PER_SEC*1000,v.phys_footprint/1048576.,v.ledger_phys_footprint_peak/1048576.);fflush(stdout);});}
@@ -1121,6 +1142,7 @@ static void common(){tellAll();startLog();t0_=CACurrentMediaTime();wake=dispatch
 extern "C" int blood_main(int,char**,char**);
 static UIViewController*VC;
 static void onMain(void(^b)(void)){if(NSThread.isMainThread)b();else dispatch_async(dispatch_get_main_queue(),b);}
+static void typedAway();
 @interface Canvas:UIView @property(nonatomic,readonly)bool touched; @end
 @implementation Canvas{NSMapTable<UITouch*,NSNumber*>*ids;uint32_t next;}
 +(Class)layerClass{return CAMetalLayer.class;}
@@ -1146,7 +1168,7 @@ static void leaning(DsEv&e,float al,float az){float q=1/tanf(std::max(.05f,al));
    double lie=pen?std::max(.5,sin((double)c.altitudeAngle)):1;e.p=pen&&c.maximumPossibleForce>0?powf((float)std::clamp(c.force/c.maximumPossibleForce/lie,0.,1.),.6f):.5f;
    if(pen)leaning(e,(float)c.altitudeAngle,(float)[c azimuthAngleInView:self]);if(@available(iOS 17.5,*))if(pen)e.tw=(float)c.rollAngle*57.29578f;/* only a Pencil Pro; the others say 0 */post(e);}
   if(k==3||k==11)[ids removeObjectForKey:t];}}
--(void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{[self send:t event:e kind:1];}
+-(void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{if(typing_)typedAway();[self send:t event:e kind:1];}
 -(void)touchesMoved:(NSSet*)t withEvent:(UIEvent*)e{[self send:t event:e kind:2];}
 -(void)touchesEnded:(NSSet*)t withEvent:(UIEvent*)e{[self send:t event:e kind:3];}
 -(void)touchesCancelled:(NSSet*)t withEvent:(UIEvent*)e{[self send:t event:e kind:11];}
@@ -1163,22 +1185,53 @@ static uint32_t vk(UIKey*k){long u=k.keyCode;if(u>=UIKeyboardHIDUsageKeyboard1&&
  if(c>32&&c<128)return 0;if(u>=UIKeyboardHIDUsageKeyboardA&&u<=UIKeyboardHIDUsageKeyboardZ)return(uint32_t)(65+u-UIKeyboardHIDUsageKeyboardA);
  switch(u){case UIKeyboardHIDUsageKeyboardEqualSign:return 187;case UIKeyboardHIDUsageKeyboardHyphen:return 189;case UIKeyboardHIDUsageKeyboardComma:return 188;case UIKeyboardHIDUsageKeyboardPeriod:return 190;case UIKeyboardHIDUsageKeyboardSlash:return 191;case UIKeyboardHIDUsageKeyboardSemicolon:return 186;case UIKeyboardHIDUsageKeyboardQuote:return 222;case UIKeyboardHIDUsageKeyboardBackslash:return 220;case UIKeyboardHIDUsageKeyboardGraveAccentAndTilde:return 192;}return 0;}
 -(void)typed:(uint32_t)c{DsEv e={};e.kind=13;e.key=c;e.t=nowms();post(e);}
--(void)keys:(NSSet<UIPress*>*)ps kind:(uint32_t)k{for(UIPress*p in ps)if(p.key){uint32_t v=vk(p.key);if(!v)continue;DsEv e={};e.kind=k;e.key=v;e.flags=mods(p.key.modifierFlags);e.t=nowms();post(e);}}
+-(void)keys:(NSSet<UIPress*>*)ps kind:(uint32_t)k{for(UIPress*p in ps)if(p.key){uint32_t v=vk(p.key);if(!v)continue;if(k==5&&typing_){if(marked_.length&&v!=16&&v!=17&&v!=18)continue;/* it chooses or puts together, and is none for the app */if(walks(v))typedAway();}DsEv e={};e.kind=k;e.key=v;e.flags=mods(p.key.modifierFlags);e.t=nowms();post(e);}}
 -(void)pressesBegan:(NSSet<UIPress*>*)p withEvent:(UIPressesEvent*)e{[self keys:p kind:5];if(typing_)[super pressesBegan:p withEvent:e];}
 -(void)pressesEnded:(NSSet<UIPress*>*)p withEvent:(UIPressesEvent*)e{[self keys:p kind:6];if(typing_)[super pressesEnded:p withEvent:e];}
 -(void)pressesCancelled:(NSSet<UIPress*>*)p withEvent:(UIPressesEvent*)e{[self keys:p kind:6];}
 @end
 #include "reach.h"
 // Takes text for a search field the app draws itself: an unseen view that brings up the keyboard. Key presses still reach the canvas behind it.
-@interface Typer:UIView<UIKeyInput> @property(nonatomic)UITextAutocorrectionType autocorrectionType;@property(nonatomic)UITextAutocapitalizationType autocapitalizationType;@property(nonatomic)UITextSpellCheckingType spellCheckingType;@property(nonatomic)UIReturnKeyType returnKeyType; @end
-@implementation Typer
+#include "typer.h"
+@interface Typer:UIView<UITextInput> @property(nonatomic)UITextSmartQuotesType smartQuotesType;@property(nonatomic)UITextSmartDashesType smartDashesType;@property(nonatomic)UITextSmartInsertDeleteType smartInsertDeleteType;@property(nonatomic,copy)NSDictionary<NSAttributedStringKey,id>*markedTextStyle;@property(nonatomic,weak)id<UITextInputDelegate>inputDelegate; @property(nonatomic)UITextAutocorrectionType autocorrectionType;@property(nonatomic)UITextAutocapitalizationType autocapitalizationType;@property(nonatomic)UITextSpellCheckingType spellCheckingType;@property(nonatomic)UIReturnKeyType returnKeyType; @end
+@implementation Typer{UITextInputStringTokenizer*words;}
 -(BOOL)canBecomeFirstResponder{return YES;}
 -(BOOL)hasText{return YES;}
--(void)insertText:(NSString*)s{for(NSUInteger i=0;i<s.length;i++){unichar c=[s characterAtIndex:i];[(Canvas*)self.superview typed:c==10?13:c];}}
--(void)deleteBackward{[(Canvas*)self.superview typed:8];}
+-(void)insertText:(NSString*)s{cmpPut(s,NSMakeRange(NSNotFound,0));}
+-(void)deleteBackward{if(marked_.length){NSString*s=[marked_ substringToIndex:[marked_ rangeOfComposedCharacterSequenceAtIndex:marked_.length-1].location];cmpMark(s,NSMakeRange(s.length,0),NSMakeRange(NSNotFound,0));}else cmpBack();}
+// What the system asks for to put letters together: places are numbers in cmpText().
+-(NSString*)textInRange:(UITextRange*)r{NSString*t=cmpText();NSRange q=NSIntersectionRange(span(r),NSMakeRange(0,t.length));return[t substringWithRange:q];}
+-(void)replaceRange:(UITextRange*)r withText:(NSString*)s{cmpPut(s,span(r));}
+-(UITextRange*)selectedTextRange{return[LetterSpan of:cmpSel()];}
+-(void)setSelectedTextRange:(UITextRange*)r{} // the caret is the app's, and stays at the end of what was typed
+-(UITextRange*)markedTextRange{return marked_.length?[LetterSpan of:NSMakeRange(saidNow().length,marked_.length)]:nil;}
+-(void)setMarkedText:(NSString*)s selectedRange:(NSRange)q{cmpMark(s?:@"",q,NSMakeRange(NSNotFound,0));}
+-(void)unmarkText{cmpKeep();}
+-(UITextPosition*)beginningOfDocument{return[LetterSpot at:0];}
+-(UITextPosition*)endOfDocument{return[LetterSpot at:cmpText().length];}
+-(UITextRange*)textRangeFromPosition:(UITextPosition*)a toPosition:(UITextPosition*)b{const NSInteger x=((LetterSpot*)a).n,y=((LetterSpot*)b).n;return[LetterSpan of:NSMakeRange(std::min(x,y),std::abs(x-y))];}
+-(UITextPosition*)positionFromPosition:(UITextPosition*)a offset:(NSInteger)k{const NSInteger n=((LetterSpot*)a).n+k;return n<0||n>(NSInteger)cmpText().length?nil:[LetterSpot at:n];}
+-(UITextPosition*)positionFromPosition:(UITextPosition*)a inDirection:(UITextLayoutDirection)d offset:(NSInteger)k{return[self positionFromPosition:a offset:d==UITextLayoutDirectionLeft||d==UITextLayoutDirectionUp?-k:k];}
+-(NSComparisonResult)comparePosition:(UITextPosition*)a toPosition:(UITextPosition*)b{const NSInteger x=((LetterSpot*)a).n,y=((LetterSpot*)b).n;return x<y?NSOrderedAscending:x>y?NSOrderedDescending:NSOrderedSame;}
+-(NSInteger)offsetFromPosition:(UITextPosition*)a toPosition:(UITextPosition*)b{return((LetterSpot*)b).n-((LetterSpot*)a).n;}
+-(id<UITextInputTokenizer>)tokenizer{if(!words)words=[[UITextInputStringTokenizer alloc]initWithTextInput:self];return words;}
+-(UITextPosition*)positionWithinRange:(UITextRange*)r farthestInDirection:(UITextLayoutDirection)d{return d==UITextLayoutDirectionLeft||d==UITextLayoutDirectionUp?r.start:r.end;}
+-(UITextRange*)characterRangeByExtendingPosition:(UITextPosition*)a inDirection:(UITextLayoutDirection)d{const NSInteger n=((LetterSpot*)a).n;const bool back=d==UITextLayoutDirectionLeft||d==UITextLayoutDirectionUp;return back?[LetterSpan of:NSMakeRange(0,n)]:[LetterSpan of:NSMakeRange(n,cmpText().length-n)];}
+-(NSWritingDirection)baseWritingDirectionForPosition:(UITextPosition*)a inDirection:(UITextStorageDirection)d{return NSWritingDirectionLeftToRight;}
+-(void)setBaseWritingDirection:(NSWritingDirection)d forRange:(UITextRange*)r{}
+/// The choices for a real keyboard stand at the caret.
+-(CGRect)caretRectForPosition:(UITextPosition*)a{return CGRectMake(caretX/dpi,caretY/dpi,2,std::max(caretH/dpi,16.f));}
+-(CGRect)firstRectForRange:(UITextRange*)r{return[self caretRectForPosition:r.start];}
+-(NSArray<UITextSelectionRect*>*)selectionRectsForRange:(UITextRange*)r{return @[];}
+-(UITextPosition*)closestPositionToPoint:(CGPoint)p{return self.endOfDocument;}
+-(UITextPosition*)closestPositionToPoint:(CGPoint)p withinRange:(UITextRange*)r{return r.end;}
+-(UITextRange*)characterRangeAtPoint:(CGPoint)p{return nil;}
 // The keyboard has a key of its own to put it away.
--(BOOL)resignFirstResponder{bool was=typing_.exchange(false);BOOL r=[super resignFirstResponder];if(was){[(Canvas*)self.superview typed:27];UIView*v=self.superview;dispatch_async(dispatch_get_main_queue(),^{[v becomeFirstResponder];});}return r;}
+-(BOOL)resignFirstResponder{cmpKeep();saidGone();bool was=typing_.exchange(false);BOOL r=[super resignFirstResponder];if(was){[(Canvas*)self.superview typed:27];UIView*v=self.superview;dispatch_async(dispatch_get_main_queue(),^{[v becomeFirstResponder];});}return r;}
 @end
+static Typer*typer_;
+/// The caret is put somewhere else, by a finger or an arrow: what was being put together stays as it is, and the system begins anew.
+static void typedAway(){if(!typer_||(!marked_.length&&!saidNow().length))return;id<UITextInputDelegate>q=typer_.inputDelegate;[q textWillChange:typer_];[q selectionWillChange:typer_];cmpKeep();saidGone();[q selectionDidChange:typer_];[q textDidChange:typer_];}
 @interface Root:UIViewController @end
 @implementation Root
 -(void)loadView{Canvas*c=[[Canvas alloc]initWithFrame:UIScreen.mainScreen.bounds];self.view=c;static Reach*reach;reach=[Reach new];[reach start:c];ML=(CAMetalLayer*)c.layer;
@@ -1203,7 +1256,7 @@ static uint32_t vk(UIKey*k){long u=k.keyCode;if(u>=UIKeyboardHIDUsageKeyboard1&&
 @end
 API void ds_menu(uint32_t,uint32_t,uint32_t){}
 API int64_t ds_key_name(uint32_t k,uint8_t*o,size_t n){@autoreleasepool{uint16_t c=k==219?signs_[0].load():k==221?signs_[1].load():0;return c?out([NSString stringWithCharacters:&c length:1],o,n):0;}}
-API void ds_typing(uint32_t on){onMain(^{static Typer*t;UIView*v=VC.view;if(!t){t=[[Typer alloc]initWithFrame:CGRectMake(0,0,1,1)];t.userInteractionEnabled=NO;t.autocorrectionType=UITextAutocorrectionTypeNo;t.autocapitalizationType=UITextAutocapitalizationTypeNone;t.spellCheckingType=UITextSpellCheckingTypeNo;t.returnKeyType=UIReturnKeySearch;t.inputAssistantItem.leadingBarButtonGroups=@[];t.inputAssistantItem.trailingBarButtonGroups=@[];[v addSubview:t];}
+API void ds_typing(uint32_t on){onMain(^{Typer*t=typer_;UIView*v=VC.view;if(!t){t=typer_=[[Typer alloc]initWithFrame:CGRectMake(0,0,1,1)];t.userInteractionEnabled=NO;t.autocorrectionType=UITextAutocorrectionTypeNo;t.autocapitalizationType=UITextAutocapitalizationTypeNone;t.spellCheckingType=UITextSpellCheckingTypeNo;t.smartQuotesType=UITextSmartQuotesTypeNo;t.smartDashesType=UITextSmartDashesTypeNo;t.smartInsertDeleteType=UITextSmartInsertDeleteTypeNo;t.returnKeyType=UIReturnKeySearch;t.inputAssistantItem.leadingBarButtonGroups=@[];t.inputAssistantItem.trailingBarButtonGroups=@[];[v addSubview:t];}
  t.returnKeyType=on==2?UIReturnKeyDone:UIReturnKeySearch;typing_=on;if(on)[t becomeFirstResponder];else if(t.isFirstResponder){[t resignFirstResponder];[v becomeFirstResponder];}});}
 API void ds_reveal(const uint8_t*p,size_t n){NSString*s=str(p,n);onMain(^{Editor*e=[Editor new];e.path=s;[VC presentViewController:[[UINavigationController alloc]initWithRootViewController:e]animated:YES completion:nil];});}
 // File dialogs. The app thread waits here while the main thread shows them.
@@ -1271,7 +1324,11 @@ static const bool benchOn=getenv("DS_BENCH")||getenv("DS_SCRIPT");static std::ve
 static void benchStat(const char*n){std::lock_guard<std::mutex>g(bm);const char*k[3]={"app","gpu","interval"};for(int i=0;i<3;i++){auto&v=bench[i];std::sort(v.begin(),v.end());double q=0;for(double x:v)q+=x;size_t c=v.size();printf("BENCH %s %s: %zu frames, mean %.2f, 95%% %.2f, worst %.2f ms\n",n,k[i],c,c?q/c:0,c?v[c*95/100]:0,c?v.back():0);v.clear();}memStat(n);fflush(stdout);}
 /// With DS_SCRIPT=name it plays that script from Documents instead: the lines the Mac host takes, for a 2224 wide view, at 240 pen points a second.
 static void benchScript(const char*name){FILE*f=fopen([docs() stringByAppendingPathComponent:@(name)].fileSystemRepresentation,"r");char b[600],w[400];float ms;if(!f){printf("BENCH no script\n");fflush(stdout);return;}usleep(2500000);benchStat("start");
- while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep(ms*1000);continue;}if(sscanf(b,"stat %399s",w)==1){benchStat(w);continue;}if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)<7)continue;if(e.kind!=8){e.x*=cw/2224;e.y*=cw/2224;}e.t=nowms();post(e);if(e.kind==2)usleep(4166);}
+ while(fgets(b,sizeof b,f)){DsEv e={};if(sscanf(b,"wait %f",&ms)==1){usleep(ms*1000);continue;}if(sscanf(b,"stat %399s",w)==1){benchStat(w);continue;}
+  // Letters as the system gives them, as on the Mac (see mac/app.h): "mark TEXT", "put TEXT", "swap TEXT".
+  {const char*p=!strncmp(b,"mark ",5)?b+5:!strncmp(b,"put ",4)?b+4:!strncmp(b,"swap ",5)?b+5:nullptr;if(p){NSString*t=[@(p) stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];const char how=*b;dispatch_sync(dispatch_get_main_queue(),^{Typer*y=typer_;if(!y){puts("BENCH nobody types");return;}
+    if(how=='m')[y setMarkedText:t selectedRange:NSMakeRange(0,std::min<NSUInteger>(1,t.length))];else if(how=='s')[y replaceRange:[y textRangeFromPosition:[y positionFromPosition:y.endOfDocument offset:-1] toPosition:y.endOfDocument] withText:t];else[y insertText:t];
+    printf("BENCH letters %c: first responder %d, in the works %d\n",how,y.isFirstResponder,(int)[y textInRange:y.markedTextRange?:[LetterSpan of:NSMakeRange(0,0)]].length);});fflush(stdout);continue;}}if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)<7)continue;if(e.kind!=8){e.x*=cw/2224;e.y*=cw/2224;}e.t=nowms();post(e);if(e.kind==2)usleep(4166);}
  fclose(f);printf("BENCH done\n");fflush(stdout);}
 static void benchRun(){if(const char*n=getenv("DS_SCRIPT"))return benchScript(n);float K=cw/1400;auto ev=[&](uint32_t k,uint32_t dev,uint32_t id,float x,float y,float p){DsEv e={};e.kind=k;e.dev=dev;e.id=id;e.x=x*K;e.y=y*K;e.p=p;e.t=nowms();post(e);};auto nap=[](int ms){usleep(ms*1000);};
  auto tap=[&](float x,float y){ev(1,0,1,x,y,.5f);nap(60);ev(3,0,1,x,y,.5f);nap(500);};
@@ -1305,11 +1362,11 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
  self.window.backgroundColor=[UIColor colorWithWhite:.11 alpha:1];self.window.rootViewController=VC;[self.window makeKeyAndVisible];if(up)return;up=true;
  dpi=(float)ws.screen.nativeScale;[self.window layoutIfNeeded];UIApplication.sharedApplication.idleTimerDisabled=YES;
  ML.device=MTLCreateSystemDefaultDevice();ML.pixelFormat=PF;ML.framebufferOnly=YES;ML.opaque=YES;ML.maximumDrawableCount=3;ML.contentsScale=dpi;ML.contentsGravity=kCAGravityCenter;ML.backgroundColor=[UIColor colorWithWhite:.067 alpha:1].CGColor;/* while the screen turns the last picture stays as it is instead of being stretched */ML.drawableSize=CGSizeMake(cw,ch);
- CADisplayLink*l=[CADisplayLink displayLinkWithTarget:UIApplication.sharedApplication.delegate selector:@selector(vsync)];l.preferredFrameRateRange=CAFrameRateRangeMake(60,120,120);[l addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ CADisplayLink*l=[CADisplayLink displayLinkWithTarget:UIApplication.sharedApplication.delegate selector:@selector(vsync:)];l.preferredFrameRateRange=CAFrameRateRangeMake(60,120,120);[l addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
  NSThread*t=[[NSThread alloc]initWithBlock:^{static char nm[]="drawslop";char*v[]={nm,nullptr};blood_main(1,v,*_NSGetEnviron());NSLog(@"app loop ended");boxOn(false);exit(0);}];t.stackSize=16<<20;t.qualityOfService=NSQualityOfServiceUserInteractive;[t start];}
 -(void)scene:(UIScene*)sc openURLContexts:(NSSet<UIOpenURLContext*>*)c{for(UIOpenURLContext*q in c)hand(q.URL);}
 -(void)sceneDidBecomeActive:(UIScene*)sc{boxOn(true);}
--(void)sceneWillResignActive:(UIScene*)sc{boxOn(false);UIApplication*a=UIApplication.sharedApplication;__block UIBackgroundTaskIdentifier b=[a beginBackgroundTaskWithExpirationHandler:^{[a endBackgroundTask:b];b=UIBackgroundTaskInvalid;}];if([VC.view isKindOfClass:Canvas.class])[(Canvas*)VC.view letGo];DsEv e={};e.t=nowms();e.kind=6;post(e);/* every key is up: nobody tells when they are let go elsewhere */e.kind=12;post(e);dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(b!=UIBackgroundTaskInvalid)[a endBackgroundTask:b];b=UIBackgroundTaskInvalid;});}
+-(void)sceneWillResignActive:(UIScene*)sc{boxOn(false);UIApplication*a=UIApplication.sharedApplication;__block UIBackgroundTaskIdentifier b=[a beginBackgroundTaskWithExpirationHandler:^{[a endBackgroundTask:b];b=UIBackgroundTaskInvalid;}];if([VC.view isKindOfClass:Canvas.class])[(Canvas*)VC.view letGo];typedAway();DsEv e={};e.t=nowms();e.kind=6;post(e);/* every key is up: nobody tells when they are let go elsewhere */e.kind=12;post(e);dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(b!=UIBackgroundTaskInvalid)[a endBackgroundTask:b];b=UIBackgroundTaskInvalid;});}
 -(void)sceneDidEnterBackground:(UIScene*)sc{active=false;}
 -(void)sceneWillEnterForeground:(UIScene*)sc{if(noSpare&8)force_=true;back_=true;active=true;DsEv e={};e.kind=8;e.x=cw;e.y=ch;e.t=nowms();post(e);}
 @end
@@ -1317,7 +1374,7 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{pumped=true;
 @implementation AppDelegate
 -(BOOL)application:(UIApplication*)a didFinishLaunchingWithOptions:(NSDictionary*)o{common();boxStart(getenv("DS_SCRIPT")||getenv("DS_BENCH")?[docs() stringByAppendingPathComponent:@"bench"]:docs());return YES;}
 -(void)applicationWillTerminate:(UIApplication*)a{boxOn(false);}
--(void)vsync{dispatch_semaphore_signal(tick);}
+-(void)vsync:(CADisplayLink*)l{tickOf((l.targetTimestamp-l.timestamp)*1000);dispatch_semaphore_signal(tick);}
 /// The app may be closed next, so the drawing is kept now.
 -(void)applicationDidReceiveMemoryWarning:(UIApplication*)a{lean=tight=true;if(box)box->low=1;trouble("the iPad is short of memory");DsEv e={};e.kind=12;e.t=nowms();post(e);}
 @end
@@ -1361,5 +1418,5 @@ API int64_t ds_pump(DsEv*o,size_t n,uint32_t wait){@autoreleasepool{(void)n;list
  {static bool go=getenv("DS_EARLY"),came=false;static const double from=CACurrentMediaTime();if(!go){came|=opening;bool late=CACurrentMediaTime()-from>120;if((!came||opening)&&!late){usleep(500);return 0;}go=true;printf(late?"SCRIPT begins although the drawing is NOT OPEN\n":"SCRIPT begins, the drawing is open and painted, clock %.0f\n",clock_);}}
  while(fgets(b,sizeof b,script)){DsEv e={};char f[400];float ms;if(sscanf(b,"wait %f",&ms)==1){hold=clock_+ms;return 0;}if(sscanf(b,"away %f",&ms)==1){force_=true;active=false;hold=clock_+ms;return 0;}if(sscanf(b,"gone %f",&ms)==1){active=false;hold=clock_+ms;return 0;}if(sscanf(b,"stat %399s",f)==1){stat(f);continue;}if(sscanf(b,"snap %399s",f)==1){if(!shot||!png(@(f),shot,false)){fprintf(stderr,"snap failed\n");exit(1);}printf("snap %s gpu %.2f ms\n",f,gpuMs);continue;}
   if(sscanf(b,"size %f %f",&cw,&ch)==2){e.kind=8;e.x=cw;e.y=ch;e.t=(uint32_t)clock_;o[0]=e;return 1;}
-  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)>=7){e.t=(uint32_t)clock_;lastEv=nowms();touched(clock_);o[0]=e;return 1;}}return-1;}}
+  if(sscanf(b,"%u %u %u %u %f %f %f %u %f %f %f",&e.kind,&e.dev,&e.id,&e.flags,&e.x,&e.y,&e.p,&e.key,&e.tx,&e.ty,&e.tw)>=7){e.t=(uint32_t)clock_;lastEv=nowms();lifts(e);touched(clock_);o[0]=e;return 1;}}return-1;}}
 #endif

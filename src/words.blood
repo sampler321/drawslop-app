@@ -275,7 +275,7 @@ fn panel_words(id: u64, label: str) -> (str, str) {
         664 => return said("", "How much the eraser takes away. At 100% the paint is gone.")
         665 => return said("Whole line", "Removes every line you touch, completely.")
         666 => return said("Hard edge", "Rubs out with a round, clean edge.")
-        667 => return said("My brush", "Rubs out with the brush in your hand: same tip, grain and pressure.")
+        667 => return said("Any brush", "Rubs out with the brush in your hand: same tip, grain and pressure.")
         4250 => return said("", "Drag until the shape looks right: more ink, or less.")
         4251 => return said("", "Leaves out dots that are smaller than this.")
         4252 => return said("", "Turn this on when light and dark are the wrong way round.")

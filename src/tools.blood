@@ -1578,6 +1578,7 @@ pub fn App.heard(mut a: App, e: Ev) -> bool needs { Host, std.sys.Fs, std.tasks.
     // A key that is let go of counts everywhere, or it would stay down for the drawing.
     if e.kind == 6 { a.key_up(e.key) }
     a.give_back()
+    if a.compose_event(e) { return false }
     if e.kind == 5 && e.key == K_BACK {
         a.back(e)
         return true

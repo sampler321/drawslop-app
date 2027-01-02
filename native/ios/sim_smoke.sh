@@ -22,3 +22,7 @@ function tap(n, k){for(k=0;k<n;k++)printf "1 2 %d 0 %d 1500 .5\n",20+k,700+k*160
 BEGIN{print "wait 2000";pen(700,0,0);pen(850,55,0);print "1 2 40 0 1500 1400 .5\n1 2 41 0 1600 1450 .5\nwait 200";pen(1000,0,-60);print "3 2 40 0 1501 1401 .5\n3 2 41 0 1601 1451 .5\nwait 1700";tap(2);tap(3)
 print "16 1 1 0 900 1200 0 1 0 0 1\nwait 500\n16 1 1 0 900 1200 0 1 0 0 1\nwait 500\n16 1 1 0 900 1200 0 2 0 0 5\nwait 600\n16 1 1 0 900 1200 0 3 0 0 5\nwait 600\nstat hands"}' > "$H/Documents/hands.txt"; go hands.txt hands
 cat "$O"/*.log | grep BENCH
+# Letters that take more than one key, as the system hands them over: put together, chosen, one that takes the place of the last, an emoji, and Korean that is still unfinished. type.png is to be looked at.
+xcrun simctl terminate "$D" "$ID" || true; rm -f "$H/Documents/bench/autosave.slop"
+printf '%s\n' 'wait 2000' '99 0 0 0 0 0 0 17' 'wait 500' '99 0 0 0 0 0 0 17' 'wait 500' '99 0 0 0 0 0 0 4888' 'wait 3000' 'mark か' 'mark かんじ' 'mark 漢字' 'put 漢字' 'put e' 'swap é' 'put 😀' 'wait 500' 'mark 한' 'wait 1500' > "$H/Documents/type.txt"; go type.txt type
+grep 'BENCH letters\|nobody types' "$O/type.log"; xcrun simctl terminate "$D" "$ID" || true; grep -q '漢字é😀' "$H/Documents/bench/autosave.slop" || { echo "the letters did not get into the text"; exit 1; }

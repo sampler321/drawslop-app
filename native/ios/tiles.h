@@ -45,7 +45,7 @@ static void wakeGone(const bool*has,const DsLayer*l,size_t nl,size_t nd){for(int
 /// A layer that sleeps, or has no picture yet. True when there is nothing to do for it in this frame: it is as it should be, or has to wait.
 static bool cutRests(const DsLayer&l,const DsFrame&f,const DsDraw*d,size_t nd,bool force,bool&wait,size_t&had){int t=l.tex%MAXL;if(M.ly[t])return false;if(force){wholeM(t);return false;}LState&z=M.ls[t];size_t a=l.first,b=std::min<size_t>(a+l.count,nd),k=b;while(k>a&&d[k-1].src)k--;
  if(packM[t].on&&k==b&&z.ok){if(moving&&memcmp(z.m,f.m,24)){wait=true;had=k-a;return true;}
-  if(z.n==k-a&&!memcmp(z.m,f.m,24)&&((!l.dirty&&!M.dirt[t])||sameAs(z,d,a,k))){M.dirt[t]=0;had=k-a;return true;}}
+  if(z.n==k-a&&!memcmp(z.m,f.m,24)&&((!l.dirty&&!M.dirt[t])||sameAs(z,d,a,k))&&!(z.moved&&!moving&&nowms()-lastEv>=400&&turnOf>=200)){M.dirt[t]=0;had=k-a;wait|=z.moved;/* to be painted exactly once nothing is asked */return true;}}
  if(k==b&&!roomWhole(t)){wait=true;if(l.dirty)M.dirt[t]=1;return true;}wholeM(t);return false;}
 /// Lays a layer of which one of the pictures sleeps. False when none does.
 static bool layTiled(id<MTLRenderCommandEncoder>e,Set&s,const Lay&y,bool live){const Pack*a=packed(s,y.t),*b=y.base>=0?packed(s,y.base):nullptr;if(!a&&!b)return false;static id<MTLTexture>none;if(!none)none=blank();
