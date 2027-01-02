@@ -1,0 +1,6 @@
+export DS_AHEAD=1
+ln() { awk -v x=$1 -v y=$2 -v X=$3 -v Y=$4 'BEGIN{printf "1 1 7 0 %g %g .6\n",x,y;for(i=1;i<=40;i++)printf "2 1 7 0 %.1f %.1f .8\nwait 8\n",x+(X-x)*i/40,y+(Y-y)*i/40;printf "3 1 7 0 %g %g 0\n",X,Y}'; }
+two() { awk -v x=$1 -v y=$2 -v a=$3 -v b=$4 -v n=$5 'BEGIN{printf "1 2 1 0 %g %g .5\n1 2 2 0 %g %g .5\n",x-a,y,x+a,y;for(i=1;i<=n;i++){d=a*exp(log(b/a)*i/n);printf "2 2 1 0 %.1f %.1f .5\n2 2 2 0 %.1f %.1f .5\nwait 8\n",x-d,y,x+d,y};printf "3 2 1 0 %g %g 0\n3 2 2 0 %g %g 0\n",x-b,y,x+b,y}'; }
+tap 387 25; pause 300; drag 225 640 225 200; pause 900; tap 225 515; pause 600; tap 512 218; pause 400; tap 387 25; pause 300; printf "5 0 0 0 0 0 0 27\n6 0 0 0 0 0 0 27\nwait 500\n"
+ln 300 300 900 600; echo "wait 400"; ln 300 600 900 300; echo "wait 15000"; snap before
+two 600 450 150 300 10; echo "snap $T/z-a.png"; echo "wait 300"; echo "snap $T/z-c.png"; echo "wait 8000"; snap z-b
