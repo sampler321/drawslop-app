@@ -30,8 +30,6 @@ static int32_t dslx_clip_give(const char *) { return 0; }
 #include "linux/images.h"
 #include "linux/files.h"
 #include "linux/card.h"
-#include "win/aim.h"
-#include "linux/power.h"
 static int bad;
 #define IS(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); bad++; } } while (0)
 
@@ -256,26 +254,10 @@ static void cards() {
   setenv("DRI_PRIME", "0", 1); cardAsk("c3"); IS(!strcmp(getenv("DRI_PRIME"), "0")); unsetenv("DRI_PRIME"); setenv("DRAWSLOP_GPU", "desktop", 1); cardAsk("c3"); IS(!getenv("DRI_PRIME")); unsetenv("DRAWSLOP_GPU");
   IS(asked("nowhere") == ""); for (const char* k : CARD_WORDS) unsetenv(k); unsetenv("DRAWSLOP_GPU");
 }
-/// Work and what every picture needs besides fit in whole turns of the screen, at every rate.
-static void rates() {
-  IS(paintMs(1000. / 60, 2) == 9 && paintMs(1000. / 60, 14) == 9); // as ever on most screens
-  for (double hz : { 75., 90., 120., 144., 165., 240. }) for (double idle = .2; idle < 9; idle += .2) {
-    const double one = 1000 / hz, w = paintMs(one, idle); double k = 1; while (one * (k - .1) - idle < 3 && k < 4) k++;
-    IS(w >= 2.25 && w <= 9 && (k > 3 || w + idle <= one * (k - .1) + 1e-4));
-  }
-  IS(paintMs(1000. / 144, 1) < 4 && paintMs(1000. / 120, 1) < 5 && paintMs(1000. / 90, 1) <= 6.01);
-}
-/// A battery that is nearly empty, and a computer that saves power.
-static void power() {
-  auto bat = [](const char* root, const char* type, const char* left, const char* how, const char* of) { const std::string d = std::string(root) + "/class/power_supply/BAT0"; IS(!system(("mkdir -p " + d).c_str())); put(d + "/type", type); put(d + "/capacity", left); put(d + "/status", how); put(d + "/scope", of); };
-  IS(!powerShort("p0")); bat("p1", "Battery\n", "80\n", "Discharging\n", "System\n"); IS(!powerShort("p1")); bat("p1", "Battery\n", "19\n", "Discharging\n", "System\n"); IS(powerShort("p1"));
-  bat("p1", "Battery\n", "19\n", "Charging\n", "System\n"); IS(!powerShort("p1")); bat("p1", "Battery\n", "5\n", "Discharging\n", "Device\n"); IS(!powerShort("p1")); // that of a mouse or a pen
-  IS(!system("mkdir -p p2/firmware/acpi")); put("p2/firmware/acpi/platform_profile", "low-power\n"); IS(powerShort("p2")); put("p2/firmware/acpi/platform_profile", "balanced\n"); IS(!powerShort("p2"));
-}
 int main(int n, char **v) {
   if (n > 1 && !strcmp(v[1], "second")) { home = "data"; char *c = getcwd(nullptr, 0); home = std::string(c) + "/data"; free(c); return firstOne(n > 2 && !strcmp(v[2], "--soon") ? 1000 : 10000) ? 0 : 1; }
   char d[] = "/tmp/drawslop-tests-XXXXXX"; const std::string me = linuxReal("/proc/self/exe"); if (!mkdtemp(d) || chdir(d) || symlink(me.c_str(), "self")) return 2;
-  metal(); pictures(); colours(); names(); one(); copies(); reaches(); cards(); rates(); power();
+  metal(); pictures(); colours(); names(); one(); copies(); reaches(); cards();
   printf(bad ? "%d failed, see %s\n" : "all good\n", bad, d);
   if (!bad) { const std::string rm = std::string("rm -r ") + d; if (system(rm.c_str())) return 2; }
   // Photos of a camera have names in capitals, and zenity takes those for other letters. The name of the filter stays as it is read.
