@@ -1,0 +1,10 @@
+pause 6000
+snap a
+echo "away 500"; pause 4000
+snap b
+drag 640 400 700 420
+pause 1000
+snap c
+tap 1254 82
+pause 1500
+snap d
