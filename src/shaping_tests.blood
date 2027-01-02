@@ -8,7 +8,7 @@ fn shape_unlike(f: Font, l: str) -> str {
     let v: Vec<u32> = []
     for h in q[1].split(" ") { v.push(hex_word(h)) }
     let row: Vec<(u64, P)> = []
-    let x = f.both_ways(v, [], 0.0, 0.0, mut row)
+    let x = f.both_ways(v, 0.0, 0.0, mut row)
     let want = q[3].split(" ")
     let got = ""
     let same = want.len() == row.len() && std.f32.abs(x * f.em - (std.num.parse_f64(q[2]) ?? 0.0).to_f32()) < 2.0
@@ -37,13 +37,13 @@ test "Arabic and Hebrew words join, and have their marks where they belong, to t
     // A font without lists for that has the joined letters under their old numbers.
     f.gsub = 0
     let row: Vec<(u64, P)> = []
-    let _ = f.both_ways(letters("سلام"), [], 0.0, 0.0, mut row)
+    let _ = f.both_ways(letters("سلام"), 0.0, 0.0, mut row)
     assert row.len() == 3 && row[2].0 == f.glyph(0xfeb3) && row[1].0 == f.glyph(0xfefc) && row[0].0 == f.glyph(0xfee1)
 } }
 test "numbers and Latin words in a line from right to left are where they are read" { provide { std.sys.Host } {
     let .Some(f) = font_from(SANS, 0) else { return }
     let row: Vec<(u64, P)> = []
-    let w = f.both_ways(letters("אב 12 cd (גד)"), [], 0.0, 0.0, mut row)
+    let w = f.both_ways(letters("אב 12 cd (גד)"), 0.0, 0.0, mut row)
     let want = letters("(דג) cd 12 בא")
     assert row.len() == want.len()
     for i in 0..row.len() {
@@ -53,9 +53,9 @@ test "numbers and Latin words in a line from right to left are where they are re
     assert w > row[row.len() - 1].1.x
     // Letters set apart: those that are tied stay tied.
     let a: Vec<(u64, P)> = []
-    let (one, two) = (f.both_ways(letters("نص"), [], 0.0, 0.0, mut a), f.both_ways(letters("نص"), [], 0.5, 0.0, mut a))
+    let (one, two) = (f.both_ways(letters("نص"), 0.0, 0.0, mut a), f.both_ways(letters("نص"), 0.5, 0.0, mut a))
     assert std.f32.abs(one - two) < 0.001
-    let (x, y) = (f.both_ways(letters("אב"), [], 0.0, 0.0, mut a), f.both_ways(letters("אב"), [], 0.5, 0.0, mut a))
+    let (x, y) = (f.both_ways(letters("אב"), 0.0, 0.0, mut a), f.both_ways(letters("אב"), 0.5, 0.0, mut a))
     assert within_by(y - x, 0.5, 0.01)
 } }
 test "what was written before stays from left to right until somebody writes in it, and plain text is kept as ever" {
@@ -100,7 +100,7 @@ test "a damaged font never ends the app, whatever its lists for joined letters s
         let .Some(f) = open_font(move v, 0) else { continue }
         for s in ["بِسْمِ اللَّهِ لا", "בְּרֵאשִׁית 12 ab"] {
             let row: Vec<(u64, P)> = []
-            let _ = f.both_ways(letters(s), [], 0.1, 0.0, mut row)
+            let _ = f.both_ways(letters(s), 0.1, 0.0, mut row)
         }
     }
 } }
