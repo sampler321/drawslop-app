@@ -8,16 +8,16 @@ static void itemsGone(){for(auto&v:items)v.clear();}
 /// While something is rubbed out the app says where: all that changed lies in that box of the drawing. A line that is cut is another line then, and its whole box was painted
 /// again for every picture, with all that lies in it: in a full layer that was the page, and the eraser lagged. now: said for this frame; any, b: since the layer was last up to
 /// date; bad: something else changed as well. rough, r: what was only painted in part so far. It is painted as a whole once the hand is up, so nothing depends on this in the end.
-struct Spot{bool any=false,bad=false,rough=false,wet=false;/* wet: what running water changed was painted in part, last at wetAt, and has to be painted as a whole once it is still: where a box ends the rim of a line can be a trace harder. wr: where */double wetAt=0;D3D11_RECT wr={};float b[4]={};D3D11_RECT r={};float m[6]={};};static Spot spots[MAXL];static struct{bool on=false,up=false;float b[4]={};}spotNext,spotNow;
+struct Spot{bool any=false,bad=false,rough=false,wet=false,waits=false;double waitAt=0;/* waits: it still shows what it was, for a smudge that changed is being worked out first *//* wet: what running water changed was painted in part, last at wetAt, and has to be painted as a whole once it is still: where a box ends the rim of a line can be a trace harder. wr: where */double wetAt=0;D3D11_RECT wr={};float b[4]={};D3D11_RECT r={};float m[6]={};};static Spot spots[MAXL];static struct{bool on=false,up=false;float b[4]={};}spotNext,spotNow;
 static void joinBox(bool had,float*o,const float*b){for(int k=0;k<2;k++){o[k]=had?std::min(o[k],b[k]):b[k];o[k+2]=had?std::max(o[k+2],b[k+2]):b[k+2];}}
 /// Nothing: the hand is up. Said, for the last move may come with the same frame.
 API void ds_spot(const float*b,size_t n){if(n<4){spotNext.up=true;return;}joinBox(spotNext.on,spotNext.b,b);spotNext.on=true;}
 static void spotFrame(){spotNow=spotNext;spotNow.on&=!spotNow.up;spotNext.on=spotNext.up=false;}
 /// Whether the picture of layer t (-1: of any) is only right where the eraser was, or shows smudges with the paint they carried before: it is not to be kept for later.
-static bool roughAt(int t){if(t>=0)return spots[t].rough||spots[t].wet;for(auto&s:spots)if(s.rough||s.wet)return true;return false;}
+static bool roughAt(int t){if(t>=0)return spots[t].rough||spots[t].wet||spots[t].waits;for(auto&s:spots)if(s.rough||s.wet||s.waits)return true;return false;}
 /// Whether the water of layer t has come to rest, and what it changed is to be painted as a whole. Until then the app is kept awake for it.
 static bool stillNow(int t){Spot&s=spots[t];if(!s.wet)return false;if(nowms()-s.wetAt>250)return true;pending=true;return false;}
-static void spotDone(int t){spots[t].any=spots[t].bad=false;}static void spotGone(int t){spots[t]=Spot{};}
+static void spotDone(int t){spots[t].any=spots[t].bad=spots[t].waits=false;}static void spotGone(int t){spots[t]=Spot{};}
 static uint64_t rubOf(const DsDraw*d,size_t q){return hash(&d[q],sizeof d[q],idAt(d,q));}
 static Item itemOf(const DsDraw*d,size_t q){const DsDraw&x=d[q];Item o={hash(&x,sizeof x,x.kind==7?keyOf(d,q):idAt(d,q)),{x.x0,x.y0,x.x1,x.y1},x.kind==7||x.kind==9||x.kind==GROUND,x.kind==7};
  if(o.mix)o.dry=rubOf(d,q);
@@ -41,6 +41,9 @@ static float partCost(const DsDraw&x,const float*m){D3D11_RECT r;if(!x.count||x.
  if(x.kind==4)partOf(x.row,m,r);const float in=(float)std::max<LONG>(0,r.right-r.left)*std::max<LONG>(0,r.bottom-r.top);return x.cost*256.f*z*std::min(1.f,in/all)+x.count*40.f+in*2+60000;}
 /// Brings the picture of layer `t` up to date, draws a to c of `d`, when only a part of it changed and that is no more than `left`. False: paint it whole.
 static const float MEND=3e7f;
+/// Works out the smudges among these that are not known yet, a bit every frame for about `left`. True once all of them are. In a group with a ground of its own that is done along with the group.
+static int unknownMixes(const DsDraw*d,UINT a,UINT c){int n=0;for(UINT q=a;q<c;q++)n+=d[q].kind==7&&d[q].count&&!d[q].src&&!carries.count(keyOf(d,q));return n;}
+static bool knowMixes(const DsFrame*f,const DsDraw*d,UINT a,UINT c,float&left){bool all=true;for(UINT q=a;q<c&&all;q++){if(d[q].kind==10)q=(UINT)pastGround(d,q,c)-1;else if(d[q].kind==7&&d[q].count&&!d[q].src)all=carryAhead(d,q,left);}again(f);return all;}
 /// A box `r` of layer `t` that is painted anew in a picture of its own, hardly larger, some of it every frame; the layer shows what it was until that is done. Every stroke that is
 /// kept within an outline goes over all of its picture several times: over the whole screen a small cut through a hundred of them took 0.8 s. Moved by whole dots, so it comes out
 /// the same. `was`: what lies on the layer until then.
@@ -94,10 +97,13 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
  if(s.wet&&!wet&&stillNow(t)){r=both(r,s.wr);s.wet=false;}else if(wet&&r.right>r.left&&r.bottom>r.top){s.wr=s.wet?both(s.wr,wetAll):wetAll;s.wet=true;s.wetAt=nowms();memcpy(s.m,f->m,24);pending=true;}
  const bool spotty=(part_||wet)&&(float)(r.right-r.left)*(r.bottom-r.top)*4<(float)tw*th; // a spot is less work than the lightest of layers
  if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
- if(r.right>r.left&&r.bottom>r.top){if(unknownMix(d,a,c))return false;part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}est+=laid;
+ if(r.right>r.left&&r.bottom>r.top){
+  // One smudge got another width, strength or place: that is worked out first, and the layer shows what it was until then. All of a full layer was painted again for every step of a slider.
+  if(unknownMix(d,a,c)){if(c-a!=z.n||job.t==t||part_||unknownMixes(d,a,c)>3)return false;if(!s.waits)s.waitAt=nowms();else if(nowms()-s.waitAt>3000)return false;/* what they carry may not all find room at once */if(!knowMixes(f,d,a,c,left)){s.waits=late[t]=pending=true;return true;}if(unknownMix(d,a,c))return false;}
+  part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}est+=laid;
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
-  if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}
+  if(est<all*1.2f&&miniBegin(f,d,a,c,t,r)){partly=false;s.waits=false;z.n=c-a;items[t]=std::move(now);if(job.t==t)job.t=-1;if(left>0)miniStep(f,d,a,c,left,changed);else pending=true;return true;}
   {if(est>std::max(left,MEND))return false;
   resolved(ex.backT,ex.backV);if(!ex.backT)return false;left-=est;again(f);begin(0,0,0);drawRun(f,d,a,c);finish(ex.backT);D3D11_BOX b={(UINT)r.left,(UINT)r.top,0,(UINT)r.right,(UINT)r.bottom,1};C->CopySubresourceRegion(lyT[t],0,r.left,r.top,0,ex.backT,0,&b);z.due=changed=true;}}
  z.n=c-a;items[t]=std::move(now);spotDone(t);if(job.t==t)job.t=-1;return true;}

@@ -142,6 +142,21 @@ test "the note that nothing lies under a stroke comes once, and its button lets 
         assert a.doc.layers[0].items.contains(low)
     }
 }
+test "a stroke that is selected stays selected when its layer mixes instead" {
+    provide { Host, std.sys.Host, std.tasks.PoolTasks } {
+        let a = touch_desk()
+        let low = a.add(flat_box(100.0, 100.0, 300.0, 300.0))
+        let top = a.add(Shape { paths: [Path { a: [corner_at(pt(100.0, 500.0)), corner_at(pt(400.0, 500.0))] }], brush: Brush { size: 20.0 } })
+        a.pool[top].sh.set_mode(1)
+        a.sel = [low, top]
+        a.mixing.ids = [top]
+        a.mixing.m = 1
+        a.mix_by_layer()
+        assert a.doc.layers.len() == 2 && a.sel.len() == 2 && a.sel[0] == low
+        for i in a.sel { assert a.layer_of(i) is .Some(_) }
+        assert unsound(a) == ""
+    }
+}
 test "the note does not come when there is nothing to mix with at all, nor for paint behind" {
     provide { Host, std.sys.Host, std.tasks.PoolTasks } {
         let a = mix_desk()

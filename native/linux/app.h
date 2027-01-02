@@ -216,7 +216,7 @@ static bool openWindow() {
   }
  }
 
- const EGLint k[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE };
+ const EGLint k[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, checking() ? 0x31B0 : EGL_NONE, EGL_TRUE, EGL_NONE }; // 0x31B0: the driver says all it has to say, see checks.h
  eC = eglCreateContext(eD, eF, EGL_NO_CONTEXT, k);
  if (eC == EGL_NO_CONTEXT) {
   logf("OpenGL ES 3.2 context creation failed: 0x%x", eglGetError());
@@ -244,6 +244,7 @@ static bool openWindow() {
   }
  }
 
+ checks.begin();
  dualSrc = has("GL_EXT_blend_func_extended");
  fetchKind = has("GL_EXT_shader_framebuffer_fetch") ? 1 : has("GL_ARM_shader_framebuffer_fetch") ? 2 : 0;
  if (const char* f = getenv("DS_SCRIPT")) {
@@ -332,6 +333,7 @@ static std::vector<double> cpuT, wayT, gapT;
 #include "../android/tiles.h"
 static void stat(const char* n) {
  tally->tell(n);
+ checks.tell(n);
  pass.on = getenv("DS_PASS") != nullptr; // from the first count on: what each kind of picture takes
  pass.tell(n);
  static const char* N[] = { "app", "until shown", "interval" };
@@ -413,6 +415,7 @@ static bool scripted(DsEv* o, size_t room, int64_t& got) {
  }
  if (got) { left_ = tick(); return true; }
  fclose(script); script = 0;
+ checks.end();
  logf("SCRIPT done");
  got = -1;
  return true;
@@ -464,7 +467,11 @@ static bool toldToEnd() {
  return true;
 }
 
+#include "../android/tight.h"
+/// DS_TIGHT=1 with DS_LEFT, for tests: lets go of what only helps the way a tablet does when memory runs out. A PC has no need of that.
 API int64_t ds_pump(DsEv* o, size_t n, uint32_t wait) {
+ static const bool tight_ = getenv("DS_TIGHT") != nullptr;
+ if (tight_ && script) roomLook();
  if (script && toldToEnd()) { o[0] = Q.back(); Q.clear(); return 1; }
  toldToEnd();
  if (script) {

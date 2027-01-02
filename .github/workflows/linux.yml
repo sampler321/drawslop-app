@@ -64,6 +64,8 @@ jobs:
         run: sh native/linux/lost_smoke.sh target/linux/pack/drawslop/drawslop
       - name: Zooming out right after drawing
         run: sh native/linux/zoom_out_smoke.sh target/linux/pack/drawslop/drawslop
+      - name: Watercolour stays while one smudges
+        run: sh native/linux/water_smudge_smoke.sh target/linux/pack/drawslop/drawslop
       - name: On sway, KDE and GNOME
         run: |
           apt-get install -y --no-install-recommends kwin-wayland mutter dbus libcap2-bin adwaita-icon-theme > /dev/null
