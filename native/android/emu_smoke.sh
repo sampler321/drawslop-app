@@ -5,7 +5,7 @@ set -u
 A=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); export ANDROID_AVD_HOME=$W/avd; mkdir -p "$ANDROID_AVD_HOME"
 B=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1); keytool -genkeypair -keystore "$W/k" -storepass try123 -alias a -keyalg RSA -validity 99 -dname CN=t 2>/dev/null
 "$B/apksigner" sign --ks "$W/k" --ks-pass pass:try123 --out "$W/a.apk" "$A" || exit 1
-S=$ANDROID_HOME/cmdline-tools/latest/bin; VER=36; [ "${PART:-}" != robots ] || VER=34; I="system-images;android-$VER;google_apis;x86_64"; yes | "$S/sdkmanager" emulator platform-tools "$I" > /dev/null
+S=$ANDROID_HOME/cmdline-tools/latest/bin; VER=36; case "${PART:-}" in robots|tablet) VER=34;; esac; I="system-images;android-$VER;google_apis;x86_64"; yes | "$S/sdkmanager" emulator platform-tools "$I" > /dev/null
 echo no | "$S/avdmanager" create avd -n t -k "$I" -d pixel_c > /dev/null; export PATH=$ANDROID_HOME/platform-tools:$PATH
 "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu lavapipe -feature GuestAngle,GLESDynamicVersion -memory 4096 > "$O/emulator.log" 2>&1 &
 timeout 200 adb wait-for-device || { tail -20 "$O/emulator.log"; exit 1; }
@@ -13,6 +13,7 @@ for i in $(seq 1 100); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null 
 adb root > /dev/null; sleep 4; adb wait-for-device; adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell setprop debug.angle.feature_overrides_enabled exposeES32ForTesting:exposeNonConformantExtensionsAndVersions
 [ "${PART:-}" != robots ] || { "$(dirname "$0")/robots_try.sh" "$W/a.apk" "$O"; R=$?; adb emu kill > /dev/null 2>&1; exit $R; }
+[ "${PART:-}" != tablet ] || { timeout 120 adb install "$W/a.apk" || exit 1; N=$((${GITHUB_RUN_NUMBER:-1} * 10)); STEPS=8 timeout 560 python3 "$(dirname "$0")/tablet_try.py" "$O" $N $((N + 1)) $((N + 2)); R=$?; adb emu kill > /dev/null 2>&1; [ $R != 124 ] || { echo "out of time"; R=0; }; exit $R; } # at random: turned, left, another size, in the middle of a stroke
 [ "${PART:-}" != hands ] || { "$(dirname "$0")/hands_try.sh" "$W/a.apk" "$O"; R=$?; adb emu kill > /dev/null 2>&1; exit $R; } # the same tablet, other things to try
 [ -z "${3:-}" ] || { "$(dirname "$0")/update_try.sh" "$W/a.apk" "$3" "$O" "$W/k"; R=$?; adb logcat -d > "$O/log.txt"; adb emu kill > /dev/null 2>&1; exit $R; }
 timeout 120 adb install "$W/a.apk" || exit 1; adb logcat -c

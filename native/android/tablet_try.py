@@ -76,6 +76,56 @@ def session(seed):
     for q in l.split('\n'):
         if ' drawslop' in q and ('crash' in q or 'graphics were lost' in q) or 'FATAL EXCEPTION' in q or 'Fatal signal' in q: bad.append(q[30:200]); break
     return bad
+SHARE = json.loads(os.environ.get('SHARE', '{}')) # where the button lies, for each kind
+KINDS = {0: 'png', 1: 'jpg', 2: 'svg', 3: 'pdf', 4: 'ai', 6: 'psd'}
+def whole(path, kind):
+    """The picture in the file, or what is wrong with it."""
+    b = open(path, 'rb').read()
+    try:
+        if kind in (0, 1, 6): im = Image.open(path); im.load(); return im.convert('RGB')
+        if kind == 2:
+            import xml.etree.ElementTree as E; E.fromstring(b); q = subprocess.run(['rsvg-convert', '--unlimited', '-w', '1200', '-b', 'white', '-o', '/tmp/x.png', path], capture_output=True)
+            return 'can not be read' if q.returncode else Image.open('/tmp/x.png').convert('RGB')
+        if b'%%EOF' not in b[-64:]: return 'has no end'
+        q = subprocess.run(['pdftoppm', '-png', '-singlefile', '-scale-to', '1200', path, '/tmp/x'], capture_output=True); return 'can not be read' if q.returncode else Image.open('/tmp/x.png').convert('RGB')
+    except Exception as e: return f'is broken: {str(e)[:120]}'
+def sent(kind, how, slop, first):
+    """An export, started by hand, with something in the middle of it. Gives what is wrong, and its picture."""
+    sh('am', 'force-stop', A); sh('rm', '-rf', D + '/Shared'); u = sh('stat', '-c', '%u:%g', '/data/data/' + A).strip(); open('/tmp/e.json', 'w').write(json.dumps(dict(kind=kind)))
+    for a, b in ((slop, 'autosave.slop'), ('/tmp/e.json', 'export.json')): subprocess.run(['adb', 'push', a, '/data/local/tmp/x'], capture_output=True, timeout=60); sh('cp', '/data/local/tmp/x', f'{D}/{b}')
+    sh(f'chown -R {u} {D}; restorecon -R {D}'); subprocess.run(['adb', 'logcat', '-c'], timeout=60); start(); time.sleep(8); was = pid(); sh('input', 'tap', '2388', '62'); time.sleep(1.5); sh('input', 'tap', '1930', '500'); time.sleep(1.5); sh('input', 'tap', *map(str, SHARE[str(kind)])); t0 = time.time(); said = lambda: [l for l in log().split('\n') if 'drawslop: export ' in l]
+    if how: time.sleep(max(.3, first * random.Random(f'{kind}{how}').uniform(.15, .7)) if first else 1)
+    early = bool(said())
+    if how in ('home', 'home and ended'): sh('input', 'keyevent', 'KEYCODE_HOME')
+    if how == 'home and ended': time.sleep(2); sh('am', 'kill', A)
+    if how == 'another app': sh('am', 'start', '-a', 'android.settings.SETTINGS')
+    if how == 'screen off': sh('input', 'keyevent', 'KEYCODE_SLEEP')
+    if how == 'turned': sh('settings', 'put', 'system', 'user_rotation', '1')
+    if how == 'another size': sh('wm', 'size', '1500x1300')
+    if how == 'battery saver': sh('dumpsys', 'battery', 'unplug'); sh('settings', 'put', 'global', 'low_power', '1')
+    if how == 'short of memory': sh('am', 'send-trim-memory', A, 'RUNNING_CRITICAL')
+    if how in ('home', 'another app', 'screen off', 'home and ended'): time.sleep(6); mid = bool(said()); sh('input', 'keyevent', 'KEYCODE_WAKEUP'); sh('wm', 'dismiss-keyguard'); sh('am', 'start', '-n', f'{A}/.Main')
+    for _ in range(60):
+        if said() or not pid() or how == 'home and ended': break
+        time.sleep(2)
+    took = time.time() - t0; time.sleep(3); subprocess.run(['adb', 'exec-out', 'screencap', '-p'], stdout=open(f'{O}/x{kind}-{how or "peace"}.png'.replace(' ', '-'), 'wb'), timeout=60)
+    sh('settings', 'put', 'system', 'user_rotation', '0'); sh('wm', 'size', 'reset'); sh('settings', 'put', 'global', 'low_power', '0'); sh('dumpsys', 'battery', 'reset'); files = [f for f in sh('ls', D + '/Shared').split('\n') if f.strip()]; l = log(); note = ' (it was done before that)' if how and early else ''
+    if any(q in l for q in ('FATAL EXCEPTION', 'Fatal signal')) or how != 'home and ended' and pid() != was: return 'the app ended' + note, None, took
+    if not files: return None if how == 'home and ended' else 'no file' + note, None, took
+    to = f'{O}/x{kind}-{how or "peace"}.{KINDS[kind]}'.replace(' ', '-'); open(to, 'wb').write(subprocess.run(['adb', 'exec-out', 'cat', f"'{D}/Shared/{files[0]}'"], capture_output=True, timeout=120).stdout); v = whole(to, kind)
+    if isinstance(v, str): return f'the file {v}, {os.path.getsize(to)} bytes, {files}' + note, None, took
+    return note.strip() or None, v, took
+if sys.argv[2] == 'exports': # tablet_try.py FOLDER exports DRAWING : every kind, with each of these things in the middle of it
+    wrong = 0
+    for kind in map(int, os.environ.get('ONLY', '0,1,2,3,4,6').split(',')):
+        said, ref, took = sent(kind, '', sys.argv[3], 0); print(f'{KINDS[kind]}: in peace {said or "right"}, {took:.0f} s', flush=True); wrong += bool(said)
+        for how in ('home', 'another app', 'screen off', 'turned', 'another size', 'battery saver', 'short of memory', 'home and ended'):
+            v, im, t = sent(kind, how, sys.argv[3], took)
+            if im and ref:
+                k = sum(ImageChops.difference(ref.filter(ImageFilter.BoxBlur(2)), im.resize(ref.size).filter(ImageFilter.BoxBlur(2))).convert('L').histogram()[25:])
+                if k > 200: v = f'{k} dots are not as in the one made in peace'
+            print(f'{KINDS[kind]}, {how}: {v or "right"}, {t:.0f} s', flush=True); wrong += bool(v) and not v.startswith('(')
+    sys.exit(wrong > 0)
 wrong = 0
 for s in map(int, sys.argv[2:]):
     t = time.time(); v = session(s); wrong += bool(v); print(f'{s}: ' + ('\n    '.join(v) or 'right') + f', {time.time() - t:.0f} s', flush=True)
