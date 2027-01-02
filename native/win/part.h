@@ -103,7 +103,7 @@ static bool mendPart(const DsFrame*f,const DsDraw*d,UINT a,UINT c,int t,float&le
  if(cheap&&!spotty&&!unknownMix(d,a,c)&&r.right>r.left&&r.bottom>r.top)return false;/* nothing of it changed: that is less still */
  if(r.right>r.left&&r.bottom>r.top){
   // One smudge got another width, strength or place: that is worked out first, and the layer shows what it was until then. All of a full layer was painted again for every step of a slider.
-  if(unknownMix(d,a,c)){if(c-a!=z.n||job.t==t||part_||unknownMixes(d,a,c)>3)return false;if(!s.waits)s.waitAt=nowms();else if(nowms()-s.waitAt>3000)return false;/* what they carry may not all find room at once */if(!knowMixes(f,d,a,c,left)){s.waits=late[t]=pending=true;return true;}if(unknownMix(d,a,c))return false;}
+  if(unknownMix(d,a,c)){if(c-a!=z.n||job.t==t||part_||unknownMixes(d,a,c)>3)return false;if(!s.waits)s.waitAt=nowms();else if(nowms()-s.waitAt>3000)return false;/* what they carry may not all find room at once */if(!knowMixes(f,d,a,c,left)){/* all that is to be painted is noted again: what was still owed from rubbing out was crossed out above, and strokes that were gone stayed on the page */s.r=r;s.rough=true;memcpy(s.m,f->m,24);s.waits=late[t]=pending=true;return true;}if(unknownMix(d,a,c))return false;}
   part=r;partly=true;struct Off{~Off(){partly=false;}}off;est=0;for(UINT q=a;q<c;q++){est+=partCost(d[q],f->m);D3D11_RECT v;if(d[q].kind==8&&screenBox(f->m,d[q].x0,d[q].y0,d[q].x1,d[q].y1,v)&&inPart(v))est+=CUT;}est+=laid;
   // On a tablet one picture that takes a little longer is far better than all of the layer once more, which takes seconds.
   // In its small picture a part costs far less than this says: measured 0.3 s for what takes 1.8 s when all is painted.
