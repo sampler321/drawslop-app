@@ -599,39 +599,10 @@ priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.t
                 let _ = back.send(move q)
             }
         }
-        // Several: the pools of a drawing that opens have nothing to do with each other.
         let x = fork {
-            let pig = Pig {}
+            let pig = pig_table()
             while (try lays.recv()).ok() is .Some(o) {
                 let q = move o
-                if pig.up.len() == 0 { pig = pig_table() }
-                q.run(pig)
-                let _ = back.send(move q)
-            }
-        }
-        let x2 = fork {
-            let pig = Pig {}
-            while (try lays.recv()).ok() is .Some(o) {
-                let q = move o
-                if pig.up.len() == 0 { pig = pig_table() }
-                q.run(pig)
-                let _ = back.send(move q)
-            }
-        }
-        let x3 = fork {
-            let pig = Pig {}
-            while (try lays.recv()).ok() is .Some(o) {
-                let q = move o
-                if pig.up.len() == 0 { pig = pig_table() }
-                q.run(pig)
-                let _ = back.send(move q)
-            }
-        }
-        let x4 = fork {
-            let pig = Pig {}
-            while (try lays.recv()).ok() is .Some(o) {
-                let q = move o
-                if pig.up.len() == 0 { pig = pig_table() }
                 q.run(pig)
                 let _ = back.send(move q)
             }
@@ -649,9 +620,6 @@ priv fn run() needs { Host, Depot, std.sys.Fs, std.sys.Clock, std.sys.Env, std.t
         std.tasks.Task.join_ok(move u)
         std.tasks.Task.join_ok(move w)
         std.tasks.Task.join_ok(move x)
-        std.tasks.Task.join_ok(move x2)
-        std.tasks.Task.join_ok(move x3)
-        std.tasks.Task.join_ok(move x4)
     }
     std.sync.Channel.release(move out)
     std.sync.Channel.release(move slow)
