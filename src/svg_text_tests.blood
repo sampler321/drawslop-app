@@ -48,3 +48,10 @@ test "a clip that goes by the size of a shape cuts it to that, wherever the shap
     assert std.f32.abs(e.0.x - 130.0) < 0.1 && std.f32.abs(e.1.x - 150.0) < 0.1 && std.f32.abs(e.1.y - 30.0) < 0.1
     assert std.f32.abs(f.0.x - 4.0) < 0.1 && std.f32.abs(f.1.x - 8.0) < 0.1
 }
+test "shapes of an SVG mix as it says, also those of the app itself, and a name that is not known changes nothing" {
+    let v = import_svg("<svg><g style='mix-blend-mode:multiply'><rect width='9' height='9'/><path d='M0 0H9' fill='none' stroke='red'/><rect width='9' height='9' style='mix-blend-mode: normal'/></g><rect width='9' height='9' style='mix-blend-mode:soft-light'/><rect width='9' height='9' style='mix-blend-mode:plus-lighter'/><rect width='9' height='9' style='mix-blend-mode:odd'/></svg>")
+    let m = v.map { s => s.mode() }
+    assert m.len() == 6 && m[0] == 1 && m[1] == 1 && m[2] == 0 && m[3] == 29 && m[4] == 14 && m[5] == 0
+    for k in 1..CSS_BLENDS.len() { if !CSS_BLENDS[k].is_empty() { assert blend_called(CSS_BLENDS[k]) == (if k == 8 { 29 } else { k }) } }
+    assert blend_called("") == 0
+}

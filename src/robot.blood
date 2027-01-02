@@ -64,6 +64,10 @@ pub fn App.robot_says(mut a: App, s: str) needs { Host } {
 }
 /// After a picture was made: with nothing to undo this is how the drawing began.
 pub fn App.robot_looks(mut a: App) needs { Host } {
+    if a.cur >= a.doc.layers.len() {
+        a.robot_says("WRONG: layer ${a.cur + 1} is in use of ${a.doc.layers.len()}, after${a.robot.pressed}")
+        a.cur = a.doc.layers.len() - 1
+    }
     // Layers that come and go without a step.
     let (m, n, l) = (a.robot.was_marks, a.robot.was_steps, a.robot.was_layers)
     a.robot.was_marks = a.marks
@@ -161,6 +165,9 @@ fn App.robot_rest(mut a: App) needs { Host, std.sys.Fs, std.tasks.Tasks } {
     a.toast_t = -99999.0
     a.zen = true
     a.fit_view()
+    // On whole dots, as after a hand let go of it: else the same drawing looks a shade different.
+    a.pan = pt(std.f32.round(a.pan.x), std.f32.round(a.pan.y))
+    a.loose = false
     a.view_new = true
     a.build_ui()
 }

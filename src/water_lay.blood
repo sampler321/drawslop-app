@@ -1,0 +1,81 @@
+/// Many washes that have to be laid anew, after a change to an early one: on the water's own thread, a bit at a time. On the thread of the pen it took most of every picture, for
+/// seconds on a slow tablet.
+namespace drawslop
+
+/// What is still to be laid in a pool: `like`, the next strokes as they are now, with their numbers, of `of` there are. kept: how the pool looked before the first of them is kept
+/// already. Comes back with more such looks, for undo, and with how long the water really ran before a stroke where that was longer than it says.
+pub struct WashJob { of: u64 = 0, ids: Vec<u64> = [], vers: Vec<u32> = [], like: Vec<Shape> = [], side: f32 = 1000.0, kept: bool = false, snaps: Vec<Snap> = [], told: Vec<(u64, u64)> = [] }
+/// Cells that are looked at in one go, some 8 ms on a fast computer: a tap waits that long at most for the pool to come home.
+const LAY_WORK: u64 = 1600000
+/// Strokes that go along at most; mirror images that belong together are never more than half of that.
+const LAY_MOST: u64 = 64
+
+/// Goes on where it was: so many strokes as fit in one go, and in the water that runs before one of them as well.
+fn Wet.lay_on(mut t: Wet, mut l: WashJob) {
+    let work: u64 = 0
+    let i: u64 = 0
+    while i < l.like.len() {
+        let at = t.ids.len()
+        if at + SNAPS > l.of && !(i == 0 && l.kept) { l.snaps.push(Snap { ids: t.ids.clone(), vers: t.vers.clone(), pool: t.pool.clone() }) }
+        let s = l.like[i].clone()
+        let ran = if at > 0 && t.pool.w > 0 { SETTLE - std.num.min(t.pool.left, SETTLE) } else { 0u64 }
+        if ran > s.wait { l.told.push((l.ids[i], ran)) }
+        let k = ran
+        while k < s.wait {
+            if t.pool.left > 0 { work += (t.pool.bx - t.pool.ax) * (t.pool.by - t.pool.ay) }
+            t.pool.tick()
+            k += 1
+            if work > LAY_WORK && k < s.wait && t.pool.left > 0 { return }
+        }
+        // Mirror images go in together, see soak.blood.
+        let v: Vec<Soak> = []
+        let like: Vec<Shape> = []
+        for j in i..l.like.len() {
+            let e = l.like[j].clone()
+            let .Some(o) = soak_of(e.soak) else { break }
+            if o.of != soaked(e) || o.drips.len() == 0 || (v.len() > 0 && (o.group != v[0].group || o.drips.len() != v[0].drips.len())) { break }
+            v.push(move o)
+            like.push(move e)
+        }
+        // There may be more of them than came along: the next time they are the first.
+        if i > 0 && i + v.len() == l.like.len() && at + v.len() < l.of && v.len() > 1 { return }
+        t.pool.suit(grid_size(s.brush), l.side)
+        if v.len() > 0 { t.pool.again(v, like) } else { for q in s.paths { t.pool.stroke_as(drawn_line(q, s.brush), s.brush, nib_of(s.brush, (s.seed * 1000.0).to_u64()), s.sc, s.ran) } }
+        for j in i..i + (if v.len() > 0 { v.len() } else { 1u64 }) {
+            t.ids.push(l.ids[j])
+            t.vers.push(l.vers[j])
+        }
+        i += if v.len() > 0 { v.len() } else { 1u64 }
+        work += LAY_WORK / 40
+        if work > LAY_WORK { return }
+    }
+}
+/// Sends pool w to have more of these strokes laid.
+fn App.lay_away(mut a: App, w: u64, ids: Vec<u64>, vers: Vec<u32>) {
+    let at = a.wets[w].ids.len()
+    if at >= ids.len() || a.wets[w].away { return }
+    let n = a.snaps.len()
+    let l = WashJob { of: ids.len(), side: a.doc.long(), kept: n > 0 && a.snaps[n - 1].ids.len() > 0 && same_ids(a.snaps[n - 1].ids, a.wets[w].ids) && a.snaps[n - 1].vers == a.wets[w].vers }
+    for k in at..std.num.min(ids.len(), at + LAY_MOST) {
+        l.ids.push(ids[k])
+        l.vers.push(vers[k])
+        l.like.push(a.pool[ids[k]].sh.clone())
+    }
+    a.trips += 1
+    a.wets[w].trip = a.trips
+    a.wets[w].away = true
+    let t = Wet { slot: a.wets[w].slot, trip: a.trips, ids: a.wets[w].ids.clone(), vers: a.wets[w].vers.clone() }
+    t.pool = std.mem.replace(mut a.wets[w].pool, Pool {})
+    a.ponds.push(Pond { lay: move l, t: move t })
+}
+/// Whether this water changes again with every step of a hand that is still down, and the last time it was more than one picture had time for.
+fn App.still_changes(mut a: App, ids: Vec<u64>, vers: Vec<u32>) -> bool {
+    let h: u64 = 17
+    for i in ids { h = (h * 1000003 + i + 1) % 999999999989 }
+    for v in vers { h = (h * 1000003 + v.to_u64() + 1) % 999999999989 }
+    if h != a.wet_key {
+        a.wet_key = h
+        a.wet_key_t = a.now
+    }
+    a.wet_slow && a.down && a.now - a.wet_key_t < 120.0
+}

@@ -13,7 +13,7 @@ pub struct Spot { id: u64 = 0, path: u64 = 0, u: f32 = 0.0, on: Option<u64> = .N
 /// What a width drag began with.
 pub struct Grip { s: Spot = Spot {}, d0: f32 = 0.0, side: f32 = 0.0, w0: Vec<Wp> = [], ids: Vec<u64> = [], whole: bool = false, again: bool = false, off: bool = false, now: f32 = 0.0, pen: bool = false, born: Option<u64> = .None, most: f32 = 0.0 }
 /// One go at simplifying: everything it needs to follow the sliders, and to go back.
-pub struct Tune { on: bool = false, made: bool = false, sel: Vec<u64> = [], old: Vec<u64> = [], redo: Vec<Doc> = [], parts: Vec<Vec<Peeled>> = [], nodes: f32 = 0.0, widths: f32 = 0.0, n0: u64 = 0, n1: u64 = 0, w0: u64 = 0, w1: u64 = 0 }
+pub struct Tune { on: bool = false, made: bool = false, sel: Vec<u64> = [], old: Vec<u64> = [], redo: Vec<Doc> = [], parts: Vec<Vec<Peeled>> = [], nodes: f32 = 0.0, widths: f32 = 0.0, n0: u64 = 0, n1: u64 = 0, w0: u64 = 0, w1: u64 = 0, marks: u64 = 0 }
 
 /// How much of its width a stroke really shows at a place: flat tips and tapers make it thinner there.
 fn edge_part(b: Brush, d: P, s: f32, len: f32, closed: bool, at: S) -> f32 {
@@ -407,6 +407,7 @@ pub fn App.run_tune(mut a: App) needs { Host, std.tasks.Tasks } {
         a.tune.redo = move redo
         a.tune.sel = a.sel.clone()
         a.tune.made = true
+        a.tune.marks = a.marks
         a.spot = .None
     }
     a.tune.nodes = n
@@ -430,9 +431,11 @@ pub fn App.end_tune(mut a: App, keep: bool) needs { std.sys.Fs } {
     if !a.tune.on { return }
     let t = std.mem.replace(mut a.tune, Tune {})
     // Anything else that changed the drawing meanwhile, an undo for one, has the last word.
-    let mine = t.made && same_ids(a.sel, t.sel)
+    // A new layer leaves the selection as it is: then the last step is that layer, not this.
+    let mine = t.made && same_ids(a.sel, t.sel) && a.marks == t.marks
     if mine && (!keep || (t.nodes <= 0.0 && t.widths <= 0.0)) { if (try a.undo.pop()).ok() is .Some(d) {
         a.doc = move d
+        a.marks -= 1
         a.wake()
         a.ahead_again(t.redo.clone())
         a.sel = t.old.clone()

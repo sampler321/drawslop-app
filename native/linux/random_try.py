@@ -18,6 +18,7 @@ def script(seed, steps):
         p(f'10 0 1 0 {a[0]:.0f} {a[1]:.0f} 0\n1 {dev} {first} 0 {a[0]:.1f} {a[1]:.1f} .4')
         for i in range(1, n + 1): p(f'2 {dev} {f} 0 {a[0] + (b[0] - a[0]) * i / n:.1f} {a[1] + (b[1] - a[1]) * i / n + bend * math.sin(i / 6):.1f} {.3 + .5 * abs(math.sin(i / 9)):.2f}')
         if R.random() < .06: p('wait 900') # held still: it snaps to a clean shape
+        if os.environ.get('ALL') and R.random() < .1: k, f = R.choice([(90, 8), (90, 24), (78, 24), (69, 0), (66, 0), (86, 0), (87, 0), (65, 0), (46, 0), (27, 0), (68, 8), (71, 8), (77, 0), (13, 0)]); p(f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}') # a key before it is let go of
         p(f'3 {dev} {first} 0 {b[0]:.1f} {b[1]:.1f} 0\nwait {R.choice([0, 8, 60, 400])}')
     def brush():
         if os.environ.get('BRUSHES') and R.random() < .8:
@@ -170,7 +171,7 @@ ROBOT, AIM, RARE = 3000000000, -20000, 500000
 def checks(O):
     """After a while of pressing everything (ALL=1): at rest, on the screen as painted from nothing, all undone and done again, every export, opened again. Wrong things are in the log as "robot: WRONG"."""
     c = lambda n, w=300: f'99 0 0 0 0 0 0 {ROBOT + n}\nwait {w}\n'; W, H, K = (SIZE + 'x1').split('x')[:3]; anew = 'away 500\n' if os.environ.get('HOST', sys.platform) in ('mac', 'darwin') else f'size {int(W) - 64} {int(H) - 48} {K}\nwait 1500\nsize {W} {H} {K}\nwait 500\n' + c(1)
-    return c(1, 6000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + (''.join(c(k, 20) for k in range(10, 17)) + 'wait 150000\n' if int(O.split('/')[-1]) % 4 == 0 else '') + c(4, 300) + c(1, 7000) + f'snap {O}-again.png\n' + c(6)
+    return c(1, 6000) + c(6) + f'snap {O}-screen.png\n' + anew + f'wait 5000\nsnap {O}-anew.png\n' + c(2, 3000) + f'snap {O}-begin.png\n' + c(3, 6000) + f'snap {O}-redone.png\n' + (''.join(c(k, 20) for k in range(10, 17)) + 'wait 150000\n' if int(O.split('/')[-1]) % int(os.environ.get('EXPORTS', 4)) == 0 else '') + c(4, 300) + c(1, 7000) + f'snap {O}-again.png\n' + c(6)
 
 def show(picture): # the whole page, with nothing over it
     key = lambda k, f=0: f'5 0 0 {f} 0 0 0 {k}\n6 0 0 {f} 0 0 0 {k}\nwait 300\n'; tap = lambda x, y: f'10 0 1 0 {x} {y} 0\n1 0 1 0 {x} {y} .5\n3 0 1 0 {x} {y} .5\nwait 500\n'

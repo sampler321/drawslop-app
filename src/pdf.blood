@@ -233,14 +233,14 @@ fn cm_of(k: f64, x: f64, y: f64) -> str {
     o.to_str() ?? ""
 }
 /// A shape that says url(#..) for a colour: with the gradient that comes right after it.
-fn put_dressed(mut o: std.bytes.Bytes, mut gs: Vec<PdfGrad>, mut st: Vec<(u64, u64)>, b: Vec<u8>, i: u64, e: u64, own: (u64, u64), m: [f64; 6], op: f64, onto: str, back: str, even: bool) {
+fn put_dressed(mut o: std.bytes.Bytes, mut gs: Vec<PdfGrad>, mut st: Vec<(u64, u64)>, b: Vec<u8>, i: u64, e: u64, own: (u64, u64), m: [f64; 6], op: f64, mix: u64, onto: str, back: str, even: bool) {
     let .Some(way) = pdf_attr(b, i, e, "d") else { return }
     let .Some(g) = grad_after(b, e, own, m) else { return }
     let flat = g.is_flat()
     let last = g.c[g.c.len() - 1]
     let full = if flat { op * last[3] } else { op }
     o.push_str("q\n")
-    if full < 0.9985 { o.push_str("/G${state_of(mut st, full, 0)} gs\n") }
+    if full < 0.9985 { o.push_str("/G${state_of(mut st, full, mix)} gs\n") }
     if flat {
         for k in 0..3u64 { put_n(mut o, last[k]) }
         o.push_str("rg\n")
@@ -275,6 +275,8 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
     let ink: Vec<(u64, u64)> = []
     // Where what is in a group lies in its layer, and the gradients that are worn.
     let lie: Vec<[f64; 6]> = [[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]]
+    // And how it mixes: a strength that is set has to say it again, or it is gone.
+    let mixes: Vec<u64> = [0]
     let gs: Vec<PdfGrad> = []
     let in_base = false
     let in_clip = false
@@ -308,6 +310,7 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
             ls[k].body.push_str("Q\n")
             let _ = ink.pop() ?? (0, 0)
             if lie.len() > 1 { lie.truncate(lie.len() - 1) }
+            if mixes.len() > 1 { mixes.truncate(mixes.len() - 1) }
             depth -= 1
         }
         if t == 'r' { if pdf_attr(b, i, e, "fill") is .Some(q) {
@@ -350,6 +353,7 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
                 ls[k].body.push_str("cm\n")
             }
             lie.push(here)
+            mixes.push(if depth == 0 { 0 } else { if blend > 0 { blend } else { mixes[mixes.len() - 1] } })
             ink.push(pdf_attr(b, i, e, "fill") ?? (0, 0))
             depth += 1
         }
@@ -390,7 +394,7 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
             let k = ls.len() - 1
             if pdf_attr(b, i, e, "stroke").is_some() {
                 let op = pdf_num(b, i, e, "stroke-opacity", 1.0)
-                put_line_pdf(mut ls[k].body, b, i, e, false, if op < 0.9985 { "/G${state_of(mut st, op, 0)} gs " } else { "" })
+                put_line_pdf(mut ls[k].body, b, i, e, false, if op < 0.9985 { "/G${state_of(mut st, op, mixes[mixes.len() - 1])} gs " } else { "" })
                 i = e + 1
                 continue
             }
@@ -399,11 +403,11 @@ pub fn pdf_with(svg: Vec<u8>, ts: Vec<PdfTile>, how: PdfHow) -> Vec<u8> {
             let even = finds(b, i, if i + 40 < e { i + 40 } else { e }, "evenodd") is .Some(_)
             if own.1 > own.0 && b[own.0] == 'u' {
                 ls[k].worn = true
-                put_dressed(mut ls[k].body, mut gs, mut st, b, i, e, own, lie[lie.len() - 1], op, onto, back, even)
+                put_dressed(mut ls[k].body, mut gs, mut st, b, i, e, own, lie[lie.len() - 1], op, mixes[mixes.len() - 1], onto, back, even)
                 i = e + 1
                 continue
             }
-            if op < 0.9985 { ls[k].body.push_str("q /G${state_of(mut st, op, 0)} gs\n") }
+            if op < 0.9985 { ls[k].body.push_str("q /G${state_of(mut st, op, mixes[mixes.len() - 1])} gs\n") }
             if own.1 > own.0 { put_fill(mut ls[k].body, b, own) } else { ls[k].body.push_str("0 g\n") }
             if pdf_attr(b, i, e, "d") is .Some(q) { put_way(mut ls[k].body, b, q) }
             ls[k].body.push_str(if even { "f*\n" } else { "f\n" })
