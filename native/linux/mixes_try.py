@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """mixes_try.py PROGRAM FOLDER : a drawing with smudges in many places, some of them over each other. It is opened as it is, and with the smudges worked out one after the other (DS_ONEMIX): the picture has to be
-the same to the dot, and the chip has to be waited for much less. Then somebody draws a line and keeps the pen over the glass: nothing may be painted ahead until it is gone."""
+the same to the dot, and the chip has to be waited for much less. Somebody draws on the lower layer while
+those of the upper one are still worked out: opened again it has to look the same. Then somebody draws a line and keeps the pen over the glass: nothing may be painted ahead until it is gone."""
 import gzip, json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageChops
@@ -32,6 +33,17 @@ def script(w, pen):
         o += ['stat near', '14 1 7 0 0 0 0', 'wait 60000', 'stat away']
     return '\n'.join(o) + '\n'
 
+def early(program, w, **env):
+    """Lines on the lower layer, before the smudges are known; then all of them wider and back again, a few times."""
+    os.makedirs(w + '/d', exist_ok=True); drawing(w + '/d/autosave.slop'); o = ['wait 80', '5 0 0 0 0 0 0 66', '6 0 0 0 0 0 0 66']
+    for i in range(12): o += ['wait 24', f'1 1 7 0 {300 + i * 50} 820 .5', f'2 1 7 0 {310 + i * 50} 830 .6', f'2 1 7 0 {320 + i * 50} 825 .6', f'3 1 7 0 {330 + i * 50} 830 0']
+    for i in range(5): o += ['5 0 0 0 0 0 0 86', '6 0 0 0 0 0 0 86', 'wait 16', '5 0 0 8 0 0 0 65', '6 0 0 8 0 0 0 65', 'wait 24', '10 0 1 0 30 309 0', '1 0 1 0 30 309 .5', *(f'2 0 1 0 30 {309 - k * 6} .5' for k in range(1, 6)), '3 0 1 0 30 279 .5', 'wait 32'] + ([f'snap {w}/mid.png'] if i == 1 else []) + ['5 0 0 8 0 0 0 90', '6 0 0 8 0 0 0 90', 'wait 40', '5 0 0 0 0 0 0 27', '6 0 0 0 0 0 0 27']
+    o += ['5 0 0 0 0 0 0 66', '6 0 0 0 0 0 0 66']
+    for n, s in ('first', o + ['wait 20000', f'snap {w}/first.png', 'wait 3000']), ('again', ['wait 1500', f'snap {w}/again.png', 'wait 100']):
+        open(w + '/s', 'w').write('\n'.join(s) + '\n')
+        r = subprocess.run([program], env={**os.environ, 'HOME': w, 'DS_DATA': w + '/d', 'DS_SIZE': '1280x900x1', 'DS_SCRIPT': w + '/s', 'LIBGL_ALWAYS_SOFTWARE': '1', **env, **({'DS_EARLY': '1'} if n == 'first' else {})}, capture_output=True, text=True, timeout=400); open(f'{w}/{n}.txt', 'w').write(r.stdout + r.stderr)
+    a, b = (Image.open(f'{w}/{n}.png').convert('RGB').crop((72, 60, 1220, 890)) for n in ('first', 'again')); return sum(ImageChops.difference(a, b).convert('L').histogram()[9:])
+
 def play(program, w, **env):
     os.makedirs(w + '/d', exist_ok=True); drawing(w + '/d/autosave.slop'); open(w + '/s', 'w').write(script(w, 'DS_AHEAD' in env))
     r = subprocess.run([program], env={**os.environ, 'HOME': w, 'DS_DATA': w + '/d', 'DS_SIZE': '1280x900x1', 'DS_SCRIPT': w + '/s', 'LIBGL_ALWAYS_SOFTWARE': '1', **env}, capture_output=True, text=True, timeout=400); log = r.stdout + r.stderr; open(w + '/log.txt', 'w').write(log)
@@ -51,6 +63,11 @@ if __name__ == '__main__':
         late = got[f'{way}-late'].get('opened'); c = Image.open(f'{folder}/{way}-late/open.png').convert('RGB') if late else a; q = sum(ImageChops.difference(c, b).convert('L').histogram()[5:]); print(f'{way}, begun alone: {late and late[3]} waits, {q} dots are not the same')
         if not late or late[3] >= one[3] or q: print(f'WRONG {way}: a smudge that was begun alone does not go on with others beside it'); bad += 1
         if not one[2] or now[3] * 3 > one[3] * 2: print(f'WRONG {way}: the chip is waited for too often'); bad += 1
+    for way, env in ('pc', {}), ('tablet', {'DS_SOFT': '1'}):
+        try: q = early(program, f'{folder}/{way}-early', DS_SLOW='1', **env)
+        except OSError as e: q = f'{e} is missing:'
+        print(f'{way}, lines under smudges that are not known yet, and those wider and back: {q} dots are not the same when it is opened again')
+        if q: print(f'WRONG {way}: a smudge took the brush of another stroke'); bad += 1
     pen = got['pen']; print('pen:', pen)
     if 'away' not in pen or pen['near'][1]: print('WRONG pen: something was painted ahead while the pen was near'); bad += 1
     elif not pen['away'][1]: print('WRONG pen: nothing was painted ahead after it went'); bad += 1
